@@ -21,7 +21,7 @@ from proxmox_mcp.auth import ApiToken, TokenId
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import ProxmoxMCPError
+from proxmox_mcp.errors import UpstreamError
 
 BODY_SIZE = 2 * 1024 * 1024
 
@@ -87,6 +87,7 @@ async def test_cl1_unterminated_quote_string_body_is_rejected(
         async with ProxmoxClient(
             _settings(), token, transport=httpx2.MockTransport(handler)
         ) as client:
-            with _hang_guard(), pytest.raises(ProxmoxMCPError):
+            with _hang_guard(), pytest.raises(UpstreamError) as info:
                 await client.request(EndpointId.NODES)
+            assert info.value.http_status == status
         assert len(parses) <= 1
