@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -34,6 +35,7 @@ from proxmox_mcp.client import (
     GET_RETRIES,
     JSON_MAX_DEPTH,
     JSON_MAX_INT_DIGITS,
+    JSONLimitError,
     ProxmoxClient,
     parse_json_bounded,
 )
@@ -438,8 +440,33 @@ async def test_bad_bodies_rejected(
 ) -> None:
     fake.inject(RawBody(content, content_type), path="/nodes")
     err = await _fail(client.request(EndpointId.NODES))
-    assert type(err) is UpstreamError
+    assert isinstance(err, UpstreamError)
     assert err.http_status == 200
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"data": NaN}',
+        '{"data": 1e999}',
+        '{"data": -1e999}',
+        '{"data": ' + "1" * (JSON_MAX_INT_DIGITS + 1) + "}",
+        '{"data": ' + "[" * (JSON_MAX_DEPTH + 1) + "]" * (JSON_MAX_DEPTH + 1) + "}",
+        '{"data": ' + "[" * 5000 + "]" * 5000 + "}",
+    ],
+)
+async def test_limit_violations_are_security_events(
+    client: ProxmoxClient, fake: FakePVE, content: str
+) -> None:
+    fake.inject(RawBody(content, "application/json"), path="/nodes")
+    err = await _fail(client.request(EndpointId.NODES))
+    assert type(err) is UpstreamDataError
+    assert err.security_event is True
+
+
+async def test_malformed_json_is_plain_upstream_error(client: ProxmoxClient, fake: FakePVE) -> None:
+    fake.inject(RawBody('{"data": [1,', "application/json"), path="/nodes")
+    assert type(await _fail(client.request(EndpointId.NODES))) is UpstreamError
 
 
 async def test_content_type_with_charset_ok(client: ProxmoxClient, fake: FakePVE) -> None:
@@ -480,6 +507,66 @@ def test_mixed_nesting_depth() -> None:
     assert parse_json_bounded(deep.encode())
     with pytest.raises(ValueError):  # noqa: PT011
         parse_json_bounded(("[{" * JSON_MAX_DEPTH + "}]" * JSON_MAX_DEPTH).encode())
+
+
+def test_non_finite_floats_refused_cl2() -> None:
+    for text in (b"1e999", b"-1e999", b"[1e400]", b'{"a": 2e308}'):
+        with pytest.raises(JSONLimitError):
+            parse_json_bounded(text)
+    assert parse_json_bounded(b"1.5e10") == 1.5e10
+
+
+def test_recursion_and_memory_errors_mapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    for exc in (RecursionError, MemoryError):
+
+        def boom(*_a: object, _e: type[BaseException] = exc, **_k: object) -> object:
+            raise _e
+
+        monkeypatch.setattr(json, "loads", boom)
+        with pytest.raises(JSONLimitError):
+            parse_json_bounded(b"[]")
+
+
+def _unterminated_escaped_quotes(size: int) -> bytes:
+    # '{"data": "' followed by \" pairs and no closing quote (CL-1 worst case).
+    return b'{"data": "' + b'\\"' * (size // 2)
+
+
+def test_unterminated_escaped_string_is_fast_cl1() -> None:
+    body = _unterminated_escaped_quotes(2 * 1024 * 1024)
+    start = time.perf_counter()
+    with pytest.raises(ValueError):  # noqa: PT011 - malformed JSON
+        parse_json_bounded(body)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_deep_nesting_is_fast_cl1() -> None:
+    body = b"[" * (2 * 1024 * 1024)
+    start = time.perf_counter()
+    with pytest.raises(ValueError):  # noqa: PT011
+        parse_json_bounded(body)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("status", [200, 500])
+async def test_unterminated_string_body_is_fast_cl1(
+    secret_canary: SecretCanary, status: int
+) -> None:
+    body = _unterminated_escaped_quotes(2 * 1024 * 1024)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, headers={"Content-Type": "application/json"}, content=body)
+
+    async with ProxmoxClient(
+        make_settings(max_response_bytes=4 * 1024 * 1024),
+        make_token(secret_canary),
+        transport=httpx2.MockTransport(handler),
+    ) as c:
+        start = time.perf_counter()
+        err = await _fail(c.request(EndpointId.NODES))
+        assert time.perf_counter() - start < 1.0
+    assert isinstance(err, UpstreamError)
+    assert err.http_status == status
 
 
 def test_unbalanced_and_non_ascii_outside_strings() -> None:

@@ -257,11 +257,6 @@ def test_wrong_hostname_fails(tmp_path: Path, pki: Pki, hostname: str) -> None:
         handshake(ctx, server_context(tmp_path, pki.leaf), hostname=hostname)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="HARDENING (Info): hostname_checks_common_name is left True, so a CA-signed "
-    "certificate with no SAN matches on its CN; set ctx.hostname_checks_common_name = False",
-)
 def test_common_name_without_san_is_not_enough(tmp_path: Path, pki: Pki) -> None:
     leaf = make_leaf(pki.root, sans=())
     with pytest.raises(ssl.SSLCertVerificationError):

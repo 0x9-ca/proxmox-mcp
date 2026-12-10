@@ -49,7 +49,8 @@ Proxmox free text.
 Destinations
 ------------
 stderr, a file, or both. Never stdout (SR-34). The file is opened with
-``O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC`` and mode ``0o600``
+``O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK``
+(non-blocking only for the open, so a FIFO can't hang startup) and mode ``0o600``
 when it is created. An existing file must be a regular file owned by the
 current user with no group or other permission bits, or `ConfigError` is
 raised. Its mode is never changed afterwards. ``O_NOFOLLOW`` only refuses a
@@ -91,7 +92,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import islice
 from pathlib import Path
-from typing import Final
+from typing import Final, TextIO
 
 from proxmox_mcp.errors import ConfigError, InternalError, ProxmoxMCPError
 from proxmox_mcp.logsetup import redact_text
@@ -462,29 +463,47 @@ class AuditCall:
         return self._degraded
 
 
-def _degraded_banner(correlation_id: str) -> None:
-    """Write the D-07 banner to stderr directly, bypassing logging and its levels."""
-    banner = (
-        "CRITICAL: proxmox-mcp: AUDIT LOG WRITE FAILED for the outcome of a completed "
-        f"mutating call (correlation_id={_clean_str(correlation_id, 64)}). "
-        "The audit trail is incomplete; check the audit log destination.\n"
-    )
-    for stream in (sys.stderr, sys.__stderr__):
-        if stream is None:
-            continue
-        try:
-            stream.write(banner)
-            stream.flush()
-        except (OSError, ValueError):
-            continue
-        return
+_BANNER_ID_RE: Final = re.compile(r"[^A-Za-z0-9-]")
+
+
+def _degraded_banner(correlation_id: object) -> None:
+    """Write the D-07 banner to stderr directly, bypassing logging and its levels.
+
+    Cannot raise (AU-1): the correlation ID is reduced to a fixed ASCII
+    charset without calling the redactor (which may be what failed), and
+    every step is wrapped.
+    """
+    with contextlib.suppress(Exception):
+        cid = (
+            _BANNER_ID_RE.sub("", str.__str__(correlation_id))[:64]
+            if isinstance(correlation_id, str)
+            else ""
+        )
+        banner = (
+            "CRITICAL: proxmox-mcp: AUDIT LOG WRITE FAILED for the outcome of a completed "
+            f"mutating call (correlation_id={cid or 'unknown'}). "
+            "The audit trail is incomplete; check the audit log destination.\n"
+        )
+        for stream in (sys.stderr, sys.__stderr__):
+            if stream is not None and _write_banner(stream, banner):
+                return
+
+
+def _write_banner(stream: TextIO, banner: str) -> bool:
+    with contextlib.suppress(Exception):
+        stream.write(banner)
+        stream.flush()
+        return True
+    return False
 
 
 # ---------------------------------------------------------------- file I/O
 
 
 def _open_audit_file(path: Path) -> int:
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    # O_NONBLOCK: opening a FIFO with no reader fails at once (ENXIO) instead of
+    # hanging startup; it is cleared again once the file is known to be regular.
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
     try:
         fd = os.open(path, flags, 0o600)
     except OSError:
@@ -498,6 +517,7 @@ def _open_audit_file(path: Path) -> int:
             raise ConfigError("Audit log file is not owned by this user.")  # noqa: TRY003, TRY301
         if st.st_mode & 0o077:
             raise ConfigError("Audit log file must not be group/other accessible (use 0600).")  # noqa: TRY003, TRY301
+        os.set_blocking(fd, True)
     except BaseException:
         os.close(fd)
         raise

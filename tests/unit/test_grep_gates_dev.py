@@ -90,6 +90,7 @@ def test_repository_passes() -> None:
         # OB-1
         ("M.model_rebuild(force=True)\n", "OB-1"),
         ("M.model_fields['x'] = f\n", "OB-1"),
+        ("M.model_config['extra'] = 'allow'\n", "OB-1"),
     ],
 )
 def test_planted_violation_fails(tree: Path, code: str, rule: str) -> None:

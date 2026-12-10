@@ -6,8 +6,9 @@ trust_env=False)``; httpx2 uses a context passed this way unchanged.
 
 Verifying mode (the default)
 ----------------------------
-* ``ssl.PROTOCOL_TLS_CLIENT``: ``verify_mode=CERT_REQUIRED`` and
-  ``check_hostname=True``. Minimum version TLS 1.2; renegotiation is off.
+* ``ssl.PROTOCOL_TLS_CLIENT``: ``verify_mode=CERT_REQUIRED``,
+  ``check_hostname=True`` and ``hostname_checks_common_name=False`` (the
+  name must be in the subjectAltName). Minimum version TLS 1.2; renegotiation is off.
 * Trust anchors come from exactly one place:
 
   - ``ca_bundle`` if configured (recommended: the cluster CA,
@@ -104,6 +105,8 @@ def build_ssl_context(ca_bundle: Path | None, insecure: bool) -> ssl.SSLContext:
     # PROTOCOL_TLS_CLIENT already sets these; state them so a change is visible.
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.check_hostname = True
+    # A certificate without a subjectAltName must not match on its CN.
+    ctx.hostname_checks_common_name = False
     # T-1 (D-07, D-09): only real CA certificates are trust anchors. Python 3.13's
     # default context sets partial-chain trust; ours never does.
     ctx.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN

@@ -97,7 +97,7 @@ dumping the model. Flags `skiplock`, `force`, `purge`,
 per tool (secure value) unless a tool explicitly exposes them at the
 `destructive` tier with security sign-off.
 - Rationale: T-URL-3 (parameter smuggling).
-- Verify: call each tool with an extra argument (`skiplock: 1`) → validation error, no request made; snapshot each tool's outgoing body/query for a valid call and assert the exact key set.
+- Verify: call each tool with an extra argument (`skiplock: 1`) → the argument has no effect: either a validation error, or it is ignored by the MCP SDK's argument model and never reaches the handler (accepted in review T-032 Part D, P-2). Either way, check the recorded request; snapshot each tool's outgoing body/query for a valid call and assert the exact key set.
 
 ## C. Agency limits (tiers, allowlists, confirmation)
 

@@ -63,11 +63,13 @@ Responses (SR-29, SR-22)
   read. A ``Content-Encoding`` other than identity is refused.
 * A 2xx response must have an ``application/json`` content type and a
   UTF-8 JSON object with a ``data`` key; `request` returns that ``data``.
-* Bounded JSON: nesting depth at most `JSON_MAX_DEPTH`, integer literals at
-  most `JSON_MAX_INT_DIGITS` digits, and no ``NaN``/``Infinity``. The depth
-  check runs before ``json.loads``. It strips string literals, then removes
-  innermost bracket pairs at most `JSON_MAX_DEPTH` times; each pass is a
-  C-speed ``str.replace``.
+* Bounded JSON (`parse_json_bounded`): nesting depth at most
+  `JSON_MAX_DEPTH`, integer literals at most `JSON_MAX_INT_DIGITS` digits, and
+  only finite numbers (no ``NaN``/``Infinity``, and no ``1e999``, CL-2).
+  Parsing is ``json.loads`` alone, which is linear-time. ``RecursionError``
+  and ``MemoryError`` from it are caught, and depth is checked afterwards by
+  an iterative walk (CL-1; there is no regex pre-pass). A limit violation is
+  `UpstreamDataError` (a security event); malformed JSON is `UpstreamError`.
 * Status mapping. Upstream text (the reason phrase and PVE's ``errors``
   map) is passed only to `UpstreamError`, which sanitizes it and puts it
   under ``untrusted_text``. It never becomes part of a message.
@@ -100,10 +102,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import ssl
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from types import TracebackType
 from typing import Final, Self
 
@@ -141,6 +144,7 @@ __all__ = [
     "GET_RETRIES",
     "JSON_MAX_DEPTH",
     "JSON_MAX_INT_DIGITS",
+    "JSONLimitError",
     "ProxmoxClient",
     "parse_json_bounded",
 ]
@@ -155,56 +159,74 @@ _RETRY_DELAY: Final = 0.25
 _REASON_KEY: Final = "_reason"
 _USER_AGENT: Final = f"proxmox-mcp/{__version__}"
 _JSON_CT_RE: Final = re.compile(r"application/json\s*(;.*)?", re.IGNORECASE | re.ASCII)
-_JSON_STRING_RE: Final = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
-_NOT_BRACKET: Final = {c: None for c in range(128) if chr(c) not in "[]{}"}
 
 
 # ---------------------------------------------------------------- bounded JSON
 
 
-class _JSONLimitError(ValueError):
-    pass
+class JSONLimitError(ValueError):
+    """The JSON document breaks a resource limit (depth, integer size, non-finite number)."""
 
 
 def _parse_int(text: str) -> int:
     if len(text.lstrip("-")) > JSON_MAX_INT_DIGITS:
-        raise _JSONLimitError
+        raise JSONLimitError
     return int(text)
 
 
+def _parse_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # CL-2: e.g. 1e999 -> inf
+        raise JSONLimitError
+    return value
+
+
 def _parse_constant(_text: str) -> object:
-    raise _JSONLimitError  # NaN, Infinity, -Infinity
+    raise JSONLimitError  # NaN, Infinity, -Infinity
 
 
-def _depth_ok(text: str, max_depth: int) -> bool:
-    """True if bracket nesting in *text* is at most *max_depth* (linear passes)."""
-    skeleton = _JSON_STRING_RE.sub("", text).translate(_NOT_BRACKET)
-    # Non-ASCII outside strings is invalid JSON anyway; drop it from the skeleton.
-    skeleton = (
-        "".join(ch for ch in skeleton if ch in "[]{}") if not skeleton.isascii() else skeleton
-    )
-    for _ in range(max_depth):
-        if not skeleton:
+def _depth_exceeds(value: object, max_depth: int) -> bool:
+    """Iterative walk of a parsed document; True if containers nest deeper than *max_depth*."""
+    stack: list[tuple[object, int]] = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children: Iterable[object] = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth > max_depth:
             return True
-        shorter = skeleton.replace("[]", "").replace("{}", "")
-        if shorter == skeleton:
-            return True  # unbalanced: json.loads will reject it
-        skeleton = shorter
-    return not skeleton
+        stack.extend((child, depth + 1) for child in children)
+    return False
 
 
 def parse_json_bounded(raw: bytes) -> object:
-    """Parse UTF-8 JSON with depth, integer-size and constant limits.
+    """Parse UTF-8 JSON with depth, integer-size and finite-number limits.
 
-    Raises `ValueError` on any violation or malformed input.
+    ``json.loads`` runs in linear time; nesting deeper than the interpreter's
+    recursion limit raises `RecursionError` inside it, which is caught (CL-1).
+    The depth limit is then checked by an iterative walk of the result.
+
+    Raises:
+        JSONLimitError: a limit is exceeded, including `RecursionError` and
+            `MemoryError` while parsing.
+        ValueError: malformed JSON or invalid UTF-8.
     """
     text = raw.decode("utf-8")  # strict; raises UnicodeDecodeError (a ValueError)
-    if not _depth_ok(text, JSON_MAX_DEPTH):
-        raise _JSONLimitError
     try:
-        return json.loads(text, parse_int=_parse_int, parse_constant=_parse_constant)
-    except RecursionError:
-        raise _JSONLimitError from None
+        value = json.loads(
+            text,
+            parse_int=_parse_int,
+            parse_float=_parse_float,
+            parse_constant=_parse_constant,
+        )
+    except (RecursionError, MemoryError):
+        raise JSONLimitError from None
+    if _depth_exceeds(value, JSON_MAX_DEPTH):
+        raise JSONLimitError
+    return value
 
 
 # ---------------------------------------------------------------- client
@@ -405,7 +427,7 @@ class ProxmoxClient:
         spec: Endpoint, params: Mapping[str, ParamValue]
     ) -> tuple[dict[str, str], dict[str, str]]:
         # Full re-validation at send time (SR-09, E-1, E-2, D-11): allowlist, pinned
-        # values and per-key rules. A PreparedRequest forged via object.__new__ must not
+        # values and per-key rules. A PreparedRequest forged via ``object.__new__`` must not
         # be able to carry unchecked values such as purge=1 or delete=protection.
         params = spec.validate_params(params)
         encoded: dict[str, str] = {}
@@ -541,9 +563,15 @@ class ProxmoxClient:
             )
         try:
             parsed = parse_json_bounded(body)
+        except JSONLimitError:
+            return UpstreamDataError(
+                "Proxmox returned a JSON document that exceeds the parser limits.",
+                status=status,
+                correlation_id=correlation_id,
+            )
         except ValueError:
             return UpstreamError(
-                "Proxmox returned an invalid or oversized JSON document.",
+                "Proxmox returned an invalid JSON document.",
                 status=status,
                 correlation_id=correlation_id,
             )

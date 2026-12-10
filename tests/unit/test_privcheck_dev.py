@@ -124,6 +124,7 @@ _REFUSALS: list[tuple[str, str, FindingKind]] = [
     ("/vms/100", "Sys.Audit", FindingKind.SYS_AUDIT_ON_GUEST_PATH),
     ("/vms", "Sys.Audit", FindingKind.SYS_AUDIT_ON_GUEST_PATH),
     ("/pool/mcp/sub", "Sys.Audit", FindingKind.SYS_AUDIT_ON_GUEST_PATH),
+    ("/", "Sys.Audit", FindingKind.SYS_AUDIT_ON_GUEST_PATH),  # PC-1: inherited by /vms
 ]
 
 
@@ -185,7 +186,7 @@ def test_unneeded_audit_privileges_warn_only(priv: str) -> None:
 
 @pytest.mark.parametrize(
     ("path", "priv"),
-    [("/", "Sys.Audit"), ("/nodes", "Sys.Audit"), ("/", "Datastore.Audit"),
+    [("/nodes", "Sys.Audit"), ("/", "Datastore.Audit"),
      ("/", "VM.Audit"), ("/nodes/pve1", "VM.Audit")],
 )  # fmt: skip
 def test_tier_privilege_on_wrong_path_warns(path: str, priv: str) -> None:
@@ -275,3 +276,19 @@ def test_parse_permissions_returns_sets() -> None:
 def test_unknown_tier_is_programming_error() -> None:
     with pytest.raises(ValueError, match="tier"):
         _check(READ_PVE8, "admin")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("flag", [1, 0])
+def test_pc1_sys_audit_on_root_refused_then_warned_under_override(flag: int) -> None:
+    # T-032 PC-1: {"/": {"Sys.Audit": 1}} reaches every /vms/<id> by propagation.
+    perms = _with(READ_PVE8, "/", **{"Sys.Audit": flag})
+    report = _check(perms)
+    assert (FindingKind.SYS_AUDIT_ON_GUEST_PATH, "Sys.Audit") in _kinds(report)
+    assert report.refuse
+    with pytest.raises(TokenRefused):
+        report.enforce()
+    overridden = _check(perms, override=True)
+    assert (FindingKind.SYS_AUDIT_ON_GUEST_PATH, "Sys.Audit") in _kinds(overridden)
+    assert not overridden.refuse
+    overridden.enforce()
+    assert any("WARNING" in ln and "Sys.Audit" in ln for ln in overridden.log_lines())

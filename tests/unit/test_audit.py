@@ -514,11 +514,6 @@ def test_other_owner_rejected(make_logger: MakeLogger, monkeypatch: pytest.Monke
         make_logger()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: _open_audit_file opens without O_NONBLOCK, so an existing FIFO at "
-    "audit_log_path blocks startup until a reader appears (DoS / hang)",
-)
 def test_fifo_does_not_hang_startup(tmp_path: Path) -> None:
     """An existing FIFO at the audit path must be refused, not block startup forever."""
     fifo = tmp_path / "audit.log"
@@ -625,15 +620,7 @@ def test_degraded_banner_ignores_logging_config(
     [
         "clock",
         "json",
-        pytest.param(
-            "redact",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="BUG (AU-1 residual): _degraded_banner calls _clean_str -> "
-                "redact_text inside finish's except block, so an exception from "
-                "sanitizing escapes finish instead of degrading",
-            ),
-        ),
+        "redact",
         "bad outcome",
         "non-str tool",
         "non-str upid",

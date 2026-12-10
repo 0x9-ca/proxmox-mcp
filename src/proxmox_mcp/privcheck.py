@@ -205,7 +205,11 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
 _GUEST_PATH_RE: Final = re.compile(r"/vms(?:/[0-9]{3,9})?|/pool/[A-Za-z0-9._/-]+", re.ASCII)
 _NODE_PATH_RE: Final = re.compile(r"/nodes/[A-Za-z0-9-]+", re.ASCII)
 _STORAGE_PATH_RE: Final = re.compile(r"/storage/[A-Za-z0-9._-]+", re.ASCII)
-_SYS_AUDIT_GUEST_RE: Final = re.compile(r"/(?:vms|pool)(?:/.*)?", re.ASCII)
+# PC-1 (T-032 Part D): "/" counts too. An ACL on "/" (usually propagated, e.g.
+# PVEAuditor) is inherited by every /vms/<id>, and /access/permissions lists only
+# "/", so the check would never see a /vms path. Classified always, whatever the
+# propagate flag says (simpler, and fail-closed).
+_SYS_AUDIT_GUEST_RE: Final = re.compile(r"/|/(?:vms|pool)(?:/.*)?", re.ASCII)
 
 # ======== Response shape
 

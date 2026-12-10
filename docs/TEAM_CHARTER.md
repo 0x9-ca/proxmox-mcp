@@ -115,3 +115,5 @@ MCP servers are thin, permissive wrappers; this one must not be.
 - E-1: `delete=` values checked against the endpoint's key allowlist (never `protection`). E-2: registry pins safe values for `purge`, `destroy-unreferenced-disks`, rollback `start`, `forceStop`; drop `vmstate`; length-cap free-text params.
 - E-3: denylist becomes method-aware and is extended; the real control is a **golden-file test of the full registry owned by Security** (any registry change needs Security sign-off).
 - Grep gates G-1..G-6 fixed; structurally, `httpx2` may be imported only in `client.py`. Client re-checks `type(req) is PreparedRequest` and `is_registered` at send time.
+
+**D-12 (2026-12-10) — M1 closed.** Security gate T-030 PASS, T-031/T-032 PASS-WITH-FINDINGS with blockers CL-1 and PC-1 fixed and verified by `make check` (3761 passed). Carried to M2: P-1 (pre_mutation hooks must append, before T-084/T-093/T-100), duplicate startup warnings, earlier env-secret scrub, `wakeonlan` denylist entry. Carried to T-135: PVE 9 `PVEAuditor` + `VM.GuestAgent.Audit`, unusual ACL paths, LXC rollback `start=0`.

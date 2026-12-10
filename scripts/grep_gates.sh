@@ -27,7 +27,7 @@
 #          VERIFY_X509_PARTIAL_CHAIN and the default-trust loaders only in tls.py
 #   G-6    no open(1 / os.fdopen(1 / "/dev/stdout" (stdout is the MCP transport)
 #   D-03   httpx2 is imported only by client.py
-#   OB-1   no model_rebuild() / model_fields[...] in src/ (models are fixed at
+#   OB-1   no model_rebuild() / model_fields[...] / model_config[...] in src/ (models are fixed at
 #          class creation, after the output.py checks have run)
 #
 # Text inside RST double backticks (``like this``) is prose: a backtick cannot
@@ -156,8 +156,8 @@ fail_on_matches D-03 "httpx2 imported outside client.py" "$SRC/client.py" \
     < <(search '^[[:space:]]*(import|from)[[:space:]]+httpx2([[:space:].]|$)' "$SRC")
 
 # ---------------------------------------------------------------- OB-1
-fail_on_matches OB-1 "model_rebuild / model_fields[...] (models are fixed at class creation)" \
-    < <(search 'model_rebuild|model_fields[[:space:]]*\[' "$SRC")
+fail_on_matches OB-1 "model_rebuild / model_fields[...] / model_config[...] (models are fixed at class creation)" \
+    < <(search 'model_rebuild|model_(fields|config)[[:space:]]*\[' "$SRC")
 
 if [[ $failures -gt 0 ]]; then
     printf 'grep gates: %d violation(s)\n' "$failures" >&2
