@@ -198,12 +198,36 @@ def test_bad_format_args_do_not_leak(secret_canary: SecretCanary, leak_check: Le
     assert "unformattable" in leak_check.stderr
 
 
-def test_foreign_exc_text_suppressed(secret_canary: SecretCanary, leak_check: LeakChecker) -> None:
-    configure_logging(logging.DEBUG)
+def _foreign_record(secret: str) -> logging.LogRecord:
+    """A record built outside the record factory, with exc_text set by someone else."""
     record = logging.LogRecord("x", logging.ERROR, "f", 1, "m", None, None)
-    record.exc_text = f"Traceback: {secret_canary.secret}"
-    logging.getLogger("x").handle(record)
+    record.exc_text = f"Traceback: {secret}"
+    return record
+
+
+def test_foreign_exc_text_suppressed(secret_canary: SecretCanary, leak_check: LeakChecker) -> None:
+    """Our handler never emits exc_text it did not render itself (D-06, A-1).
+
+    The record goes straight to the handler `configure_logging` returns, not through the
+    logger tree, so pytest's own capture handlers (on root) never see the raw record:
+    this test asserts on what *our* handler writes, and the canary net stays fully on.
+    """
+    handler = configure_logging(logging.DEBUG)
+    handler.handle(_foreign_record(secret_canary.secret))
     leak_check.check()
+    assert "traceback suppressed" in leak_check.stderr
+    assert "Traceback:" not in leak_check.stderr
+
+
+def test_foreign_exc_text_suppressed_on_every_handler(
+    secret_canary: SecretCanary, leak_check: LeakChecker
+) -> None:
+    """`ensure_redaction` (L-3) puts the filter on foreign handlers too, pytest's included."""
+    configure_logging(logging.DEBUG)
+    ensure_redaction()
+    logging.getLogger("x").handle(_foreign_record(secret_canary.secret))
+    leak_check.check()  # also scans the records pytest's caplog handler captured
+    assert "traceback suppressed" in leak_check.stderr
 
 
 def test_broken_repr_in_extra(capfd: pytest.CaptureFixture[str]) -> None:

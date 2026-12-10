@@ -16,6 +16,12 @@ Suite-wide safety nets (T-047), both autouse:
                     ``PVEAPIToken=`` marker (SR-20, SR-21). A hit fails the test.
                     Opt out: ``@pytest.mark.allow_secret_output``.
 
+Logging isolation (T-080), autouse: ``_logging_isolation`` gives every test the
+production starting state for library loggers (httpx2, httpcore2, httpx, httpcore, mcp
+capped at WARNING, SR-21, as ``main()`` does first of all) and restores all logging
+state afterwards (root and named loggers, record factory, exception hooks, warnings
+capture, registered redaction literals). No test depends on what an earlier test left.
+
 Safety net: an autouse fixture blocks outbound IP connections, so no test can
 reach a real Proxmox host by accident. Mark a test ``@pytest.mark.allow_network``
 to opt out (only the opt-in live suite, T-063, should need that).
@@ -23,7 +29,11 @@ to opt out (only the opt-in live suite, T-063, should need that).
 
 from __future__ import annotations
 
+import logging
 import socket
+import sys
+import threading
+import warnings
 from collections.abc import AsyncIterator, Generator, Iterator
 from typing import Any
 
@@ -31,6 +41,7 @@ import httpx2
 import pluggy
 import pytest
 
+from proxmox_mcp import logsetup
 from tests.fakes.canary import AUTH_MARKER, LeakChecker, SecretCanary, find_leaks
 from tests.fakes.pve import FakePVE
 
@@ -77,6 +88,62 @@ def _egress_net(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch)
         return
     bad = [v for fake in fakes for v in origin_violations(fake)]
     assert not bad, "SR-04: request left the configured origin:\n  " + "\n  ".join(bad)
+
+
+def _is_pytest_handler(handler: logging.Handler) -> bool:
+    return type(handler).__module__.startswith("_pytest")
+
+
+def _all_loggers() -> dict[str, logging.Logger]:
+    loggers = {"": logging.getLogger()}
+    for name, lg in list(logging.Logger.manager.loggerDict.items()):
+        if isinstance(lg, logging.Logger):
+            loggers[name] = lg
+    return loggers
+
+
+@pytest.fixture(autouse=True)
+def _logging_isolation() -> Iterator[None]:
+    """Start from the production logging state for libraries; undo whatever the test changed.
+
+    Production caps the library loggers at WARNING before anything can log (SR-21;
+    ``server.main`` calls ``configure_logging`` first). Tests that call ``startup()``
+    directly skip that call, so without the cap here a DEBUG-level caplog would record
+    httpx2's INFO request line, which echoes the response reason phrase.
+    """
+    saved = {
+        name: (lg.level, lg.propagate, lg.disabled, list(lg.handlers), list(lg.filters))
+        for name, lg in _all_loggers().items()
+    }
+    handler_filters = {
+        id(h): (h, list(h.filters)) for lg in _all_loggers().values() for h in lg.handlers
+    }
+    factory = logging.getLogRecordFactory()
+    excepthook, thread_hook = sys.excepthook, threading.excepthook
+    showwarning = warnings.showwarning
+    logsetup.cap_library_loggers()
+    yield
+    for name, lg in _all_loggers().items():
+        level, propagate, disabled, handlers, filters = saved.get(
+            name, (logging.NOTSET, True, False, [], [])
+        )
+        lg.setLevel(level)
+        lg.propagate = propagate
+        lg.disabled = disabled
+        lg.filters[:] = filters
+        # pytest adds and removes its own capture handlers per phase: leave those alone.
+        for h in [h for h in lg.handlers if not _is_pytest_handler(h) and h not in handlers]:
+            lg.removeHandler(h)
+        for h in handlers:
+            if not _is_pytest_handler(h) and h not in lg.handlers:
+                lg.addHandler(h)
+    for h, filters in handler_filters.values():
+        h.filters[:] = filters
+    logging.setLogRecordFactory(factory)
+    logging.captureWarnings(False)
+    warnings.showwarning = showwarning
+    sys.excepthook, threading.excepthook = excepthook, thread_hook
+    logsetup._clear_registered_secrets()
 
 
 _CANARY_KEY = pytest.StashKey[SecretCanary]()

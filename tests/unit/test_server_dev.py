@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import resource
 from pathlib import Path
@@ -14,6 +15,7 @@ from tests.fakes.canary import LeakChecker, SecretCanary
 from tests.fakes.pve import FakePVE, Raise, Status
 
 from proxmox_mcp.errors import NotFound
+from proxmox_mcp.logsetup import CAPPED_LOGGERS, configure_logging
 from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
 from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID
@@ -214,6 +216,42 @@ async def test_startup_failures_never_leak_secret(
         )
     )
     leak_check.check(*errors, [e.error.to_client() for e in errors], err.getvalue())  # type: ignore[attr-defined]
+
+
+async def test_startup_creates_no_library_log_records_below_warning(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    """SR-21 regression (T-080): with the logging set-up `main()` does first, a start-up
+    that makes real requests at root level DEBUG creates no httpx2/httpcore2/mcp record
+    below WARNING at all (the cap works at the logger, before any handler or filter)."""
+    for name in CAPPED_LOGGERS:  # a fresh process: no cap yet (the autouse fixture sets one)
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    configure_logging(logging.DEBUG)  # what main() runs before startup()
+    records: list[logging.LogRecord] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    collector = Collect(logging.NOTSET)
+    root = logging.getLogger()
+    root.addHandler(collector)
+    try:
+        fake_pve.inject(Status(401, f"bad token {secret_canary.secret}"), path="/version", times=1)
+        await start_fails(fake_pve, env_for(secret_canary), io.StringIO())
+        started = await start(fake_pve, env_for(secret_canary), io.StringIO())
+        await started.aclose()
+    finally:
+        root.removeHandler(collector)
+    assert fake_pve.request_paths  # requests really were made
+    assert any(r.name.startswith("proxmox_mcp") for r in records)  # DEBUG capture is live
+    capped = tuple(CAPPED_LOGGERS)
+    leaked = [
+        f"{r.name} {r.levelname}"
+        for r in records
+        if r.levelno < logging.WARNING and r.name.split(".")[0] in capped
+    ]
+    assert not leaked
 
 
 # ---------------------------------------------------------------- ServerClient

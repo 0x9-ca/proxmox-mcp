@@ -86,6 +86,7 @@ __all__ = [
     "MESSAGE_MAX",
     "REDACTED",
     "RedactingFilter",
+    "cap_library_loggers",
     "configure_logging",
     "ensure_redaction",
     "redact_text",
@@ -412,6 +413,14 @@ def _all_handlers() -> list[logging.Handler]:
     return list(seen.values())
 
 
+def cap_library_loggers() -> None:
+    """Cap the `CAPPED_LOGGERS` at WARNING unless already at WARNING or above (SR-21)."""
+    for name in CAPPED_LOGGERS:
+        lib = logging.getLogger(name)
+        if lib.level < logging.WARNING:  # NOTSET (0) included
+            lib.setLevel(logging.WARNING)
+
+
 def configure_logging(
     level: int | str = logging.INFO, *, debug_tracebacks: bool = False
 ) -> logging.Handler:
@@ -438,10 +447,7 @@ def configure_logging(
     handler.addFilter(RedactingFilter())
     root.addHandler(handler)
     root.setLevel(level)
-    for name in CAPPED_LOGGERS:
-        lib = logging.getLogger(name)
-        if lib.level < logging.WARNING:  # NOTSET (0) included
-            lib.setLevel(logging.WARNING)
+    cap_library_loggers()
     logging.captureWarnings(True)
     _install_excepthooks()
     return handler
