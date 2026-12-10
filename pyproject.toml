@@ -38,7 +38,7 @@ target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
 # Docs contain illustrative (sometimes deliberately unsafe) snippets; do not lint/format them.
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", ".claude"]
 
 [tool.ruff.lint]
 select = [
