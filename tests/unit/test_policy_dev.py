@@ -457,6 +457,54 @@ async def test_custom_pre_mutation_hook_can_refuse(h: Harness) -> None:
     h.fake.assert_no_requests()
 
 
+async def test_pre_mutation_kwarg_appends_after_rate_limiter(h: Harness) -> None:
+    """P-1: ``pre_mutation=`` must not replace the built-in rate limiter, which runs first."""
+    order: list[str] = []
+
+    async def hook(req: MutationRequest) -> None:
+        order.append("extra")
+
+    server, policy = h.build(settings=make_settings(tier="lifecycle"), pre_mutation=[hook])
+    assert policy.pre_mutation[0] is policy.rate_limiter
+    assert policy.pre_mutation[1:] == [hook]
+    async with Client(server) as c:
+        result = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+    assert not result.is_error
+    assert order == ["extra"]
+    assert policy.rate_limiter.used == 1
+
+
+async def test_pre_mutation_kwarg_does_not_bypass_rate_limit(h: Harness) -> None:
+    called: list[str] = []
+
+    async def hook(req: MutationRequest) -> None:
+        called.append("extra")
+
+    server, _ = h.build(
+        settings=make_settings(tier="lifecycle", mutations_per_minute=1), pre_mutation=[hook]
+    )
+    async with Client(server) as c:
+        first = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+        second = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+    assert not first.is_error
+    assert error_code(second) == "rate_limited"
+    assert called == ["extra"]  # the refused call never reached the extra hook
+    assert len(h.target_calls()) == 1
+
+
+async def test_pre_mutation_kwarg_cannot_disable_mutation_limits(h: Harness) -> None:
+    async def hook(req: MutationRequest) -> None:
+        return None
+
+    server, _ = h.build(
+        settings=make_settings(tier="lifecycle", mutations_per_minute=0), pre_mutation=[hook]
+    )
+    async with Client(server) as c:
+        result = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+    assert error_code(result) == "rate_limited"
+    h.fake.assert_no_requests()
+
+
 # ---------------------------------------------------------------- SR-16 confirmation gate
 
 

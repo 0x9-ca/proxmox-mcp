@@ -378,8 +378,9 @@ def test_insecure_read_tier_allowed_and_warned(
     with caplog.at_level(logging.WARNING, logger="proxmox_mcp.config"):
         s = _load(tmp_path, "tls_insecure_skip_verify = true\n")
     assert s.tls_verify is False
-    assert any("TLS CERTIFICATE VERIFICATION IS DISABLED" in r.getMessage() for r in caplog.records)
-    assert all(r.levelno == logging.WARNING for r in caplog.records)
+    assert s.security_warnings()
+    # Warnings are written once, directly, by server.startup (T-069): not logged here.
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 @pytest.mark.parametrize("tier", ["lifecycle", "destructive"])
@@ -516,16 +517,15 @@ def test_audit_log_path_not_a_directory(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- warnings / D-01.5
 
 
-def test_all_weakening_settings_warned(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.WARNING, logger="proxmox_mcp.config"):
-        s = _load(
-            tmp_path,
-            'confirm_destructive = "client"\ninclude_untrusted_text = true\n'
-            "allow_overprivileged_token = true\n",
-        )
+def test_all_weakening_settings_warned(tmp_path: Path) -> None:
+    s = _load(
+        tmp_path,
+        'confirm_destructive = "client"\ninclude_untrusted_text = true\n'
+        "allow_overprivileged_token = true\n",
+    )
     assert s.confirm_destructive is ConfirmMode.CLIENT
     assert len(s.security_warnings()) == 3
-    messages = " ".join(r.getMessage() for r in caplog.records)
+    messages = " ".join(s.security_warnings())
     for key in ("confirm_destructive", "include_untrusted_text", "allow_overprivileged_token"):
         assert key in messages
 

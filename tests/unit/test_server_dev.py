@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import resource
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from tests.fakes.pve import FakePVE, Raise, Status
 
 from proxmox_mcp.errors import NotFound
 from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
+from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID
 
 TOKEN_ID = "mcp@pve!read"  # noqa: S105 - token ID, not a secret
@@ -54,7 +56,8 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
         assert "proxmox-mcp: config: tier = read" in out
         assert "proxmox-mcp: config: tls trust = system" in out
         assert "connected: Proxmox VE" in out
-        assert "registered 0 tool(s) at tier read" in out
+        expected = sum(1 for sp in REGISTRY.specs if started.settings.tier.allows(sp.tier))
+        assert f"registered {expected} tool(s) at tier read" in out
         assert secret_canary.secret not in out
         async with Client(started.server) as c:
             caps = c.server_capabilities
@@ -332,3 +335,60 @@ async def test_serve_closes_client_on_exit(
         await server_mod._serve(started)
     assert calls == ["stdio"]
     assert started.client._http.is_closed
+
+
+# ---------------------------------------------------------------- T-069 / T-070
+
+
+def test_main_security_warning_appears_once_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    secret_canary: SecretCanary,
+) -> None:
+    _clean_env(monkeypatch)
+    env = env_for(secret_canary, PROXMOX_MCP_CONFIRM_DESTRUCTIVE="client")
+    del env["PROXMOX_MCP_TOKEN_SECRET"]  # stop at the token step, no network
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert main([]) == ExitCode.SECRET
+    _, err = capfd.readouterr()
+    assert err.count("SECURITY WARNING") == 1
+    # the INFO config summary also names the setting; count only warning lines
+    warnings = [ln for ln in err.splitlines() if "SECURITY WARNING" in ln]
+    assert len(warnings) == 1
+    assert "confirm_destructive" in warnings[0]
+
+
+def test_main_removes_secret_from_environ_when_config_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    secret_canary: SecretCanary,
+) -> None:
+    _clean_env(monkeypatch)
+    for key, value in env_for(secret_canary, PROXMOX_MCP_TIER="admin").items():
+        monkeypatch.setenv(key, value)
+    assert main([]) == ExitCode.CONFIG
+    assert "PROXMOX_MCP_TOKEN_SECRET" not in os.environ
+    assert secret_canary.secret not in capfd.readouterr().err
+
+
+async def test_startup_removes_secret_even_when_config_fails(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    env = env_for(secret_canary, PROXMOX_MCP_TIER="admin")
+    await start_fails(fake_pve, env, io.StringIO())
+    assert "PROXMOX_MCP_TOKEN_SECRET" not in env
+
+
+async def test_startup_uses_secret_captured_by_main(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    env = env_for(secret_canary)
+    del env["PROXMOX_MCP_TOKEN_SECRET"]
+    started = await startup(
+        environ=env,
+        transport=fake_pve.transport,
+        stderr=io.StringIO(),
+        env_secret=secret_canary.secret,
+    )
+    await started.aclose()

@@ -1,0 +1,411 @@
+"""QEMU virtual machine read tools (T-051; SR-06, SR-12, SR-13, SR-24, SR-25).
+
+* ``pve_list_vms``: VMs of one node, or of the whole cluster when ``node`` is
+  omitted (``/cluster/resources?type=vm`` filtered to ``qemu``). Filtered by the
+  node and VMID allowlists before the cap; every node/VMID Proxmox returns is
+  re-validated raw.
+* ``pve_get_vm_status``: current runtime status of one VM.
+* ``pve_get_vm_config``: an explicit allowlist of configuration fields.
+
+Config shaping (SR-25): only the keys named in ``_CONFIG_*`` below are read from
+the upstream object; everything else is dropped, including ``cipassword``,
+``sshkeys``, ``args``, ``hookscript``, ``ciuser``, ``smbios1`` and all unknown
+keys. Network devices are reduced to model/bridge/VLAN/firewall options and
+their MAC addresses are dropped; disks keep their volume specification. The
+``description`` is free text and appears only under ``untrusted_text`` when
+``include_untrusted_text`` is enabled (SR-24).
+
+``parse_options``, ``slot_sort_key``, ``text_value`` and ``upstream_mapping_text``
+are small helpers shared with ``lxc_read``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Annotated, Final
+
+from pydantic import Field
+
+from proxmox_mcp.config import Tier
+from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.errors import TargetNotAllowed, UpstreamDataError
+from proxmox_mcp.output import (
+    LIST_ITEMS_HARD_MAX,
+    FreeTextStr,
+    NameStr,
+    PveBool,
+    ShortStr,
+    TagList,
+    ToolOutput,
+    UntrustedRecord,
+    UntrustedText,
+)
+from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.tools._support import (
+    api_client,
+    build_page,
+    upstream_mapping,
+    upstream_records,
+)
+from proxmox_mcp.validation import VMID, NodeName
+
+__all__ = [
+    "VmConfig",
+    "VmConfigOutput",
+    "VmList",
+    "VmStatus",
+    "VmStatusOutput",
+    "VmSummary",
+]
+
+Count = Annotated[int, Field(ge=0)]
+Ratio = Annotated[float, Field(ge=0)]
+
+# ---------------------------------------------------------------- shared helpers
+
+_SLOT_RE: Final = re.compile(r"([a-z]+)([0-9]{1,3})", re.ASCII)
+
+
+def slot_sort_key(slot: str) -> tuple[str, int]:
+    """Natural order for ``scsi2`` < ``scsi10``."""
+    m = _SLOT_RE.fullmatch(slot)
+    return (m.group(1), int(m.group(2))) if m else (slot, 0)
+
+
+def parse_options(value: str) -> list[tuple[str, str]]:
+    """Split a Proxmox ``a=1,b=2`` property string into pairs (a bare item has an empty value)."""
+    pairs: list[tuple[str, str]] = []
+    for part in value.split(","):
+        key, _, val = part.partition("=")
+        if key:
+            pairs.append((key, val))
+    return pairs
+
+
+def text_value(value: object) -> object:
+    """Numbers become text for ``ShortStr`` fields; everything else is left for validation."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return str(value)
+    return value
+
+
+def upstream_mapping_text(conf: Mapping[str, object], keys: tuple[str, ...]) -> dict[str, object]:
+    """Copy only *keys* from *conf*, with numbers turned into text."""
+    return {k: text_value(conf[k]) for k in keys if k in conf}
+
+
+def slot_values(conf: Mapping[str, object], pattern: re.Pattern[str]) -> list[tuple[str, str]]:
+    """(slot, raw value) for every key matching *pattern*, in natural order; value must be text."""
+    found: list[tuple[str, str]] = []
+    for key in sorted((k for k in conf if pattern.fullmatch(k)), key=slot_sort_key):
+        value = conf[key]
+        if not isinstance(value, str):
+            raise UpstreamDataError
+        found.append((key, value))
+    return found
+
+
+# ---------------------------------------------------------------- list
+
+
+class VmSummary(UntrustedRecord):
+    vmid: int
+    node: NameStr | None = None
+    name: NameStr | None = None
+    status: ShortStr | None = None
+    tags: TagList = Field(default_factory=list)
+    template: PveBool | None = None
+    lock: ShortStr | None = None
+    cpu: Ratio | None = None
+    cpus: Count | None = None
+    mem: Count | None = None
+    maxmem: Count | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+    uptime: Count | None = None
+
+
+class VmList(ToolOutput):
+    vms: Annotated[list[VmSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
+    total: int
+    truncated: bool
+
+
+_SUMMARY_KEYS: Final = (
+    "vmid", "node", "name", "status", "tags", "template", "lock",
+    "cpu", "mem", "maxmem", "disk", "maxdisk", "uptime",
+)  # fmt: skip
+
+
+def summary_row(record: Mapping[str, object], node: str | None = None) -> dict[str, object]:
+    """The allowlisted fields of one list row; ``cpus`` is ``cpus`` or ``maxcpu``.
+
+    *node* is the validated argument for per-node lists; otherwise the upstream
+    ``node`` is kept so `build_page` can re-validate it raw.
+    """
+    row = {k: record[k] for k in _SUMMARY_KEYS if k in record}
+    if "cpus" in record:
+        row["cpus"] = record["cpus"]
+    elif "maxcpu" in record:
+        row["cpus"] = record["maxcpu"]
+    if node is not None:
+        row["node"] = node
+    return row
+
+
+@REGISTRY.tool(
+    "pve_list_vms",
+    tier=Tier.READ,
+    description=(
+        "List QEMU virtual machines with status, tags and resource usage, on one node or "
+        "across the cluster. Only nodes and VMIDs permitted by the server's allowlists "
+        "are returned."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+)
+async def list_vms(env: ToolEnv, node: NodeName | None = None) -> VmList:
+    api = api_client(env)
+    if node is not None:
+        # `node` is optional, so policy's target check cannot cover it: enforce here,
+        # before any request (SR-12).
+        if not env.settings.node_allowed(str(node)):
+            raise TargetNotAllowed
+        data = await api.request(EndpointId.QEMU_LIST, correlation_id=env.correlation_id, node=node)
+        rows = [summary_row(r, str(node)) for r in upstream_records(data)]
+    else:
+        data = await api.request(
+            EndpointId.CLUSTER_RESOURCES,
+            params={"type": "vm"},
+            correlation_id=env.correlation_id,
+        )
+        rows = [summary_row(r) for r in upstream_records(data) if r.get("type") == "qemu"]
+    page = build_page(rows, VmSummary, env.settings, node_key="node", vmid_key="vmid")
+    return VmList(vms=page.items, total=page.total, truncated=page.truncated)
+
+
+# ---------------------------------------------------------------- status
+
+
+class VmStatus(UntrustedRecord):
+    vmid: int
+    node: NameStr
+    name: NameStr | None = None
+    status: ShortStr | None = None
+    qmpstatus: ShortStr | None = None
+    tags: TagList = Field(default_factory=list)
+    template: PveBool | None = None
+    lock: ShortStr | None = None
+    agent: PveBool | None = None
+    cpu: Ratio | None = None
+    cpus: Count | None = None
+    mem: Count | None = None
+    maxmem: Count | None = None
+    balloon: Count | None = None
+    freemem: Count | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+    diskread: Count | None = None
+    diskwrite: Count | None = None
+    netin: Count | None = None
+    netout: Count | None = None
+    uptime: Count | None = None
+    running_machine: ShortStr | None = None
+    running_qemu: ShortStr | None = None
+
+
+class VmStatusOutput(ToolOutput):
+    status: VmStatus
+
+
+_STATUS_KEYS: Final = (
+    "name", "status", "qmpstatus", "tags", "template", "lock", "agent", "cpu", "mem", "maxmem",
+    "balloon", "freemem", "disk", "maxdisk", "diskread", "diskwrite", "netin", "netout", "uptime",
+)  # fmt: skip
+
+
+@REGISTRY.tool(
+    "pve_get_vm_status",
+    tier=Tier.READ,
+    description=(
+        "Get the current runtime status of one QEMU virtual machine: power state, "
+        "CPU, memory, disk and network counters, and uptime."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_vm_status(env: ToolEnv, node: NodeName, vmid: VMID) -> VmStatusOutput:
+    data = await api_client(env).request(
+        EndpointId.QEMU_STATUS, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    conf = upstream_mapping(data)
+    row: dict[str, object] = {k: conf[k] for k in _STATUS_KEYS if k in conf}
+    if "cpus" in conf:
+        row["cpus"] = conf["cpus"]
+    for src, dst in (("running-machine", "running_machine"), ("running-qemu", "running_qemu")):
+        if src in conf:
+            row[dst] = conf[src]
+    # node and vmid are the validated arguments, not upstream values.
+    row.update(node=str(node), vmid=int(vmid))
+    return VmStatusOutput(
+        status=VmStatus.from_upstream(
+            row, include_untrusted_text=env.settings.include_untrusted_text
+        )
+    )
+
+
+# ---------------------------------------------------------------- config
+
+
+class DiskRecord(UntrustedRecord):
+    slot: NameStr
+    spec: ShortStr
+
+
+class NicRecord(UntrustedRecord):
+    """A network device; the MAC address is never returned."""
+
+    slot: NameStr
+    model: ShortStr | None = None
+    bridge: ShortStr | None = None
+    tag: ShortStr | None = None
+    firewall: PveBool | None = None
+    link_down: PveBool | None = None
+    rate: ShortStr | None = None
+    mtu: ShortStr | None = None
+
+
+class IpConfigRecord(UntrustedRecord):
+    slot: NameStr
+    ip: ShortStr | None = None
+    gw: ShortStr | None = None
+    ip6: ShortStr | None = None
+    gw6: ShortStr | None = None
+
+
+class VmText(UntrustedText):
+    description: FreeTextStr | None = None
+
+
+class VmConfig(UntrustedRecord):
+    vmid: int
+    node: NameStr
+    name: NameStr | None = None
+    tags: TagList = Field(default_factory=list)
+    digest: ShortStr | None = None
+    lock: ShortStr | None = None
+    onboot: PveBool | None = None
+    protection: PveBool | None = None
+    template: PveBool | None = None
+    agent: ShortStr | None = None
+    ostype: ShortStr | None = None
+    bios: ShortStr | None = None
+    machine: ShortStr | None = None
+    arch: ShortStr | None = None
+    boot: ShortStr | None = None
+    bootdisk: ShortStr | None = None
+    startup: ShortStr | None = None
+    cpu: ShortStr | None = None
+    cores: Count | None = None
+    sockets: Count | None = None
+    vcpus: Count | None = None
+    cpulimit: ShortStr | None = None
+    cpuunits: Count | None = None
+    numa: PveBool | None = None
+    memory: ShortStr | None = None
+    balloon: Count | None = None
+    scsihw: ShortStr | None = None
+    vga: ShortStr | None = None
+    disks: Annotated[list[DiskRecord], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+    networks: Annotated[list[NicRecord], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+    ipconfigs: Annotated[list[IpConfigRecord], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+    untrusted_text: VmText | None = None
+
+
+class VmConfigOutput(ToolOutput):
+    config: VmConfig
+
+
+_CONFIG_PLAIN: Final = (
+    "name", "tags", "digest", "lock", "onboot", "protection", "template", "numa",
+    "cores", "sockets", "vcpus", "cpuunits", "balloon",
+)  # fmt: skip
+_CONFIG_TEXT: Final = (
+    "agent", "ostype", "bios", "machine", "arch", "boot", "bootdisk", "startup", "cpu",
+    "cpulimit", "memory", "scsihw", "vga",
+)  # fmt: skip
+_DISK_RE: Final = re.compile(r"(?:ide|sata|scsi|virtio)[0-9]{1,2}|efidisk0|tpmstate0", re.ASCII)
+_NET_RE: Final = re.compile(r"net[0-9]{1,2}", re.ASCII)
+_IPCONFIG_RE: Final = re.compile(r"ipconfig[0-9]{1,2}", re.ASCII)
+_NIC_MODELS: Final = frozenset(
+    {"virtio", "e1000", "e1000e", "rtl8139", "vmxnet3", "i82551", "i82557b", "i82559er",
+     "ne2k_isa", "ne2k_pci", "pcnet", "tulip"}
+)  # fmt: skip
+
+
+def nic_record(slot: str, value: str) -> dict[str, object]:
+    """One ``netN`` string reduced to the NIC allowlist; the MAC address is dropped."""
+    rec: dict[str, object] = {"slot": slot}
+    for key, val in parse_options(value):
+        if key in _NIC_MODELS:
+            rec["model"] = key
+        elif key in ("bridge", "tag", "rate", "mtu") or key in ("firewall", "link_down"):
+            rec[key] = val
+    return rec
+
+
+def config_input(conf: Mapping[str, object], node: NodeName, vmid: VMID) -> dict[str, object]:
+    """Build the model input for a VM config from the explicit allowlist (SR-25)."""
+    row: dict[str, object] = {k: conf[k] for k in _CONFIG_PLAIN if k in conf}
+    row.update(upstream_mapping_text(conf, _CONFIG_TEXT))
+    row["disks"] = [{"slot": s, "spec": v} for s, v in slot_values(conf, _DISK_RE)]
+    row["networks"] = [nic_record(s, v) for s, v in slot_values(conf, _NET_RE)]
+    ipconfigs: list[dict[str, object]] = []
+    for slot, value in slot_values(conf, _IPCONFIG_RE):
+        rec: dict[str, object] = {"slot": slot}
+        rec.update({k: v for k, v in parse_options(value) if k in ("ip", "gw", "ip6", "gw6")})
+        ipconfigs.append(rec)
+    row["ipconfigs"] = ipconfigs
+    if "description" in conf:
+        row["untrusted_text"] = {"description": conf["description"]}
+    row.update(node=str(node), vmid=int(vmid))
+    return row
+
+
+@REGISTRY.tool(
+    "pve_get_vm_config",
+    tier=Tier.READ,
+    description=(
+        "Get the configuration of one QEMU virtual machine: CPU, memory, boot settings, "
+        "disks and network devices. Credentials, SSH keys, hook scripts, raw arguments and "
+        "MAC addresses are never returned. The description is returned only when free-text "
+        "output is enabled."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_vm_config(env: ToolEnv, node: NodeName, vmid: VMID) -> VmConfigOutput:
+    data = await api_client(env).request(
+        EndpointId.QEMU_CONFIG, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    row = config_input(upstream_mapping(data), node, vmid)
+    return VmConfigOutput(
+        config=VmConfig.from_upstream(
+            row, include_untrusted_text=env.settings.include_untrusted_text
+        )
+    )

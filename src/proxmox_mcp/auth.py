@@ -284,6 +284,7 @@ def load_api_token(
     secret_file: Path | None,
     *,
     environ: MutableMapping[str, str] | None = None,
+    env_secret: str | None = None,
 ) -> ApiToken:
     """Build the `ApiToken` from *token_id* and exactly one secret source.
 
@@ -291,9 +292,13 @@ def load_api_token(
     from it first, unconditionally (SR-03), so it is gone even if this call
     raises. Raises `ConfigError` if the token ID is invalid or ``root@pam``,
     if both or neither source is set, or if the secret fails the SR-02 rules.
+    *env_secret* is a value the caller already removed from the environment
+    (T-070); it takes the place of the variable's value.
     """
     env = os.environ if environ is None else environ
     env_value = env.pop(SECRET_ENV_VAR, None)
+    if env_secret is not None:
+        env_value = env_secret
     tid = TokenId(token_id)
     if secret_file is not None and env_value is not None:
         raise _fail(

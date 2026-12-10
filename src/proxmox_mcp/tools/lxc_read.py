@@ -1,0 +1,301 @@
+"""LXC container read tools (T-052; SR-06, SR-12, SR-13, SR-24, SR-25).
+
+* ``pve_list_containers``: containers of one node, or of the whole cluster when
+  ``node`` is omitted (``/cluster/resources?type=vm`` filtered to ``lxc``).
+* ``pve_get_container_status``: current runtime status of one container.
+* ``pve_get_container_config``: an explicit allowlist of configuration fields.
+
+Same rules as ``qemu_read``. Config keys outside the allowlist are dropped, which
+covers every raw ``lxc.*`` key, ``hookscript``, ``env``, ``entrypoint``,
+``nameserver``, ``searchdomain``, ``devN`` and unknown keys. Network devices are
+reduced to name/bridge/address/VLAN/firewall options and the ``hwaddr`` MAC is
+dropped. ``description`` is free text and appears only under ``untrusted_text``
+when ``include_untrusted_text`` is enabled (SR-24).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Annotated, Final
+
+from pydantic import Field
+
+from proxmox_mcp.config import Tier
+from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.errors import TargetNotAllowed
+from proxmox_mcp.output import (
+    LIST_ITEMS_HARD_MAX,
+    FreeTextStr,
+    NameStr,
+    PveBool,
+    ShortStr,
+    TagList,
+    ToolOutput,
+    UntrustedRecord,
+    UntrustedText,
+)
+from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.tools._support import (
+    api_client,
+    build_page,
+    upstream_mapping,
+    upstream_records,
+)
+from proxmox_mcp.tools.qemu_read import (
+    DiskRecord,
+    parse_options,
+    slot_values,
+    summary_row,
+    upstream_mapping_text,
+)
+from proxmox_mcp.validation import VMID, NodeName
+
+__all__ = [
+    "ContainerConfig",
+    "ContainerConfigOutput",
+    "ContainerList",
+    "ContainerStatus",
+    "ContainerStatusOutput",
+    "ContainerSummary",
+]
+
+Count = Annotated[int, Field(ge=0)]
+Ratio = Annotated[float, Field(ge=0)]
+
+# ---------------------------------------------------------------- list
+
+
+class ContainerSummary(UntrustedRecord):
+    vmid: int
+    node: NameStr | None = None
+    name: NameStr | None = None
+    status: ShortStr | None = None
+    tags: TagList = Field(default_factory=list)
+    template: PveBool | None = None
+    lock: ShortStr | None = None
+    cpu: Ratio | None = None
+    cpus: Count | None = None
+    mem: Count | None = None
+    maxmem: Count | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+    uptime: Count | None = None
+
+
+class ContainerList(ToolOutput):
+    containers: Annotated[list[ContainerSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
+    total: int
+    truncated: bool
+
+
+@REGISTRY.tool(
+    "pve_list_containers",
+    tier=Tier.READ,
+    description=(
+        "List LXC containers with status, tags and resource usage, on one node or across "
+        "the cluster. Only nodes and VMIDs permitted by the server's allowlists are returned."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+)
+async def list_containers(env: ToolEnv, node: NodeName | None = None) -> ContainerList:
+    api = api_client(env)
+    if node is not None:
+        # `node` is optional, so policy's target check cannot cover it: enforce here,
+        # before any request (SR-12).
+        if not env.settings.node_allowed(str(node)):
+            raise TargetNotAllowed
+        data = await api.request(EndpointId.LXC_LIST, correlation_id=env.correlation_id, node=node)
+        rows = [summary_row(r, str(node)) for r in upstream_records(data)]
+    else:
+        data = await api.request(
+            EndpointId.CLUSTER_RESOURCES,
+            params={"type": "vm"},
+            correlation_id=env.correlation_id,
+        )
+        rows = [summary_row(r) for r in upstream_records(data) if r.get("type") == "lxc"]
+    page = build_page(rows, ContainerSummary, env.settings, node_key="node", vmid_key="vmid")
+    return ContainerList(containers=page.items, total=page.total, truncated=page.truncated)
+
+
+# ---------------------------------------------------------------- status
+
+
+class ContainerStatus(UntrustedRecord):
+    vmid: int
+    node: NameStr
+    name: NameStr | None = None
+    status: ShortStr | None = None
+    tags: TagList = Field(default_factory=list)
+    template: PveBool | None = None
+    lock: ShortStr | None = None
+    cpu: Ratio | None = None
+    cpus: Count | None = None
+    mem: Count | None = None
+    maxmem: Count | None = None
+    swap: Count | None = None
+    maxswap: Count | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+    diskread: Count | None = None
+    diskwrite: Count | None = None
+    netin: Count | None = None
+    netout: Count | None = None
+    uptime: Count | None = None
+
+
+class ContainerStatusOutput(ToolOutput):
+    status: ContainerStatus
+
+
+_STATUS_KEYS: Final = (
+    "name", "status", "tags", "template", "lock", "cpu", "cpus", "mem", "maxmem", "swap",
+    "maxswap", "disk", "maxdisk", "diskread", "diskwrite", "netin", "netout", "uptime",
+)  # fmt: skip
+
+
+@REGISTRY.tool(
+    "pve_get_container_status",
+    tier=Tier.READ,
+    description=(
+        "Get the current runtime status of one LXC container: power state, CPU, memory, "
+        "swap, disk and network counters, and uptime."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_container_status(env: ToolEnv, node: NodeName, vmid: VMID) -> ContainerStatusOutput:
+    data = await api_client(env).request(
+        EndpointId.LXC_STATUS, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    conf = upstream_mapping(data)
+    row: dict[str, object] = {k: conf[k] for k in _STATUS_KEYS if k in conf}
+    # node and vmid are the validated arguments, not upstream values.
+    row.update(node=str(node), vmid=int(vmid))
+    return ContainerStatusOutput(
+        status=ContainerStatus.from_upstream(
+            row, include_untrusted_text=env.settings.include_untrusted_text
+        )
+    )
+
+
+# ---------------------------------------------------------------- config
+
+
+class NicRecord(UntrustedRecord):
+    """A container network device; the MAC address (``hwaddr``) is never returned."""
+
+    slot: NameStr
+    name: ShortStr | None = None
+    bridge: ShortStr | None = None
+    ip: ShortStr | None = None
+    gw: ShortStr | None = None
+    ip6: ShortStr | None = None
+    gw6: ShortStr | None = None
+    tag: ShortStr | None = None
+    type: ShortStr | None = None
+    firewall: PveBool | None = None
+    link_down: PveBool | None = None
+    rate: ShortStr | None = None
+    mtu: ShortStr | None = None
+
+
+class ContainerText(UntrustedText):
+    description: FreeTextStr | None = None
+
+
+class ContainerConfig(UntrustedRecord):
+    vmid: int
+    node: NameStr
+    hostname: NameStr | None = None
+    tags: TagList = Field(default_factory=list)
+    digest: ShortStr | None = None
+    lock: ShortStr | None = None
+    onboot: PveBool | None = None
+    protection: PveBool | None = None
+    template: PveBool | None = None
+    unprivileged: PveBool | None = None
+    ostype: ShortStr | None = None
+    arch: ShortStr | None = None
+    features: ShortStr | None = None
+    startup: ShortStr | None = None
+    cores: Count | None = None
+    cpulimit: ShortStr | None = None
+    cpuunits: Count | None = None
+    memory: Count | None = None
+    swap: Count | None = None
+    disks: Annotated[list[DiskRecord], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+    networks: Annotated[list[NicRecord], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+    untrusted_text: ContainerText | None = None
+
+
+class ContainerConfigOutput(ToolOutput):
+    config: ContainerConfig
+
+
+_CONFIG_PLAIN: Final = (
+    "hostname", "tags", "digest", "lock", "onboot", "protection", "template", "unprivileged",
+    "cores", "cpuunits", "memory", "swap",
+)  # fmt: skip
+_CONFIG_TEXT: Final = ("ostype", "arch", "features", "startup", "cpulimit")
+_DISK_RE: Final = re.compile(r"rootfs|mp[0-9]{1,3}", re.ASCII)
+_NET_RE: Final = re.compile(r"net[0-9]{1,2}", re.ASCII)
+_NIC_KEYS: Final = ("name", "bridge", "ip", "gw", "ip6", "gw6", "tag", "type", "rate", "mtu")
+
+
+def nic_record(slot: str, value: str) -> dict[str, object]:
+    """One ``netN`` string reduced to the NIC allowlist; ``hwaddr`` is dropped."""
+    rec: dict[str, object] = {"slot": slot}
+    for key, val in parse_options(value):
+        if key in _NIC_KEYS or key in ("firewall", "link_down"):
+            rec[key] = val
+    return rec
+
+
+def config_input(conf: Mapping[str, object], node: NodeName, vmid: VMID) -> dict[str, object]:
+    """Build the model input for a container config from the explicit allowlist (SR-25)."""
+    row: dict[str, object] = {k: conf[k] for k in _CONFIG_PLAIN if k in conf}
+    row.update(upstream_mapping_text(conf, _CONFIG_TEXT))
+    row["disks"] = [{"slot": s, "spec": v} for s, v in slot_values(conf, _DISK_RE)]
+    row["networks"] = [nic_record(s, v) for s, v in slot_values(conf, _NET_RE)]
+    if "description" in conf:
+        row["untrusted_text"] = {"description": conf["description"]}
+    row.update(node=str(node), vmid=int(vmid))
+    return row
+
+
+@REGISTRY.tool(
+    "pve_get_container_config",
+    tier=Tier.READ,
+    description=(
+        "Get the configuration of one LXC container: CPU, memory, swap, root filesystem and "
+        "mount points, and network devices. Raw lxc.* keys, hook scripts, environment values "
+        "and MAC addresses are never returned. The description is returned only when "
+        "free-text output is enabled."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_container_config(env: ToolEnv, node: NodeName, vmid: VMID) -> ContainerConfigOutput:
+    data = await api_client(env).request(
+        EndpointId.LXC_CONFIG, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    row = config_input(upstream_mapping(data), node, vmid)
+    return ContainerConfigOutput(
+        config=ContainerConfig.from_upstream(
+            row, include_untrusted_text=env.settings.include_untrusted_text
+        )
+    )

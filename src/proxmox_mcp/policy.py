@@ -46,9 +46,10 @@ Per call (in this order; any refusal sends **no** Proxmox request)
    has the node resolved through `PolicyClient.locate_guest` (a read of
    cluster resources, not a request to the target) when a node allowlist is
    set -> `TargetNotAllowed`.
-3. Mutating tools only: the ``pre_mutation`` hooks in order. The default list
-   holds the built-in `MutationRateLimiter` (SR-17, `RateLimited`); T-084
-   guards and others append theirs.
+3. Mutating tools only: the ``pre_mutation`` hooks in order. The built-in
+   `MutationRateLimiter` (SR-17, `RateLimited`) is always first and cannot be
+   replaced or removed; T-084 guards and others are appended after it, whether
+   passed as ``pre_mutation=`` or appended to ``Policy.pre_mutation`` later (P-1).
 4. ``destructive`` tools only: confirmation (SR-16, D-01.5) via
    `confirm_destructive_gate`. If the client does not advertise elicitation,
    ``confirm_destructive = require`` refuses (`Declined`) and ``client``
@@ -649,10 +650,9 @@ class Policy:
         self.client = client
         self.audit = audit
         self.rate_limiter = MutationRateLimiter.from_settings(settings, clock=clock)
-        self.pre_mutation: list[PreMutationHook] = (
-            [self.rate_limiter] if pre_mutation is None else list(pre_mutation)
-        )
-        """Hooks run in order for every mutating call (T-093/T-084/T-100 append here)."""
+        self.pre_mutation: list[PreMutationHook] = [self.rate_limiter, *(pre_mutation or ())]
+        """Hooks run in order for every mutating call. The rate limiter is always first (P-1);
+        *pre_mutation* hooks, and later T-093/T-084/T-100 additions, run after it."""
         self.confirmer = confirmer
 
     # ---------------------------------------------------------- checks
@@ -840,9 +840,9 @@ def register_enabled(
 ) -> Policy:
     """Register the tools at or below ``settings.tier`` on *server* (SR-10); return the `Policy`.
 
-    *pre_mutation* replaces the default hook list (``[rate limiter]``); to keep
-    the rate limit, append to ``policy.pre_mutation`` instead. Called once at
-    startup; the tool set never changes afterwards (SR-14, SR-33).
+    *pre_mutation* hooks are appended after the built-in rate limiter, which
+    always runs first (P-1). Called once at startup; the tool set never
+    changes afterwards (SR-14, SR-33).
     """
     _check_fixed_surface(server)
     policy = Policy(

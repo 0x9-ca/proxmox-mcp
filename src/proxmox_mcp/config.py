@@ -743,8 +743,8 @@ def load_settings(
     """Load settings from the optional TOML file and ``PROXMOX_MCP_*`` env (env wins).
 
     *config_path* defaults to ``$PROXMOX_MCP_CONFIG`` (unset: no file).
-    *environ* defaults to `os.environ` and is never modified here. Logs every
-    `Settings.security_warnings` entry at WARNING. Raises `ConfigError`.
+    *environ* defaults to `os.environ` and is never modified here. Warnings are not
+    logged here: `server.startup` writes them once to stderr (D-08, T-069). Raises `ConfigError`.
     """
     env = os.environ if environ is None else environ
     if config_path is None and env.get(CONFIG_ENV_VAR):
@@ -762,7 +762,5 @@ def load_settings(
     else:
         for line in settings.startup_summary():
             _log.info("config: %s", line)
-        for message in settings.security_warnings():
-            _log.warning(message)
         return settings
     raise err

@@ -657,7 +657,9 @@ def test_warnings_and_summary_logged_at_load(
     warn = " ".join(r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
     assert str(ca) in info
     assert "lifecycle" in info
-    assert "include_untrusted_text" in warn
+    assert (
+        "include_untrusted_text" not in warn
+    )  # T-069: warnings go to stderr once, via server.py (D-08)
 
 
 # ---------------------------------------------------------------- allowlists
