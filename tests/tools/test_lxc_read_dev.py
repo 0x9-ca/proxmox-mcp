@@ -241,9 +241,8 @@ async def test_get_container_config_drops_lxc_raw_and_secrets(
         assert needle not in text
     for needle in ("hunter2", "AA:BB:CC", "/dev/sda", "nameserver", "password", "dev0"):
         assert needle not in text
-    assert [d["slot"] for d in cfg["disks"]] == ["mp0", "mp1", "rootfs"] or [
-        d["slot"] for d in cfg["disks"]
-    ] == ["rootfs", "mp0", "mp1"]
+    # Slot set only: the order of `disks` is not part of the contract.
+    assert sorted(d["slot"] for d in cfg["disks"]) == ["mp0", "mp1", "rootfs"]
     assert cfg["networks"][0]["ip"] == "10.0.0.9/24"
 
 
