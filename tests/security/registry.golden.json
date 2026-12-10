@@ -1,0 +1,406 @@
+{
+  "endpoints": {
+    "access_permissions": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "(authenticated; own permissions)",
+      "template": "/access/permissions",
+      "tier": "read"
+    },
+    "cluster_resources": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "type"
+      ],
+      "pinned": {},
+      "privilege": "(ACL-filtered)",
+      "template": "/cluster/resources",
+      "tier": "read"
+    },
+    "cluster_status": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "Sys.Audit",
+      "template": "/cluster/status",
+      "tier": "read"
+    },
+    "lxc_config": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/lxc/{vmid}/config",
+      "tier": "read"
+    },
+    "lxc_config_update": {
+      "bounds": {},
+      "method": "PUT",
+      "mutating": true,
+      "params": [
+        "cores",
+        "delete",
+        "description",
+        "digest",
+        "memory",
+        "onboot",
+        "swap",
+        "tags"
+      ],
+      "pinned": {},
+      "privilege": "VM.Config.CPU, VM.Config.Memory, VM.Config.Options",
+      "template": "/nodes/{node}/lxc/{vmid}/config",
+      "tier": "destructive"
+    },
+    "lxc_delete": {
+      "bounds": {},
+      "method": "DELETE",
+      "mutating": true,
+      "params": [
+        "destroy-unreferenced-disks",
+        "purge"
+      ],
+      "pinned": {
+        "destroy-unreferenced-disks": 0,
+        "purge": 0
+      },
+      "privilege": "VM.Allocate",
+      "template": "/nodes/{node}/lxc/{vmid}",
+      "tier": "destructive"
+    },
+    "lxc_list": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/lxc",
+      "tier": "read"
+    },
+    "lxc_reboot": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "timeout"
+      ],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/lxc/{vmid}/status/reboot",
+      "tier": "lifecycle"
+    },
+    "lxc_shutdown": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "forceStop",
+        "timeout"
+      ],
+      "pinned": {
+        "forceStop": 0
+      },
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/lxc/{vmid}/status/shutdown",
+      "tier": "lifecycle"
+    },
+    "lxc_start": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/lxc/{vmid}/status/start",
+      "tier": "lifecycle"
+    },
+    "lxc_status": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/lxc/{vmid}/status/current",
+      "tier": "read"
+    },
+    "lxc_stop": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/lxc/{vmid}/status/stop",
+      "tier": "lifecycle"
+    },
+    "node_status": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "Sys.Audit",
+      "template": "/nodes/{node}/status",
+      "tier": "read"
+    },
+    "nodes": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "(authenticated; ACL-filtered)",
+      "template": "/nodes",
+      "tier": "read"
+    },
+    "qemu_config": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/qemu/{vmid}/config",
+      "tier": "read"
+    },
+    "qemu_config_update": {
+      "bounds": {},
+      "method": "PUT",
+      "mutating": true,
+      "params": [
+        "balloon",
+        "cores",
+        "delete",
+        "description",
+        "digest",
+        "memory",
+        "name",
+        "onboot",
+        "sockets",
+        "tags"
+      ],
+      "pinned": {},
+      "privilege": "VM.Config.CPU, VM.Config.Memory, VM.Config.Options",
+      "template": "/nodes/{node}/qemu/{vmid}/config",
+      "tier": "destructive"
+    },
+    "qemu_delete": {
+      "bounds": {},
+      "method": "DELETE",
+      "mutating": true,
+      "params": [
+        "destroy-unreferenced-disks",
+        "purge"
+      ],
+      "pinned": {
+        "destroy-unreferenced-disks": 0,
+        "purge": 0
+      },
+      "privilege": "VM.Allocate",
+      "template": "/nodes/{node}/qemu/{vmid}",
+      "tier": "destructive"
+    },
+    "qemu_list": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/qemu",
+      "tier": "read"
+    },
+    "qemu_reboot": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "timeout"
+      ],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/qemu/{vmid}/status/reboot",
+      "tier": "lifecycle"
+    },
+    "qemu_shutdown": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "forceStop",
+        "timeout"
+      ],
+      "pinned": {
+        "forceStop": 0
+      },
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/qemu/{vmid}/status/shutdown",
+      "tier": "lifecycle"
+    },
+    "qemu_start": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/qemu/{vmid}/status/start",
+      "tier": "lifecycle"
+    },
+    "qemu_status": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/qemu/{vmid}/status/current",
+      "tier": "read"
+    },
+    "qemu_stop": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/qemu/{vmid}/status/stop",
+      "tier": "lifecycle"
+    },
+    "snapshot_create": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "description",
+        "snapname"
+      ],
+      "pinned": {},
+      "privilege": "VM.Snapshot",
+      "template": "/nodes/{node}/{type}/{vmid}/snapshot",
+      "tier": "lifecycle"
+    },
+    "snapshot_delete": {
+      "bounds": {},
+      "method": "DELETE",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Snapshot",
+      "template": "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}",
+      "tier": "destructive"
+    },
+    "snapshot_list": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/{type}/{vmid}/snapshot",
+      "tier": "read"
+    },
+    "snapshot_rollback": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "start"
+      ],
+      "pinned": {
+        "start": 0
+      },
+      "privilege": "VM.Snapshot.Rollback",
+      "template": "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}/rollback",
+      "tier": "destructive"
+    },
+    "storage_content": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "content",
+        "vmid"
+      ],
+      "pinned": {},
+      "privilege": "Datastore.Audit",
+      "template": "/nodes/{node}/storage/{storage}/content",
+      "tier": "read"
+    },
+    "storage_list": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "Datastore.Audit",
+      "template": "/nodes/{node}/storage",
+      "tier": "read"
+    },
+    "task_list": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "errors",
+        "limit",
+        "start",
+        "vmid"
+      ],
+      "pinned": {},
+      "privilege": "(own tasks; Sys.Audit for all)",
+      "template": "/nodes/{node}/tasks",
+      "tier": "read"
+    },
+    "task_log": {
+      "bounds": {
+        "limit": [
+          1,
+          200
+        ]
+      },
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "limit",
+        "start"
+      ],
+      "pinned": {},
+      "privilege": "(own tasks; Sys.Audit for all)",
+      "template": "/nodes/{node}/tasks/{upid}/log",
+      "tier": "read"
+    },
+    "task_status": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "(own tasks; Sys.Audit for all)",
+      "template": "/nodes/{node}/tasks/{upid}/status",
+      "tier": "read"
+    },
+    "version": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "(authenticated)",
+      "template": "/version",
+      "tier": "read"
+    }
+  },
+  "format": 1
+}

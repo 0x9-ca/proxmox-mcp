@@ -1,0 +1,334 @@
+"""Developer tests for server.py / __main__.py (T-019): start-up, exit codes, stdio hygiene."""
+
+from __future__ import annotations
+
+import io
+import resource
+from pathlib import Path
+
+import httpx2
+import pytest
+from mcp.client.client import Client
+from tests.fakes.canary import LeakChecker, SecretCanary
+from tests.fakes.pve import FakePVE, Raise, Status
+
+from proxmox_mcp.errors import NotFound
+from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
+from proxmox_mcp.validation import VMID
+
+TOKEN_ID = "mcp@pve!read"  # noqa: S105 - token ID, not a secret
+
+
+def env_for(canary: SecretCanary, **extra: str) -> dict[str, str]:
+    return {
+        "PROXMOX_MCP_BASE_URL": "https://pve.test:8006",
+        "PROXMOX_MCP_TOKEN_ID": TOKEN_ID,
+        "PROXMOX_MCP_TOKEN_SECRET": canary.secret,
+        **extra,
+    }
+
+
+async def start(fake: FakePVE, env: dict[str, str], err: io.StringIO) -> Started:
+    return await startup(environ=env, transport=fake.transport, stderr=err)
+
+
+async def start_fails(fake: FakePVE, env: dict[str, str], err: io.StringIO) -> StartupError:
+    with pytest.raises(StartupError) as ei:
+        await start(fake, env, err)
+    return ei.value
+
+
+# ---------------------------------------------------------------- happy path
+
+
+async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -> None:
+    env = env_for(secret_canary)
+    err = io.StringIO()
+    started = await start(fake_pve, env, err)
+    try:
+        assert "PROXMOX_MCP_TOKEN_SECRET" not in env  # SR-03 scrub
+        assert started.settings.tier.value == "read"
+        assert started.pve_version
+        assert fake_pve.request_paths == ["/version", "/access/permissions"]
+        out = err.getvalue()
+        assert "proxmox-mcp: config: tier = read" in out
+        assert "proxmox-mcp: config: tls trust = system" in out
+        assert "connected: Proxmox VE" in out
+        assert "registered 0 tool(s) at tier read" in out
+        assert secret_canary.secret not in out
+        async with Client(started.server) as c:
+            caps = c.server_capabilities
+            assert caps is not None
+            assert caps.tools is not None
+            assert not caps.tools.list_changed  # SR-33
+            assert {t.name for t in (await c.list_tools()).tools} == set(started.tools)
+            assert (await c.list_prompts()).prompts == []
+            assert (await c.list_resources()).resources == []
+    finally:
+        await started.aclose()
+        await started.aclose()  # idempotent
+
+
+async def test_security_warnings_written_to_stderr_directly(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    env = env_for(
+        secret_canary,
+        PROXMOX_MCP_INCLUDE_UNTRUSTED_TEXT="true",
+        PROXMOX_MCP_CONFIRM_DESTRUCTIVE="client",
+    )
+    err = io.StringIO()
+    started = await start(fake_pve, env, err)
+    await started.aclose()
+    warnings = [ln for ln in err.getvalue().splitlines() if "SECURITY WARNING" in ln]
+    assert len(warnings) == 2
+    assert any("include_untrusted_text" in w for w in warnings)
+    assert any("confirm_destructive" in w for w in warnings)
+
+
+async def test_overprivileged_token_allowed_by_override(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    fake_pve.state.permissions["/"] = {"Permissions.Modify": 1}
+    env = env_for(secret_canary, PROXMOX_MCP_ALLOW_OVERPRIVILEGED_TOKEN="true")  # noqa: S106
+    err = io.StringIO()
+    started = await start(fake_pve, env, err)
+    await started.aclose()
+    out = err.getvalue()
+    assert "Permissions.Modify" in out
+    assert "allow_overprivileged_token" in out
+
+
+# ---------------------------------------------------------------- failure classes
+
+
+@pytest.mark.parametrize(
+    ("extra", "code"),
+    [
+        ({"PROXMOX_MCP_TIER": "admin"}, ExitCode.CONFIG),
+        ({"PROXMOX_MCP_BASE_URL": "http://pve.test:8006"}, ExitCode.CONFIG),
+        ({"PROXMOX_MCP_TEIR": "read"}, ExitCode.CONFIG),
+        ({"PROXMOX_MCP_TOKEN_ID": "root@pam!mcp"}, ExitCode.TOKEN_REFUSED),
+        ({"PROXMOX_MCP_TOKEN_ID": "not-a-token"}, ExitCode.CONFIG),
+    ],
+)
+async def test_config_failures_send_no_request(
+    fake_pve: FakePVE, secret_canary: SecretCanary, extra: dict[str, str], code: ExitCode
+) -> None:
+    exc = await start_fails(fake_pve, env_for(secret_canary, **extra), io.StringIO())
+    assert exc.exit_code is code
+    assert exc.phase == "config"
+    fake_pve.assert_no_requests()
+
+
+async def test_missing_secret(fake_pve: FakePVE, secret_canary: SecretCanary) -> None:
+    env = env_for(secret_canary)
+    del env["PROXMOX_MCP_TOKEN_SECRET"]
+    exc = await start_fails(fake_pve, env, io.StringIO())
+    assert (exc.exit_code, exc.phase) == (ExitCode.SECRET, "token")
+    fake_pve.assert_no_requests()
+
+
+async def test_unsafe_secret_file(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    path = secret_canary.write_secret_file(tmp_path, mode=0o644)
+    env = env_for(secret_canary, PROXMOX_MCP_TOKEN_SECRET_FILE=str(path))
+    del env["PROXMOX_MCP_TOKEN_SECRET"]
+    exc = await start_fails(fake_pve, env, io.StringIO())
+    assert exc.exit_code is ExitCode.SECRET
+    assert str(path) in exc.error.safe_message()
+    fake_pve.assert_no_requests()
+
+
+async def test_both_secret_sources(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    path = secret_canary.write_secret_file(tmp_path)
+    env = env_for(secret_canary, PROXMOX_MCP_TOKEN_SECRET_FILE=str(path))
+    exc = await start_fails(fake_pve, env, io.StringIO())
+    assert exc.exit_code is ExitCode.SECRET
+    assert "PROXMOX_MCP_TOKEN_SECRET" not in env
+
+
+@pytest.mark.parametrize(
+    ("behaviour", "code"),
+    [
+        (Status(500, "Internal error"), ExitCode.UNREACHABLE),
+        (Status(401, "authentication failure"), ExitCode.AUTH),
+        (Status(403, "Permission check failed"), ExitCode.AUTH),
+        (Raise(httpx2.ConnectError("refused")), ExitCode.UNREACHABLE),
+    ],
+)
+async def test_version_failures(
+    fake_pve: FakePVE, secret_canary: SecretCanary, behaviour: object, code: ExitCode
+) -> None:
+    fake_pve.inject(behaviour, path="/version")  # type: ignore[arg-type]
+    exc = await start_fails(fake_pve, env_for(secret_canary), io.StringIO())
+    assert (exc.exit_code, exc.phase) == (code, "connect")
+    fake_pve.assert_not_requested(path="/access/permissions")
+
+
+@pytest.mark.parametrize(
+    "permissions",
+    [
+        {"/": {"Permissions.Modify": 1}},
+        {"/vms": {"VM.PowerMgmt": 1}},  # above the read tier
+        {"/": {"Sys.Console": 1}},
+    ],
+)
+async def test_overprivileged_token_refused(
+    fake_pve: FakePVE, secret_canary: SecretCanary, permissions: dict[str, dict[str, int]]
+) -> None:
+    fake_pve.state.permissions.update(permissions)
+    err = io.StringIO()
+    exc = await start_fails(fake_pve, env_for(secret_canary), err)
+    assert (exc.exit_code, exc.phase) == (ExitCode.TOKEN_REFUSED, "privileges")
+    assert "REFUSED" in err.getvalue()
+    assert "registered" not in err.getvalue()
+
+
+@pytest.mark.parametrize("data", [[], "x", {"/": ["VM.Audit"]}])
+# 500 on the permissions call also fails closed (D-10)
+async def test_malformed_permissions_refused(
+    fake_pve: FakePVE, secret_canary: SecretCanary, data: object
+) -> None:
+    fake_pve.set_json("GET", "/access/permissions", data)
+    exc = await start_fails(fake_pve, env_for(secret_canary), io.StringIO())
+    assert exc.exit_code is ExitCode.TOKEN_REFUSED
+
+
+async def test_startup_failures_never_leak_secret(
+    fake_pve: FakePVE, secret_canary: SecretCanary, leak_check: LeakChecker
+) -> None:
+    errors: list[object] = []
+    fake_pve.inject(Status(401, f"bad token {secret_canary.secret}"), path="/version", times=1)
+    err = io.StringIO()
+    errors.append(await start_fails(fake_pve, env_for(secret_canary), err))
+    errors.append(
+        await start_fails(
+            fake_pve, env_for(secret_canary, PROXMOX_MCP_TIER=secret_canary.secret), err
+        )
+    )
+    leak_check.check(*errors, [e.error.to_client() for e in errors], err.getvalue())  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------- ServerClient
+
+
+async def test_server_client_locate_guest(fake_pve: FakePVE, secret_canary: SecretCanary) -> None:
+    started = await start(fake_pve, env_for(secret_canary), io.StringIO())
+    try:
+        sc = ServerClient(started.client)
+        assert await sc.locate_guest(VMID(102)) == "pve2"
+        with pytest.raises(NotFound):
+            await sc.locate_guest(VMID(999))
+        fake_pve.set_json("GET", "/cluster/resources", [{"vmid": 100, "node": "bad/node"}])
+        with pytest.raises(Exception, match="failed validation"):
+            await sc.locate_guest(VMID(100))
+    finally:
+        await started.aclose()
+
+
+# ---------------------------------------------------------------- main(): exit codes, stdio
+
+
+def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    for key in [k for k in os.environ if k.startswith("PROXMOX_MCP_")]:
+        monkeypatch.delenv(key)
+
+
+def test_main_unconfigured_prints_usage(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _clean_env(monkeypatch)
+    assert main([]) == ExitCode.USAGE
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert "usage: proxmox-mcp" in err
+
+
+@pytest.mark.parametrize("argv", [["--version"], ["--help"], ["--bogus"]])
+def test_main_cli_writes_nothing_to_stdout(
+    argv: list[str], capfd: pytest.CaptureFixture[str]
+) -> None:
+    code = main(argv)
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err
+    assert code == (ExitCode.USAGE if argv == ["--bogus"] else ExitCode.OK)
+
+
+def test_main_config_failure_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    secret_canary: SecretCanary,
+) -> None:
+    _clean_env(monkeypatch)
+    for key, value in env_for(secret_canary, PROXMOX_MCP_TIER="admin").items():
+        monkeypatch.setenv(key, value)
+    assert main([]) == ExitCode.CONFIG
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert "startup failed (config)" in err
+    assert "correlation_id=" in err
+    assert "Traceback" not in err
+    assert secret_canary.secret not in err
+    assert resource.getrlimit(resource.RLIMIT_CORE)[0] == 0  # SR-03
+
+
+def test_main_root_pam_exit_code(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _clean_env(monkeypatch)
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('base_url = "https://pve.test:8006"\ntoken_id = "root@pam!mcp"\n')
+    cfg.chmod(0o600)
+    assert main(["--config", str(cfg)]) == ExitCode.TOKEN_REFUSED
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert "root@pam" in err
+
+
+def test_main_config_from_env_var(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _clean_env(monkeypatch)
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('base_url = "https://pve.test:8006"\ntoken_id = "mcp@pve!read"\n')
+    cfg.chmod(0o600)
+    monkeypatch.setenv("PROXMOX_MCP_CONFIG", str(cfg))
+    assert main([]) == ExitCode.SECRET  # config loaded; fails at the (missing) secret
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert "config: tier = read" in err
+    assert "startup failed (token)" in err
+
+
+async def test_permissions_call_failure_fails_closed(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    fake_pve.inject(Status(500, "Internal error"), path="/access/permissions")
+    exc = await start_fails(fake_pve, env_for(secret_canary), io.StringIO())
+    assert (exc.exit_code, exc.phase) == (ExitCode.TOKEN_REFUSED, "privileges")
+
+
+async def test_serve_closes_client_on_exit(
+    fake_pve: FakePVE, secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from proxmox_mcp import server as server_mod
+
+    started = await start(fake_pve, env_for(secret_canary), io.StringIO())
+    calls: list[str] = []
+
+    async def fake_stdio() -> None:
+        calls.append("stdio")
+        raise RuntimeError
+
+    monkeypatch.setattr(started.server, "run_stdio_async", fake_stdio)
+    with pytest.raises(RuntimeError):
+        await server_mod._serve(started)
+    assert calls == ["stdio"]
+    assert started.client._http.is_closed

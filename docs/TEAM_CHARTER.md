@@ -1,0 +1,117 @@
+# Team Charter — proxmox-mcp
+
+Goal: a Model Context Protocol (MCP) server for the Proxmox VE API that is
+**secure by default**, small, well-tested and well-documented. Most existing
+MCP servers are thin, permissive wrappers; this one must not be.
+
+## Roles
+- **Manager** (orchestrator): assigns work, resolves conflicts, final say.
+- **Project Manager (PM)**: owns `docs/TASKS.md` (backlog: ID, title, owner role,
+  priority P0–P3, dependencies, status, acceptance criteria) and `docs/PLAN.md`.
+- **Security Engineer**: owns `docs/security/` (threat model, security
+  requirements `SR-xx`), reviews all code, has veto on merges.
+- **Developers**: implement tasks from `docs/TASKS.md`.
+- **QA**: owns `tests/`, writes unit/integration/negative/security tests.
+- **Technical Writer**: owns `README.md`, `docs/` user docs, `SECURITY.md`.
+
+## Baseline technical decisions (manager-set; change only via manager)
+- Python 3.12+, managed with `uv`; deps pinned via `uv.lock`.
+- Official `mcp` Python SDK, `httpx` (async) for HTTP, `pydantic` v2 for
+  validation/config. Minimal dependency footprint — every new dependency
+  needs a justification in `docs/DEPENDENCIES.md`.
+- Layout: `src/proxmox_mcp/`, `tests/`, `docs/`.
+- Transport: **stdio only** by default. No network listener in v1.
+- Auth: **Proxmox API tokens only** (`user@realm!tokenid` + secret). No
+  username/password, no ticket cookies. Secret from env var or a file path
+  (file must not be world-readable). Secrets never logged, never returned in
+  tool output, wrapped in a redacting type (`pydantic.SecretStr`).
+- TLS verification **on** by default; support custom CA bundle and optional
+  certificate fingerprint pinning. Disabling verification requires an
+  explicit, loudly-warned config flag.
+- Capability tiers: `read` (default) < `lifecycle` (start/stop/reboot/
+  snapshot) < `destructive` (delete, rollback, config change). Tools above
+  the enabled tier are **not registered at all** (not just refused).
+  Optional allowlists for nodes / VMIDs.
+- Curated, typed tools only. **No generic "call any API path" passthrough.**
+  No guest-agent `exec`, no shell, no console/VNC proxy in v1.
+- Strict input validation (node names, VMIDs, storage IDs, snapshot names via
+  regex/ranges); path segments are URL-encoded; never build URLs by string
+  interpolation of unvalidated input.
+- Proxmox-returned data is **untrusted** (VM names/descriptions can carry
+  prompt-injection text): return structured, size-limited output; never
+  interpret it as instructions.
+- Timeouts, response size caps, and audit logging (to stderr / file, JSON,
+  no secrets) for every mutating call.
+- Quality gates: `ruff`, `mypy --strict`, `pytest` (+ coverage ≥ 90% on
+  core modules), `bandit`, `pip-audit`.
+
+## Working rules
+- Read this charter, `docs/TASKS.md`, and `docs/security/` before working.
+- Update the task status in `docs/TASKS.md` when you start/finish a task.
+- Do not commit; the manager commits after review.
+
+## Decision log
+**D-01 (2026-12-10) — security review of charter, all accepted by manager:**
+1. Secret file must be a regular file, owned by the running user, mode 0600/0400 (SR-02). Supersedes "not world-readable".
+2. Primary TLS trust option is a CA bundle (e.g. the cluster's `/etc/pve/pve-root-ca.pem`). Certificate fingerprint pinning is **deferred past v1**; if ever built it must verify the pin on the connection before any credential is sent (SR-28).
+3. `pve_create_snapshot` stays in `lifecycle`; rollback/delete snapshot are `destructive`. Accepted risk: PVE's `VM.Snapshot` privilege doesn't separate these, so that boundary is enforced by our server only. Mitigation: docs recommend one privilege-separated token per tier (SR-35/36).
+4. Hard stop/reset stay in `lifecycle` but carry `destructiveHint=true` (SR-15).
+5. Adopted: elicitation confirmation for destructive tools, refused when the client lacks elicitation unless the operator explicitly opts out in config (SR-16); mutation rate limit (SR-17); startup over-privilege / root@pam refusal (SR-37); httpx `trust_env=False` (SR-26); free-text fields off by default (SR-24).
+6. Env-var secret allowed but documented as weaker; secret file is the recommended method; env var scrubbed after read (SR-03).
+
+**D-02 (2026-12-10) — PM open questions (PLAN.md §7):**
+- Q1: Yes — snapshot tools take a `guest_type` (`qemu`|`lxc`) parameter.
+- Q2: Human confirmation is MCP elicitation (D-01.5/SR-16). The echoed `confirm` target string is kept only as a guard against the LLM targeting the wrong guest — it is NOT a security control and docs must not describe it as one.
+- Q3: Settled by D-01.4 (hard stop stays in `lifecycle`, `destructiveHint=true`).
+- Q4: Yes — `hypothesis` as a dev-only dependency (add to DEPENDENCIES.md).
+- Q5: Yes — `wait_for_task` default 60 s, hard cap 300 s.
+- T-014 scope: no fingerprint pinning in v1 (D-01.2); `tls.py` is CA bundle + insecure-flag only.
+- M0 status: T-001, T-002, T-003 delivered by scaffold dev (pending T-006 gate); T-004 delivered.
+- During parallel dispatch, only the PM edits `docs/TASKS.md`; other agents report status to the manager.
+
+**D-03 (2026-12-10) — T-006 gate follow-ups:**
+- F-04: **Single HTTP stack — use `httpx2`** (already required by `mcp`; same API incl. `MockTransport`). Drop the direct `httpx` and `respx` deps when T-017 lands (`httpx2<3` bound). Always pass an explicit `ssl.SSLContext` and `trust_env=False` (SR-26). DEPENDENCIES.md must list notable transitive deps of `mcp`. T-028 must assert the process opens no listening socket.
+- F-05: 90% coverage gate applies per security-critical module as it lands (QA owns the gate config).
+- F-06: workflow linting (actionlint/zizmor) + Trusted Publishing → M5.
+- F-07: test TLS certs are generated at test time, never committed.
+- Enable ruff `ASYNC` rules. Note: `mcp` 2.x uses `MCPServer` (not `FastMCP`).
+
+**D-04 (2026-12-10) — writer's PVE privilege findings (T-036):**
+- Accept **path-split roles**: guest roles on the pool (no `Sys.Audit`), `Sys.Audit` only on `/nodes/{node}`, `Datastore.Audit` only on `/storage/{id}`. Reason: on PVE 9+, `Sys.Audit` on `/vms/{vmid}` grants HMP `info` via the monitor endpoint. SR-35/36 must say `Sys.Audit` is never granted on `/vms` or `/pool` paths.
+- `pve_update_container_config` **drops `hostname`/`nameserver`/`searchdomain`** (they need `VM.Config.Network`; not worth widening the role).
+- Destructive role carries both `VM.Snapshot` and `VM.Snapshot.Rollback` as documented.
+- `VM.Monitor` is gone in PVE 9: SR-35 never-list and SR-37 check must handle both PVE 8 and 9.
+- Unverified items in PROXMOX_SETUP.md (pveum without password, list separators, `--append`, token policy, `/cluster/status` privilege, LXC delete privilege) are verified in the live-PVE run (T-135) before release; doc keeps them flagged until then.
+
+**D-05 (2026-12-10) — single secret unwrap (SR-20):** `get_secret_value()` appears exactly once in `src/`, in `auth.py`. `logsetup.py` must not unwrap secrets: it exposes `register_redaction_literal(value: str)` (and never logs/stores it beyond the filter), and `auth.py` calls it from inside its single unwrap function. The grep gate stays strict (count == 1).
+
+**D-06 (2026-12-10) — M1 Part-A review outcomes (T-030/031/032):**
+- All five dev-core-a deviations accepted with Security's conditions (see reviews).
+- Fix before any tool work (T-050+): O-1 (output model field check at subclass definition), O-2 (`from None`), O-4 (strip default-ignorables + U+2800 + Hangul fillers), plus A-2, V-2, V-3, O-3.
+- V-1: the client accepts an `endpoints.py` registry entry, never a free template string. V-4: re-validate upstream values in raw form, never after NFKC.
+- A-1: logsetup must not render exception chains/tracebacks containing upstream data.
+- Config tools must never let the model change a guest's `protection` flag (key allowlist).
+- Client must join base URL + path without decoding, with a test on the exact path sent.
+
+**D-07 (2026-12-10) — dev-core-c open points:**
+- Audit outcome values are SR-31's: `success|error|denied|declined|rate_limited`.
+- Audit write failure: on the **attempt** record → fail closed (no request sent). On the **outcome** record → do NOT turn a completed mutation into an error (the model might retry it); emit an unredactable-by-level CRITICAL banner to stderr and return the real result plus an `audit_degraded: true` flag.
+- `ca_bundle` must be the CA (`pve-root-ca.pem`), not the leaf; no partial-chain trust. Docs must say so.
+- Markdown excluded from ruff (docs hold illustrative unsafe snippets).
+
+**D-08 (2026-12-10) — startup security warnings:** every entry of `Settings.security_warnings()` (not only insecure TLS) is written as a direct-to-stderr banner at startup by `server.py` (T-019), independent of log level. Config file is named via `PROXMOX_MCP_CONFIG`; a `--config` CLI flag is optional for T-019.
+
+**D-09 (2026-12-10) — M1 Part-B review outcomes:**
+- `ca_bundle` and `proxy` become **config-file-only** (C-1, C-2); startup logs the CA path in use and warns when `proxy` is set (stronger if TLS insecure).
+- `proxy` accepts **`http://` only** (CONNECT tunnel; TLS to PVE stays end-to-end with our context) (T-3).
+- Before T-019: L-1 (excepthooks route through logging), L-2 (linear-time redaction regex; cap before redact), C-1.
+- Also required: AU-1 (`finish` catches `Exception` → degraded), AU-2, AU-3, L-3, T-1, C-3 (covered by D-08 + print effective tier).
+
+**D-10 (2026-12-10) — SR-37 severity (supersedes SR-37 text):** startup privilege check **fails closed**. REFUSE (downgradable to WARN only by `allow_overprivileged_token=true`): critical set, never-grant list, privileges above the tier, known-but-unneeded privileges (`Pool.Audit` allowed). WARN: `Sys.Audit` on `/vms` or `/pool`, tier privilege on wrong path, unknown privilege names. REFUSE always (no override): `root@pam` token, malformed permissions response. Security updates SR-37; writer updates PROXMOX_SETUP §12 / CONFIGURATION.
+
+**D-11 (2026-12-10) — Part-C review outcomes:**
+- SR-37 amendments to D-10: `Sys.Audit` on `/vms` or `/pool` → REFUSE (overridable). `SDN.Audit`/`Mapping.Audit` (from built-in roles like PVEAuditor) → WARN, not refuse. Docs recommend the custom roles.
+- OB-1 (High, blocks T-050): output models must reject `extra != "ignore"`, extra validators on sanitized fields, computed fields and custom serializers. grep gate for `model_rebuild`.
+- E-1: `delete=` values checked against the endpoint's key allowlist (never `protection`). E-2: registry pins safe values for `purge`, `destroy-unreferenced-disks`, rollback `start`, `forceStop`; drop `vmstate`; length-cap free-text params.
+- E-3: denylist becomes method-aware and is extended; the real control is a **golden-file test of the full registry owned by Security** (any registry change needs Security sign-off).
+- Grep gates G-1..G-6 fixed; structurally, `httpx2` may be imported only in `client.py`. Client re-checks `type(req) is PreparedRequest` and `is_registered` at send time.

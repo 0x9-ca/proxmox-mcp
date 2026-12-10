@@ -1,0 +1,412 @@
+"""Startup over-privilege check of the API token (SR-35, SR-37, D-04, D-10).
+
+`check_privileges` is a pure function. It takes:
+
+* the ``data`` object of ``GET /access/permissions``
+  (`EndpointId.ACCESS_PERMISSIONS`): a mapping of ACL path to a mapping of
+  privilege name to its propagate flag (``0``/``1``);
+* the configured tier and token ID;
+* the ``allow_overprivileged_token`` setting;
+* optionally the ``data`` of ``GET /version``, used for the report only.
+
+It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
+`PrivilegeReport.log_lines` and calls `PrivilegeReport.enforce`, which raises
+`TokenRefused` when the server must not start.
+
+Decisions (single table, `SEVERITY`; D-10 and D-11 supersede the SR-37 wording):
+
+=================================  =========================================
+Finding                            Outcome
+=================================  =========================================
+token ID starts with ``root@pam``  refuse, always
+critical privilege (SR-37 list)    refuse; warning with the override
+never-list privilege (SR-35)       refuse; warning with the override
+privilege of a higher tier         refuse; warning with the override
+known privilege no tier needs      refuse; warning with the override
+``Sys.Audit`` on /vms or /pool     refuse; warning with the override (D-11)
+``SDN.Audit``, ``Mapping.Audit``   warning (D-11)
+tier privilege on another path     warning (e.g. ``Sys.Audit`` on ``/``)
+unknown privilege name             warning
+malformed response                 `UpstreamDataError` (the server refuses)
+=================================  =========================================
+
+PVE 8 and PVE 9 are handled without version detection (SR-37): privilege
+names are compared as strings, so ``VM.Monitor`` (PVE 8 only) simply isn't
+present on PVE 9, and ``VM.GuestAgent.*`` is matched by prefix, covering PVE
+8's single privilege and PVE 9's split ones.
+
+The response is untrusted (SR-06, T-031 V-4): its shape is validated, and
+ACL paths and privilege names are checked in their raw form (ASCII
+full-match, no normalization) before they appear in any log line.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Final
+
+from proxmox_mcp.endpoints import TierName
+from proxmox_mcp.errors import TokenRefused, UpstreamDataError
+
+__all__ = [
+    "CRITICAL_PRIVILEGES",
+    "KNOWN_PRIVILEGES",
+    "NEVER_PRIVILEGES",
+    "SEVERITY",
+    "TIER_PRIVILEGES",
+    "Finding",
+    "FindingKind",
+    "PrivilegeReport",
+    "Severity",
+    "check_privileges",
+    "parse_permissions",
+]
+
+# ======== Tables (SR-35)
+
+_TIER_ORDER: Final[tuple[TierName, ...]] = ("read", "lifecycle", "destructive")
+
+TIER_PRIVILEGES: Final[Mapping[TierName, frozenset[str]]] = {
+    "read": frozenset({"Sys.Audit", "Datastore.Audit", "VM.Audit"}),
+    "lifecycle": frozenset({"VM.PowerMgmt", "VM.Snapshot"}),
+    "destructive": frozenset(
+        {
+            "VM.Snapshot.Rollback",
+            "VM.Allocate",
+            "VM.Config.Options",
+            "VM.Config.CPU",
+            "VM.Config.Memory",
+        }
+    ),
+}
+"""Privileges each tier *adds* (cumulative upwards)."""
+
+OPTIONAL_PRIVILEGES: Final = frozenset({"Pool.Audit"})
+_UNNEEDED_AUDIT_PRIVILEGES: Final = frozenset({"SDN.Audit", "Mapping.Audit"})
+"""Read-only and unneeded: a warning only (D-11)."""
+"""Allowed at every tier without a finding (SR-35: optional, no v1 tool needs it)."""
+
+CRITICAL_PRIVILEGES: Final = frozenset(
+    {"Permissions.Modify", "User.Modify", "Sys.Modify", "Sys.Console"}
+)
+"""SR-37 refusal list; the ``Realm`` family is matched too (`_CRITICAL_FAMILIES`)."""
+_CRITICAL_FAMILIES: Final = ("Realm",)
+
+NEVER_PRIVILEGES: Final = frozenset(
+    {
+        # access and users
+        "Permissions.Modify",
+        "User.Modify",
+        "Group.Allocate",
+        "Realm.Allocate",
+        "Realm.AllocateUser",
+        # system
+        "Sys.Modify",
+        "Sys.PowerMgmt",
+        "Sys.Console",
+        "Sys.Syslog",
+        "Sys.Incoming",
+        "Sys.AccessNetwork",
+        # guests (VM.Monitor exists on PVE 8 only)
+        "VM.Console",
+        "VM.Monitor",
+        "VM.Migrate",
+        "VM.Backup",
+        "VM.Clone",
+        # storage and pools
+        "Datastore.Allocate",
+        "Datastore.AllocateTemplate",
+        "Pool.Allocate",
+        # SDN and mappings
+        "SDN.Allocate",
+        "Mapping.Modify",
+        "Mapping.Use",
+    }
+)
+"""SR-35 never-grant list; the ``VM.GuestAgent`` family is matched too (`_NEVER_FAMILIES`)."""
+_NEVER_FAMILIES: Final = ("VM.GuestAgent", "Realm")
+
+
+def _in_family(priv: str, families: tuple[str, ...]) -> bool:
+    """``VM.GuestAgent`` itself (PVE 8) or any ``VM.GuestAgent.<x>`` (PVE 9 split)."""
+    return any(priv == f or priv.startswith(f + ".") for f in families)
+
+
+KNOWN_PRIVILEGES: Final = frozenset(
+    {
+        *NEVER_PRIVILEGES,
+        *(p for privs in TIER_PRIVILEGES.values() for p in privs),
+        *OPTIONAL_PRIVILEGES,
+        # Known privileges that no v1 tool needs (PVE 8 and 9).
+        "Datastore.AllocateSpace",
+        "Mapping.Audit",
+        "SDN.Audit",
+        "SDN.Use",
+        "VM.Config.CDROM",
+        "VM.Config.Cloudinit",
+        "VM.Config.Disk",
+        "VM.Config.HWType",
+        "VM.Config.Network",
+        "VM.Replicate",
+    }
+)
+"""Every privilege name we recognise; anything else is `FindingKind.UNKNOWN_PRIVILEGE`."""
+
+
+class FindingKind(StrEnum):
+    ROOT_PAM = "root_pam"
+    CRITICAL_PRIVILEGE = "critical_privilege"
+    NEVER_PRIVILEGE = "never_privilege"
+    ABOVE_TIER = "above_tier"
+    NOT_NEEDED = "not_needed"
+    NOT_NEEDED_AUDIT = "not_needed_audit"
+    SYS_AUDIT_ON_GUEST_PATH = "sys_audit_on_guest_path"
+    MISPLACED = "misplaced"
+    UNKNOWN_PRIVILEGE = "unknown_privilege"
+
+
+class Severity(StrEnum):
+    REFUSE = "refuse"
+    """Refuse to start; `allow_overprivileged_token` downgrades it to a warning."""
+    REFUSE_ALWAYS = "refuse_always"
+    """Refuse to start; no override."""
+    WARN = "warn"
+
+
+SEVERITY: Final[Mapping[FindingKind, Severity]] = {
+    FindingKind.ROOT_PAM: Severity.REFUSE_ALWAYS,
+    FindingKind.CRITICAL_PRIVILEGE: Severity.REFUSE,
+    FindingKind.NEVER_PRIVILEGE: Severity.REFUSE,
+    FindingKind.ABOVE_TIER: Severity.REFUSE,
+    FindingKind.NOT_NEEDED: Severity.REFUSE,
+    FindingKind.NOT_NEEDED_AUDIT: Severity.WARN,
+    FindingKind.SYS_AUDIT_ON_GUEST_PATH: Severity.REFUSE,
+    FindingKind.MISPLACED: Severity.WARN,
+    FindingKind.UNKNOWN_PRIVILEGE: Severity.WARN,
+}
+"""The one place that decides refuse vs warn (D-10, amended by D-11)."""
+
+_DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
+    FindingKind.ROOT_PAM: "token belongs to root@pam",
+    FindingKind.CRITICAL_PRIVILEGE: "critical privilege",
+    FindingKind.NEVER_PRIVILEGE: "never-grant privilege",
+    FindingKind.ABOVE_TIER: "privilege above the configured tier",
+    FindingKind.NOT_NEEDED: "privilege no v1 tool needs",
+    FindingKind.NOT_NEEDED_AUDIT: "read-only audit privilege no v1 tool needs",
+    FindingKind.SYS_AUDIT_ON_GUEST_PATH: "Sys.Audit on a guest path (allows QEMU monitor info)",
+    FindingKind.MISPLACED: "privilege granted on an unexpected path",
+    FindingKind.UNKNOWN_PRIVILEGE: "unknown privilege name",
+}
+
+# Where each read-tier privilege belongs (SR-35 path-split roles).
+_GUEST_PATH_RE: Final = re.compile(r"/vms(?:/[0-9]{3,9})?|/pool/[A-Za-z0-9._/-]+", re.ASCII)
+_NODE_PATH_RE: Final = re.compile(r"/nodes/[A-Za-z0-9-]+", re.ASCII)
+_STORAGE_PATH_RE: Final = re.compile(r"/storage/[A-Za-z0-9._-]+", re.ASCII)
+_SYS_AUDIT_GUEST_RE: Final = re.compile(r"/(?:vms|pool)(?:/.*)?", re.ASCII)
+
+# ======== Response shape
+
+_MAX_PATHS: Final = 10_000
+_MAX_PRIVS_PER_PATH: Final = 256
+_ACL_PATH_RE: Final = re.compile(r"/|(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,127}){1,8}", re.ASCII)
+_PRIV_NAME_RE: Final = re.compile(
+    r"[A-Z][A-Za-z]{0,31}(?:\.[A-Za-z][A-Za-z0-9]{0,31}){1,3}", re.ASCII
+)
+_VERSION_RE: Final = re.compile(
+    r"([0-9]{1,3})\.([0-9]{1,3})(?:[.-][0-9A-Za-z.~+-]{0,32})?", re.ASCII
+)
+_MAX_PATHS_PER_FINDING: Final = 20
+
+
+def parse_permissions(data: object) -> dict[str, frozenset[str]]:
+    """Validate the ``/access/permissions`` data; return path -> privilege names.
+
+    Raises `UpstreamDataError` (never echoing the bad value) when the shape is
+    wrong, a path or privilege name fails its raw ASCII full-match, or the
+    size limits are exceeded. Privileges with a value of ``0`` are held, just
+    not propagated, so they count.
+    """
+    if not isinstance(data, Mapping) or len(data) > _MAX_PATHS:
+        raise UpstreamDataError()
+    result: dict[str, frozenset[str]] = {}
+    for path, privs in data.items():
+        if (
+            not isinstance(path, str)
+            or len(path) > 1024
+            or not _ACL_PATH_RE.fullmatch(path)
+            or ".." in path
+        ):
+            raise UpstreamDataError()
+        if not isinstance(privs, Mapping) or len(privs) > _MAX_PRIVS_PER_PATH:
+            raise UpstreamDataError()
+        names: set[str] = set()
+        for name, flag in privs.items():
+            if not isinstance(name, str) or len(name) > 100 or not _PRIV_NAME_RE.fullmatch(name):
+                raise UpstreamDataError()
+            if not (isinstance(flag, bool) or (isinstance(flag, int) and flag in (0, 1))):
+                raise UpstreamDataError()
+            names.add(name)
+        result[path] = frozenset(names)
+    return result
+
+
+def _pve_version(version: object) -> str | None:
+    raw = version.get("version") if isinstance(version, Mapping) else version
+    if isinstance(raw, str) and len(raw) <= 40:
+        m = _VERSION_RE.fullmatch(raw)
+        if m is not None:
+            return f"{int(m.group(1))}.{int(m.group(2))}"
+    return None
+
+
+# ======== Report
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """One finding: a kind, the privilege (if any) and the ACL paths it was seen on."""
+
+    kind: FindingKind
+    privilege: str | None
+    paths: tuple[str, ...] = ()
+
+    @property
+    def severity(self) -> Severity:
+        return SEVERITY[self.kind]
+
+    def describe(self) -> str:
+        """Server-authored text; the privilege and paths are validated ASCII."""
+        text = _DESCRIPTIONS[self.kind]
+        if self.privilege is not None:
+            text += f": {self.privilege}"
+        if self.paths:
+            shown = ", ".join(self.paths[:_MAX_PATHS_PER_FINDING])
+            more = len(self.paths) - _MAX_PATHS_PER_FINDING
+            text += f" on {shown}" + (f" (+{more} more)" if more > 0 else "")
+        return text
+
+
+@dataclass(frozen=True, slots=True)
+class PrivilegeReport:
+    tier: TierName
+    findings: tuple[Finding, ...]
+    allow_overprivileged_token: bool
+    pve_version: str | None = None
+    refused_findings: tuple[Finding, ...] = field(init=False)
+    warning_findings: tuple[Finding, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        refused = tuple(
+            f
+            for f in self.findings
+            if f.severity is Severity.REFUSE_ALWAYS
+            or (f.severity is Severity.REFUSE and not self.allow_overprivileged_token)
+        )
+        object.__setattr__(self, "refused_findings", refused)
+        object.__setattr__(
+            self, "warning_findings", tuple(f for f in self.findings if f not in refused)
+        )
+
+    @property
+    def refuse(self) -> bool:
+        return bool(self.refused_findings)
+
+    def log_lines(self) -> list[str]:
+        """Lines for the stderr log: names and paths only, never values or secrets."""
+        prefix = f"token privilege check (tier={self.tier}, pve={self.pve_version or 'unknown'})"
+        lines = [f"{prefix}: REFUSED: {f.describe()}" for f in self.refused_findings]
+        overridden = self.allow_overprivileged_token
+        for f in self.warning_findings:
+            note = (
+                " [allowed by allow_overprivileged_token]"
+                if overridden and f.severity is Severity.REFUSE
+                else ""
+            )
+            lines.append(f"{prefix}: WARNING: {f.describe()}{note}")
+        return lines
+
+    def enforce(self) -> None:
+        """Raise `TokenRefused` if the server must not start."""
+        if self.refuse:
+            raise TokenRefused()
+
+
+# ======== The check
+
+
+def _tier_set(tier: TierName) -> frozenset[str]:
+    if tier not in _TIER_ORDER:
+        raise ValueError("unknown tier")  # noqa: TRY003
+    out: set[str] = set()
+    for t in _TIER_ORDER[: _TIER_ORDER.index(tier) + 1]:
+        out |= TIER_PRIVILEGES[t]
+    return frozenset(out)
+
+
+def _all_tiers() -> frozenset[str]:
+    return _tier_set(_TIER_ORDER[-1])
+
+
+def _classify(priv: str, path: str, allowed: frozenset[str]) -> FindingKind | None:
+    if priv in CRITICAL_PRIVILEGES or _in_family(priv, _CRITICAL_FAMILIES):
+        return FindingKind.CRITICAL_PRIVILEGE
+    if priv in NEVER_PRIVILEGES or _in_family(priv, _NEVER_FAMILIES):
+        return FindingKind.NEVER_PRIVILEGE
+    if priv in OPTIONAL_PRIVILEGES:
+        return None
+    if priv not in KNOWN_PRIVILEGES:
+        return FindingKind.UNKNOWN_PRIVILEGE
+    if priv in _all_tiers() and priv not in allowed:
+        return FindingKind.ABOVE_TIER
+    if priv in _UNNEEDED_AUDIT_PRIVILEGES:
+        return FindingKind.NOT_NEEDED_AUDIT
+    if priv not in allowed:
+        return FindingKind.NOT_NEEDED
+    # A privilege the tier needs: check it is on the right kind of path.
+    if priv == "Sys.Audit":
+        if _SYS_AUDIT_GUEST_RE.fullmatch(path):
+            return FindingKind.SYS_AUDIT_ON_GUEST_PATH
+        return None if _NODE_PATH_RE.fullmatch(path) else FindingKind.MISPLACED
+    if priv == "Datastore.Audit":
+        return None if _STORAGE_PATH_RE.fullmatch(path) else FindingKind.MISPLACED
+    return None if _GUEST_PATH_RE.fullmatch(path) else FindingKind.MISPLACED
+
+
+def check_privileges(
+    permissions: object,
+    *,
+    tier: TierName,
+    token_id: str,
+    allow_overprivileged_token: bool = False,
+    pve_version: object = None,
+) -> PrivilegeReport:
+    """Compare the token's effective permissions with SR-35 for *tier*.
+
+    *permissions* is the ``data`` of ``GET /access/permissions``; a malformed
+    value raises `UpstreamDataError`. The decision does not depend on
+    *pve_version*, which is only reported.
+    """
+    allowed = _tier_set(tier)
+    findings: list[Finding] = []
+    if not isinstance(token_id, str) or token_id.lower().startswith("root@pam"):
+        findings.append(Finding(FindingKind.ROOT_PAM, None))
+    grouped: dict[tuple[FindingKind, str], list[str]] = {}
+    for path, privs in sorted(parse_permissions(permissions).items()):
+        for priv in sorted(privs):
+            kind = _classify(priv, path, allowed)
+            if kind is not None:
+                grouped.setdefault((kind, priv), []).append(path)
+    order = list(FindingKind)
+    for (kind, priv), paths in sorted(
+        grouped.items(), key=lambda i: (order.index(i[0][0]), i[0][1])
+    ):
+        findings.append(Finding(kind, priv, tuple(paths)))
+    return PrivilegeReport(
+        tier=tier,
+        findings=tuple(findings),
+        allow_overprivileged_token=allow_overprivileged_token,
+        pve_version=_pve_version(pve_version),
+    )

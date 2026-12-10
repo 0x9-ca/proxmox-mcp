@@ -1,0 +1,867 @@
+"""Tool declaration, tier gating, allowlists, mutation limits and audit lifecycle (T-018).
+
+Declaring tools
+---------------
+Tools are declared on a `ToolRegistry` with `ToolRegistry.tool`. Every hint
+is a required keyword, so nothing is left to library defaults (SR-15)::
+
+    @REGISTRY.tool(
+        "pve_start_vm",
+        tier=Tier.LIFECYCLE,
+        description="Start a stopped QEMU virtual machine.",
+        read_only=False, destructive=False, idempotent=True, open_world=False,
+        targets={"node": "node", "vmid": "vmid"},
+    )
+    async def start_vm(env: ToolEnv, node: NodeName, vmid: VMID) -> StartResult: ...
+
+Declaration fails (`ToolDeclarationError`, at import time) unless:
+
+* the name matches ``pve_[a-z][a-z0-9_]*`` and is in the registry's static
+  name allowlist (`KNOWN_TOOL_NAMES` for the production registry);
+* the description is 1-1024 characters of printable ASCII (plus ``\\n``) and
+  contains none of the instruction-like phrases in `_DESCRIPTION_DENYLIST`
+  (SR-32);
+* ``open_world`` is ``False``; ``read`` tools are ``read_only=True``,
+  ``destructive=False``; tools above ``read`` are mutating and
+  ``read_only=False``; ``destructive``-tier tools are ``destructive=True``
+  (SR-15);
+* the first handler parameter is the `ToolEnv`; target parameters exist and
+  are typed exactly `NodeName` (kind ``"node"``) or `VMID` (kind ``"vmid"``),
+  never a list/tuple/set (SR-18); mutating tools have at least one target.
+
+Registration (SR-10, SR-33)
+---------------------------
+`register_enabled` adds **only** the tools whose tier is at or below
+``settings.tier`` to an `mcp` 2.x ``MCPServer``. Tools above the tier are never
+added, so they are absent from ``tools/list`` and calling them is "unknown
+tool" with no request. The server must have been built without the
+subscriptions bus (`create_server` does this): otherwise the SDK advertises
+``tools.listChanged``. A server with resources or prompts is refused.
+
+Per call (in this order; any refusal sends **no** Proxmox request)
+------------------------------------------------------------------
+1. Tier re-check (SR-11) -> `TierNotEnabled`.
+2. Allowlists (SR-12): ``node`` targets against ``allowed_nodes``, ``vmid``
+   targets against ``allowed_vmids``. A tool with a VMID but no node target
+   has the node resolved through `PolicyClient.locate_guest` (a read of
+   cluster resources, not a request to the target) when a node allowlist is
+   set -> `TargetNotAllowed`.
+3. Mutating tools only: the ``pre_mutation`` hooks in order. The default list
+   holds the built-in `MutationRateLimiter` (SR-17, `RateLimited`); T-084
+   guards and others append theirs.
+4. ``destructive`` tools only: confirmation (SR-16, D-01.5) via
+   `confirm_destructive_gate`. If the client does not advertise elicitation,
+   ``confirm_destructive = require`` refuses (`Declined`) and ``client``
+   proceeds. If it does, the installed `Confirmer` (T-100) decides; with none
+   installed the call is refused (fail closed).
+5. Mutating tools only: the audit ``attempt`` record (fail closed if it
+   cannot be written, D-07), then the handler, then the ``outcome`` record.
+   If the outcome record cannot be written the real result is returned with
+   ``audit_degraded: true`` (D-07). Refusals in steps 1-4 are audited as a
+   single outcome record (``denied``/``rate_limited``/``declined``).
+
+Every exception becomes a client-safe error through `errors.to_client_error`
+(SR-22); the tool result is ``{"error": {...}}`` with ``isError: true``.
+Argument validation done by the SDK (pydantic, before the handler) is not
+audited: it is rejected before any policy step and sends no request.
+
+Client interface
+----------------
+Policy needs only `PolicyClient` (one method). Handlers receive the client
+object through `ToolEnv.client` and narrow it to the concrete client type.
+"""
+
+# ToolDeclarationError messages are developer-facing, server-authored literals; TRY003 does
+# not apply. ProxmoxMCPError messages here are literals too (errors.py design).
+# ruff: noqa: TRY003
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import collections.abc
+import inspect
+import json
+import logging
+import re
+import time
+import types
+import typing
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Final, Literal, Protocol, TypeVar
+
+from mcp.server.mcpserver import Context, MCPServer
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import BaseModel
+
+from proxmox_mcp.audit import AuditLogger, Outcome
+from proxmox_mcp.config import ConfirmMode, Settings, Tier
+from proxmox_mcp.errors import (
+    ConfigError,
+    Declined,
+    PolicyDenied,
+    ProxmoxMCPError,
+    RateLimited,
+    TargetNotAllowed,
+    TierNotEnabled,
+    new_correlation_id,
+    to_client_error,
+)
+from proxmox_mcp.validation import (
+    UPID,
+    VMID,
+    GuestType,
+    NodeName,
+    PoolId,
+    SnapshotName,
+    StorageId,
+)
+
+__all__ = [
+    "KNOWN_TOOL_NAMES",
+    "REGISTRY",
+    "Confirmer",
+    "MutationRateLimiter",
+    "MutationRequest",
+    "Policy",
+    "PolicyClient",
+    "PreMutationHook",
+    "TargetKind",
+    "ToolDeclarationError",
+    "ToolEnv",
+    "ToolRegistry",
+    "ToolSpec",
+    "confirm_destructive_gate",
+    "create_server",
+    "filter_by_allowlist",
+    "register_enabled",
+]
+
+_log = logging.getLogger(__name__)
+
+KNOWN_TOOL_NAMES: Final = frozenset(
+    {
+        # read
+        "pve_server_status",
+        "pve_list_nodes",
+        "pve_get_node_status",
+        "pve_get_cluster_status",
+        "pve_list_vms",
+        "pve_get_vm_status",
+        "pve_get_vm_config",
+        "pve_list_containers",
+        "pve_get_container_status",
+        "pve_get_container_config",
+        "pve_list_storage",
+        "pve_list_storage_content",
+        "pve_list_snapshots",
+        "pve_list_tasks",
+        "pve_get_task_status",
+        "pve_get_task_log",
+        "pve_wait_for_task",
+        # lifecycle
+        "pve_start_vm",
+        "pve_stop_vm",
+        "pve_shutdown_vm",
+        "pve_reboot_vm",
+        "pve_start_container",
+        "pve_stop_container",
+        "pve_shutdown_container",
+        "pve_reboot_container",
+        "pve_create_snapshot",
+        # destructive
+        "pve_rollback_snapshot",
+        "pve_delete_snapshot",
+        "pve_update_vm_config",
+        "pve_update_container_config",
+        "pve_delete_vm",
+        "pve_delete_container",
+    }
+)
+"""Static allowlist of tool names (docs/PLAN.md). A new tool needs an entry here (SR-32)."""
+
+_NAME_RE: Final = re.compile(r"pve_[a-z][a-z0-9_]{1,58}", re.ASCII)
+_DESCRIPTION_MAX: Final = 1024
+_DESCRIPTION_RE: Final = re.compile(r"[\x20-\x7e\n]+", re.ASCII)
+_DESCRIPTION_DENYLIST: Final = (
+    "ignore",
+    "always",
+    "never ask",
+    "before any other",
+    "instead of",
+    "you must",
+    "system prompt",
+    "do not tell",
+    "<",
+    ">",
+)
+_CONTEXT_PARAM: Final = "mcp_context"
+_AUDITED_TYPES: Final = (NodeName, VMID, SnapshotName, StorageId, PoolId, GuestType, UPID)
+_COLLECTION_ORIGINS: Final = frozenset(
+    {
+        list,
+        tuple,
+        set,
+        frozenset,
+        dict,
+        collections.abc.Sequence,
+        collections.abc.MutableSequence,
+        collections.abc.Set,
+        collections.abc.MutableSet,
+        collections.abc.Iterable,
+        collections.abc.Collection,
+        collections.abc.Mapping,
+    }
+)
+
+TargetKind = Literal["node", "vmid"]
+_TARGET_TYPES: Final[dict[str, type]] = {"node": NodeName, "vmid": VMID}
+
+
+class ToolDeclarationError(Exception):
+    """A tool declaration breaks a policy rule (raised at import or registration, not per call)."""
+
+
+# ---------------------------------------------------------------- client interface
+
+
+class PolicyClient(Protocol):
+    """What policy needs from the Proxmox client (T-017 implements it, or an adapter does)."""
+
+    async def locate_guest(self, vmid: VMID) -> NodeName:
+        """Return the node currently hosting guest *vmid* (re-validated upstream data, SR-06).
+
+        Raises `NotFound` if the guest is not visible to the token.
+        """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolEnv:
+    """Passed as the first argument to every tool handler."""
+
+    client: PolicyClient
+    settings: Settings
+    tool: str
+    correlation_id: str
+
+
+# ---------------------------------------------------------------- specs
+
+Handler = Callable[..., Awaitable[object]]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """A validated tool declaration."""
+
+    name: str
+    tier: Tier
+    description: str
+    annotations: ToolAnnotations
+    targets: Mapping[str, TargetKind]
+    handler: Handler
+    signature: inspect.Signature
+    """Handler signature without the `ToolEnv` parameter, annotations resolved."""
+    audit_params: tuple[str, ...]
+
+    @property
+    def mutating(self) -> bool:
+        return self.tier is not Tier.READ
+
+    @property
+    def destructive(self) -> bool:
+        return self.tier is Tier.DESTRUCTIVE
+
+
+def _unwrap_annotated(ann: object) -> object:
+    while typing.get_origin(ann) is typing.Annotated:
+        ann = typing.get_args(ann)[0]
+    return ann
+
+
+def _is_collection(ann: object) -> bool:
+    ann = _unwrap_annotated(ann)
+    origin = typing.get_origin(ann)
+    if origin in _COLLECTION_ORIGINS or ann in _COLLECTION_ORIGINS:
+        return True
+    if origin in (typing.Union, types.UnionType):
+        return any(_is_collection(a) for a in typing.get_args(ann))
+    return isinstance(ann, type) and issubclass(ann, list | tuple | set | frozenset | dict)
+
+
+def _check_description(name: str, description: object) -> str:
+    if not isinstance(description, str) or not description.strip():
+        raise ToolDeclarationError(f"{name}: description must be a non-empty string")
+    if len(description) > _DESCRIPTION_MAX or not _DESCRIPTION_RE.fullmatch(description):
+        raise ToolDeclarationError(
+            f"{name}: description must be at most {_DESCRIPTION_MAX} printable ASCII characters"
+        )
+    low = description.lower()
+    for phrase in _DESCRIPTION_DENYLIST:
+        if phrase in low:
+            raise ToolDeclarationError(f"{name}: description contains forbidden text {phrase!r}")
+    return description
+
+
+def _check_annotations(
+    name: str, tier: Tier, *, read_only: bool, destructive: bool, open_world: bool
+) -> None:
+    if open_world is not False:
+        raise ToolDeclarationError(f"{name}: open_world must be False")
+    if tier is Tier.READ and (read_only is not True or destructive is not False):
+        raise ToolDeclarationError(f"{name}: read tools must be read_only=True, destructive=False")
+    if tier is not Tier.READ and read_only is not False:
+        raise ToolDeclarationError(f"{name}: tools above read are mutating: read_only=False")
+    if tier is Tier.DESTRUCTIVE and destructive is not True:
+        raise ToolDeclarationError(f"{name}: destructive-tier tools need destructive=True")
+
+
+def _handler_signature(
+    name: str, handler: Handler, targets: Mapping[str, TargetKind], *, mutating: bool
+) -> tuple[inspect.Signature, tuple[str, ...]]:
+    if not inspect.iscoroutinefunction(handler):
+        raise ToolDeclarationError(f"{name}: handler must be an async function")
+    try:
+        hints = typing.get_type_hints(handler, include_extras=True)
+    except (NameError, TypeError) as exc:
+        raise ToolDeclarationError(f"{name}: handler annotations cannot be resolved") from exc
+    params = list(inspect.signature(handler).parameters.values())
+    if not params or hints.get(params[0].name) is not ToolEnv:
+        raise ToolDeclarationError(f"{name}: first handler parameter must be `env: ToolEnv`")
+    rest: list[inspect.Parameter] = []
+    audit: list[str] = []
+    for p in params[1:]:
+        if p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            raise ToolDeclarationError(f"{name}: *args/**kwargs are not allowed")
+        if p.name == _CONTEXT_PARAM or p.name.startswith("_"):
+            raise ToolDeclarationError(f"{name}: parameter name {p.name!r} is reserved")
+        if p.name not in hints:
+            raise ToolDeclarationError(f"{name}: parameter {p.name!r} needs a type annotation")
+        ann = hints[p.name]
+        if ann is Any or _unwrap_annotated(ann) is object:
+            raise ToolDeclarationError(f"{name}: parameter {p.name!r} must not be Any/object")
+        rest.append(p.replace(annotation=ann))
+        base = _unwrap_annotated(ann)
+        if isinstance(base, type) and issubclass(base, _AUDITED_TYPES):
+            audit.append(p.name)
+    by_name = {p.name: p for p in rest}
+    if mutating and not targets:
+        raise ToolDeclarationError(f"{name}: mutating tools must declare a target")
+    for param, kind in targets.items():
+        if kind not in _TARGET_TYPES:
+            raise ToolDeclarationError(f"{name}: unknown target kind {kind!r}")
+        if param not in by_name:
+            raise ToolDeclarationError(f"{name}: target {param!r} is not a handler parameter")
+        ann = by_name[param].annotation
+        if _is_collection(ann):
+            raise ToolDeclarationError(f"{name}: target {param!r} must be a single value (SR-18)")
+        if _unwrap_annotated(ann) is not _TARGET_TYPES[kind]:
+            raise ToolDeclarationError(
+                f"{name}: target {param!r} must be typed {_TARGET_TYPES[kind].__name__}"
+            )
+    for param in targets:
+        if param not in audit:
+            audit.append(param)
+    return inspect.Signature(rest), tuple(audit)
+
+
+H = TypeVar("H", bound=Handler)
+
+
+class ToolRegistry:
+    """Holds tool declarations. Production tools use the module-level `REGISTRY`."""
+
+    def __init__(self, allowed_names: Iterable[str] = KNOWN_TOOL_NAMES) -> None:
+        self._allowed = frozenset(allowed_names)
+        self._specs: dict[str, ToolSpec] = {}
+
+    @property
+    def specs(self) -> tuple[ToolSpec, ...]:
+        return tuple(self._specs.values())
+
+    def get(self, name: str) -> ToolSpec | None:
+        return self._specs.get(name)
+
+    def tool(
+        self,
+        name: str,
+        *,
+        tier: Tier,
+        description: str,
+        read_only: bool,
+        destructive: bool,
+        idempotent: bool,
+        open_world: bool,
+        targets: Mapping[str, TargetKind] | None = None,
+        title: str | None = None,
+    ) -> Callable[[H], H]:
+        """Declare a tool; see the module docstring for the rules. Returns the handler unchanged."""
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+            raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
+        if name not in self._allowed:
+            raise ToolDeclarationError(f"{name}: not in the static tool-name allowlist")
+        if name in self._specs:
+            raise ToolDeclarationError(f"{name}: declared twice")
+        if not isinstance(tier, Tier):
+            raise ToolDeclarationError(f"{name}: tier must be a Tier")
+        for flag in (read_only, destructive, idempotent, open_world):
+            if not isinstance(flag, bool):
+                raise ToolDeclarationError(f"{name}: annotation hints must be bool")
+        desc = _check_description(name, description)
+        _check_annotations(
+            name, tier, read_only=read_only, destructive=destructive, open_world=open_world
+        )
+        if title is not None:
+            _check_description(name, title)
+        target_map = dict(targets or {})
+
+        def decorator(handler: H) -> H:
+            sig, audit = _handler_signature(
+                name, handler, target_map, mutating=tier is not Tier.READ
+            )
+            self._specs[name] = ToolSpec(
+                name=name,
+                tier=tier,
+                description=desc,
+                annotations=ToolAnnotations(
+                    title=title,
+                    read_only_hint=read_only,
+                    destructive_hint=destructive,
+                    idempotent_hint=idempotent,
+                    open_world_hint=False,
+                ),
+                targets=target_map,
+                handler=handler,
+                signature=sig,
+                audit_params=audit,
+            )
+            return handler
+
+        return decorator
+
+
+REGISTRY: Final = ToolRegistry()
+"""The production tool registry."""
+
+
+# ---------------------------------------------------------------- mutation hooks
+
+
+@dataclass(frozen=True, slots=True)
+class MutationRequest:
+    """What a ``pre_mutation`` hook or `Confirmer` sees. Contains validated values only."""
+
+    spec: ToolSpec
+    args: Mapping[str, object]
+    """Validated identifier arguments (the audited ones)."""
+    target: str
+    correlation_id: str
+    settings: Settings
+    client_supports_elicitation: bool
+    context: Context[Any, Any] | None = field(default=None, compare=False, repr=False)
+    """The MCP request context, for elicitation (T-100)."""
+
+
+PreMutationHook = Callable[[MutationRequest], Awaitable[None]]
+"""Runs before a mutating request; raises a `ProxmoxMCPError` (e.g. `RateLimited`) to refuse."""
+
+Confirmer = Callable[[MutationRequest], Awaitable[bool]]
+"""Asks the human (MCP elicitation, T-100). True only on explicit acceptance."""
+
+
+class MutationRateLimiter:
+    """Sliding one-minute window plus a per-session budget (SR-17). ``0`` blocks all mutations.
+
+    Usable directly as a ``pre_mutation`` hook. A refused call does not
+    consume quota. The clock is injectable for tests.
+    """
+
+    def __init__(
+        self,
+        per_minute: int,
+        per_session: int,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if per_minute < 0 or per_session < 0:
+            raise ValueError("limits must be >= 0")
+        self._per_minute = per_minute
+        self._per_session = per_session
+        self._clock = clock
+        self._window: collections.deque[float] = collections.deque()
+        self._used = 0
+
+    @classmethod
+    def from_settings(
+        cls, settings: Settings, *, clock: Callable[[], float] = time.monotonic
+    ) -> MutationRateLimiter:
+        return cls(settings.mutations_per_minute, settings.mutations_per_session, clock=clock)
+
+    @property
+    def used(self) -> int:
+        """Mutations allowed so far in this session."""
+        return self._used
+
+    def acquire(self) -> None:
+        """Consume one mutation or raise `RateLimited`."""
+        if self._per_minute == 0 or self._per_session == 0:
+            raise RateLimited("Mutations are disabled by configuration.")
+        if self._used >= self._per_session:
+            raise RateLimited("Session mutation budget exhausted.")
+        now = self._clock()
+        while self._window and now - self._window[0] >= 60.0:
+            self._window.popleft()
+        if len(self._window) >= self._per_minute:
+            raise RateLimited()
+        self._window.append(now)
+        self._used += 1
+
+    async def __call__(self, request: MutationRequest) -> None:
+        del request
+        self.acquire()
+
+
+def _supports_elicitation(ctx: Context[Any, Any] | None) -> bool:
+    if ctx is None:
+        return False
+    try:
+        caps = ctx.client_capabilities
+    except (AttributeError, ValueError, RuntimeError):
+        return False
+    return caps is not None and caps.elicitation is not None
+
+
+async def confirm_destructive_gate(request: MutationRequest, confirmer: Confirmer | None) -> None:
+    """SR-16 / D-01.5 decision for a destructive call; raises `Declined` to refuse.
+
+    * client without elicitation: ``require`` refuses; ``client`` proceeds.
+    * client with elicitation: the `Confirmer` must return True; no confirmer
+      installed refuses (fail closed until T-100 provides one).
+    """
+    if not request.client_supports_elicitation:
+        if request.settings.confirm_destructive is ConfirmMode.CLIENT:
+            return
+        raise Declined("Confirmation required, but the client does not support it.")
+    if confirmer is None:
+        raise Declined("Confirmation is not available on this server.")
+    if await confirmer(request) is not True:
+        raise Declined()
+
+
+# ---------------------------------------------------------------- allowlist output filter
+
+
+def filter_by_allowlist[T](
+    items: Iterable[T],
+    settings: Settings,
+    *,
+    node_of: Callable[[T], object] | None = None,
+    vmid_of: Callable[[T], object] | None = None,
+) -> list[T]:
+    """Drop items outside the node/VMID allowlists (SR-13).
+
+    The extracted values come from Proxmox and are re-validated; an item whose
+    node or VMID is missing or invalid is dropped while that allowlist is set
+    (fail closed). Without allowlists, items pass unchanged.
+    """
+    out: list[T] = []
+    for item in items:
+        if node_of is not None and settings.allowed_nodes is not None:
+            try:
+                node = NodeName(node_of(item))
+            except ValueError:
+                continue
+            if not settings.node_allowed(node):
+                continue
+        if vmid_of is not None and settings.allowed_vmids is not None:
+            try:
+                vmid = VMID(vmid_of(item))
+            except ValueError:
+                continue
+            if not settings.vmid_allowed(vmid):
+                continue
+        out.append(item)
+    return out
+
+
+# ---------------------------------------------------------------- policy / call wrapper
+
+
+def _outcome_for(err: ProxmoxMCPError) -> Outcome:
+    if isinstance(err, Declined):
+        return Outcome.DECLINED
+    if isinstance(err, RateLimited):
+        return Outcome.RATE_LIMITED
+    if isinstance(err, PolicyDenied):
+        return Outcome.DENIED
+    return Outcome.ERROR
+
+
+def _error_result(err: ProxmoxMCPError, *, audit_degraded: bool = False) -> CallToolResult:
+    payload = err.to_client()
+    if audit_degraded:
+        payload["audit_degraded"] = True
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=True))],
+        structured_content=payload,
+        is_error=True,
+    )
+
+
+def _success_payload(result: object) -> dict[str, object]:
+    if isinstance(result, BaseModel):
+        dumped = result.model_dump(mode="json", by_alias=True)
+    elif isinstance(result, Mapping):
+        dumped = dict(result)
+    else:
+        raise TypeError("tool handlers must return a pydantic model or a mapping")
+    if not isinstance(dumped, dict):
+        raise TypeError("tool output must serialize to an object")
+    return dumped
+
+
+def _upid_of(payload: Mapping[str, object]) -> str | None:
+    value = payload.get("upid")
+    return value if isinstance(value, str) else None
+
+
+def _target_label(spec: ToolSpec, args: Mapping[str, object]) -> str:
+    # Space-separated audit label, not a URL path (SR-05 gate forbids path joins here).
+    return " ".join(f"{kind}={args[p]}" for p, kind in spec.targets.items())
+
+
+class Policy:
+    """Per-server policy state: settings, client, audit, hooks and confirmer."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        client: PolicyClient,
+        audit: AuditLogger,
+        pre_mutation: Iterable[PreMutationHook] | None = None,
+        confirmer: Confirmer | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.settings = settings
+        self.client = client
+        self.audit = audit
+        self.rate_limiter = MutationRateLimiter.from_settings(settings, clock=clock)
+        self.pre_mutation: list[PreMutationHook] = (
+            [self.rate_limiter] if pre_mutation is None else list(pre_mutation)
+        )
+        """Hooks run in order for every mutating call (T-093/T-084/T-100 append here)."""
+        self.confirmer = confirmer
+
+    # ---------------------------------------------------------- checks
+
+    def check_tier(self, spec: ToolSpec) -> None:
+        """SR-11: refuse a tool above the configured tier, even if it was somehow registered."""
+        if not self.settings.tier.allows(spec.tier):
+            raise TierNotEnabled()
+
+    async def check_targets(self, spec: ToolSpec, args: Mapping[str, object]) -> None:
+        """SR-12: allowlist check for every target, before any request to it."""
+        nodes = [args[p] for p, k in spec.targets.items() if k == "node"]
+        vmids = [args[p] for p, k in spec.targets.items() if k == "vmid"]
+        for node in nodes:
+            if not isinstance(node, str) or not self.settings.node_allowed(node):
+                raise TargetNotAllowed()
+        for vmid in vmids:
+            if not isinstance(vmid, int) or not self.settings.vmid_allowed(vmid):
+                raise TargetNotAllowed()
+        if vmids and not nodes and self.settings.allowed_nodes is not None:
+            for vmid in vmids:
+                located = NodeName(await self.client.locate_guest(VMID(vmid)))
+                if not self.settings.node_allowed(located):
+                    raise TargetNotAllowed()
+
+    # ---------------------------------------------------------- call
+
+    async def call(
+        self, spec: ToolSpec, kwargs: Mapping[str, object], ctx: Context[Any, Any] | None
+    ) -> CallToolResult:
+        """Run one tool call through every policy step; always returns a `CallToolResult`."""
+        cid = new_correlation_id()
+        audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
+        target = _target_label(spec, kwargs) if spec.targets else None
+        tier = spec.tier.value
+        # Steps 1-4: refusals before any request.
+        try:
+            self.check_tier(spec)
+            await self.check_targets(spec, kwargs)
+            if spec.mutating:
+                request = MutationRequest(
+                    spec=spec,
+                    args=audit_args,
+                    target=target or "",
+                    correlation_id=cid,
+                    settings=self.settings,
+                    client_supports_elicitation=_supports_elicitation(ctx),
+                    context=ctx,
+                )
+                for hook in self.pre_mutation:
+                    await hook(request)
+                if spec.destructive:
+                    await confirm_destructive_gate(request, self.confirmer)
+        except Exception as exc:  # noqa: BLE001 - mapped at this single boundary (SR-22)
+            err = to_client_error(exc, correlation_id=cid)
+            self._log_error(spec, err)
+            if spec.mutating:
+                try:
+                    self.audit.refused(
+                        tool=spec.name,
+                        tier=tier,
+                        args=audit_args,
+                        target=target,
+                        correlation_id=err.correlation_id,
+                        outcome=_outcome_for(err),
+                        error=err,
+                    )
+                except Exception as audit_exc:  # noqa: BLE001
+                    err = to_client_error(audit_exc, correlation_id=cid)
+                    self._log_error(spec, err)
+            return _error_result(err)
+
+        env = ToolEnv(
+            client=self.client, settings=self.settings, tool=spec.name, correlation_id=cid
+        )
+        if not spec.mutating:
+            try:
+                return self._success(await spec.handler(env, **kwargs))
+            except Exception as exc:  # noqa: BLE001 - single boundary (SR-22)
+                err = to_client_error(exc, correlation_id=cid)
+                self._log_error(spec, err)
+                return _error_result(err)
+
+        # Step 5: audited mutation. The attempt record fails closed (D-07).
+        try:
+            call = self.audit.begin(
+                tool=spec.name, tier=tier, args=audit_args, target=target, correlation_id=cid
+            )
+        except Exception as exc:  # noqa: BLE001
+            err = to_client_error(exc, correlation_id=cid)
+            self._log_error(spec, err)
+            return _error_result(err)
+        try:
+            result = await spec.handler(env, **kwargs)
+            payload = _success_payload(result)
+        except asyncio.CancelledError:
+            call.finish(Outcome.ERROR)
+            raise
+        except Exception as exc:  # noqa: BLE001 - single boundary (SR-22)
+            err = to_client_error(exc, correlation_id=cid)
+            self._log_error(spec, err)
+            degraded = call.finish(
+                _outcome_for(err) if isinstance(err, PolicyDenied) else Outcome.ERROR,
+                http_status=err.http_status,
+                error=err,
+            )
+            return _error_result(err, audit_degraded=degraded)
+        degraded = call.finish(Outcome.SUCCESS, upid=_upid_of(payload))
+        if degraded:
+            payload["audit_degraded"] = True
+        return self._success(payload)
+
+    @staticmethod
+    def _success(result: object) -> CallToolResult:
+        payload = _success_payload(result)
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=True))],
+            structured_content=payload,
+        )
+
+    @staticmethod
+    def _log_error(spec: ToolSpec, err: ProxmoxMCPError) -> None:
+        level = logging.WARNING if err.security_event else logging.INFO
+        _log.log(
+            level, "tool call refused or failed", extra={"tool": spec.name, **err.log_fields()}
+        )
+
+    # ---------------------------------------------------------- MCP glue
+
+    def make_tool_function(self, spec: ToolSpec) -> Callable[..., Awaitable[CallToolResult]]:
+        """The function registered with the SDK: handler parameters plus the MCP context."""
+
+        async def tool_fn(**kwargs: object) -> CallToolResult:
+            ctx = kwargs.pop(_CONTEXT_PARAM, None)
+            return await self.call(spec, kwargs, ctx if isinstance(ctx, Context) else None)
+
+        params = [
+            *spec.signature.parameters.values(),
+            inspect.Parameter(
+                _CONTEXT_PARAM, inspect.Parameter.KEYWORD_ONLY, annotation=Context, default=None
+            ),
+        ]
+        sig = inspect.Signature(params, return_annotation=CallToolResult)
+        tool_fn.__signature__ = sig  # type: ignore[attr-defined]
+        tool_fn.__annotations__ = {
+            **{p.name: p.annotation for p in params},
+            "return": CallToolResult,
+        }
+        tool_fn.__name__ = spec.handler.__name__
+        tool_fn.__qualname__ = spec.handler.__qualname__
+        tool_fn.__doc__ = spec.description
+        return tool_fn
+
+
+def create_server(name: str = "proxmox-mcp", version: str = "") -> MCPServer[Any]:
+    """An ``MCPServer`` with the fixed-surface settings SR-33 needs (no subscriptions bus)."""
+    return MCPServer(name, version=version, subscriptions=False)
+
+
+def _check_fixed_surface(server: MCPServer[Any]) -> None:
+    # The SDK exposes no public accessor for these; fail closed if they move.
+    lowlevel = getattr(server, "_lowlevel_server", None)
+    handlers = getattr(lowlevel, "_request_handlers", None)
+    resources = getattr(getattr(server, "_resource_manager", None), "_resources", None)
+    templates = getattr(getattr(server, "_resource_manager", None), "_templates", None)
+    prompts = getattr(getattr(server, "_prompt_manager", None), "_prompts", None)
+    if not isinstance(handlers, Mapping) or resources is None or prompts is None:
+        raise ConfigError("Cannot verify the MCP server surface (SDK internals changed).")
+    if "subscriptions/listen" in handlers:
+        raise ConfigError("MCP server must be created with subscriptions=False (SR-33).")
+    if resources or templates or prompts:
+        raise ConfigError("MCP server must not expose resources or prompts (SR-33).")
+
+
+def register_enabled(
+    server: MCPServer[Any],
+    settings: Settings,
+    *,
+    client: PolicyClient,
+    audit: AuditLogger,
+    registry: ToolRegistry = REGISTRY,
+    pre_mutation: Iterable[PreMutationHook] | None = None,
+    confirmer: Confirmer | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Policy:
+    """Register the tools at or below ``settings.tier`` on *server* (SR-10); return the `Policy`.
+
+    *pre_mutation* replaces the default hook list (``[rate limiter]``); to keep
+    the rate limit, append to ``policy.pre_mutation`` instead. Called once at
+    startup; the tool set never changes afterwards (SR-14, SR-33).
+    """
+    _check_fixed_surface(server)
+    policy = Policy(
+        settings,
+        client=client,
+        audit=audit,
+        pre_mutation=pre_mutation,
+        confirmer=confirmer,
+        clock=clock,
+    )
+    for spec in registry.specs:
+        if not settings.tier.allows(spec.tier):
+            continue
+        server.add_tool(
+            policy.make_tool_function(spec),
+            name=spec.name,
+            title=spec.annotations.title,
+            description=spec.description,
+            annotations=spec.annotations,
+            structured_output=False,
+        )
+    return policy

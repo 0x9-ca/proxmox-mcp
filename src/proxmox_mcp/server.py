@@ -1,0 +1,399 @@
+"""Server start-up and the stdio entry point (T-019; SR-03, SR-14, SR-22, SR-33, SR-34, SR-37).
+
+Start-up sequence (`main`):
+
+1. `logsetup.configure_logging`: stderr only, redaction, library level caps,
+   L-1 exception hooks. Nothing logs before this.
+2. ``RLIMIT_CORE`` set to 0 (SR-03): no core dump can hold the secret.
+3. `config.load_settings` (``--config PATH`` or ``$PROXMOX_MCP_CONFIG``).
+4. Every `Settings.startup_summary` line and every
+   `Settings.security_warnings` entry is written **directly to stderr**,
+   independent of the log level (D-08, review T-030 C-3).
+5. `auth.load_api_token` (scrubs ``$PROXMOX_MCP_TOKEN_SECRET``).
+6. `client.ProxmoxClient`, then ``GET /version``: fail fast.
+7. ``GET /access/permissions`` -> `privcheck.check_privileges`; its lines go to
+   stderr; `PrivilegeReport.enforce` refuses per D-10/D-11.
+8. `policy.create_server` + `policy.register_enabled`; the registration
+   summary goes to stderr. `logsetup.ensure_redaction` re-checks the logging
+   set-up after every import (L-3).
+9. stdio transport only (no network listener). The client is closed on exit.
+
+Failures never print a traceback. Each failure class has its own exit code
+(`ExitCode`) and a one-line, server-authored message on stderr with the
+error code and correlation ID; details go to the (redacted) log. stdout is
+reserved for MCP frames (SR-34): nothing here writes to it.
+
+`startup` runs steps 3-8 and returns a `Started` object without touching
+stdio, so tests (and the T-028 smoke test) can drive it with a fake
+transport and environment.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+import re
+import resource
+import sys
+from collections.abc import Mapping, MutableMapping, Sequence
+from dataclasses import dataclass, field
+from enum import IntEnum
+from pathlib import Path
+from typing import Any, Final, NoReturn, TextIO, cast
+
+from proxmox_mcp import __version__, logsetup
+from proxmox_mcp.audit import AuditLogger
+from proxmox_mcp.auth import ApiToken, load_api_token
+from proxmox_mcp.client import ProxmoxClient
+from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX, Settings, load_settings
+from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.errors import (
+    AuthError,
+    NotFound,
+    PermissionDenied,
+    ProxmoxMCPError,
+    TLSError,
+    TokenRefused,
+    UpstreamDataError,
+    UpstreamTimeout,
+    to_client_error,
+)
+from proxmox_mcp.policy import Policy, create_server, register_enabled
+from proxmox_mcp.privcheck import check_privileges
+from proxmox_mcp.validation import VMID, NodeName, revalidate_upstream
+
+__all__ = [
+    "ExitCode",
+    "ServerClient",
+    "Started",
+    "StartupError",
+    "main",
+    "startup",
+]
+
+_log = logging.getLogger(__name__)
+_PREFIX: Final = "proxmox-mcp"
+_UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
+
+
+class ExitCode(IntEnum):
+    """Process exit status, one per failure class."""
+
+    OK = 0
+    USAGE = 2
+    """Bad command-line arguments."""
+    CONFIG = 3
+    """Invalid settings or config file."""
+    SECRET = 4
+    """Token secret missing, unreadable or unsafe (SR-02/SR-03)."""
+    TLS = 5
+    """TLS verification of the Proxmox endpoint failed."""
+    UNREACHABLE = 6
+    """Proxmox unreachable, timed out or returned an unusable response."""
+    AUTH = 7
+    """Proxmox rejected the token (401) or denied permission (403)."""
+    TOKEN_REFUSED = 8
+    """root@pam, over-privileged token, or the permission check could not complete (SR-37,
+    D-10: malformed or failed ``/access/permissions`` answer)."""
+    INTERNAL = 70
+    """Unexpected failure (details in the log only)."""
+    INTERRUPTED = 130
+
+
+class StartupError(Exception):
+    """A start-up step failed; carries the exit code and the client-safe error."""
+
+    def __init__(self, code: ExitCode, phase: str, error: ProxmoxMCPError) -> None:
+        super().__init__(f"{phase}: {error.code}")
+        self.exit_code = code
+        self.phase = phase
+        self.error = error
+
+
+# ---------------------------------------------------------------- stderr output
+
+
+def _say(stream: TextIO | None, text: str) -> None:
+    """Write one server-authored line to stderr, bypassing logging (D-08).
+
+    Non-printable characters (e.g. a newline in a configured path) become
+    ``?`` so a line can never be forged.
+    """
+    if stream is None:
+        return
+    stream.write(f"{_PREFIX}: {_UNPRINTABLE_RE.sub('?', text)}\n")
+    stream.flush()
+
+
+# ---------------------------------------------------------------- policy client adapter
+
+
+class ServerClient:
+    """Implements `policy.PolicyClient` on top of `ProxmoxClient`; handlers use ``.api``."""
+
+    def __init__(self, api: ProxmoxClient) -> None:
+        self.api = api
+
+    async def locate_guest(self, vmid: VMID) -> NodeName:
+        """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06)."""
+        data = await self.api.request(EndpointId.CLUSTER_RESOURCES, params={"type": "vm"})
+        if not isinstance(data, list):
+            raise UpstreamDataError()
+        for item in data:
+            if not isinstance(item, Mapping):
+                continue
+            found = item.get("vmid")
+            if isinstance(found, int) and not isinstance(found, bool) and found == int(vmid):
+                return revalidate_upstream(NodeName, item.get("node"))
+        raise NotFound()
+
+
+# ---------------------------------------------------------------- start-up
+
+
+@dataclass
+class Started:
+    """Everything `startup` built. Close with `aclose`."""
+
+    settings: Settings
+    token: ApiToken
+    client: ProxmoxClient
+    server: Any  # mcp MCPServer
+    policy: Policy
+    audit: AuditLogger
+    tools: tuple[str, ...]
+    pve_version: str | None = None
+    _closed: bool = field(default=False, repr=False)
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self.client.aclose()
+        finally:
+            self.audit.close()
+
+
+def _fail(code: ExitCode, phase: str, exc: BaseException) -> NoReturn:
+    raise StartupError(code, phase, to_client_error(exc)) from None
+
+
+def _upstream_code(err: ProxmoxMCPError) -> ExitCode:
+    if isinstance(err, TLSError):
+        return ExitCode.TLS
+    if isinstance(err, UpstreamTimeout):
+        return ExitCode.UNREACHABLE
+    if isinstance(err, AuthError | PermissionDenied):
+        return ExitCode.AUTH
+    if isinstance(err, TokenRefused):
+        return ExitCode.TOKEN_REFUSED
+    return ExitCode.UNREACHABLE
+
+
+async def startup(
+    *,
+    config_path: Path | None = None,
+    environ: MutableMapping[str, str] | None = None,
+    transport: object = None,
+    stderr: TextIO | None = None,
+) -> Started:
+    """Run start-up steps 3-8. Raises `StartupError`; never touches stdio.
+
+    *environ* defaults to `os.environ` (the secret variable is removed from
+    it). *transport* is an opaque test hook (an ``httpx2`` transport) passed
+    straight to `ProxmoxClient`; server.py does not import ``httpx2`` (D-03/D-11).
+    """
+    env = os.environ if environ is None else environ
+    err_stream = sys.stderr if stderr is None else stderr
+
+    # 3. settings
+    try:
+        settings = load_settings(config_path, environ=env)
+    except TokenRefused as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "config", exc)
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.CONFIG, "config", exc)
+
+    # 4. posture, straight to stderr (D-08)
+    for line in settings.startup_summary():
+        _say(err_stream, f"config: {line}")
+    for warning in settings.security_warnings():
+        _say(err_stream, f"SECURITY WARNING: {warning}")
+
+    # 5. token
+    try:
+        token = load_api_token(settings.token_id, settings.token_secret_file, environ=env)
+    except TokenRefused as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "token", exc)
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.SECRET, "token", exc)
+
+    # 6. client + connectivity
+    try:
+        client = ProxmoxClient(settings, token, transport=cast(Any, transport))
+    except ProxmoxMCPError as exc:
+        code = ExitCode.TLS if isinstance(exc, TLSError) else ExitCode.CONFIG
+        _fail(code, "client", exc)
+    audit: AuditLogger | None = None
+    try:
+        try:
+            version = await client.get_version()
+        except ProxmoxMCPError as exc:
+            _fail(_upstream_code(exc), "connect", exc)
+
+        # 7. privilege check (SR-37, D-10/D-11)
+        try:
+            permissions = await client.get_permissions()
+            report = check_privileges(
+                permissions,
+                tier=settings.tier.value,
+                token_id=str(token.token_id),
+                allow_overprivileged_token=settings.allow_overprivileged_token,
+                pve_version=version,
+            )
+        except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
+            _fail(_upstream_code(exc), "privileges", exc)
+        except ProxmoxMCPError as exc:
+            # D-10: a malformed or unusable permissions answer refuses start-up
+            # (fail closed); it is reported as a token refusal.
+            _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+        for line in report.log_lines():
+            _say(err_stream, line)
+        try:
+            report.enforce()
+        except ProxmoxMCPError as exc:
+            _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+        _say(err_stream, f"connected: Proxmox VE {report.pve_version or 'unknown version'}")
+
+        # 8. MCP server and tools
+        try:
+            audit = AuditLogger(
+                tls_verify=settings.tls_verify,
+                token_id=str(token.token_id),
+                path=settings.audit_log_path,
+                to_stderr=settings.audit_log_path is None,
+            )
+            server = create_server(version=__version__)
+            policy = register_enabled(server, settings, client=ServerClient(client), audit=audit)
+        except ProxmoxMCPError as exc:
+            _fail(ExitCode.CONFIG, "register", exc)
+        tools = tuple(sorted(t.name for t in await server.list_tools()))
+        _say(
+            err_stream,
+            f"registered {len(tools)} tool(s) at tier {settings.effective_tier.value}"
+            + (f": {', '.join(tools)}" if tools else ""),
+        )
+        logsetup.ensure_redaction()  # L-3: after every import, before serving
+    except BaseException:
+        await client.aclose()
+        if audit is not None:
+            audit.close()
+        raise
+    return Started(
+        settings=settings,
+        token=token,
+        client=client,
+        server=server,
+        policy=policy,
+        audit=audit,
+        tools=tools,
+        pve_version=report.pve_version,
+    )
+
+
+# ---------------------------------------------------------------- entry point
+
+
+class _StderrArgumentParser(argparse.ArgumentParser):
+    """argparse that never writes to stdout (SR-34): help and version go to stderr."""
+
+    def _print_message(self, message: str, file: Any = None) -> None:  # noqa: ANN401
+        del file
+        if message:
+            sys.stderr.write(message)
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = _StderrArgumentParser(
+        prog="proxmox-mcp",
+        description="Secure-by-default MCP server for the Proxmox VE API (stdio only).",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help=f"TOML config file (absolute path); default ${CONFIG_ENV_VAR}",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="stderr log level (default INFO)",
+    )
+    parser.add_argument("--version", action="version", version=f"proxmox-mcp {__version__}")
+    return parser.parse_args(argv)
+
+
+def disable_core_dumps() -> None:
+    """SR-03: ``RLIMIT_CORE = 0`` so no core file can contain the secret."""
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+async def _serve(started: Started) -> None:
+    try:
+        await started.server.run_stdio_async()
+    finally:
+        await started.aclose()
+
+
+async def _amain(config_path: Path | None) -> ExitCode:
+    started = await startup(config_path=config_path)
+    await _serve(started)
+    return ExitCode.OK
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Console entry point. Returns the process exit status (`ExitCode`)."""
+    try:
+        args = _parse_args(argv)
+    except SystemExit as exc:  # argparse: usage error, --help or --version
+        return int(exc.code) if isinstance(exc.code, int) else ExitCode.USAGE
+    if args.config is None and not any(k.startswith(ENV_PREFIX) for k in os.environ):
+        # Nothing configured at all: show usage instead of a config error. Inert:
+        # no logging set-up, no environment change, no network.
+        _StderrArgumentParser(prog="proxmox-mcp").print_usage()
+        _say(
+            sys.stderr,
+            f"not configured: set --config or ${CONFIG_ENV_VAR} / {ENV_PREFIX}* variables",
+        )
+        return ExitCode.USAGE
+    logsetup.configure_logging(args.log_level)  # 1. before anything can log
+    try:
+        disable_core_dumps()  # 2.
+    except (OSError, ValueError):
+        _say(sys.stderr, "startup failed (rlimit): cannot disable core dumps")
+        return ExitCode.INTERNAL
+    try:
+        return asyncio.run(_amain(args.config))
+    except StartupError as exc:
+        err = exc.error
+        _log.error("startup failed", extra={"phase": exc.phase, **err.log_fields()})
+        _say(
+            sys.stderr,
+            f"startup failed ({exc.phase}): {err.safe_message()} "
+            f"[code={err.code}, correlation_id={err.correlation_id}]",
+        )
+        return exc.exit_code
+    except KeyboardInterrupt:
+        return ExitCode.INTERRUPTED
+    except Exception as exc:  # noqa: BLE001 - last-resort boundary: no traceback on stderr
+        err = to_client_error(exc)
+        _log.critical("unexpected failure", extra=err.log_fields())
+        _say(
+            sys.stderr,
+            f"failed: internal error [correlation_id={err.correlation_id}]",
+        )
+        return ExitCode.INTERNAL

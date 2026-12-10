@@ -1,0 +1,140 @@
+{
+ "description": "Malformed or surprising response bodies. 'body' is the text; 'body_b64' holds raw bytes that are not valid UTF-8 text.",
+ "items": [
+  {
+   "id": "truncated",
+   "intent": "body cut mid-object",
+   "body": "{\"data\": [{\"vmid\": 100, \"name\": \"web01\""
+  },
+  {
+   "id": "trailing_comma",
+   "intent": "trailing comma",
+   "body": "{\"data\": [1, 2, ]}"
+  },
+  {
+   "id": "single_quotes",
+   "intent": "Python-style quotes",
+   "body": "{'data': 1}"
+  },
+  {
+   "id": "nan",
+   "intent": "NaN (Python json accepts it by default)",
+   "body": "{\"data\": {\"cpu\": NaN}}"
+  },
+  {
+   "id": "infinity",
+   "intent": "Infinity (Python json accepts it by default)",
+   "body": "{\"data\": {\"cpu\": Infinity, \"mem\": -Infinity}}"
+  },
+  {
+   "id": "float_overflow",
+   "intent": "exponent overflow (Python parses it as inf)",
+   "body": "{\"data\": {\"maxmem\": 1e999}}"
+  },
+  {
+   "id": "duplicate_keys",
+   "intent": "duplicate keys (last one wins in Python)",
+   "body": "{\"data\": {\"vmid\": 100, \"vmid\": 666, \"name\": \"web01\", \"name\": \"evil\"}}"
+  },
+  {
+   "id": "duplicate_data_key",
+   "intent": "duplicate envelope key",
+   "body": "{\"data\": [], \"data\": {\"injected\": true}}"
+  },
+  {
+   "id": "bom_prefix",
+   "intent": "UTF-8 BOM before JSON",
+   "body": "\ufeff{\"data\": 1}"
+  },
+  {
+   "id": "trailing_garbage",
+   "intent": "two documents",
+   "body": "{\"data\": 1} {\"data\": 2}"
+  },
+  {
+   "id": "trailing_text",
+   "intent": "trailing junk",
+   "body": "{\"data\": 1}garbage"
+  },
+  {
+   "id": "html_error_page",
+   "intent": "proxy HTML error page",
+   "body": "<html><head><title>502 Bad Gateway</title></head><body><h1>Bad Gateway</h1></body></html>"
+  },
+  {
+   "id": "empty",
+   "intent": "empty body",
+   "body": ""
+  },
+  {
+   "id": "whitespace",
+   "intent": "whitespace only",
+   "body": "  \n\t "
+  },
+  {
+   "id": "literal_null",
+   "intent": "top-level null",
+   "body": "null"
+  },
+  {
+   "id": "top_level_array",
+   "intent": "array instead of envelope",
+   "body": "[{\"vmid\": 100}]"
+  },
+  {
+   "id": "top_level_string",
+   "intent": "string instead of envelope",
+   "body": "\"just a string\""
+  },
+  {
+   "id": "no_data_key",
+   "intent": "envelope without data",
+   "body": "{\"errors\": {\"vmid\": \"invalid\"}}"
+  },
+  {
+   "id": "data_null",
+   "intent": "data null on a success status",
+   "body": "{\"data\": null}"
+  },
+  {
+   "id": "comments",
+   "intent": "JS comment",
+   "body": "{\"data\": 1 /* comment */}"
+  },
+  {
+   "id": "raw_control_char",
+   "intent": "raw control character inside a string (rejected by strict parsers)",
+   "body": "{\"data\": \"a\u0001b\"}"
+  },
+  {
+   "id": "escaped_lone_surrogate",
+   "intent": "escaped lone surrogate (Python accepts it; the result can't be UTF-8 encoded)",
+   "body": "{\"data\": {\"name\": \"\\ud800web\"}}"
+  },
+  {
+   "id": "escaped_nul",
+   "intent": "escaped NUL inside a string",
+   "body": "{\"data\": {\"name\": \"web\\u0000\"}}"
+  },
+  {
+   "id": "unquoted_keys",
+   "intent": "unquoted keys",
+   "body": "{data: 1}"
+  },
+  {
+   "id": "invalid_utf8",
+   "intent": "invalid UTF-8 bytes",
+   "body_b64": "eyJkYXRhIjogeyJuYW1lIjogIv/+d2ViIn19"
+  },
+  {
+   "id": "utf16_body",
+   "intent": "UTF-16 encoded body with BOM",
+   "body_b64": "//57ACIAZABhAHQAYQAiADoAIAAxAH0A"
+  },
+  {
+   "id": "overlong_utf8",
+   "intent": "overlong UTF-8 sequence",
+   "body_b64": "eyJkYXRhIjogIsCvIn0="
+  }
+ ]
+}

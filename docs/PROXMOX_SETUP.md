@@ -1,0 +1,546 @@
+# Preparing Proxmox VE for proxmox-mcp
+
+This guide sets up the Proxmox side with least privilege: a dedicated user,
+one custom role per capability tier, and one privilege-separated, expiring
+API token per tier, with ACLs on specific pools, nodes and storages rather
+than on `/`. It also covers TLS trust and storing the token secret.
+
+The role definitions follow SR-35 and the token rules follow SR-36 in
+[`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md).
+Commands were checked against the `pveum(1)` man page and the User
+Management chapter of the Proxmox VE 9.3 documentation, and privilege checks
+against the qemu-server and pve-container sources. Target platforms are
+PVE 8.x and 9.x.
+
+Run the `pveum` commands as `root` on any cluster node. The configuration is
+cluster-wide, so you only do it once.
+
+## Contents
+
+1. [Overview](#1-overview)
+2. [Choose the scope: pool, nodes, storages](#2-choose-the-scope-pool-nodes-storages)
+3. [Create the user](#3-create-the-user)
+4. [Create the roles](#4-create-the-roles)
+5. [Create the tokens](#5-create-the-tokens)
+6. [Set the ACLs](#6-set-the-acls)
+7. [Verify effective permissions](#7-verify-effective-permissions)
+8. [Accepted risk: `VM.Snapshot` allows rollback and delete](#8-accepted-risk-vmsnapshot-allows-rollback-and-delete)
+9. [TLS: trust the cluster CA](#9-tls-trust-the-cluster-ca)
+10. [Store the token secret](#10-store-the-token-secret)
+11. [Rotation and revocation](#11-rotation-and-revocation)
+12. [What never to grant](#12-what-never-to-grant)
+
+## 1. Overview
+
+| Object | Name used in this guide | Purpose |
+|---|---|---|
+| User | `mcp@pve` | Service account. No password, never used to log in. |
+| Pool | `mcp` | The guests the server may see and act on. |
+| Roles | `MCPGuestRead`, `MCPGuestLifecycle`, `MCPGuestDestructive` | Guest privileges, one role per server tier. Granted on the pool. |
+| Roles | `MCPNodeAudit`, `MCPStorageAudit` | `Sys.Audit` and `Datastore.Audit`. Granted on nodes and storages, for every tier. |
+| Tokens | `mcp@pve!read`, `mcp@pve!lifecycle`, `mcp@pve!destructive` | One per tier, `--privsep 1`, with an expiry. |
+
+For each tier, the privileges a token ends up with are exactly the SR-35
+set for that tier. They are split over two or three roles so that each
+privilege is granted only on the path that needs it (see
+[section 4](#4-create-the-roles) for why `Sys.Audit` must stay off guest
+paths).
+
+Create only the tokens you need. If you only ever run the server at the
+`read` tier, create only the `read` token and skip the lifecycle and
+destructive roles.
+
+Each server deployment runs at one tier and uses the token for that tier.
+Even if the server were compromised, or the token stolen, Proxmox would
+still refuse anything above that token's role.
+
+### Why privilege-separated tokens
+
+A Proxmox API token is either:
+
+- **privilege-separated** (`--privsep 1`, the default): the token has only
+  the ACLs granted to the token itself. Its effective permissions are the
+  **intersection** of the user's permissions and the token's.
+- **full privilege** (`--privsep 0`): the token has exactly the user's
+  permissions.
+
+With privilege separation you can issue several tokens from one user, each
+with a different role, and revoke or rotate one without touching the
+others. A full-privilege token would carry the user's widest role, so a
+`read` deployment would hold `destructive` rights. Never create a
+`--privsep 0` token for `mcp@pve`.
+
+Because of the intersection rule, ACLs go on **both** the user and the
+token. The user's ACL is the ceiling (the highest tier you issue a token
+for); each token's ACL picks its tier.
+
+## 2. Choose the scope: pool, nodes, storages
+
+Grant on the narrowest path that works (SR-35):
+
+| Path | What it covers | Notes |
+|---|---|---|
+| `/pool/<pool>` | the guests (and storages) in the pool | Recommended for guests. ACLs on a pool are inherited by its members. |
+| `/vms/<vmid>` | a single guest | Fine for a handful of guests; one ACL line per guest. |
+| `/nodes/<node>` | node status, the node's task list | Needed for `Sys.Audit` (node status, other users' tasks). One line per node. |
+| `/storage/<storeid>` | one storage | `Datastore.Audit` to list storage and content. One line per storage. |
+| `/vms`, `/storage`, `/` | everything | Avoid. `Sys.Audit` on `/` exposes cluster and access configuration. |
+
+A pool is easiest to maintain: adding a guest to the pool brings it into
+scope, and removing it takes it out. Only an account with `Pool.Allocate`
+can change pool membership, and `mcp@pve` never gets that.
+
+```sh
+pveum pool add mcp --comment "Guests managed by proxmox-mcp"
+pveum pool modify mcp --vms 101,102,103
+```
+
+`pveum pool add` takes no `--vms`; members are added with `pool modify`.
+To remove a guest later: `pveum pool modify mcp --vms 103 --delete 1`. A
+guest can be in only one pool; `--allow-move 1` moves it from another pool.
+
+The server also has its own node and VMID allowlists (configuration). Those
+are a second layer; the Proxmox ACL is the backstop.
+
+In the commands below, replace `mcp` (pool), `pve1` (node) and `local-lvm`
+(storage) with your own. Repeat the node and storage lines for each node
+and storage the server should see.
+
+## 3. Create the user
+
+```sh
+pveum user add mcp@pve --comment "proxmox-mcp service account"
+```
+
+The user gets no password (no `--password`), so it cannot log in to the web
+UI or request a ticket. Only its API tokens are used. Use the `pve` realm
+(local to Proxmox), not `pam`: a `pam` user needs a matching Linux account
+on the nodes, which this account doesn't need. Never use `root@pam`; the
+server refuses root tokens at startup (SR-37).
+
+## 4. Create the roles
+
+Custom role names may not start with `PVE`.
+
+```sh
+# Node and storage visibility, used by every tier
+pveum role add MCPNodeAudit    --privs "Sys.Audit"
+pveum role add MCPStorageAudit --privs "Datastore.Audit"
+
+# Guest roles, one per tier
+pveum role add MCPGuestRead \
+  --privs "VM.Audit"
+pveum role add MCPGuestLifecycle \
+  --privs "VM.Audit,VM.PowerMgmt,VM.Snapshot"
+pveum role add MCPGuestDestructive \
+  --privs "VM.Audit,VM.PowerMgmt,VM.Snapshot,VM.Snapshot.Rollback,VM.Allocate,VM.Config.Options,VM.Config.CPU,VM.Config.Memory"
+```
+
+Per tier, this adds up to exactly the SR-35 privileges:
+
+| Tier | On `/pool/<pool>` | On `/nodes/<node>` | On `/storage/<id>` | Total |
+|---|---|---|---|---|
+| `read` | `MCPGuestRead` | `MCPNodeAudit` | `MCPStorageAudit` | `VM.Audit`, `Sys.Audit`, `Datastore.Audit` |
+| `lifecycle` | `MCPGuestLifecycle` | `MCPNodeAudit` | `MCPStorageAudit` | read + `VM.PowerMgmt`, `VM.Snapshot` |
+| `destructive` | `MCPGuestDestructive` | `MCPNodeAudit` | `MCPStorageAudit` | lifecycle + `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` |
+
+**Why `Sys.Audit` is not in the guest roles.** From PVE 9.0, the QEMU
+monitor API (`POST /nodes/<node>/qemu/<vmid>/monitor`) accepts `Sys.Audit`
+on `/vms/<vmid>`, and needs no further privilege for the HMP `info` and
+`help` commands. A role containing `Sys.Audit` granted on a pool would let
+the `read` token run `info` commands against every guest in the pool. That
+is far more than the server needs. Keep `Sys.Audit` on `/nodes/<node>` only.
+(On PVE 8 the monitor needed `VM.Monitor`, but the split costs nothing
+there either.)
+
+`Sys.Audit` on `/nodes/<node>` does disclose something: read-only host
+information such as node status, disks, network configuration, installed
+package versions and other users' tasks on that node. If a token leaks,
+the holder can read that, but can't change anything with it. We accept
+this because node status and the task list need it; it is one more reason
+to keep token expiry short.
+
+Notes:
+
+- `Pool.Audit` is optional for `read`. The v1 tools don't need it.
+- `MCPGuestDestructive` has no `VM.Config.Disk`, `VM.Config.Network`,
+  `Datastore.AllocateSpace` or `SDN.Use`, because v1 has no disk or NIC
+  tools.
+- **Container hostname.** Proxmox checks `VM.Config.Network`, not
+  `VM.Config.Options`, for the LXC keys `hostname`, `nameserver` and
+  `searchdomain`. `pve_update_container_config` therefore doesn't accept
+  them (D-04), and the role doesn't need `VM.Config.Network`. Don't add it:
+  it also allows changing the guest's network interfaces through the API.
+- **Tags.** Changing tags needs `VM.Config.Options`, and also has to pass
+  the datacenter tag settings (`user-tag-access`). Tags listed in
+  `registered-tags` need `Sys.Modify` on `/`, which this account never
+  gets, so the server cannot set or remove those tags.
+- Do not use the built-in `Administrator`, `PVEAdmin` or `PVEVMAdmin`
+  roles. They carry privileges from the [never list](#12-what-never-to-grant).
+
+## 5. Create the tokens
+
+Pick an expiry. 90 days is a reasonable default; the value is a Unix
+timestamp in seconds. `date -d` is GNU date, which Proxmox nodes have.
+
+```sh
+EXPIRE=$(date -d '+90 days' +%s)
+
+pveum user token add mcp@pve read        --privsep 1 --expire "$EXPIRE" --comment "proxmox-mcp read tier"
+pveum user token add mcp@pve lifecycle   --privsep 1 --expire "$EXPIRE" --comment "proxmox-mcp lifecycle tier"
+pveum user token add mcp@pve destructive --privsep 1 --expire "$EXPIRE" --comment "proxmox-mcp destructive tier"
+```
+
+Each command prints the full token ID (`mcp@pve!read`) and the secret
+(`value`, a UUID). **The secret is shown only once** and cannot be
+retrieved later. Put it straight into the secret file
+([section 10](#10-store-the-token-secret)). Don't paste it into a chat
+window, an MCP client prompt, a ticket or a shell history.
+
+`--privsep 1` is the default, but write it anyway so the intent is explicit.
+If `--expire` is omitted the token expires with the user, which by default
+means never.
+
+If your PVE version has a datacenter token policy, you can enforce expiry
+and privilege separation cluster-wide. For example, a 90-day maximum
+lifetime:
+
+```sh
+pvesh set /cluster/options --token-policy max-lifetime=7776000
+```
+
+The policy is checked only when a token is created or modified.
+
+## 6. Set the ACLs
+
+ACLs go on both the **user** (`--users`) and each **token** (`--tokens`).
+Quote token IDs; `!` is special in interactive shells.
+
+```sh
+# User ceiling: the guest role of the HIGHEST TIER YOU ACTUALLY DEPLOY.
+# This example deploys all three tiers, so it uses MCPGuestDestructive.
+# For a read-only deployment, use MCPGuestRead here instead.
+pveum acl modify /pool/mcp          --users mcp@pve --roles MCPGuestDestructive
+pveum acl modify /nodes/pve1        --users mcp@pve --roles MCPNodeAudit
+pveum acl modify /storage/local-lvm --users mcp@pve --roles MCPStorageAudit
+
+# read token
+pveum acl modify /pool/mcp          --tokens 'mcp@pve!read' --roles MCPGuestRead
+pveum acl modify /nodes/pve1        --tokens 'mcp@pve!read' --roles MCPNodeAudit
+pveum acl modify /storage/local-lvm --tokens 'mcp@pve!read' --roles MCPStorageAudit
+
+# lifecycle token
+pveum acl modify /pool/mcp          --tokens 'mcp@pve!lifecycle' --roles MCPGuestLifecycle
+pveum acl modify /nodes/pve1        --tokens 'mcp@pve!lifecycle' --roles MCPNodeAudit
+pveum acl modify /storage/local-lvm --tokens 'mcp@pve!lifecycle' --roles MCPStorageAudit
+
+# destructive token
+pveum acl modify /pool/mcp          --tokens 'mcp@pve!destructive' --roles MCPGuestDestructive
+pveum acl modify /nodes/pve1        --tokens 'mcp@pve!destructive' --roles MCPNodeAudit
+pveum acl modify /storage/local-lvm --tokens 'mcp@pve!destructive' --roles MCPStorageAudit
+```
+
+Skip the blocks for tokens you didn't create.
+
+Keep the user's guest role at the highest tier you actually deploy, not
+`MCPGuestDestructive` by default. The user's ACL is the ceiling for every
+token, and a token created by mistake without privilege separation
+(`--privsep 0`) gets exactly the user's rights. If you later add a higher
+tier, raise the user's role at the same time:
+
+```sh
+pveum acl modify /pool/mcp --users mcp@pve --roles MCPGuestLifecycle
+pveum acl delete /pool/mcp --users mcp@pve --roles MCPGuestRead
+```
+
+### Protect guests from deletion
+
+The server never lets the model change a guest's `protection` flag. Set it
+on every guest you care about. Proxmox then refuses to delete the guest
+(and its disks) until someone with the right privileges clears the flag,
+which `mcp@pve` can't do:
+
+```sh
+qm  set 101 --protection 1   # VM
+pct set 102 --protection 1   # container
+```
+
+This is a backstop for `pve_delete_vm` and `pve_delete_container`, which
+are otherwise allowed by `VM.Allocate` on the destructive token.
+
+Power, snapshot, delete and config operations are all checked against the
+guest (`/vms/<vmid>`, inherited from the pool). Nodes and storages only
+need read access for every tier.
+
+`--propagate` defaults to `1`. That is what makes the pool ACL reach its
+members. `/nodes/<node>` and `/storage/<id>` have no child paths the server
+uses, so propagation there changes nothing.
+
+If you don't use a pool, replace the `/pool/mcp` lines with one line per
+guest on `/vms/<vmid>`.
+
+## 7. Verify effective permissions
+
+```sh
+pveum user token permissions mcp@pve read
+pveum user token permissions mcp@pve lifecycle --path /pool/mcp
+pveum acl list
+```
+
+Check that each token shows only its tier's privileges, and only on the
+pool, node and storage paths you chose, and on the `/vms/<vmid>` paths of
+the pool's members. `Sys.Audit` should appear only on `/nodes/<node>`.
+Nothing should appear on `/`, `/vms`, `/storage` or `/access`.
+
+The server runs the same check at startup (`GET /access/permissions`,
+SR-37). It warns about privileges above the configured tier, privileges on the
+[never list](#12-what-never-to-grant), `Sys.Audit` on any `/vms` or
+`/pool` path, and privilege names it doesn't recognise. It refuses to start if the token
+holds `Permissions.Modify`, `User.Modify`, `Realm.*`, `Sys.Modify` or
+`Sys.Console`, or belongs to `root@pam`.
+
+## 8. Accepted risk: `VM.Snapshot` allows rollback and delete
+
+The server puts `pve_create_snapshot` in the `lifecycle` tier, and snapshot
+rollback and delete in `destructive` (D-01.3). Proxmox doesn't split
+privileges the same way. In the qemu-server API:
+
+| Operation | Accepted privileges on `/vms/<vmid>` |
+|---|---|
+| create snapshot | `VM.Snapshot` |
+| delete snapshot | `VM.Snapshot` |
+| roll back snapshot | `VM.Snapshot` **or** `VM.Snapshot.Rollback` |
+
+So the boundary between "take a snapshot" and "roll back or delete a
+snapshot" is enforced by this server, not by Proxmox. Someone who steals
+the `lifecycle` token and calls the Proxmox API directly can roll back a
+guest, losing everything since the snapshot, or delete its snapshots.
+
+What reduces the risk:
+
+- One token per tier, as above. The `read` token has no `VM.Snapshot`, so
+  stealing it doesn't help.
+- Keep the pool small, and the `lifecycle` token's expiry short.
+- If that risk is unacceptable, leave `VM.Snapshot` out of
+  `MCPGuestLifecycle`. The lifecycle tier then can't create snapshots
+  (Proxmox returns 403 for `pve_create_snapshot`), but power operations
+  still work:
+
+  ```sh
+  pveum role modify MCPGuestLifecycle --privs "VM.Audit,VM.PowerMgmt"
+  ```
+
+  Without `--append 1`, `role modify --privs` replaces the role's privilege
+  list.
+
+`MCPGuestDestructive` needs both: `VM.Snapshot.Rollback` for rollback and
+`VM.Snapshot` for snapshot delete (`VM.Snapshot.Rollback` does not allow
+delete).
+
+## 9. TLS: trust the cluster CA
+
+Keep TLS verification on. Every Proxmox cluster has its own CA, created at
+install time, which signs each node's default certificate
+(`/etc/pve/nodes/<node>/pve-ssl.pem`). The CA certificate is
+`/etc/pve/pve-root-ca.pem`, which is the same on every node. Give the
+server that file as its CA bundle.
+
+Copy it to the machine that runs the server:
+
+```sh
+mkdir -p ~/.config/proxmox-mcp
+scp root@pve1:/etc/pve/pve-root-ca.pem ~/.config/proxmox-mcp/pve-root-ca.pem
+```
+
+The CA certificate is public, so it doesn't need to be secret, but make sure
+it is the right one. Compare the fingerprint with the one on the node,
+over a channel you already trust (console, existing SSH session):
+
+```sh
+# on the node
+openssl x509 -in /etc/pve/pve-root-ca.pem -noout -subject -fingerprint -sha256
+# on the server host
+openssl x509 -in ~/.config/proxmox-mcp/pve-root-ca.pem -noout -subject -fingerprint -sha256
+```
+
+Use a hostname or IP address that is in the node certificate's subject
+alternative names:
+
+```sh
+openssl x509 -in /etc/pve/nodes/pve1/pve-ssl.pem -noout -ext subjectAltName
+```
+
+Test the connection without sending a token. A `401` means TLS worked and
+the API wants authentication; a certificate error means the CA or hostname
+is wrong:
+
+```sh
+curl --cacert ~/.config/proxmox-mcp/pve-root-ca.pem -sS -o /dev/null \
+  -w '%{http_code}\n' https://pve1.example.lan:8006/api2/json/version
+```
+
+If you replaced the node certificate (ACME/Let's Encrypt or your own CA,
+stored as `pveproxy-ssl.pem`), `pve-root-ca.pem` is **not** its issuer. Use
+the CA that issued that certificate instead. If you leave `ca_bundle`
+unset, the server trusts the operating system's CA store (at OpenSSL's
+compiled-in paths; `SSL_CERT_FILE` and `SSL_CERT_DIR` are ignored). That
+works for a public ACME certificate, or for an internal CA you installed
+with `update-ca-certificates`. See
+[CONFIGURATION.md](CONFIGURATION.md#tls).
+
+`ca_bundle` must be the **CA** certificate (`pve-root-ca.pem`), not the
+node's own certificate (`pve-ssl.pem`). The server does not trust a leaf
+certificate on its own (no partial-chain trust), so pointing `ca_bundle` at
+`pve-ssl.pem` fails verification.
+
+Server configuration (paths must be absolute; TOML does not expand `~`):
+
+```toml
+base_url  = "https://pve1.example.lan:8006"
+ca_bundle = "/home/you/.config/proxmox-mcp/pve-root-ca.pem"
+```
+
+Don't turn verification off to make an error go away. The server has a
+`tls_insecure_skip_verify` flag (SR-27), but it warns on every start and
+refuses any tier above `read` without a second acknowledgement flag.
+Without verification, anyone on the network path can read the token from
+the first request. Certificate fingerprint pinning is not in v1 (D-01.2).
+
+## 10. Store the token secret
+
+The server reads the token secret from either a file or an environment
+variable. **Use the file.**
+
+### Recommended: secret file, mode 0600
+
+The file must be a regular file owned by the user that runs the server,
+with mode `0600` or `0400`. The server refuses to start otherwise (SR-02),
+including for group-readable files and symlinks to files owned by someone
+else. It strips one trailing newline.
+
+Run this as the user that runs the server (usually your desktop user,
+because the MCP client launches the server as a child process). Paste the
+secret, press Enter, then Ctrl-D:
+
+```sh
+mkdir -p -m 0700 ~/.config/proxmox-mcp
+( umask 077 && cat > ~/.config/proxmox-mcp/token-read.secret )
+stat -c '%a %U %F' ~/.config/proxmox-mcp/token-read.secret   # expect: 600 <you> regular file
+```
+
+Typing the secret into `cat` keeps it out of shell history and the process
+list, which `echo SECRET > file` would not.
+
+```toml
+tier              = "read"
+token_id          = "mcp@pve!read"
+token_secret_file = "/home/you/.config/proxmox-mcp/token-read.secret"
+```
+
+The MCP client configuration then only contains a path, no secret. The
+server finds its config file through `PROXMOX_MCP_CONFIG`:
+
+```json
+{
+  "mcpServers": {
+    "proxmox": {
+      "command": "proxmox-mcp",
+      "env": {
+        "PROXMOX_MCP_CONFIG": "/home/you/.config/proxmox-mcp/config.toml"
+      }
+    }
+  }
+}
+```
+
+The config file must be owned by you (or root), must not be group- or
+world-writable, and must not be a symlink. All keys are in
+[CONFIGURATION.md](CONFIGURATION.md).
+
+### Weaker: environment variable
+
+The server also accepts the secret in `PROXMOX_MCP_TOKEN_SECRET`. That is
+weaker:
+
+- MCP clients keep `env` values in their JSON config file in plaintext.
+  That file is often world-readable by default, synced, backed up, or
+  shared when someone posts their config for help.
+- The server removes the variable from its own environment after reading
+  it (SR-03), but `/proc/<pid>/environ` still holds the initial
+  environment for the life of the process, readable by the same user and
+  by root.
+
+Use it only where a file isn't possible, such as a container that injects
+secrets as environment variables. Then make sure the client config file is
+mode `0600`.
+
+## 11. Rotation and revocation
+
+### Rotate
+
+Option A: regenerate in place. The old secret stops working immediately,
+so the server fails until you update the file and restart it:
+
+```sh
+pveum user token modify mcp@pve read --regenerate 1 --expire "$(date -d '+90 days' +%s)"
+```
+
+The new secret is shown once, as on creation.
+
+Option B: no gap. Create a new token (e.g. `read-2027q1`) with the same
+ACLs as in [section 6](#6-set-the-acls), switch the server's `token_id` and
+secret file to it, restart, then delete the old token.
+
+Rotate on a schedule (before the expiry), and immediately if a secret may
+have leaked: in a log, a chat, a screenshot, a backup of the client config.
+
+Extending only the expiry, without a new secret, is
+`pveum user token modify mcp@pve read --expire <timestamp>`. Prefer a new
+secret.
+
+### Revoke
+
+```sh
+pveum user token delete mcp@pve lifecycle    # 'token remove' is an alias
+pveum acl list                               # check for leftover entries for the token
+```
+
+If a leftover ACL entry for the deleted token remains, remove it with
+`pveum acl delete <path> --tokens '<token>' --roles <role>`.
+
+To stop every token of the account at once (for example, while you
+investigate), disable the user:
+
+```sh
+pveum user modify mcp@pve --enable 0
+```
+
+Disabling or deleting the user blocks new requests. Tasks Proxmox has
+already started (a running shutdown, a snapshot) are not cancelled.
+
+## 12. What never to grant
+
+None of the v1 tools need these. Granting any of them makes the server
+warn at startup, and some make it refuse to start (SR-37):
+
+- Access and users: `Permissions.Modify`, `User.Modify`,
+  `Group.Allocate`, `Realm.Allocate`, `Realm.AllocateUser`
+- System: `Sys.Modify`, `Sys.PowerMgmt`, `Sys.Console`, `Sys.Syslog`,
+  `Sys.Incoming`, `Sys.AccessNetwork`
+- Guests: `VM.Console`, `VM.Monitor` (PVE 8 and earlier only),
+  `VM.GuestAgent.*`, `VM.Migrate`, `VM.Backup`, `VM.Clone`
+- Storage and pools: `Datastore.Allocate`, `Datastore.AllocateTemplate`,
+  `Pool.Allocate`
+- SDN and mappings: `SDN.Allocate`, `Mapping.Modify`, `Mapping.Use`
+- Built-in roles: `Administrator`, `PVEAdmin`, `PVEVMAdmin`
+
+Also never grant `Sys.Audit` on `/`, `/vms`, `/vms/<vmid>` or
+`/pool/<pool>` (see [section 4](#4-create-the-roles)).
+
+PVE 8 and 9 differ here. `VM.Monitor` exists only up to PVE 8; PVE 9.0
+removed it and checks QEMU monitor access against `Sys.Audit` instead,
+which is why `Sys.Audit` stays off guest paths. `VM.GuestAgent.*` is a
+single privilege on PVE 8 and is split on PVE 9 (`VM.GuestAgent.Audit`,
+`.FileRead`, `.FileWrite`, `.FileSystemMgmt`, `.Unrestricted`). The
+server's startup check matches names as strings and `VM.GuestAgent.*` by
+prefix, so it handles both versions.
