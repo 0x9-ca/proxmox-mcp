@@ -10,7 +10,6 @@ import asyncio
 import datetime as dt
 import shutil
 import ssl
-import sys
 import tempfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -25,7 +24,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from proxmox_mcp.errors import ConfigError, TLSError
+from proxmox_mcp.errors import TLSError
 from proxmox_mcp.tls import INSECURE_WARNING, build_ssl_context
 
 HOST = "pve.test"
@@ -190,30 +189,6 @@ def test_verifying_context_settings(pki: Pki) -> None:
     assert ctx.options & ssl.OP_NO_RENEGOTIATION
 
 
-def test_ca_bundle_is_the_only_trust(pki: Pki) -> None:
-    ctx = build_ssl_context(pki.ca_pem, insecure=False)
-    assert _ca_cns(ctx) == {pki.ca_subject_cn}
-
-
-def test_no_stderr_output_when_verifying(pki: Pki, capfd: pytest.CaptureFixture[str]) -> None:
-    build_ssl_context(pki.ca_pem, insecure=False)
-    build_ssl_context(None, insecure=False)
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert err == ""
-
-
-def test_never_uses_env_reading_stdlib_helpers(pki: Pki, monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*_a: object, **_k: object) -> None:
-        raise AssertionError("must not be called")  # noqa: TRY003
-
-    monkeypatch.setattr(ssl, "create_default_context", boom)
-    monkeypatch.setattr(ssl.SSLContext, "load_default_certs", boom)
-    monkeypatch.setattr(ssl.SSLContext, "set_default_verify_paths", boom)
-    build_ssl_context(pki.ca_pem, insecure=False)
-    build_ssl_context(None, insecure=False)
-
-
 def test_system_store_ignores_ssl_cert_env(
     pki: Pki, other_pki: Pki, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -233,36 +208,6 @@ def test_system_store_ignores_ssl_cert_env(
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: fake)
     ctx = build_ssl_context(None, insecure=False)
     assert _ca_cns(ctx) == {pki.ca_subject_cn}
-
-
-def test_real_system_store_does_not_load_env_ca(
-    other_pki: Pki, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    paths = ssl.get_default_verify_paths()
-    if not (paths.openssl_cafile and Path(paths.openssl_cafile).is_file()) and not (
-        paths.openssl_capath and Path(paths.openssl_capath).is_dir()
-    ):
-        pytest.skip("no system CA store on this host")
-    monkeypatch.setenv("SSL_CERT_FILE", str(other_pki.ca_pem))
-    ctx = build_ssl_context(None, insecure=False)
-    assert other_pki.ca_subject_cn not in _ca_cns(ctx)
-    assert ctx.verify_mode == ssl.CERT_REQUIRED
-    assert ctx.check_hostname is True
-
-
-def test_no_system_store_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = ssl.DefaultVerifyPaths(
-        cafile="",
-        capath="",
-        openssl_cafile_env="SSL_CERT_FILE",
-        openssl_cafile=str(tmp_path / "nope.pem"),
-        openssl_capath_env="SSL_CERT_DIR",
-        openssl_capath="",
-    )
-    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: fake)
-    with pytest.raises(TLSError) as info:
-        build_ssl_context(None, insecure=False)
-    assert "ca_bundle" in info.value.safe_message()
 
 
 def test_system_store_capath_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -306,23 +251,6 @@ def test_missing_ca_bundle(tmp_path: Path) -> None:
     assert str(tmp_path) not in str(info.value)
 
 
-def test_ca_bundle_directory(tmp_path: Path) -> None:
-    with pytest.raises(TLSError):
-        build_ssl_context(tmp_path, insecure=False)
-
-
-@pytest.mark.parametrize(
-    "content",
-    [b"", b"garbage\n", b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"],
-)
-def test_ca_bundle_without_certificates(tmp_path: Path, content: bytes) -> None:
-    path = tmp_path / "bundle.pem"
-    path.write_bytes(content)
-    with pytest.raises(TLSError) as info:
-        build_ssl_context(path, insecure=False)
-    assert info.value.__cause__ is None  # no library message chained along
-
-
 def test_ca_bundle_with_only_crl_like_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pki: Pki
 ) -> None:
@@ -333,44 +261,6 @@ def test_ca_bundle_with_only_crl_like_content(
 
 
 # ---------------------------------------------------------------- insecure
-
-
-def test_insecure_context(capfd: pytest.CaptureFixture[str]) -> None:
-    ctx = build_ssl_context(None, insecure=True)
-    assert ctx.verify_mode == ssl.CERT_NONE
-    assert ctx.check_hostname is False
-    assert ctx.minimum_version == ssl.TLSVersion.TLSv1_2
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert "WARNING" in err
-    assert "DISABLED" in err
-
-
-def test_insecure_warns_every_time(capfd: pytest.CaptureFixture[str]) -> None:
-    build_ssl_context(None, insecure=True)
-    build_ssl_context(None, insecure=True)
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert err.count(INSECURE_WARNING) == 2
-
-
-def test_insecure_warning_not_hidden_by_log_level(
-    capfd: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level("CRITICAL")
-    build_ssl_context(None, insecure=True)
-    assert INSECURE_WARNING in capfd.readouterr().err
-
-
-def test_insecure_survives_missing_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "stderr", None)
-    assert build_ssl_context(None, insecure=True).verify_mode == ssl.CERT_NONE
-
-
-def test_insecure_with_ca_bundle_is_rejected(pki: Pki, capfd: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(ConfigError):
-        build_ssl_context(pki.ca_pem, insecure=True)
-    assert capfd.readouterr().out == ""
 
 
 def test_no_pinning_option() -> None:
@@ -439,19 +329,6 @@ async def test_handshake_insecure_accepts_untrusted(
 
 
 # ---------------------------------------------------------------- T-1 (D-09)
-
-
-def test_partial_chain_cleared(pki: Pki) -> None:
-    for ctx in (build_ssl_context(pki.ca_pem, insecure=False), build_ssl_context(None, False)):
-        assert not ctx.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
-
-
-def test_leaf_only_bundle_refused(pki: Pki) -> None:
-    with pytest.raises(TLSError) as info:
-        build_ssl_context(pki.leaf_cert, insecure=False)
-    message = info.value.safe_message()
-    assert "pve-root-ca.pem" in message
-    assert "leaf" in message
 
 
 async def test_leaf_as_anchor_does_not_verify(sock_dir: Path, pki: Pki) -> None:

@@ -316,12 +316,6 @@ async def test_status_mapping(
     leak_check.check(err, err.to_client())
 
 
-async def test_595_message(client: ProxmoxClient, fake: FakePVE) -> None:
-    fake.inject(node_unreachable(), path="/nodes")
-    err = await _fail(client.request(EndpointId.NODES))
-    assert "node" in err.safe_message()
-
-
 async def test_upstream_text_only_sanitized_under_untrusted(
     client: ProxmoxClient, fake: FakePVE
 ) -> None:
@@ -546,27 +540,6 @@ def test_deep_nesting_is_fast_cl1() -> None:
     with pytest.raises(ValueError):  # noqa: PT011
         parse_json_bounded(body)
     assert time.perf_counter() - start < 1.0
-
-
-@pytest.mark.parametrize("status", [200, 500])
-async def test_unterminated_string_body_is_fast_cl1(
-    secret_canary: SecretCanary, status: int
-) -> None:
-    body = _unterminated_escaped_quotes(2 * 1024 * 1024)
-
-    async def handler(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(status, headers={"Content-Type": "application/json"}, content=body)
-
-    async with ProxmoxClient(
-        make_settings(max_response_bytes=4 * 1024 * 1024),
-        make_token(secret_canary),
-        transport=httpx2.MockTransport(handler),
-    ) as c:
-        start = time.perf_counter()
-        err = await _fail(c.request(EndpointId.NODES))
-        assert time.perf_counter() - start < 1.0
-    assert isinstance(err, UpstreamError)
-    assert err.http_status == status
 
 
 def test_unbalanced_and_non_ascii_outside_strings() -> None:

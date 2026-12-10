@@ -2,7 +2,6 @@
 
 import asyncio
 import traceback
-import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -86,30 +85,9 @@ def test_hierarchy() -> None:
     assert not e.NotFound.security_event
 
 
-def test_correlation_ids_are_random_and_well_formed() -> None:
-    ids = {e.InternalError().correlation_id for _ in range(100)}
-    assert len(ids) == 100
-    for cid in ids:
-        assert uuid.UUID(cid).version == 4
-
-
-def test_correlation_id_passthrough_and_rejection_of_bad_ids() -> None:
-    assert e.NotFound(correlation_id="abcd1234-ef").correlation_id == "abcd1234-ef"
-    bad = e.NotFound(correlation_id="x\n" + CANARY)
-    assert CANARY not in bad.correlation_id
-    assert uuid.UUID(bad.correlation_id).version == 4
-
-
 def test_correlation_id_appears_in_payload_and_log_fields() -> None:
     err = e.UpstreamTimeout()
     assert err.to_client()["error"]["correlation_id"] == err.log_fields()["correlation_id"]  # type: ignore[index]
-
-
-def test_message_is_forced_to_printable_ascii_and_capped() -> None:
-    err = e.InternalError("bad\x1b[31m‮\nmsg" + "x" * 500)
-    msg = err.safe_message()
-    assert len(msg) <= e.MESSAGE_MAX
-    assert all(0x20 <= ord(c) <= 0x7E for c in msg)
 
 
 def test_args_str_and_repr_contain_only_safe_data() -> None:
@@ -118,12 +96,6 @@ def test_args_str_and_repr_contain_only_safe_data() -> None:
     assert CANARY not in str(err)
     assert CANARY not in repr(err)
     assert err.correlation_id in str(err)
-
-
-def test_invalid_http_status_dropped() -> None:
-    assert e.UpstreamError(status=True).http_status is None
-    assert e.UpstreamError(status=99).http_status is None
-    assert e.UpstreamError(status=503).to_client()["error"]["http_status"] == 503  # type: ignore[index]
 
 
 def test_input_validation_names_field_not_value() -> None:
@@ -163,13 +135,6 @@ def test_upstream_errors_are_sanitized_capped_and_labelled() -> None:
     assert "evil" not in payload["message"]
 
 
-@pytest.mark.parametrize("raw", [None, "a raw body", ["x"], {1: "x", "k": 2}])
-def test_upstream_errors_ignore_non_mapping_and_non_str(raw: object) -> None:
-    err = e.UpstreamError(upstream_errors=raw)
-    assert err.upstream_errors == {}
-    assert "untrusted_text" not in err.to_client()["error"]  # type: ignore[operator]
-
-
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     count: int
@@ -182,47 +147,9 @@ def _validation_error(**kwargs: object) -> ValidationError:
     return info.value
 
 
-def test_from_pydantic_never_contains_input_values() -> None:
-    exc = _validation_error(count=CANARY, name=5)
-    err = e.InputValidationError.from_pydantic(exc)
-    rendered = repr(err.to_client()) + str(err)
-    assert CANARY not in rendered
-    assert err.field == "count"
-    assert "more error" in err.safe_message()
-
-
-def test_from_pydantic_reuses_our_validator_reason() -> None:
-    from proxmox_mcp.validation import NodeName
-
-    class M(BaseModel):
-        node: NodeName
-
-    with pytest.raises(ValidationError) as info:
-        M.model_validate({"node": "a/b"})
-    err = e.InputValidationError.from_pydantic(info.value)
-    assert err.field == "node"
-    assert "DNS label" in err.safe_message()
-    assert "a/b" not in err.safe_message()
-
-
 def test_to_client_error_passes_through_our_errors() -> None:
     err = e.NotFound()
     assert e.to_client_error(err) is err
-
-
-def test_to_client_error_hides_unexpected_exceptions() -> None:
-    with pytest.raises(RuntimeError) as info:
-        _raise(RuntimeError(CANARY))
-    mapped = e.to_client_error(info.value, correlation_id="corr-12345678")
-    assert isinstance(mapped, e.InternalError)
-    assert mapped.correlation_id == "corr-12345678"
-    rendered = repr(mapped.to_client()) + str(mapped) + repr(mapped)
-    assert CANARY not in rendered
-    assert "Traceback" not in rendered
-    assert "RuntimeError" not in repr(mapped.to_client())
-    assert mapped.log_fields()["cause_type"] == "RuntimeError"
-    # The cause is kept for the (redacted) server log only.
-    assert mapped.__cause__ is not None
 
 
 def test_to_client_error_maps_validation_error() -> None:

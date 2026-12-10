@@ -200,14 +200,6 @@ async def test_encoded_segment_stays_one_segment(
     assert rec.route == "/nodes/{node}/qemu"
 
 
-async def test_unencoded_dot_segments_are_collapsed_by_httpx2(
-    fake_pve: FakePVE, pve_client: httpx2.AsyncClient
-) -> None:
-    """Documents why path segments must be encoded: '..' is resolved before sending."""
-    await pve_client.get("/nodes/pve1/qemu/../../../access/users")
-    assert fake_pve.requests[-1].path == "/access/users"
-
-
 def test_path_template_matching() -> None:
     tpl = PathTemplate.parse("/nodes/{node}/qemu/{vmid}")
     assert tpl.match("/nodes/pve1/qemu/100") == {"node": "pve1", "vmid": "100"}

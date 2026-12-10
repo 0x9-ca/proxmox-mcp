@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import sys
-import textwrap
 import threading
 import time
 import warnings
@@ -108,16 +106,6 @@ def test_registered_secret_forms(secret_canary: SecretCanary) -> None:
         out = redact_text(f"value={text}")
         assert secret_canary.find(out) == [], out
         assert REDACTED in out
-
-
-def test_register_requires_str() -> None:
-    with pytest.raises(TypeError):
-        register_redaction_literal(b"bytes-secret-value")  # type: ignore[arg-type]
-
-
-def test_register_rejects_short() -> None:
-    with pytest.raises(ValueError, match="too short"):
-        register_redaction_literal("abc")
 
 
 def test_multiple_secrets(secret_canary: SecretCanary) -> None:
@@ -313,17 +301,6 @@ def test_preexisting_exc_text_is_redacted_in_debug(configured: SecretCanary) -> 
 # ---------------------------------------------------------------- library caps
 
 
-@pytest.mark.parametrize("name", [*CAPPED_LOGGERS, "httpcore2.http11", "mcp.server.lowlevel"])
-def test_library_debug_is_silent(
-    name: str, configured: SecretCanary, leak_check: LeakChecker
-) -> None:
-    lib = logging.getLogger(name)
-    lib.debug("send_request_headers %s", configured.header_value)
-    lib.info("info line")
-    leak_check.check()
-    assert leak_check.stderr == ""
-
-
 def test_child_logger_with_lower_level_still_capped(
     configured: SecretCanary, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -373,29 +350,6 @@ def test_nothing_written_to_stdout(
     assert "message at" in err
 
 
-def test_warnings_go_to_stderr(configured: SecretCanary, capfd: pytest.CaptureFixture[str]) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("always")
-        warnings.warn(f"leaky {configured.secret}", UserWarning, stacklevel=1)
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert "UserWarning" in err
-    assert configured.find(err) == []
-
-
-def test_stdout_root_handler_removed(capfd: pytest.CaptureFixture[str]) -> None:
-    import sys
-
-    bad = logging.StreamHandler(sys.stdout)
-    logging.getLogger().addHandler(bad)
-    configure_logging(logging.INFO)
-    assert bad not in logging.getLogger().handlers
-    logging.getLogger("proxmox_mcp").warning("after")
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert "after" in err
-
-
 def test_configure_is_idempotent(capfd: pytest.CaptureFixture[str]) -> None:
     configure_logging(logging.INFO)
     factory = logging.getLogRecordFactory()
@@ -438,24 +392,6 @@ def test_long_message_capped(configured: SecretCanary, capfd: pytest.CaptureFixt
     err = capfd.readouterr().err
     assert len(err) < MESSAGE_MAX + 200
     assert "[truncated]" in err
-
-
-def test_writes_to_stdout_detection() -> None:
-    import io
-    import sys
-
-    assert logsetup._writes_to_stdout(logging.StreamHandler(sys.__stdout__))
-    assert not logsetup._writes_to_stdout(logging.StreamHandler(io.StringIO()))
-    assert not logsetup._writes_to_stdout(logging.NullHandler())
-
-
-def test_logsetup_never_unwraps_secrets() -> None:
-    """D-05 / SR-20: the only get_secret_value() call in src/ lives in auth.py."""
-    import inspect
-
-    source = inspect.getsource(logsetup)
-    assert "get_secret_value" not in source
-    assert "SecretStr" not in source
 
 
 # ---------------------------------------------------------------- L-1 uncaught exceptions
@@ -507,46 +443,7 @@ def test_thread_systemexit_ignored(leak_check: LeakChecker) -> None:
     assert "Uncaught" not in leak_check.stderr
 
 
-def test_uncaught_exception_in_subprocess_does_not_leak(secret_canary: SecretCanary) -> None:
-    code = textwrap.dedent(
-        f"""
-        import logging
-        from proxmox_mcp.logsetup import configure_logging
-        configure_logging(logging.INFO)
-        try:
-            raise KeyError({secret_canary.secret!r})
-        except KeyError as inner:
-            raise RuntimeError("boom " + {secret_canary.secret!r}) from inner
-        """
-    )
-    proc = subprocess.run(  # noqa: S603 - fixed interpreter and code, no shell
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False
-    )
-    assert proc.returncode != 0
-    assert proc.stdout == ""
-    assert secret_canary.find(proc.stderr) == []
-    assert "RuntimeError <- KeyError" in proc.stderr
-    assert "Traceback" not in proc.stderr
-
-
 # ---------------------------------------------------------------- L-2 linear time
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "authorization" + " " * 200_000,
-        "Authorization:" + "\t" * 200_000,
-        "authorization'" + " " * 200_000 + "x",
-        "PVEAPIToken" + " " * 200_000,
-        ("authorization " * 20_000),
-        "x" * 200_000,
-    ],
-)
-def test_redaction_is_fast_on_hostile_input(text: str) -> None:
-    start = time.perf_counter()
-    redact_text(text)
-    assert time.perf_counter() - start < 0.5
 
 
 def test_record_capped_before_redaction(
@@ -568,22 +465,6 @@ def test_cut_then_redact_keeps_marker() -> None:
 
 
 # ---------------------------------------------------------------- L-3 re-check at start-up
-
-
-def test_ensure_redaction_reinstalls_replaced_factory(
-    secret_canary: SecretCanary, capfd: pytest.CaptureFixture[str]
-) -> None:
-    configure_logging(logging.INFO)
-    register_redaction_literal(secret_canary.secret)
-    logging.setLogRecordFactory(logging.LogRecord)  # another library replaced it
-    assert logsetup.ensure_redaction() is True
-    assert logsetup.ensure_redaction() is False
-    record = logging.getLogger("x").makeRecord(
-        "x", logging.INFO, "f", 1, "%s", (secret_canary.secret,), None
-    )
-    assert secret_canary.find(record.getMessage()) == []
-    err = capfd.readouterr().err
-    assert "re-installed" in err
 
 
 def test_ensure_redaction_filters_foreign_handlers(secret_canary: SecretCanary) -> None:

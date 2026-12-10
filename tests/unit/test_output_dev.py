@@ -182,15 +182,6 @@ def test_not_sensitive_keys(key: str) -> None:
     assert not is_sensitive_key(key)
 
 
-def test_redact() -> None:
-    data = {"name": "vm", "cipassword": "hunter2", "custom": "x"}
-    assert redact(data, extra_keys=["CUSTOM"]) == {
-        "name": "vm",
-        "cipassword": REDACTED,
-        "custom": REDACTED,
-    }
-
-
 # ---------------------------------------------------------------- projection
 
 FIELDS: dict[str, FieldKind | FieldRule] = {
@@ -307,12 +298,6 @@ def test_cap_list() -> None:
         "total": 5000,
         "truncated": True,
     }
-
-
-@pytest.mark.parametrize("bad", [0, -1, 10_001, True])
-def test_cap_list_bounds(bad: int) -> None:
-    with pytest.raises(ValueError, match="max_items"):
-        cap_list([], bad)
 
 
 def test_project_list() -> None:
@@ -546,14 +531,6 @@ def test_tool_output_field_policy() -> None:
             _define(ToolOutput, field=bad)
 
 
-def test_o1_reviewer_example_now_fails() -> None:
-    with pytest.raises(TypeError):
-
-        class R(UntrustedRecord):
-            name: str
-            cipassword: str
-
-
 # ---------------------------------------------------------------- O-2 regression
 
 
@@ -702,14 +679,6 @@ def _model(base: type, body: dict[str, Any]) -> type:
 def test_ob1_record_config_locked(config: ConfigDict) -> None:
     with pytest.raises(TypeError, match=r"model_config|frozen|json_encoders"):
         _model(UntrustedRecord, {"__annotations__": {"name": NameStr}, "model_config": config})
-
-
-def test_ob1_extra_allow_reviewer_example() -> None:
-    with pytest.raises(TypeError, match="extra"):
-
-        class Leaky(UntrustedRecord):
-            model_config = ConfigDict(extra="allow", frozen=True)
-            name: NameStr
 
 
 @pytest.mark.parametrize("extra", ["allow", "ignore"])

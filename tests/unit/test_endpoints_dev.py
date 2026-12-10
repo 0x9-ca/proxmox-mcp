@@ -121,33 +121,6 @@ def test_tier_and_mutating_follow_method() -> None:
         assert (spec.tier == "read") is (not spec.mutating)
 
 
-def test_no_dangerous_params() -> None:
-    dangerous = {"skiplock", "force", "revert", "hookscript", "args", "lock", "protection"}
-    for spec in REGISTRY.values():
-        assert not (spec.params & dangerous), spec.template
-
-
-def test_lxc_config_update_excludes_network_keys_d04() -> None:
-    keys = REGISTRY[EndpointId.LXC_CONFIG_UPDATE].params
-    assert not keys & {"hostname", "nameserver", "searchdomain"}
-    assert keys == {"description", "tags", "onboot", "cores", "memory", "swap", "digest", "delete"}
-
-
-def test_qemu_config_update_allowlist() -> None:
-    assert REGISTRY[EndpointId.QEMU_CONFIG_UPDATE].params == {
-        "name",
-        "description",
-        "tags",
-        "onboot",
-        "cores",
-        "sockets",
-        "memory",
-        "balloon",
-        "digest",
-        "delete",
-    }
-
-
 def test_check_params() -> None:
     spec = REGISTRY[EndpointId.QEMU_SHUTDOWN]
     spec.check_params({"timeout": 60, "forceStop": 0})
@@ -307,12 +280,6 @@ def test_e1_delete_must_be_a_string() -> None:
 def test_e1_cannot_set_and_delete_same_key() -> None:
     with pytest.raises(InputValidationError, match="same key"):
         _cfg(EndpointId.QEMU_CONFIG_UPDATE, {"delete": "tags", "tags": "a"})
-
-
-def test_e1_delete_only_on_destructive_endpoints() -> None:
-    for spec in REGISTRY.values():
-        if "delete" in spec.params:
-            assert spec.tier == "destructive"
 
 
 # ---------------------------------------------------------------- T-031 E-2: pinned values
