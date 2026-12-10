@@ -11,6 +11,7 @@ by behaviour (refusal plus zero requests), not by where the check lives.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -30,18 +31,6 @@ from tests.fixtures import hostile as h
 from tests.tools.conftest import HarnessFactory
 
 from proxmox_mcp.output import FREE_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX
-
-SAFE_ERRORS = {
-    "auth_failed",
-    "authentication_failed",
-    "permission_denied",
-    "upstream_error",
-    "upstream_timeout",
-    "upstream_invalid_data",
-    "upstream_unreachable",
-    "response_too_large",
-    "not_found",
-}
 
 SUMMARY_FIELDS = {
     "vmid", "node", "name", "status", "tags", "template", "lock", "cpu", "cpus", "mem",
@@ -489,16 +478,32 @@ async def test_description_hostile_corpus_sanitized_and_capped(
             _assert_clean({k: v for k, v in cfg.items() if k != "untrusted_text"})
 
 
-async def test_description_wrong_type_is_safe(harness: HarnessFactory, fake_pve: FakePVE) -> None:
+# Outcome per wrong-typed description: None stays null and a number is stringified; a list, a
+# mapping and a bool are refused. ("ok", description) or ("error", code).
+DESCRIPTION_OUTCOME: dict[str, tuple[str, str | None]] = {
+    "None": ("ok", None),
+    "5": ("ok", "5"),
+    "['a']": ("error", "upstream_invalid_data"),
+    "{'a': 'b'}": ("error", "upstream_invalid_data"),
+    "True": ("error", "upstream_invalid_data"),
+}
+
+
+@pytest.mark.parametrize("bad", [None, 5, ["a"], {"a": "b"}, True], ids=repr)
+async def test_description_wrong_type_is_safe(
+    harness: HarnessFactory, fake_pve: FakePVE, bad: object
+) -> None:
     hn = harness(include_untrusted_text=True)
-    for bad in (None, 5, ["a"], {"a": "b"}, True):
-        fake_pve.clear_injections()
-        fake_pve.set_json("GET", CFG, {"name": "x", "description": bad})
-        res = await hn.call("pve_get_vm_config", {"node": "pve1", "vmid": 100})
-        if res.is_error:
-            assert hn.error_code(res) in SAFE_ERRORS, bad
-        else:
-            _assert_clean(res.structured_content, multiline=True)
+    fake_pve.set_json("GET", CFG, {"name": "x", "description": bad})
+    res = await hn.call("pve_get_vm_config", {"node": "pve1", "vmid": 100})
+    outcome, value = DESCRIPTION_OUTCOME[repr(bad)]
+    if outcome == "ok":
+        cfg = hn.ok(res)["config"]
+        assert cfg["untrusted_text"] == {"description": value}
+        _assert_clean(res.structured_content, multiline=True)
+    else:
+        assert res.is_error
+        assert hn.error_code(res) == value
 
 
 # ---------------------------------------------------------------- SR-13: allowlist filtering
@@ -652,6 +657,16 @@ async def test_missing_arguments_rejected_before_request(
     fake_pve.assert_no_requests()
 
 
+_CORRELATION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _without_correlation_id(res: Any) -> tuple[str, str]:
+    """Structured content and text of an error result, with the random correlation id removed."""
+    structured = json.dumps(res.structured_content, sort_keys=True)
+    text = "".join(c.text for c in res.content if hasattr(c, "text"))
+    return _CORRELATION_ID.sub("<id>", structured), _CORRELATION_ID.sub("<id>", text)
+
+
 async def test_denied_response_does_not_reveal_guest_existence(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -659,9 +674,8 @@ async def test_denied_response_does_not_reveal_guest_existence(
     real = await hn.call("pve_get_vm_config", {"node": "pve1", "vmid": 101})  # exists, hidden
     ghost = await hn.call("pve_get_vm_config", {"node": "pve1", "vmid": 4242})  # does not exist
     assert hn.error_code(real) == hn.error_code(ghost) == "target_not_allowed"
-    assert real.structured_content == ghost.structured_content or (
-        "101" not in json.dumps(real.structured_content)
-    )
+    # Hidden and absent guests are indistinguishable once the random correlation id is removed.
+    assert _without_correlation_id(real) == _without_correlation_id(ghost)
     fake_pve.assert_no_requests()
 
 
@@ -679,7 +693,7 @@ async def test_cluster_list_hostile_node_rejected_no_followup(
             fake_pve.set_json("GET", "/cluster/resources", [_vm(100, "pve1"), _vm(101, bad.value)])
             res = await c.call_tool("pve_list_vms", {})
             assert res.is_error, bad.reason
-            assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, bad.reason
+            assert hn.error_code(res) == "upstream_invalid_data", bad.reason
             assert fake_pve.request_paths == ["/cluster/resources"], bad.reason
             assert "vm100" not in json.dumps(res.structured_content), bad.reason  # no partial
 
@@ -699,7 +713,7 @@ async def test_cluster_list_hostile_vmid_rejected_no_followup(
             )
             res = await c.call_tool("pve_list_vms", {})
             assert res.is_error, bad.reason
-            assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, bad.reason
+            assert hn.error_code(res) == "upstream_invalid_data", bad.reason
             assert fake_pve.request_paths == ["/cluster/resources"], bad.reason
             assert "vm100" not in json.dumps(res.structured_content), bad.reason
 
@@ -717,7 +731,7 @@ async def test_per_node_list_hostile_vmid_rejected_no_partial(
             )
             res = await c.call_tool("pve_list_vms", {"node": "pve1"})
             assert res.is_error, bad.reason
-            assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, bad.reason
+            assert hn.error_code(res) == "upstream_invalid_data", bad.reason
             assert fake_pve.request_paths == ["/nodes/pve1/qemu"], bad.reason
 
 
@@ -730,9 +744,8 @@ async def test_fullwidth_node_from_upstream_rejected(
     hn = harness()
     assert hn.error_code(await hn.call("pve_list_vms")) == "upstream_invalid_data"
     hn = harness(allowed_nodes=["pve1"])  # folding must not let it past the allowlist either
-    res = await hn.call("pve_list_vms")
-    if not res.is_error:
-        assert hn.ok(res)["vms"] == []
+    out = hn.ok(await hn.call("pve_list_vms"))  # filtered out, not an error
+    assert (out["vms"], out["total"]) == ([], 0)
     assert set(fake_pve.request_paths) == {"/cluster/resources"}
 
 
@@ -776,6 +789,13 @@ async def test_per_node_list_ignores_upstream_node_value(
     assert fake_pve.request_paths == ["/nodes/pve1/qemu"]
 
 
+SECOND_ORDER_OUTCOME: dict[str, str | None] = {
+    "resources_node_traversal": "upstream_invalid_data",
+    "resources_node_empty": "upstream_invalid_data",
+    "resources_duplicate_vmid": None,  # clean output
+}
+
+
 async def test_second_order_wrong_type_corpus_no_followup(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -788,10 +808,14 @@ async def test_second_order_wrong_type_corpus_no_followup(
             fake_pve.set_json("GET", path, case.data)
             args = {"node": "pve1"} if path != "/cluster/resources" else {}
             res = await hn.call("pve_list_vms", args)
-            if res.is_error:
-                assert hn.error_code(res) in SAFE_ERRORS, case.id
+            expected = SECOND_ORDER_OUTCOME[case.id]
+            if expected is None:
+                out = hn.ok(res)
+                _assert_clean(out)
+                assert out["total"] == 2, case.id  # duplicates are listed, not collapsed
             else:
-                _assert_clean(res.structured_content)
+                assert res.is_error, case.id
+                assert hn.error_code(res) == expected, case.id
             assert fake_pve.request_paths == [path], case.id
 
 
@@ -800,16 +824,15 @@ async def test_second_order_wrong_type_corpus_no_followup(
 
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
 @pytest.mark.parametrize(
-    "behaviour",
+    ("behaviour", "code"),
     [
-        unauthorized(),
-        forbidden("/vms/100", "VM.Audit"),
-        server_error("boom"),
-        node_unreachable(),
-        Timeout("read"),
-        Timeout("connect"),
+        pytest.param(unauthorized(), "auth_failed", id="401"),
+        pytest.param(forbidden("/vms/100", "VM.Audit"), "permission_denied", id="403"),
+        pytest.param(server_error("boom"), "upstream_error", id="500"),
+        pytest.param(node_unreachable(), "upstream_error", id="595"),
+        pytest.param(Timeout("read"), "upstream_timeout", id="read_timeout"),
+        pytest.param(Timeout("connect"), "upstream_timeout", id="connect_timeout"),
     ],
-    ids=["401", "403", "500", "595", "read_timeout", "connect_timeout"],
 )
 async def test_upstream_errors_are_safe(
     harness: HarnessFactory,
@@ -819,26 +842,78 @@ async def test_upstream_errors_are_safe(
     args: dict[str, Any],
     path: str,
     behaviour: Any,
+    code: str,
 ) -> None:
     fake_pve.inject(behaviour, path=path)
     hn = harness()
     res = await hn.call(tool, args)
     assert res.is_error
-    assert hn.error_code(res) in SAFE_ERRORS
+    assert hn.error_code(res) == code
     assert_no_leak(secret_canary, res.structured_content, str(res.content))
     assert "Traceback" not in str(res.content)
     assert set(fake_pve.request_paths) <= {path}
 
 
+@pytest.mark.parametrize(
+    ("tool", "suffix"),
+    [("pve_get_vm_status", "status/current"), ("pve_get_vm_config", "config")],
+    ids=["status", "config"],
+)
 async def test_404_for_missing_guest_is_safe(
-    harness: HarnessFactory, fake_pve: FakePVE, secret_canary: SecretCanary
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    secret_canary: SecretCanary,
+    tool: str,
+    suffix: str,
 ) -> None:
+    path = f"/nodes/pve1/qemu/4242/{suffix}"
+    fake_pve.inject(Json(None, status=404), path=path)
     hn = harness()
-    for tool in ("pve_get_vm_status", "pve_get_vm_config"):
-        res = await hn.call(tool, {"node": "pve1", "vmid": 4242})
-        assert res.is_error
-        assert hn.error_code(res) in SAFE_ERRORS
-        assert_no_leak(secret_canary, res.structured_content, str(res.content))
+    res = await hn.call(tool, {"node": "pve1", "vmid": 4242})
+    assert res.is_error
+    assert hn.error_code(res) == "not_found"
+    assert_no_leak(secret_canary, res.structured_content, str(res.content))
+    assert set(fake_pve.request_paths) == {path}
+
+
+@pytest.mark.parametrize("tool", ["pve_get_vm_status", "pve_get_vm_config"])
+async def test_pve_style_missing_guest_error_is_upstream_error(
+    harness: HarnessFactory, fake_pve: FakePVE, secret_canary: SecretCanary, tool: str
+) -> None:
+    """PVE reports a missing guest as 500, not 404; that maps to `upstream_error`."""
+    hn = harness()
+    res = await hn.call(tool, {"node": "pve1", "vmid": 4242})
+    assert res.is_error
+    assert hn.error_code(res) == "upstream_error"
+    assert_no_leak(secret_canary, res.structured_content, str(res.content))
+
+
+# Expected outcome per malformed body (PVE-shaped, 2xx, application/json). A limit violation
+# (nesting, huge int, NaN/Infinity, null data) is `upstream_invalid_data`; unparseable JSON or a
+# wrong envelope is `upstream_error`. These bodies parse on the guest routes: the list routes
+# still reject them (`upstream_invalid_data`) while status/config return clean output.
+MALFORMED_INVALID_DATA = {
+    "data_null", "deeply_nested_list", "float_overflow", "huge_int", "infinity", "nan",
+}  # fmt: skip
+MALFORMED_UPSTREAM_ERROR = {
+    "bom_prefix", "comments", "empty", "html_error_page", "invalid_utf8", "literal_null",
+    "no_data_key", "overlong_utf8", "raw_control_char", "single_quotes", "top_level_array",
+    "top_level_string", "trailing_comma", "trailing_garbage", "trailing_text", "truncated",
+    "unquoted_keys", "utf16_body", "whitespace",
+}  # fmt: skip
+MALFORMED_PARSEABLE = {
+    "duplicate_data_key", "duplicate_keys", "escaped_lone_surrogate", "escaped_nul",
+}  # fmt: skip
+
+
+def _expected_malformed_code(body_id: str, *, is_list: bool) -> str | None:
+    """The error code for a malformed body, or None when clean output is expected."""
+    if body_id in MALFORMED_INVALID_DATA:
+        return "upstream_invalid_data"
+    if body_id in MALFORMED_UPSTREAM_ERROR:
+        return "upstream_error"
+    assert body_id in MALFORMED_PARSEABLE, f"unclassified malformed body {body_id!r}"
+    return "upstream_invalid_data" if is_list else None
 
 
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
@@ -855,11 +930,13 @@ async def test_malformed_bodies_are_safe(
     fake_pve.inject(RawBody(body.body, content_type="application/json"), path=path)
     hn = harness()
     res = await hn.call(tool, args)
-    if res.is_error:
-        assert hn.error_code(res) in SAFE_ERRORS
-        assert_no_leak(secret_canary, res.structured_content, str(res.content))
-    else:
+    code = _expected_malformed_code(body.id, is_list=tool == "pve_list_vms")
+    if code is None:
         _assert_clean(res.structured_content, multiline=True)
+    else:
+        assert res.is_error
+        assert hn.error_code(res) == code
+        assert_no_leak(secret_canary, res.structured_content, str(res.content))
     assert set(fake_pve.request_paths) <= {path}
 
 

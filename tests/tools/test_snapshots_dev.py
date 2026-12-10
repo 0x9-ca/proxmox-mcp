@@ -22,10 +22,11 @@ async def test_registered_read_only(harness: HarnessFactory) -> None:
     assert (ann.read_only_hint, ann.destructive_hint, ann.open_world_hint) == (True, False, False)
     assert tool.description
     assert tool.description.isascii()
-    schema = str(tool.input_schema)
-    assert "guest_type" in tool.input_schema["properties"]
-    assert "'qemu'" in schema
-    assert "'lxc'" in schema
+    schema = tool.input_schema
+    guest_type = schema["properties"]["guest_type"]
+    if "$ref" in guest_type:  # the enum may be shared through $defs
+        guest_type = schema["$defs"][guest_type["$ref"].rsplit("/", 1)[-1]]
+    assert set(guest_type["enum"]) == {"qemu", "lxc"}
 
 
 async def test_list_snapshots_qemu(harness: HarnessFactory, fake_pve: FakePVE) -> None:

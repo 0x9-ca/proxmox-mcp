@@ -387,17 +387,21 @@ async def test_empty_list(harness: HarnessFactory, fake_pve: FakePVE) -> None:
     assert (out["snapshots"], out["total"], out["truncated"]) == ([], 0, False)
 
 
-async def test_duplicate_current_entries_fail_closed(
+async def test_duplicate_current_entries_are_tolerated_and_flagged_by_exact_name(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
-    rows = [{"name": "current"}, {"name": "s"}, {"name": "current"}]
+    rows = [{"name": "current"}, {"name": "snap_a"}, {"name": "current"}]
     fake_pve.set_json("GET", _path("qemu", 100), rows)
     hn = harness()
-    res = await hn.call("pve_list_snapshots", _args())
-    if res.is_error:
-        assert hn.error_code(res) == "upstream_invalid_data"
-    else:  # tolerated: still only the exact name is flagged
-        assert [s["is_current"] for s in hn.ok(res)["snapshots"]] == [True, False, True]
+    out = hn.ok(await hn.call("pve_list_snapshots", _args()))
+    # The product has no duplicate guard: it is tolerated, the rows are returned as sent and only
+    # the exact name "current" is flagged. (The old "s" row was an invalid name, so the previous
+    # version of this test passed on the wrong error.)
+    assert [(s["name"], s["is_current"]) for s in out["snapshots"]] == [
+        ("current", True),
+        ("snap_a", False),
+        ("current", True),
+    ]
 
 
 # ---------------------------------------------------------------- cap, shapes, hostile data
@@ -414,9 +418,10 @@ async def test_list_cap_applied(harness: HarnessFactory, fake_pve: FakePVE, cap:
 
 async def test_huge_list_capped(harness: HarnessFactory, fake_pve: FakePVE) -> None:
     fake_pve.set_json("GET", _path("qemu", 100), _rows(*[f"s{i}" for i in range(4000)]))
-    hn = harness()
+    cap = 7
+    hn = harness(max_list_items=cap)
     out = hn.ok(await hn.call("pve_list_snapshots", _args()))
-    assert (len(out["snapshots"]), out["total"], out["truncated"]) == (500, 4000, True)
+    assert (len(out["snapshots"]), out["total"], out["truncated"]) == (cap, 4000, True)
 
 
 @pytest.mark.parametrize(
@@ -428,11 +433,8 @@ async def test_wrong_type_corpus(
     fake_pve.set_json("GET", _path("qemu", 100), resp.data)
     hn = harness(include_untrusted_text=True)
     res = await hn.call("pve_list_snapshots", _args())
-    if res.is_error:
-        assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, resp.intent
-    else:
-        for s in _walk(res.structured_content):
-            assert not h.forbidden_chars(s, multiline=True)
+    # A wrong-shaped payload is refused with one code, never returned as data.
+    assert hn.error_code(res) == "upstream_invalid_data", resp.intent
     assert fake_pve.request_paths == [_path("qemu", 100)]
 
 
@@ -454,19 +456,27 @@ async def test_malformed_payloads_fail_closed(
     assert hn.error_code(res) == "upstream_invalid_data"
 
 
+# Unparseable bodies and missing envelope: upstream_error. Parseable but violating a parser limit
+# or integrity rule (non-finite numbers, duplicate keys, NUL, depth, huge ints): invalid_data.
+SYNTAX_ERROR_BODIES = {
+    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
+    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
+    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
+    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
+}  # fmt: skip
+
+
 @pytest.mark.parametrize("body", h.params(h.malformed_json_bodies()))
 async def test_malformed_bodies_fail_safe(
     harness: HarnessFactory, fake_pve: FakePVE, body: h.HostileBody
 ) -> None:
-    fake_pve.inject(RawBody(body.body), method="GET", path=_path("qemu", 100))
+    fake_pve.inject(
+        RawBody(body.body, content_type="application/json"), method="GET", path=_path("qemu", 100)
+    )
     hn = harness()
     res = await hn.call("pve_list_snapshots", _args())
-    if res.is_error:
-        assert hn.error_code(res) in {
-            "upstream_invalid_data",
-            "upstream_error",
-            "response_too_large",
-        }, body.intent
+    expected = "upstream_error" if body.id in SYNTAX_ERROR_BODIES else "upstream_invalid_data"
+    assert hn.error_code(res) == expected, body.intent
     assert len(fake_pve.requests) == 1
 
 

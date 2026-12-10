@@ -12,14 +12,16 @@ subprocess) and checks the work stays bounded on hostile input.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import textwrap
 import threading
-import time
 import warnings
 from collections.abc import Iterator
 from io import StringIO
@@ -46,33 +48,24 @@ from proxmox_mcp.logsetup import (
 ROOT = Path(__file__).resolve().parents[2]
 MARKER = "ZQXJ7MARK"
 
+
+@contextlib.contextmanager
+def _hang_guard(seconds: int = 60) -> Iterator[None]:
+    """Fail (not hang) if the block runs absurdly long; a hang guard, not a speed assertion."""
+
+    def _fire(_signum: int, _frame: object) -> None:
+        raise TimeoutError("hostile input did not finish: unbounded redaction work")
+
+    previous = signal.signal(signal.SIGALRM, _fire)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 log = logging.getLogger("proxmox_mcp.qa_test")
-
-
-@pytest.fixture(autouse=True)
-def _restore_logging() -> Iterator[None]:
-    root = logging.getLogger()
-    handlers = list(root.handlers)
-    level = root.level
-    factory = logging.getLogRecordFactory()
-    lib_levels = {n: logging.getLogger(n).level for n in (*CAPPED_LOGGERS, "httpx2._client")}
-    excepthook, thread_hook = sys.excepthook, threading.excepthook
-    showwarning = warnings.showwarning
-    yield
-    for h in list(root.handlers):
-        if h not in handlers:
-            root.removeHandler(h)
-    for h in handlers:
-        if h not in root.handlers:
-            root.addHandler(h)
-    root.setLevel(level)
-    logging.setLogRecordFactory(factory)
-    for name, lvl in lib_levels.items():
-        logging.getLogger(name).setLevel(lvl)
-    logging.captureWarnings(False)
-    warnings.showwarning = showwarning
-    sys.excepthook, threading.excepthook = excepthook, thread_hook
-    logsetup._clear_registered_secrets()
 
 
 @pytest.fixture
@@ -257,6 +250,19 @@ def test_stdout_handlers_removed_and_nothing_on_stdout(
     assert "hello" in err
 
 
+def test_non_stdout_handlers_survive_configure(configured: SecretCanary) -> None:
+    root = logging.getLogger()
+    keep = [logging.StreamHandler(io.StringIO()), logging.NullHandler()]
+    for handler in keep:
+        root.addHandler(handler)
+    try:
+        configure_logging(logging.DEBUG)
+        assert all(handler in root.handlers for handler in keep)
+    finally:
+        for handler in keep:
+            root.removeHandler(handler)
+
+
 def test_configure_is_idempotent(capfd: pytest.CaptureFixture[str]) -> None:
     for _ in range(3):
         configure_logging(logging.INFO)
@@ -356,20 +362,31 @@ def test_message_capped(capfd: pytest.CaptureFixture[str]) -> None:
     ],
     ids=lambda p: f"{p[:24]!r}x{len(p)}",
 )
-def test_redaction_is_bounded(payload: str, capfd: pytest.CaptureFixture[str]) -> None:
-    """L-2: 200k characters of hostile input are redacted quickly, directly and via logging."""
+def test_redaction_is_bounded(
+    payload: str, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L-2: hostile input completes, and no redaction pass sees more than the input cap.
+
+    No wall-clock limit: the work counter is the length of every text handed to
+    ``redact_text`` while logging, and a 60 s alarm only guards against a hang.
+    """
     register_redaction_literal("0b9c8b6e-1111-4222-8333-444455556666")
-    start = time.perf_counter()
-    redact_text(payload)
-    direct = time.perf_counter() - start
-    configure_logging(logging.DEBUG)
-    start = time.perf_counter()
-    log.info(payload)
-    log.info("%s", payload, extra={"x": payload})
-    via_log = time.perf_counter() - start
+    with _hang_guard():
+        assert isinstance(redact_text(payload), str)
+        configure_logging(logging.DEBUG)
+        seen: list[int] = []
+        real = logsetup.redact_text
+
+        def spy(text: str) -> str:
+            seen.append(len(text))
+            return real(text)
+
+        monkeypatch.setattr(logsetup, "redact_text", spy)
+        log.info(payload)
+        log.info("%s", payload, extra={"x": payload})
     capfd.readouterr()
-    assert direct < 2.0, f"redact_text took {direct:.2f}s"
-    assert via_log < 2.0, f"logging took {via_log:.2f}s"
+    assert seen
+    assert max(seen) <= logsetup.REDACT_INPUT_MAX + 64
 
 
 # ---------------------------------------------------------------- L-3 bypasses

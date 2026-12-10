@@ -22,6 +22,7 @@ from tests.fixtures.hostile import control_strings, invalid_identifiers, params
 
 from proxmox_mcp.config import ConfirmMode, Settings, Tier, load_settings
 from proxmox_mcp.errors import ConfigError
+from proxmox_mcp.output import LIST_ITEMS_HARD_MAX
 
 MARKER = "ZQXJ7MARK"
 """Planted in invalid values; must never appear in an error message."""
@@ -88,6 +89,7 @@ def toml_str(value: str) -> str:
 def test_minimal_file_gives_secure_defaults(write_config: WriteConfig) -> None:
     s = load_text(write_config, BASE)
     assert s.base_url == "https://pve.example.com:8006"
+    assert s.host == "pve.example.com"
     assert s.api_url == "https://pve.example.com:8006/api2/json"
     assert s.tier is Tier.READ
     assert s.allowed_nodes is None
@@ -102,16 +104,20 @@ def test_minimal_file_gives_secure_defaults(write_config: WriteConfig) -> None:
     assert s.allow_overprivileged_token is False
     assert s.audit_log_path is None
     assert s.token_secret_file is None
-    assert (s.timeout_connect, s.timeout_read, s.timeout_write, s.timeout_pool) == (
-        5.0,
-        30.0,
-        10.0,
-        5.0,
-    )
-    assert s.max_concurrent_requests == 4
-    assert s.max_list_items == 500
-    assert s.mutations_per_minute == 10
-    assert s.mutations_per_session == 100
+    # Numeric tuning defaults are only pinned to their documented bounds.
+    for timeout, cap in (
+        (s.timeout_connect, 30),
+        (s.timeout_read, 300),
+        (s.timeout_write, 60),
+        (s.timeout_pool, 30),
+    ):
+        assert 0 < timeout <= cap
+    assert 1 <= s.max_concurrent_requests <= 16
+    assert 1 <= s.max_list_items <= LIST_ITEMS_HARD_MAX
+    assert 1024 <= s.max_response_bytes <= 64 * 1024 * 1024
+    assert 0 <= s.mutations_per_minute <= 600
+    assert 0 <= s.mutations_per_session <= 100_000
+    assert s.mutations_enabled  # mutations stay rate-limited, not silently disabled
     assert s.security_warnings() == ()
 
 
@@ -123,7 +129,20 @@ def test_minimal_env_only_config() -> None:
         }
     )
     assert s.base_url == "https://10.0.0.5:8006"
+    assert s.host == "10.0.0.5"
+    # The secure defaults hold on the env-only path too, not just via a file.
     assert s.tier is Tier.READ
+    assert s.allowed_nodes is None
+    assert s.allowed_vmids is None
+    assert s.ca_bundle is None
+    assert s.proxy is None
+    assert s.tls_insecure_skip_verify is False
+    assert s.tls_verify is True
+    assert s.i_understand_tls_risk is False
+    assert s.include_untrusted_text is False
+    assert s.confirm_destructive is ConfirmMode.REQUIRE
+    assert s.allow_overprivileged_token is False
+    assert s.security_warnings() == ()
 
 
 @pytest.mark.parametrize("missing", ["base_url", "token_id"])
@@ -231,7 +250,11 @@ def test_unknown_env_vars_are_fatal(write_config: WriteConfig, name: str) -> Non
     # A well-formed unknown name may be named; anything odd must not be echoed.
     if not re.fullmatch(r"PROXMOX_MCP_[A-Z][A-Z0-9_]{0,63}", name):
         assert_quiet_error(err)
-    assert "1" not in str(err).replace("SR-1", "").replace("1 MiB", "") or "PROXMOX" in str(err)
+
+
+def test_unknown_env_var_well_formed_name_is_named(write_config: WriteConfig) -> None:
+    err = config_error(write_config, BASE, {"PROXMOX_MCP_TEIR": "lifecycle"})
+    assert "PROXMOX_MCP_TEIR" in str(err)
 
 
 def test_unknown_env_var_value_not_echoed(write_config: WriteConfig) -> None:
@@ -347,10 +370,12 @@ REJECTED_URLS = [
 ]
 
 
-@pytest.mark.parametrize("url", REJECTED_URLS)
+ENV_REJECTED_URLS = [u for u in REJECTED_URLS if u == u.strip()]
+"""Env values are stripped of surrounding blanks by design; the file test covers those."""
+
+
+@pytest.mark.parametrize("url", ENV_REJECTED_URLS)
 def test_url_tricks_rejected(write_config: WriteConfig, url: str) -> None:
-    if url != url.strip():
-        pytest.skip("env values are stripped of surrounding blanks by design (file test covers it)")
     err = config_error(write_config, BASE, {"PROXMOX_MCP_BASE_URL": url})
     assert "base_url" in str(err)
     # Never echo the value (e.g. a password in the userinfo part).
@@ -515,19 +540,22 @@ def test_proxy_http_only_accepted(write_config: WriteConfig, proxy: str, normali
 
 
 def test_proxy_is_warned(write_config: WriteConfig) -> None:
-    """C-2: a proxy produces a security warning, stronger with insecure TLS."""
+    """C-2: a proxy produces a security warning; insecure TLS + proxy warns about the token too."""
+    base = load_text(write_config, BASE)
     plain = load_text(write_config, BASE + 'proxy = "http://proxy.example.com:3128"\n')
     insecure = load_text(
         write_config,
         BASE + 'proxy = "http://proxy.example.com:3128"\ntls_insecure_skip_verify = true\n',
     )
-    plain_w = plain.security_warnings()
-    insecure_w = insecure.security_warnings()
-    assert any("proxy" in w.lower() for w in plain_w)
-    proxy_insecure = [w for w in insecure_w if "proxy" in w.lower()]
-    assert proxy_insecure
-    assert set(proxy_insecure).isdisjoint(plain_w), "insecure + proxy needs stronger wording"
-    assert any("token" in w.lower() for w in proxy_insecure)
+    insecure_no_proxy = load_text(write_config, BASE + "tls_insecure_skip_verify = true\n")
+    assert base.security_warnings() == ()
+    assert any("proxy" in w.lower() for w in plain.security_warnings())
+    # The proxy-with-insecure-TLS case adds a proxy warning on top of the insecure-TLS one
+    # that the plain-proxy case does not have.
+    known = insecure_no_proxy.security_warnings()
+    extra = [w for w in insecure.security_warnings() if w not in known]
+    assert any("proxy" in w.lower() and "token" in w.lower() for w in extra)
+    assert not set(extra) & set(plain.security_warnings())
 
 
 # ---------------------------------------------------------------- tier and SR-27 combos
@@ -642,24 +670,31 @@ def test_every_weakening_setting_is_warned(
     assert any(needle in w for w in s.security_warnings())
 
 
+def test_confirm_destructive_client_parses(write_config: WriteConfig) -> None:
+    s = load_text(write_config, BASE + 'confirm_destructive = "client"\n')
+    assert s.confirm_destructive is ConfirmMode.CLIENT
+
+
 def test_warnings_and_summary_logged_at_load(
     write_config: WriteConfig, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """C-1 / C-3: the CA path and the tier in effect are logged at startup."""
+    """C-1 / C-3: the summary (CA path, tier) is logged at INFO; warnings are not logged."""
     ca = tmp_path / "pve-root-ca.pem"
     ca.write_text("x")
     caplog.set_level(logging.INFO)
-    load_text(
+    s = load_text(
         write_config,
         BASE + f'ca_bundle = "{ca}"\ntier = "lifecycle"\ninclude_untrusted_text = true\n',
     )
-    info = " ".join(r.getMessage() for r in caplog.records if r.levelno == logging.INFO)
-    warn = " ".join(r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
-    assert str(ca) in info
-    assert "lifecycle" in info
-    assert (
-        "include_untrusted_text" not in warn
-    )  # T-069: warnings go to stderr once, via server.py (D-08)
+    summary = s.startup_summary()
+    assert any(str(ca) in line for line in summary)
+    assert any(s.tier.value in line for line in summary)
+    info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    for line in summary:
+        assert any(line in message for message in info)
+    assert s.security_warnings()  # include_untrusted_text weakens, so it is warned about...
+    # ...but T-069: warnings go to stderr once, via server.py (D-08), never to the log here.
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 # ---------------------------------------------------------------- allowlists
@@ -700,15 +735,14 @@ def test_bad_allowlists_rejected(write_config: WriteConfig, line: str) -> None:
     assert line.split(" ", 1)[0] in str(err)
 
 
-@pytest.mark.parametrize("node", params(invalid_identifiers("node")))
+@pytest.mark.parametrize(
+    "node",
+    params([item for item in invalid_identifiers("node") if isinstance(item.value, str)]),
+)
 def test_hostile_node_names_rejected_in_allowlist(write_config: WriteConfig, node: object) -> None:
     value = getattr(node, "value")  # noqa: B009 - HostileValue
-    if not isinstance(value, str):
-        pytest.skip("non-string payload (TOML covers types separately)")
-    try:
-        text = BASE + f'allowed_nodes = ["pve1", {toml_str(value)}]\n'
-    except ValueError:
-        pytest.skip("not representable in TOML")
+    assert isinstance(value, str)  # non-string payloads are filtered at parametrization
+    text = BASE + f'allowed_nodes = ["pve1", {toml_str(value)}]\n'
     with pytest.raises(ConfigError):
         load_text(write_config, text)
 
@@ -768,7 +802,7 @@ BOUNDS: dict[str, tuple[list[str], list[str]]] = {
     ),
     "timeout_read": (["300", "0.5"], ["0", "300.5", "301", "inf", "nan", "false", '"30"']),
     "timeout_write": (["60", "0.1"], ["0", "60.01", "61", "inf", '"10"']),
-    "timeout_pool": (["30", "0.1"], ["0", "30.5", "inf", "nan"]),
+    "timeout_pool": (["30", "0.1"], ["0", "-1", "30.5", "inf", "nan"]),
     "max_concurrent_requests": (["1", "16"], ["0", "17", "-1", "4.0", "true", '"4"']),
     "max_response_bytes": (["1024", "67108864"], ["1023", "67108865", "0", "1e6", '"4194304"']),
     "max_list_items": (["1", "10000"], ["0", "10001", "-5", "1.5", "false"]),
@@ -1106,6 +1140,17 @@ def test_env_errors_never_echo_values(write_config: WriteConfig, name: str) -> N
     assert_quiet_error(err, "\x1b")
 
 
-def test_error_mentions_count_of_further_errors(write_config: WriteConfig) -> None:
-    err = config_error(write_config, BASE + "tier = 'x'\nmax_list_items = 0\n")
-    assert "more error" in str(err)
+def test_error_reports_further_errors_without_leaking(write_config: WriteConfig) -> None:
+    """More invalid settings change the report (the count is surfaced) and leak nothing."""
+    one = config_error(write_config, BASE + f"tier = '{MARKER}'\n")
+    two = config_error(write_config, BASE + f"tier = '{MARKER}'\nmax_list_items = 0\n")
+    three = config_error(
+        write_config, BASE + f"tier = '{MARKER}'\nmax_list_items = 0\nmax_concurrent_requests = 0\n"
+    )
+
+    def report(err: ConfigError) -> str:
+        return re.sub(r"\s*\[correlation_id=[^\]]*\]", "", str(err))
+
+    assert len({report(one), report(two), report(three)}) == 3
+    for err in (one, two, three):
+        assert_quiet_error(err)
