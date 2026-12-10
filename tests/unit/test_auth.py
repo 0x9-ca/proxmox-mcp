@@ -129,6 +129,8 @@ def test_allowed_modes(tmp_path: Path, secret_canary: SecretCanary, mode: int) -
         0o200,
         0o610,
         0o601,
+        0o620,
+        0o602,
         0o440,
         0o4600,
         0o2600,
