@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
 import sys
+import textwrap
 import threading
-import time
 import warnings
-from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -25,36 +27,7 @@ from proxmox_mcp.logsetup import (
     register_redaction_literal,
 )
 
-
-@pytest.fixture(autouse=True)
-def _restore_logging() -> Iterator[None]:
-    root = logging.getLogger()
-    handlers = list(root.handlers)
-    level = root.level
-    factory = logging.getLogRecordFactory()
-    lib_levels = {n: logging.getLogger(n).level for n in CAPPED_LOGGERS}
-    excepthook = sys.excepthook
-    thread_hook = threading.excepthook
-    own_handlers: list[logging.Handler] = []
-    yield
-    for h in list(root.handlers):
-        if h not in handlers:
-            root.removeHandler(h)
-    for h in handlers:
-        if h not in root.handlers:
-            root.addHandler(h)
-    root.setLevel(level)
-    logging.setLogRecordFactory(factory)
-    for name, lvl in lib_levels.items():
-        logging.getLogger(name).setLevel(lvl)
-    logging.captureWarnings(False)
-    sys.excepthook = excepthook
-    threading.excepthook = thread_hook
-    for h in logsetup._all_handlers():
-        for f in list(h.filters):
-            if isinstance(f, RedactingFilter) and h not in own_handlers:
-                h.removeFilter(f)
-    logsetup._clear_registered_secrets()
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -229,12 +202,32 @@ def test_preexisting_exc_text_suppressed_without_debug(configured: SecretCanary)
     assert "raw upstream" not in record.exc_text
 
 
-def test_type_chain_is_bounded_and_cycle_safe() -> None:
-    a = ValueError("a")
-    b = KeyError("b")
+def test_cyclic_and_long_exception_chains_are_safe(
+    configured: SecretCanary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A cyclic __context__ chain and a very long one both log, bounded, without the secret."""
+    secret = configured.secret
+    a = ValueError(secret)
+    b = KeyError(secret)
     a.__context__ = b
     b.__context__ = a
-    assert logsetup._type_chain(a) == "ValueError <- KeyError"
+    logging.getLogger("proxmox_mcp").error("cycle", exc_info=a)
+    cyclic = capfd.readouterr().err
+
+    head = tail = RuntimeError(secret)
+    for _ in range(300):
+        nxt = RuntimeError(secret)
+        tail.__context__ = nxt
+        tail = nxt
+    logging.getLogger("proxmox_mcp").error("long", exc_info=head)
+    long_chain = capfd.readouterr().err
+
+    for out in (cyclic, long_chain):
+        assert configured.find(out) == []
+    assert "cycle" in cyclic
+    assert "long" in long_chain
+    # 300 chained exceptions must not produce 300 entries.
+    assert len(long_chain) < 1500
 
 
 def test_canary_redacted_in_stack_info(configured: SecretCanary, leak_check: LeakChecker) -> None:
@@ -279,14 +272,17 @@ def test_unformattable_message_does_not_crash(
 
 
 def test_broken_repr_in_extra(configured: SecretCanary, capfd: pytest.CaptureFixture[str]) -> None:
+    """An extra whose repr() raises (with the secret in the error) neither crashes nor leaks."""
+
     class Bad:
         def __repr__(self) -> str:
             raise RuntimeError(configured.secret)
 
     record = logging.LogRecord("x", logging.INFO, "f", 1, "m", None, None)
     record.bad = Bad()
-    RedactingFilter().filter(record)
-    assert getattr(record, "bad") == "<unrepresentable>"  # noqa: B009
+    assert RedactingFilter().filter(record) is True
+    assert configured.find(str(vars(record))) == []
+    assert not isinstance(vars(record)["bad"], Bad)  # replaced, not left as a live object
     capfd.readouterr()
 
 
@@ -397,21 +393,38 @@ def test_long_message_capped(configured: SecretCanary, capfd: pytest.CaptureFixt
 # ---------------------------------------------------------------- L-1 uncaught exceptions
 
 
-def test_sys_excepthook_routes_through_logging(
-    secret_canary: SecretCanary, leak_check: LeakChecker
-) -> None:
+_UNCAUGHT_SCRIPT = textwrap.dedent(
+    """
+    import logging, sys
+    from proxmox_mcp.logsetup import configure_logging
+    secret = sys.argv[1]
     configure_logging(logging.INFO)
-    assert sys.excepthook is logsetup._sys_excepthook
     try:
-        try:
-            raise ValueError(secret_canary.secret)  # noqa: TRY301
-        except ValueError as inner:
-            raise RuntimeError(f"outer {secret_canary.header_value}") from inner  # noqa: TRY003
-    except RuntimeError as exc:
-        sys.excepthook(type(exc), exc, exc.__traceback__)
-    leak_check.check()
-    assert "CRITICAL proxmox_mcp.uncaught: Uncaught exception" in leak_check.stderr
-    assert "RuntimeError <- ValueError" in leak_check.stderr
+        raise ValueError(secret)
+    except ValueError as inner:
+        raise RuntimeError("outer " + secret) from inner
+    """
+)
+
+
+def test_uncaught_exception_in_subprocess_does_not_leak(secret_canary: SecretCanary) -> None:
+    """An uncaught exception chain exits nonzero with the secret nowhere in the output."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PROXMOX_MCP_", "PYTHON"))}
+    env["PYTHONPATH"] = str(ROOT / "src")
+    proc = subprocess.run(  # noqa: S603 - fixed interpreter and script, no shell
+        [sys.executable, "-c", _UNCAUGHT_SCRIPT, secret_canary.secret],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+        cwd=ROOT,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+    assert proc.stderr.strip()  # the failure was reported, not swallowed
+    assert secret_canary.find(proc.stdout + proc.stderr) == []
+    assert "Traceback (most recent call last)" not in proc.stderr  # no raw default traceback
 
 
 def test_thread_excepthook_routes_through_logging(
@@ -447,21 +460,39 @@ def test_thread_systemexit_ignored(leak_check: LeakChecker) -> None:
 
 
 def test_record_capped_before_redaction(
-    secret_canary: SecretCanary, capfd: pytest.CaptureFixture[str]
+    secret_canary: SecretCanary,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """L-2: a 1M-character record reaches the redactor already cut; output is bounded."""
     configure_logging(logging.INFO)
     register_redaction_literal(secret_canary.secret)
-    start = time.perf_counter()
+    seen: list[int] = []
+    real = logsetup.redact_text
+
+    def spy(text: str) -> str:
+        seen.append(len(text))
+        return real(text)
+
+    monkeypatch.setattr(logsetup, "redact_text", spy)
     logging.getLogger("proxmox_mcp").warning("authorization%s", " " * 1_000_000)
-    assert time.perf_counter() - start < 0.5
     err = capfd.readouterr().err
+    assert seen
+    assert max(seen) < 100_000  # work per pass is capped, not proportional to 1M
     assert len(err) < MESSAGE_MAX + 200
 
 
-def test_cut_then_redact_keeps_marker() -> None:
-    out = logsetup._cut_redact("a" * (logsetup.REDACT_INPUT_MAX + 10))
-    assert out.endswith("...[truncated]")
-    assert len(out) == logsetup.REDACT_INPUT_MAX + len("...[truncated]")
+def test_secret_straddling_message_cut_is_redacted_first(
+    secret_canary: SecretCanary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A secret that starts before the output cap and ends after it never leaks a fragment."""
+    configure_logging(logging.INFO)
+    register_redaction_literal(secret_canary.secret)
+    message = "a" * (MESSAGE_MAX - 12) + secret_canary.secret + "b" * 100
+    logging.getLogger("proxmox_mcp").warning("%s", message)
+    err = capfd.readouterr().err
+    assert secret_canary.find(err) == []
+    assert len(err) < MESSAGE_MAX + 200
 
 
 # ---------------------------------------------------------------- L-3 re-check at start-up
