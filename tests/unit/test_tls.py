@@ -430,7 +430,7 @@ def test_bad_bundle_content(tmp_path: Path, label: str, content: bytes) -> None:
     del label
     with pytest.raises(TLSError) as info:
         build_ssl_context(write(tmp_path / "bad.pem", content), False)
-    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__ is True
 
 
 def test_private_key_only_bundle_rejected(tmp_path: Path, pki: Pki) -> None:
