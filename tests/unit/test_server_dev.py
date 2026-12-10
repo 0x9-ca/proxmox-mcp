@@ -7,6 +7,7 @@ import logging
 import os
 import resource
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -18,9 +19,10 @@ from proxmox_mcp import server as server_mod
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.errors import NotFound, UpstreamDataError
 from proxmox_mcp.logsetup import CAPPED_LOGGERS, configure_logging
+from proxmox_mcp.policy import Tier, ToolEnv, ToolRegistry
 from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
 from proxmox_mcp.tools import REGISTRY
-from proxmox_mcp.validation import VMID
+from proxmox_mcp.validation import VMID, NodeName
 
 TOKEN_ID = "mcp@pve!read"  # noqa: S105 - token ID, not a secret
 
@@ -62,7 +64,6 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
         assert set(started.tools) == {
             sp.name for sp in REGISTRY.specs if started.settings.tier.allows(sp.tier)
         }
-        assert any(not started.settings.tier.allows(sp.tier) for sp in REGISTRY.specs)
         async with Client(started.server) as c:
             caps = c.server_capabilities
             assert caps is not None
@@ -74,6 +75,41 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
     finally:
         await started.aclose()
         await started.aclose()  # idempotent
+
+
+async def test_startup_registers_only_tools_at_or_below_tier(
+    fake_pve: FakePVE, secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SR-10: with a lifecycle and a destructive tool in the registry, a read-tier
+    start-up still exposes only the read tool (the product registry has none above read yet)."""
+    reg = ToolRegistry(["pve_t_read", "pve_t_lifecycle", "pve_t_destroy"])
+
+    def common(name: str, tier: Tier) -> dict[str, Any]:
+        return {
+            "name": name,
+            "tier": tier,
+            "description": "Test tool.",
+            "destructive": tier is Tier.DESTRUCTIVE,
+            "idempotent": True,
+            "open_world": False,
+        }
+
+    @reg.tool(**common("pve_t_read", Tier.READ), read_only=True)
+    async def _read(env: ToolEnv) -> dict[str, object]:
+        return {}
+
+    for name, tier in (("pve_t_lifecycle", Tier.LIFECYCLE), ("pve_t_destroy", Tier.DESTRUCTIVE)):
+
+        @reg.tool(**common(name, tier), read_only=False, targets={"node": "node", "vmid": "vmid"})
+        async def _mutate(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
+            return {}
+
+    monkeypatch.setattr(server_mod, "TOOL_REGISTRY", reg)
+    started = await start(fake_pve, env_for(secret_canary), io.StringIO())
+    try:
+        assert started.tools == ("pve_t_read",)
+    finally:
+        await started.aclose()
 
 
 async def test_security_warnings_written_to_stderr_directly(
