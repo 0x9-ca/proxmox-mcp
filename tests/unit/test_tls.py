@@ -420,6 +420,10 @@ def test_missing_system_store_fails_closed(tmp_path: Path, monkeypatch: pytest.M
         ("truncated pem", b"-----BEGIN CERTIFICATE-----\nMIIB\n"),
         ("der bytes", b"\x30\x82\x01\x0a" + b"\x00" * 64),
         ("nul", b"\x00" * 100),
+        (
+            "well-formed pem block, invalid body",
+            b"-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n",
+        ),
     ],
 )
 def test_bad_bundle_content(tmp_path: Path, label: str, content: bytes) -> None:
@@ -507,6 +511,10 @@ def test_insecure_banner_survives_missing_stderr(monkeypatch: pytest.MonkeyPatch
 
 def test_verifying_context_prints_nothing(pki: Pki, capfd: pytest.CaptureFixture[str]) -> None:
     build_ssl_context(pki.root_pem, False)
+    # The system-store path too. Without a system CA store it raises, and the
+    # output must still be empty.
+    with contextlib.suppress(TLSError):
+        build_ssl_context(None, False)
     assert capfd.readouterr() == ("", "")
 
 
