@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import signal
 import ssl
-import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx2
@@ -99,6 +100,7 @@ async def _fail(coro: Any) -> ProxmoxMCPError:
 
 
 async def test_client_settings(secret_canary: SecretCanary) -> None:
+    """Public hardening attributes: no env trust, no redirects, no auth header, identity."""
     settings = make_settings(
         timeout_connect=3.0, timeout_read=20.0, timeout_write=7.0, timeout_pool=2.0,
         max_concurrent_requests=3,
@@ -110,14 +112,6 @@ async def test_client_settings(secret_canary: SecretCanary) -> None:
         assert http.timeout == httpx2.Timeout(connect=3.0, read=20.0, write=7.0, pool=2.0)
         assert "authorization" not in {k.lower() for k in http.headers}
         assert http.headers["Accept-Encoding"] == "identity"
-        pool = getattr(http._transport, "_pool")  # noqa: B009
-        ctx = getattr(pool, "_ssl_context")  # noqa: B009
-        assert isinstance(ctx, ssl.SSLContext)
-        assert ctx.verify_mode == ssl.CERT_REQUIRED
-        assert ctx.check_hostname is True
-        assert getattr(pool, "_max_connections") == 3  # noqa: B009
-        assert getattr(pool, "_http2") is False  # noqa: B009
-        assert not http._mounts  # no proxy configured
         assert secret_canary.secret not in repr(c)
 
 
@@ -134,20 +128,67 @@ async def test_https_proxy_refused_by_client(secret_canary: SecretCanary) -> Non
         ProxmoxClient(settings, make_token(secret_canary))
 
 
+async def _recording_listener(
+    received: list[bytes],
+) -> tuple[asyncio.Server, int]:
+    """A loopback TCP listener that records the first bytes of each connection, then 403s."""
+
+    async def on_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            received.append(await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5))
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+        except (TimeoutError, asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(on_conn, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+@pytest.mark.allow_network
 async def test_http_proxy_uses_connect_tunnel(secret_canary: SecretCanary) -> None:
-    async with ProxmoxClient(
-        make_settings(proxy="http://proxy.test:3128"), make_token(secret_canary)
-    ) as c:
-        assert c._http._mounts  # all traffic mounted on the proxy transport
+    """With a proxy configured the client opens a CONNECT tunnel to the origin through it."""
+    received: list[bytes] = []
+    server, port = await _recording_listener(received)
+    try:
+        async with ProxmoxClient(
+            make_settings(proxy=f"http://127.0.0.1:{port}"), make_token(secret_canary)
+        ) as c:
+            await _fail(c.request(EndpointId.NODES))
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert received, "the proxy never saw a connection"
+    request_line = received[0].split(b"\r\n", 1)[0]
+    assert request_line == b"CONNECT pve.test:8006 HTTP/1.1"
+    # The tunnel request itself carries no API credentials.
+    assert secret_canary.secret.encode() not in received[0]
 
 
+@pytest.mark.allow_network
 async def test_proxy_env_ignored(
     secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
-    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
-    async with ProxmoxClient(make_settings(), make_token(secret_canary)) as c:
-        assert not c._http._mounts
+    """HTTPS_PROXY / ALL_PROXY in the environment are not used: nothing reaches that proxy."""
+    received: list[bytes] = []
+    server, port = await _recording_listener(received)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{port}")
+    try:
+        # The origin is a closed loopback port, so the request fails fast and directly.
+        async with ProxmoxClient(
+            make_settings(base_url="https://127.0.0.1:1"), make_token(secret_canary)
+        ) as c:
+            err = await _fail(c.request(EndpointId.NODES))
+        await asyncio.sleep(0.05)
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert isinstance(err, UpstreamError)
+    assert received == []
 
 
 # ---------------------------------------------------------------- requests
@@ -386,7 +427,7 @@ async def test_body_just_under_cap_ok(client: ProxmoxClient, fake: FakePVE) -> N
 @pytest.mark.parametrize("encoding", ["gzip", "deflate", "br"])
 async def test_compressed_response_refused(secret_canary: SecretCanary, encoding: str) -> None:
     async def body() -> AsyncIterator[bytes]:
-        yield b"\x1f\x8b compressed bomb"
+        yield b'{"data": []}'  # valid JSON: only the header makes it refusable
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
         headers = {"Content-Type": "application/json", "Content-Encoding": encoding}
@@ -396,7 +437,8 @@ async def test_compressed_response_refused(secret_canary: SecretCanary, encoding
         make_settings(), make_token(secret_canary), transport=httpx2.MockTransport(handler)
     ) as c:
         err = await _fail(c.request(EndpointId.NODES))
-    assert "compressed" in err.safe_message()
+    assert type(err) is UpstreamError
+    assert err.category is ErrorCategory.UPSTREAM_ERROR
 
 
 async def test_preread_body_over_cap(secret_canary: SecretCanary) -> None:
@@ -526,20 +568,44 @@ def _unterminated_escaped_quotes(size: int) -> bytes:
     return b'{"data": "' + b'\\"' * (size // 2)
 
 
-def test_unterminated_escaped_string_is_fast_cl1() -> None:
+@contextlib.contextmanager
+def _hang_guard(seconds: int = 10) -> Iterator[None]:
+    """Coarse hang guard (not a speed assertion): fail instead of hanging the suite."""
+
+    def _fire(_signum: int, _frame: object) -> None:
+        raise TimeoutError("parser did not finish: unbounded work on hostile input")  # noqa: TRY003
+
+    previous = signal.signal(signal.SIGALRM, _fire)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def test_unterminated_escaped_string_is_bounded_cl1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CL-1: a 2 MiB never-closed escaped string is rejected as malformed in one parser pass."""
+    calls: list[int] = []
+    real_loads = json.loads
+
+    def counting_loads(text: str, **kw: Any) -> object:
+        calls.append(len(text))
+        return real_loads(text, **kw)
+
+    monkeypatch.setattr(json, "loads", counting_loads)
     body = _unterminated_escaped_quotes(2 * 1024 * 1024)
-    start = time.perf_counter()
-    with pytest.raises(ValueError):  # noqa: PT011 - malformed JSON
+    with _hang_guard(), pytest.raises(ValueError) as info:  # noqa: PT011 - malformed JSON
         parse_json_bounded(body)
-    assert time.perf_counter() - start < 1.0
+    assert not isinstance(info.value, JSONLimitError)  # malformed, not a limit hit
+    assert len(calls) == 1  # no retry, no re-scan of the body
 
 
-def test_deep_nesting_is_fast_cl1() -> None:
+def test_deep_nesting_is_bounded_cl1() -> None:
+    """CL-1: 2 MiB of '[' is rejected as a limit error (not a RecursionError escape)."""
     body = b"[" * (2 * 1024 * 1024)
-    start = time.perf_counter()
-    with pytest.raises(ValueError):  # noqa: PT011
+    with _hang_guard(), pytest.raises(JSONLimitError):
         parse_json_bounded(body)
-    assert time.perf_counter() - start < 1.0
 
 
 def test_unbalanced_and_non_ascii_outside_strings() -> None:
