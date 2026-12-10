@@ -26,7 +26,7 @@ from pydantic import Field
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import TargetNotAllowed, UpstreamDataError
+from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     SHORT_TEXT_MAX,
@@ -124,7 +124,7 @@ def _task_vmid(record: Mapping[str, object]) -> object:
     destructive=False,
     idempotent=True,
     open_world=False,
-    targets={"node": "node"},
+    targets={"node": "node", "vmid": "vmid"},  # vmid optional (D-14)
 )
 async def list_tasks(
     env: ToolEnv,
@@ -134,8 +134,6 @@ async def list_tasks(
     vmid: VMID | None = None,
     errors_only: bool = False,
 ) -> TaskList:
-    if vmid is not None and not env.settings.vmid_allowed(int(vmid)):
-        raise TargetNotAllowed()  # before any request (SR-12)
     params: dict[str, str | int | bool] = {"limit": limit, "start": start}
     if vmid is not None:
         params["vmid"] = int(vmid)
