@@ -1,7 +1,8 @@
-# Test audit (T-079, batch 1)
+# Test audit (T-079, batches 1 and 2)
 
-Auditor: QA Lead. Scope of this batch: every file under `tests/unit/`, `tests/harness/`,
-`tests/security/`, `tests/integration/` and `tests/test_smoke.py`. `tests/tools/` is batch 2.
+Auditor: QA Lead. Batch 1 covers every file under `tests/unit/`, `tests/harness/`,
+`tests/security/`, `tests/integration/` and `tests/test_smoke.py`. Batch 2 covers `tests/tools/`
+(section "Batch 2"). The re-review of the worker branches is at the end ("Re-review of worker branches").
 Criteria are the charter's (D-13, D-15): **vacuous** (cannot fail for a real defect),
 **brittle** (breaks on a harmless change, including **order-dependent**: passes only because an earlier test set global state such as logger levels/handlers, env vars, module globals or registries), **irrelevant** (tests nothing in this project's contract),
 **duplicate** (an exact subset of another surviving test).
@@ -11,7 +12,9 @@ Policy applied:
 * Pure duplicates and unrewritable irrelevant/vacuous tests were deleted in this commit.
 * Security-relevant weak tests (SR-xx, hostile corpus, canary/egress nets, secrets, TLS,
   allowlists, tiers, audit) were **not** deleted. Each has a work package (WP) with a rewrite brief.
-* A deletion was only made when every case of the deleted test is asserted by a surviving test.
+* A deletion was only made when every case of the deleted test is asserted by a surviving test, and
+  every deletion row names that test as `file::name`. Where the check found a case no survivor
+  asserts, the row says so and a work package (WP-R1 to WP-R4) restores it.
 * Per-module coverage gates still pass for every non-tools module after the deletions
   (see "Verification"). Nothing had to be restored.
 
@@ -23,10 +26,14 @@ problems, not product bugs:
 | Test | Cause | Resolution |
 |---|---|---|
 | `tests/unit/test_logsetup.py::test_foreign_exc_text_suppressed` | Brittle (order-dependent) and wrong. Fails even alone. It feeds a hand-built `LogRecord` to pytest's `caplog` handler, which has no `RedactingFilter`, so the planted canary is visible. The product behaviour on the configured handler is correct. | assigned: T-080 (dev-m2-logcap) |
-| `tests/harness/test_canary.py::test_leaks_are_detected[log_exc]` and `[log_extra]` | Brittle (order-dependent). Passes alone and under `make test` ordering (harness first). After `tests/integration` runs, the in-process `startup()` has installed the global redacting record factory and `debug_tracebacks=False`, so the canary is redacted before `leak_check` sees it and "DID NOT RAISE" results. Reproduce: `pytest tests/integration tests/harness/test_canary.py`, or `pytest -n 4 tests/unit/test_server_dev.py tests/unit/test_server_qa.py tests/harness/test_canary.py tests/integration`. Random order or xdist will break it. | WP-C (conftest isolation; overlaps T-080 logger-state isolation, so coordinate with dev-m2-logcap before starting) |
-| `tests/unit/test_server_dev.py::test_startup_failures_never_leak_secret` | Brittle (order-dependent). Reported by the coordinator after the xdist merge (535e115); confirmed here: `pytest tests/unit/test_server_dev.py::test_startup_failures_never_leak_secret` fails alone, passes in a full run. | assigned: T-080 (dev-m2-logcap) |
+| `tests/harness/test_canary.py::test_leaks_are_detected[log_exc]` and `[log_extra]` | Brittle (order-dependent). Passes alone and under `make test` ordering (harness first). After `tests/integration` runs, the in-process `startup()` has installed the global redacting record factory and `debug_tracebacks=False`, so the canary is redacted before `leak_check` sees it and "DID NOT RAISE" results. Reproduce: `pytest tests/integration tests/harness/test_canary.py`. Random order or xdist will break it. | WP-C (conftest isolation; overlaps T-080 logger-state isolation, so coordinate with dev-m2-logcap before starting) |
+| `tests/unit/test_server_dev.py::test_startup_failures_never_leak_secret` | Brittle (order-dependent), reported by the coordinator after the xdist merge (535e115); fails in isolation. Not re-derived by this audit. | assigned: T-080 (dev-m2-logcap) |
 
-## Per-file summary
+Status: `test_foreign_exc_text_suppressed`, `test_startup_failures_never_leak_secret` and the two canary
+cases are fixed by T-080 (autouse `_logging_isolation` in `tests/conftest.py`, merged in m2 at 904550f);
+WP-C is closed by it. The full suite on this branch (m2 at 904550f plus the deletions) has no failures.
+
+## Per-file summary (batch 1)
 
 | File | Result |
 |---|---|
@@ -65,7 +72,7 @@ problems, not product bugs:
 
 `tests/unit/test_policy_qa.py` does not exist. `tests/integration/fake_upstream_main.py` is a helper, not a test module.
 
-## Findings: tests kept, with a rewrite assigned
+## Findings: tests kept, with a rewrite assigned (batch 1)
 
 | File::test | Category | Reason | Resolution |
 |---|---|---|---|
@@ -145,148 +152,148 @@ problems, not product bugs:
 | tests/unit/test_server_qa.py::test_failure_after_registration_closes_audit_and_reraises | vacuous | The name claims audit is closed; it asserts only that `RuntimeError` propagates. | WP-SRV |
 | tests/unit/test_server_qa.py::test_main_startup_error_prints_safe_message_only | brittle | Log text (`startup failed (connect)`, `correlation_id=`). | WP-SRV |
 
-## Findings: tests deleted in this commit
+## Findings: tests deleted (batch 1)
 
-| File::test | Category | Reason | Resolution |
+| File::test | Category | Surviving test(s) and reason | Resolution |
 |---|---|---|---|
-| tests/harness/test_fake_pve.py::test_unencoded_dot_segments_are_collapsed_by_httpx2 | irrelevant | asserts httpx2 URL dot-segment normalisation (third-party). Our side is covered by test_validation.py::test_accepted_paths_survive_httpx2_unchanged and the client raw_path test | deleted (irrelevant) |
-| tests/unit/test_errors.py::test_invalid_http_status_dropped | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_correlation_ids_are_random_and_well_formed | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_correlation_id_passthrough_and_rejection_of_bad_ids | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_message_is_forced_to_printable_ascii_and_capped | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_upstream_errors_ignore_non_mapping_and_non_str | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_from_pydantic_never_contains_input_values | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_from_pydantic_reuses_our_validator_reason | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors.py::test_to_client_error_hides_unexpected_exceptions | duplicate | same behaviour asserted by a surviving test in test_errors_qa.py | deleted (duplicate) |
-| tests/unit/test_errors_qa.py::test_to_client_error_reraises_non_exceptions | duplicate | same behaviour asserted by a surviving test in test_errors.py | deleted (duplicate) |
-| tests/unit/test_errors_qa.py::test_to_client_error_reraises_cancellation | duplicate | same behaviour asserted by a surviving test in test_errors.py | deleted (duplicate) |
-| tests/unit/test_errors_qa.py::test_validation_error_is_not_chained | duplicate | same behaviour asserted by a surviving test in test_errors.py | deleted (duplicate) |
-| tests/unit/test_errors_qa.py::test_undeclared_key_names_are_not_echoed | duplicate | same behaviour asserted by a surviving test in test_errors.py | deleted (duplicate) |
-| tests/unit/test_validation_dev.py::test_build_path_upid_node_must_match | duplicate | cases are a subset of a surviving test in test_validation.py | deleted (duplicate) |
-| tests/unit/test_validation_dev.py::test_vmid_property | duplicate | cases are a subset of a surviving test in test_validation.py | deleted (duplicate) |
-| tests/unit/test_validation_dev.py::test_build_path_property_never_escapes_segment | duplicate | cases are a subset of a surviving test in test_validation.py | deleted (duplicate) |
-| tests/unit/test_validation_dev.py::test_build_path_rejects_hostile_node | duplicate | cases are a subset of a surviving test in test_validation.py | deleted (duplicate) |
-| tests/unit/test_validation_dev.py::test_safe_path_not_constructible_directly | duplicate | cases are a subset of a surviving test in test_validation.py | deleted (duplicate) |
-| tests/unit/test_validation_dev.py::test_pydantic_json_mode | duplicate | cases are a subset of a surviving test in test_validation.py | deleted (duplicate) |
-| tests/unit/test_output_dev.py::test_redact | duplicate | cases are a subset of a surviving test in test_output.py | deleted (duplicate) |
-| tests/unit/test_output_dev.py::test_cap_list_bounds | duplicate | cases are a subset of a surviving test in test_output.py | deleted (duplicate) |
-| tests/unit/test_output_dev.py::test_o1_reviewer_example_now_fails | duplicate | cases are a subset of a surviving test in test_output.py | deleted (duplicate) |
-| tests/unit/test_output_dev.py::test_ob1_extra_allow_reviewer_example | duplicate | cases are a subset of a surviving test in test_output.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_attempt_and_outcome_records | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_tls_verify_false_in_every_record | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_outcome_values_match_sr31 | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_error_outcome_takes_status_from_error | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_invalid_http_status_dropped | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_finish_only_once | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_forged_newline_yields_no_extra_line | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_stderr_only_never_stdout | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_no_destination_rejected | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_file_created_0600_and_appended | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_symlink_refused | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_group_readable_existing_file_refused | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_non_regular_file_refused | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_directory_refused | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_foreign_owner_refused | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_write_failure_fails_closed | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_outcome_write_failure_does_not_raise | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_outcome_ok_returns_not_degraded | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_refused_write_failure_still_fails_closed | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_finish_never_raises_au1 | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_huge_int_arg_does_not_break_serialization | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_stderr_failure_closes_attempt_in_file_au2 | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_audit_dev.py::test_shared_directory_warning_au3 | duplicate | cases are a subset of a surviving test in test_audit.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_token_id_rejects_non_str | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_modes | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_symlink_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_fifo_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_directory_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_missing | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_relative_path_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_other_owner_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_one_trailing_newline | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_content_rules | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_secret_file_too_large | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_load_from_env_scrubs_variable | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_load_from_real_os_environ | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_env_scrubbed_even_on_failure | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_env_invalid_secret_scrubbed_and_not_leaked | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_env_secret_one_trailing_newline | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_both_sources_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_no_source_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_invalid_token_id_refused | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_token_repr_str_dump_hide_secret | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_token_is_frozen | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_api_token_validation_error_hides_input | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_authorization_header_value | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_auth_dev.py::test_single_unwrap_in_src | duplicate | cases are a subset of a surviving test in test_auth.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_defaults_from_minimal_env | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_defaults_from_minimal_file | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_unknown_key_in_file | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_unknown_table_in_file | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_token_secret_key_rejected_and_not_echoed | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_unknown_env_var | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_unknown_tier | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_tier_wrong_type | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_base_url_error_does_not_echo_value | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_proxy_accepted | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_proxy_rejected | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_allowlists_from_env | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_vmid_allowlist_rejected | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_node_allowlist_rejected | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_allowlist_size_capped | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_env_allowlist_empty_entry | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_settings_frozen | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_insecure_above_read_needs_ack | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_insecure_and_ca_bundle_exclusive | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_file_only_keys_not_from_env | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_all_weakening_settings_warned | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_no_model_copy_needed_in_src | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_bool_keys_are_strict | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_audit_log_path_not_a_directory | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_numeric_bounds | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_numeric_values_accepted | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_path_from_env | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_path_must_be_absolute | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_modes | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_symlink_refused | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_fifo_refused | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_missing | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_other_owner_refused | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_too_large | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_invalid_toml | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_config_dev.py::test_config_file_invalid_utf8 | duplicate | cases are a subset of a surviving test in test_config.py | deleted (duplicate) |
-| tests/unit/test_logsetup.py::test_forbidden_chars_helper_sanity | vacuous | `isinstance(list)` is always true; tests a test helper only | deleted (vacuous) |
-| tests/unit/test_logsetup_dev.py::test_register_requires_str | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_register_rejects_short | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_library_debug_is_silent | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_stdout_root_handler_removed | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_warnings_go_to_stderr | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_ensure_redaction_reinstalls_replaced_factory | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_uncaught_exception_in_subprocess_does_not_leak | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_redaction_is_fast_on_hostile_input | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_logsetup_never_unwraps_secrets | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_logsetup_dev.py::test_writes_to_stdout_detection | duplicate | cases are a subset of a surviving test in test_logsetup.py (some also brittle: timing, private helpers, source grep) | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_ca_bundle_is_the_only_trust | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_no_stderr_output_when_verifying | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_never_uses_env_reading_stdlib_helpers | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_real_system_store_does_not_load_env_ca | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_no_system_store_fails_closed | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_ca_bundle_directory | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_ca_bundle_without_certificates | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_insecure_context | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_insecure_warns_every_time | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_insecure_warning_not_hidden_by_log_level | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_insecure_survives_missing_stderr | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_insecure_with_ca_bundle_is_rejected | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_partial_chain_cleared | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_tls_dev.py::test_leaf_only_bundle_refused | duplicate | cases are a subset of a surviving real-handshake or context test in test_tls.py | deleted (duplicate) |
-| tests/unit/test_client_qa.py::test_v4_fullwidth_node_from_upstream_is_rejected | duplicate | subset of test_validation_dev.py::test_v4_upstream_fullwidth_rejected_raw | deleted (duplicate) |
-| tests/unit/test_client_dev.py::test_unterminated_string_body_is_fast_cl1 | duplicate | subset of the QA CL-1 test (which stays, WP-CL) | deleted (duplicate) |
-| tests/unit/test_client_dev.py::test_595_message | irrelevant | asserts only the word `node` in a message; the 595 mapping is covered by test_status_mapping | deleted (irrelevant) |
-| tests/unit/test_endpoints_dev.py::test_no_dangerous_params | duplicate | pure repeat of an invariant in tests/security/test_registry_golden.py | deleted (duplicate) |
-| tests/unit/test_endpoints_dev.py::test_lxc_config_update_excludes_network_keys_d04 | duplicate | pure repeat of an invariant in tests/security/test_registry_golden.py | deleted (duplicate) |
-| tests/unit/test_endpoints_dev.py::test_qemu_config_update_allowlist | duplicate | pure repeat of an invariant in tests/security/test_registry_golden.py | deleted (duplicate) |
-| tests/unit/test_endpoints_dev.py::test_e1_delete_only_on_destructive_endpoints | duplicate | pure repeat of an invariant in tests/security/test_registry_golden.py | deleted (duplicate) |
+| tests/unit/test_errors.py::test_invalid_http_status_dropped | duplicate | Cases asserted by `tests/unit/test_errors_qa.py::test_bad_http_status_dropped`, `tests/unit/test_errors_qa.py::test_http_status_kept`, except: the `.http_status is None` attribute is no longer asserted. | deleted (duplicate); gap restored by WP-R1 |
+| tests/unit/test_errors.py::test_correlation_ids_are_random_and_well_formed | duplicate | Cases asserted by `tests/unit/test_errors_qa.py::test_correlation_ids_unique_and_validated`, except: UUID version 4 of generated ids is no longer asserted. | deleted (duplicate); gap restored by WP-R1 |
+| tests/unit/test_errors.py::test_correlation_id_passthrough_and_rejection_of_bad_ids | duplicate | Cases asserted by `tests/unit/test_errors_qa.py::test_correlation_ids_unique_and_validated`, except: UUID version 4 of replacement ids is no longer asserted. | deleted (duplicate); gap restored by WP-R1 |
+| tests/unit/test_errors.py::test_message_is_forced_to_printable_ascii_and_capped | duplicate | Every case asserted by `tests/unit/test_errors_qa.py::test_message_forced_to_printable_ascii`, `tests/unit/test_errors_qa.py::test_message_cap_boundary`. | deleted (duplicate) |
+| tests/unit/test_errors.py::test_upstream_errors_ignore_non_mapping_and_non_str | duplicate | Every case asserted by `tests/unit/test_errors_qa.py::test_upstream_errors_non_mapping_ignored`, `tests/unit/test_errors_qa.py::test_upstream_errors_bounded_in_count_and_types`. | deleted (duplicate) |
+| tests/unit/test_errors.py::test_from_pydantic_never_contains_input_values | duplicate | Every case asserted by `tests/unit/test_errors_qa.py::test_pydantic_mapping_never_echoes_input`, `tests/unit/test_errors_qa.py::test_pydantic_mapping_names_field_and_counts`. | deleted (duplicate) |
+| tests/unit/test_errors.py::test_from_pydantic_reuses_our_validator_reason | duplicate | Every case asserted by `tests/unit/test_errors_qa.py::test_pydantic_mapping_reuses_our_rule_text`. | deleted (duplicate) |
+| tests/unit/test_errors.py::test_to_client_error_hides_unexpected_exceptions | duplicate | Every case asserted by `tests/unit/test_errors_qa.py::test_to_client_error_hides_arbitrary_exceptions`, `tests/unit/test_errors_qa.py::test_to_client_error_keeps_given_correlation_id`. | deleted (duplicate) |
+| tests/unit/test_errors_qa.py::test_to_client_error_reraises_non_exceptions | duplicate | Every case asserted by `tests/unit/test_errors.py::test_to_client_error_reraises_non_exceptions`. | deleted (duplicate) |
+| tests/unit/test_errors_qa.py::test_to_client_error_reraises_cancellation | duplicate | Every case asserted by `tests/unit/test_errors.py::test_to_client_error_reraises_non_exceptions`, (its params include CancelledError). | deleted (duplicate) |
+| tests/unit/test_errors_qa.py::test_validation_error_is_not_chained | duplicate | Every case asserted by `tests/unit/test_errors.py::test_to_client_error_does_not_chain_validation_error_input`. | deleted (duplicate) |
+| tests/unit/test_errors_qa.py::test_undeclared_key_names_are_not_echoed | duplicate | Every case asserted by `tests/unit/test_errors.py::test_undeclared_top_level_key_becomes_placeholder`, `tests/unit/test_errors_qa.py::test_pydantic_mapping_never_echoes_input`. | deleted (duplicate) |
+| tests/unit/test_validation_dev.py::test_build_path_upid_node_must_match | duplicate | Every case asserted by `tests/unit/test_validation.py::test_upid_node_mismatch_rejected_in_build_path`. | deleted (duplicate) |
+| tests/unit/test_validation_dev.py::test_vmid_property | duplicate | Every case asserted by `tests/unit/test_validation.py::test_vmid_property`, `tests/unit/test_validation.py::test_accepted_paths_survive_httpx2_unchanged`. | deleted (duplicate) |
+| tests/unit/test_validation_dev.py::test_build_path_property_never_escapes_segment | duplicate | Every case asserted by `tests/unit/test_validation.py::test_accepted_paths_survive_httpx2_unchanged`, `tests/unit/test_validation.py::test_validator_matches_sr07_reference`. | deleted (duplicate) |
+| tests/unit/test_validation_dev.py::test_build_path_rejects_hostile_node | duplicate | Cases asserted by `tests/unit/test_validation.py::test_build_path_rejects_corpus_node`, `tests/unit/test_validation_dev.py::test_node_invalid`, except: 7 dev-only strings (`pve\x001`, `pve1` + U+202E, fullwidth `100`, `pvé1`, `a?b`, `a#b`, `a:b`) are no longer sent through build_path (NodeName still rejects them in test_node_invalid). | deleted (duplicate); gap restored by WP-R1 |
+| tests/unit/test_validation_dev.py::test_safe_path_not_constructible_directly | duplicate | Every case asserted by `tests/unit/test_validation.py::test_safepath_not_constructible`. | deleted (duplicate) |
+| tests/unit/test_validation_dev.py::test_pydantic_json_mode | duplicate | Every case asserted by `tests/unit/test_validation.py::test_pydantic_json_mode_and_roundtrip`. | deleted (duplicate) |
+| tests/unit/test_output_dev.py::test_redact | duplicate | Every case asserted by `tests/unit/test_output.py::test_redact_and_envelope`. | deleted (duplicate) |
+| tests/unit/test_output_dev.py::test_cap_list_bounds | duplicate | Every case asserted by `tests/unit/test_output.py::test_cap_list_bounds`. | deleted (duplicate) |
+| tests/unit/test_output_dev.py::test_o1_reviewer_example_now_fails | duplicate | Every case asserted by `tests/unit/test_output_dev.py::test_record_rejects_unsafe_field_types`, (param `str`). | deleted (duplicate) |
+| tests/unit/test_output_dev.py::test_ob1_extra_allow_reviewer_example | duplicate | Every case asserted by `tests/unit/test_output_dev.py::test_ob1_record_config_locked`, (first param, extra=allow). | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_attempt_and_outcome_records | duplicate | Cases asserted by `tests/unit/test_audit.py::test_attempt_and_outcome_records`, except: the attempt record's `upid is None` and 'a file-only logger writes nothing to stdout or stderr' are no longer asserted. | deleted (duplicate); gap restored by WP-R2 |
+| tests/unit/test_audit_dev.py::test_tls_verify_false_in_every_record | duplicate | Every case asserted by `tests/unit/test_audit.py::test_tls_verify_false_in_every_record`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_outcome_values_match_sr31 | duplicate | Every case asserted by `tests/unit/test_audit.py::test_outcome_values_are_exactly_sr31`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_error_outcome_takes_status_from_error | duplicate | Every case asserted by `tests/unit/test_audit.py::test_error_code_from_error_and_http_status`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_invalid_http_status_dropped | duplicate | Every case asserted by `tests/unit/test_audit.py::test_bogus_http_status_dropped`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_finish_only_once | duplicate | Every case asserted by `tests/unit/test_audit.py::test_finish_is_idempotent`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_forged_newline_yields_no_extra_line | duplicate | Cases asserted by `tests/unit/test_audit.py::test_forged_newline_vm_name_adds_no_line`, `tests/unit/test_audit.py::test_hostile_strings_cannot_forge_records`, except: 'the raw file bytes are all ASCII' (ensure_ascii) is no longer asserted. | deleted (duplicate); gap restored by WP-R2 |
+| tests/unit/test_audit_dev.py::test_stderr_only_never_stdout | duplicate | Every case asserted by `tests/unit/test_audit.py::test_stderr_only_logger`, `tests/unit/test_audit.py::test_nothing_on_stdout`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_no_destination_rejected | duplicate | Every case asserted by `tests/unit/test_audit.py::test_no_destination_is_a_config_error`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_file_created_0600_and_appended | duplicate | Every case asserted by `tests/unit/test_audit.py::test_new_file_is_0600_even_with_open_umask`, `tests/unit/test_audit.py::test_existing_content_is_appended_not_truncated`, `tests/unit/test_audit.py::test_close_is_idempotent_and_later_writes_fail_closed`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_symlink_refused | duplicate | Every case asserted by `tests/unit/test_audit.py::test_symlink_rejected`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_group_readable_existing_file_refused | duplicate | Every case asserted by `tests/unit/test_audit.py::test_existing_shared_file_rejected_and_unchanged`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_non_regular_file_refused | duplicate | Every case asserted by `tests/unit/test_audit.py::test_fifo_does_not_hang_startup`, `tests/unit/test_audit.py::test_device_rejected`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_directory_refused | duplicate | Every case asserted by `tests/unit/test_audit.py::test_directory_rejected`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_foreign_owner_refused | duplicate | Every case asserted by `tests/unit/test_audit.py::test_other_owner_rejected`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_write_failure_fails_closed | duplicate | Every case asserted by `tests/unit/test_audit.py::test_attempt_write_failure_fails_closed`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_outcome_write_failure_does_not_raise | duplicate | Every case asserted by `tests/unit/test_audit.py::test_outcome_write_failure_degrades`, `tests/unit/test_audit.py::test_degraded_banner_ignores_logging_config`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_outcome_ok_returns_not_degraded | duplicate | Cases asserted by `tests/unit/test_audit.py::test_attempt_and_outcome_records`, `tests/unit/test_audit.py::test_finish_is_idempotent`, except: `call.audit_degraded is False` on success is no longer asserted. | deleted (duplicate); gap restored by WP-R2 |
+| tests/unit/test_audit_dev.py::test_refused_write_failure_still_fails_closed | duplicate | Every case asserted by `tests/unit/test_audit.py::test_refused_write_failure_raises`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_finish_never_raises_au1 | duplicate | Every case asserted by `tests/unit/test_audit.py::test_any_exception_in_finish_degrades`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_huge_int_arg_does_not_break_serialization | duplicate | Every case asserted by `tests/unit/test_audit.py::test_odd_arg_values_never_break_a_record`, `tests/unit/test_audit.py::test_huge_values_are_capped`. | deleted (duplicate) |
+| tests/unit/test_audit_dev.py::test_stderr_failure_closes_attempt_in_file_au2 | duplicate | Cases asserted by `tests/unit/test_audit.py::test_two_destinations_partial_write_closes_attempt`, except: the closing outcome's `error_code == internal_error` and `duration_ms is None` are no longer asserted. | deleted (duplicate); gap restored by WP-R2 |
+| tests/unit/test_audit_dev.py::test_shared_directory_warning_au3 | duplicate | Every case asserted by `tests/unit/test_audit.py::test_shared_parent_directory_warned`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_token_id_rejects_non_str | duplicate | Every case asserted by `tests/unit/test_auth.py::test_non_string_token_ids_rejected`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_modes | duplicate | Cases asserted by `tests/unit/test_auth.py::test_allowed_modes`, `tests/unit/test_auth.py::test_other_modes_rejected`, except: modes 0o620 and 0o602 are no longer in the rejected list. | deleted (duplicate); gap restored by WP-R2 |
+| tests/unit/test_auth_dev.py::test_secret_file_symlink_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_symlink_to_good_file_rejected`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_fifo_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_fifo_rejected_without_blocking`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_directory_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_directory_rejected`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_missing | duplicate | Every case asserted by `tests/unit/test_auth.py::test_missing_file_rejected`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_relative_path_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_relative_path_rejected`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_other_owner_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_other_owner_rejected`, `tests/unit/test_auth.py::test_other_owner_rejected_via_fstat`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_one_trailing_newline | duplicate | Every case asserted by `tests/unit/test_auth.py::test_one_trailing_newline_stripped`, `tests/unit/test_auth.py::test_bad_secret_content_rejected`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_content_rules | duplicate | Every case asserted by `tests/unit/test_auth.py::test_bad_secret_content_rejected`, `tests/unit/test_auth.py::test_bounds_inclusive`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_secret_file_too_large | duplicate | Every case asserted by `tests/unit/test_auth.py::test_bad_secret_content_rejected`, `tests/unit/test_auth.py::test_growth_after_fstat_is_capped`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_load_from_env_scrubs_variable | duplicate | Every case asserted by `tests/unit/test_auth.py::test_env_round_trip_and_scrub`, `tests/unit/test_auth.py::test_env_source_warns_without_leaking`, `tests/unit/test_auth.py::test_secret_registered_with_redactor_at_load`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_load_from_real_os_environ | duplicate | Every case asserted by `tests/unit/test_auth.py::test_real_os_environ_is_scrubbed`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_env_scrubbed_even_on_failure | duplicate | Every case asserted by `tests/unit/test_auth.py::test_env_var_removed_even_when_loading_fails`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_env_invalid_secret_scrubbed_and_not_leaked | duplicate | Every case asserted by `tests/unit/test_auth.py::test_bad_env_secret_rejected_and_scrubbed`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_env_secret_one_trailing_newline | duplicate | Every case asserted by `tests/unit/test_auth.py::test_env_round_trip_and_scrub`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_both_sources_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_env_var_removed_even_when_loading_fails`, `tests/unit/test_auth.py::test_empty_env_value_counts_as_set`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_no_source_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_no_source_is_an_error`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_invalid_token_id_refused | duplicate | Every case asserted by `tests/unit/test_auth.py::test_bad_token_ids_rejected`, `tests/unit/test_auth.py::test_env_var_removed_even_when_loading_fails`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_token_repr_str_dump_hide_secret | duplicate | Cases asserted by `tests/unit/test_auth.py::test_api_token_never_shows_secret`, except: NOT a strict subset: a token built by `load_api_token` and `repr`/`str` of `token.secret` were also covered (found by the coordinator; already in WP-AU) | deleted (duplicate); gap closed by w1 `tests/unit/test_auth.py::test_loaded_token_never_shows_secret` |
+| tests/unit/test_auth_dev.py::test_token_is_frozen | duplicate | Every case asserted by `tests/unit/test_auth.py::test_api_token_is_frozen`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_api_token_validation_error_hides_input | duplicate | Every case asserted by `tests/unit/test_auth.py::test_api_token_validation_errors_hide_input`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_authorization_header_value | duplicate | Every case asserted by `tests/unit/test_auth.py::test_secret_file_round_trip`, `tests/unit/test_auth.py::test_secret_registered_with_redactor_at_load`. | deleted (duplicate) |
+| tests/unit/test_auth_dev.py::test_single_unwrap_in_src | duplicate | Every case asserted by `tests/unit/test_auth.py::test_secret_unwrapped_in_one_place_only`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_defaults_from_minimal_env | duplicate | Cases asserted by `tests/unit/test_config.py::test_minimal_file_gives_secure_defaults`, `tests/unit/test_config.py::test_minimal_env_only_config`, except: the env-only path asserts only `base_url` and `tier`; the secure defaults are asserted through the file path only. | deleted (duplicate); gap restored by WP-R3 |
+| tests/unit/test_config_dev.py::test_defaults_from_minimal_file | duplicate | Cases asserted by `tests/unit/test_config.py::test_minimal_file_gives_secure_defaults`, except: `s.host` for the default URL is no longer asserted. | deleted (duplicate); gap restored by WP-R3 |
+| tests/unit/test_config_dev.py::test_unknown_key_in_file | duplicate | Every case asserted by `tests/unit/test_config.py::test_unknown_file_keys_are_fatal`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_unknown_table_in_file | duplicate | Every case asserted by `tests/unit/test_config.py::test_unknown_file_keys_are_fatal`, `tests/unit/test_config.py::test_flat_keys_only`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_token_secret_key_rejected_and_not_echoed | duplicate | Every case asserted by `tests/unit/test_config.py::test_secret_in_unknown_key_is_not_echoed`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_unknown_env_var | duplicate | Cases asserted by `tests/unit/test_config.py::test_unknown_env_vars_are_fatal`, except: that the error names a well-formed unknown variable (`PROXMOX_MCP_TEIR`) is no longer asserted. | deleted (duplicate); gap restored by WP-R3 |
+| tests/unit/test_config_dev.py::test_unknown_tier | duplicate | Every case asserted by `tests/unit/test_config.py::test_unknown_tiers_fail`, `tests/unit/test_config.py::test_unknown_tiers_fail_from_env`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_tier_wrong_type | duplicate | Every case asserted by `tests/unit/test_config.py::test_unknown_tiers_fail`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_base_url_error_does_not_echo_value | duplicate | Every case asserted by `tests/unit/test_config.py::test_url_error_does_not_echo_credentials`, `tests/unit/test_config.py::test_url_tricks_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_proxy_accepted | duplicate | Every case asserted by `tests/unit/test_config.py::test_proxy_http_only_accepted`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_proxy_rejected | duplicate | Every case asserted by `tests/unit/test_config.py::test_proxy_rejections`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_allowlists_from_env | duplicate | Every case asserted by `tests/unit/test_config.py::test_allowlists_from_env`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_vmid_allowlist_rejected | duplicate | Every case asserted by `tests/unit/test_config.py::test_bad_allowlists_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_node_allowlist_rejected | duplicate | Every case asserted by `tests/unit/test_config.py::test_bad_allowlists_rejected`, `tests/unit/test_config.py::test_hostile_node_names_rejected_in_allowlist`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_allowlist_size_capped | duplicate | Every case asserted by `tests/unit/test_config.py::test_allowlist_cap`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_env_allowlist_empty_entry | duplicate | Every case asserted by `tests/unit/test_config.py::test_allowlists_from_env`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_settings_frozen | duplicate | Every case asserted by `tests/unit/test_config.py::test_settings_are_frozen`, `tests/unit/test_config.py::test_allowlists_are_enforced_and_immutable`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_insecure_above_read_needs_ack | duplicate | Every case asserted by `tests/unit/test_config.py::test_insecure_above_read_needs_ack`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_insecure_and_ca_bundle_exclusive | duplicate | Every case asserted by `tests/unit/test_config.py::test_insecure_with_ca_bundle_is_a_contradiction`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_file_only_keys_not_from_env | duplicate | Every case asserted by `tests/unit/test_config.py::test_trust_and_network_keys_are_file_only`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_all_weakening_settings_warned | duplicate | Cases asserted by `tests/unit/test_config.py::test_every_weakening_setting_is_warned`, except: `confirm_destructive = "client"` parsing to `ConfirmMode.CLIENT` is no longer asserted. | deleted (duplicate); gap restored by WP-R3 |
+| tests/unit/test_config_dev.py::test_no_model_copy_needed_in_src | duplicate | Every case asserted by `tests/unit/test_config.py::test_model_copy_never_used_on_settings_in_src`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_bool_keys_are_strict | duplicate | Every case asserted by `tests/unit/test_config.py::test_booleans_are_strict_in_files`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_audit_log_path_not_a_directory | duplicate | Every case asserted by `tests/unit/test_config.py::test_audit_path_must_not_be_a_directory`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_numeric_bounds | duplicate | Cases asserted by `tests/unit/test_config.py::test_bounds_reject`, `tests/unit/test_config.py::test_env_numbers_strict`, except: a negative `timeout_pool` is no longer in the rejected list. | deleted (duplicate); gap restored by WP-R3 |
+| tests/unit/test_config_dev.py::test_numeric_values_accepted | duplicate | Every case asserted by `tests/unit/test_config.py::test_bounds_accept`, `tests/unit/test_config.py::test_zero_mutation_limits_disable_mutations`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_path_from_env | duplicate | Every case asserted by `tests/unit/test_config.py::test_config_path_from_env_variable`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_path_must_be_absolute | duplicate | Every case asserted by `tests/unit/test_config.py::test_relative_config_path_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_modes | duplicate | Every case asserted by `tests/unit/test_config.py::test_config_modes_accepted`, `tests/unit/test_config.py::test_group_or_world_writable_config_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_symlink_refused | duplicate | Every case asserted by `tests/unit/test_config.py::test_symlinked_config_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_fifo_refused | duplicate | Every case asserted by `tests/unit/test_config.py::test_fifo_config_rejected_without_blocking`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_missing | duplicate | Every case asserted by `tests/unit/test_config.py::test_missing_config_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_other_owner_refused | duplicate | Every case asserted by `tests/unit/test_config.py::test_config_owned_by_other_user_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_too_large | duplicate | Every case asserted by `tests/unit/test_config.py::test_oversized_config_rejected`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_invalid_toml | duplicate | Every case asserted by `tests/unit/test_config.py::test_invalid_toml_error_names_position_not_content`. | deleted (duplicate) |
+| tests/unit/test_config_dev.py::test_config_file_invalid_utf8 | duplicate | Every case asserted by `tests/unit/test_config.py::test_non_utf8_config_rejected`. | deleted (duplicate) |
+| tests/unit/test_logsetup.py::test_forbidden_chars_helper_sanity | vacuous | Every case asserted by (none: tests a test helper; `isinstance(list)` is always true. The helper is exercised by every test that calls `forbidden_chars`). | deleted (vacuous) |
+| tests/unit/test_logsetup_dev.py::test_register_requires_str | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_register_rejects_short_and_non_str`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_register_rejects_short | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_register_rejects_short_and_non_str`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_library_debug_is_silent | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_library_debug_silent`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_stdout_root_handler_removed | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_stdout_handlers_removed_and_nothing_on_stdout`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_warnings_go_to_stderr | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_warnings_go_to_stderr_redacted`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_ensure_redaction_reinstalls_replaced_factory | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_replaced_record_factory_is_reinstalled`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_uncaught_exception_in_subprocess_does_not_leak | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_uncaught_exception_never_shows_secret`. | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_redaction_is_fast_on_hostile_input | duplicate | Every case asserted by `tests/unit/test_logsetup.py::test_redaction_is_bounded` ((its payloads are a subset of the QA payloads; both are wall-clock tests, WP-L)). | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_logsetup_never_unwraps_secrets | duplicate | Every case asserted by `tests/unit/test_auth.py::test_secret_unwrapped_in_one_place_only` ((repo-wide `get_secret_value(` gate; the extra `SecretStr` ban was arbitrary)). | deleted (duplicate) |
+| tests/unit/test_logsetup_dev.py::test_writes_to_stdout_detection | duplicate | Cases asserted by `tests/unit/test_logsetup.py::test_stdout_handlers_removed_and_nothing_on_stdout`, except: that a handler on a non-stdout stream (StringIO, NullHandler) survives `configure_logging` is no longer asserted; it called a private helper. | deleted (duplicate); gap restored by WP-R3 |
+| tests/unit/test_tls_dev.py::test_ca_bundle_is_the_only_trust | duplicate | Every case asserted by `tests/unit/test_tls.py::test_bundle_is_the_only_trust_anchor`, `tests/unit/test_tls.py::test_ssl_cert_env_ignored_with_bundle`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_no_stderr_output_when_verifying | duplicate | Cases asserted by `tests/unit/test_tls.py::test_verifying_context_prints_nothing`, except: the system-store path (`build_ssl_context(None, False)`) is no longer asserted silent. | deleted (duplicate); gap restored by WP-R4 |
+| tests/unit/test_tls_dev.py::test_never_uses_env_reading_stdlib_helpers | duplicate | Every case asserted by `tests/unit/test_tls.py::test_env_reading_ssl_apis_never_called`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_real_system_store_does_not_load_env_ca | duplicate | Every case asserted by `tests/unit/test_tls.py::test_ssl_cert_env_ignored_with_system_store`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_no_system_store_fails_closed | duplicate | Every case asserted by `tests/unit/test_tls.py::test_missing_system_store_fails_closed`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_ca_bundle_directory | duplicate | Every case asserted by `tests/unit/test_tls.py::test_directory_bundle`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_ca_bundle_without_certificates | duplicate | Cases asserted by `tests/unit/test_tls.py::test_bad_bundle_content`, except: a well-formed `BEGIN/END CERTIFICATE` block with an invalid body is no longer a case. | deleted (duplicate); gap restored by WP-R4 |
+| tests/unit/test_tls_dev.py::test_insecure_context | duplicate | Every case asserted by `tests/unit/test_tls.py::test_insecure_context_properties`, `tests/unit/test_tls.py::test_insecure_banner_every_time_on_stderr_only`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_insecure_warns_every_time | duplicate | Every case asserted by `tests/unit/test_tls.py::test_insecure_banner_every_time_on_stderr_only`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_insecure_warning_not_hidden_by_log_level | duplicate | Every case asserted by `tests/unit/test_tls.py::test_insecure_banner_ignores_logging_config`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_insecure_survives_missing_stderr | duplicate | Every case asserted by `tests/unit/test_tls.py::test_insecure_banner_survives_missing_stderr`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_insecure_with_ca_bundle_is_rejected | duplicate | Every case asserted by `tests/unit/test_tls.py::test_insecure_and_bundle_contradict`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_partial_chain_cleared | duplicate | Every case asserted by `tests/unit/test_tls.py::test_verifying_context_properties`. | deleted (duplicate) |
+| tests/unit/test_tls_dev.py::test_leaf_only_bundle_refused | duplicate | Every case asserted by `tests/unit/test_tls.py::test_leaf_as_ca_bundle_rejected_with_guidance`. | deleted (duplicate) |
+| tests/unit/test_client_qa.py::test_v4_fullwidth_node_from_upstream_is_rejected | duplicate | Cases asserted by `tests/unit/test_validation_dev.py::test_v4_upstream_fullwidth_rejected_raw`, except: the case `"pve" + fullwidth("1")` is not in the dev parametrization. | deleted (duplicate); gap restored by WP-R1 |
+| tests/unit/test_client_dev.py::test_unterminated_string_body_is_fast_cl1 | duplicate | Cases asserted by `tests/unit/test_client_qa.py::test_cl1_unterminated_quote_string_body_finishes_under_one_second`, except: `isinstance(err, UpstreamError)` and `err.http_status == status` are no longer asserted (the QA test only requires `ProxmoxMCPError`). | deleted (duplicate); gap restored by WP-R4 |
+| tests/unit/test_client_dev.py::test_595_message | irrelevant | Every case asserted by `tests/unit/test_client_dev.py::test_status_mapping`, (595 maps to UpstreamError) (asserted only the word `node` in a message). | deleted (irrelevant) |
+| tests/unit/test_endpoints_dev.py::test_no_dangerous_params | duplicate | Every case asserted by `tests/security/test_registry_golden.py::test_golden_file_invariants`, `tests/security/test_registry_golden.py::test_registry_matches_golden_file`. | deleted (duplicate) |
+| tests/unit/test_endpoints_dev.py::test_lxc_config_update_excludes_network_keys_d04 | duplicate | Every case asserted by `tests/security/test_registry_golden.py::test_registry_matches_golden_file`, `tests/security/test_registry_golden.py::test_golden_file_invariants` ((the exact param set is in the golden file; the network keys are in `_NEVER_PARAM_KEYS`)). | deleted (duplicate) |
+| tests/unit/test_endpoints_dev.py::test_qemu_config_update_allowlist | duplicate | Every case asserted by `tests/security/test_registry_golden.py::test_registry_matches_golden_file` ((exact param set is in the golden file)). | deleted (duplicate) |
+| tests/unit/test_endpoints_dev.py::test_e1_delete_only_on_destructive_endpoints | duplicate | Every case asserted by `tests/security/test_registry_golden.py::test_golden_file_invariants`. | deleted (duplicate) |
+| tests/harness/test_fake_pve.py::test_unencoded_dot_segments_are_collapsed_by_httpx2 | irrelevant | Every case asserted by `tests/unit/test_validation.py::test_accepted_paths_survive_httpx2_unchanged`, `tests/unit/test_client_dev.py::test_exact_raw_path_with_percent_encoding` (it asserted httpx2's own dot-segment normalisation (third-party behaviour)). | deleted (irrelevant) |
 
 ## Noted, no action
 
@@ -312,6 +319,197 @@ Accepted as written; recorded so a later reviewer does not re-raise them.
 None confirmed. No test failure points at a product defect. The only note is the
 `ToolDeclarationError` rule-code suggestion above.
 
+## Batch 2: `tests/tools/`
+
+Same criteria and method as batch 1. A `*_dev.py` test was deleted only when every case it runs is
+asserted, with an equal or stronger oracle, by the named surviving test(s). Corpus membership was
+checked by script for every "bad argument" case (`tests/fixtures/hostile`), and dev tests that carry
+cases outside the corpus, an exact error code where the QA twin accepts two, or a positive-path
+assertion were **kept**. Baseline before any change: `tests/tools` 2502 passed (0 failed). After the 48
+deletions: 2422 passed. No product defect was found.
+
+### Per-file summary (batch 2)
+
+| File | Result |
+|---|---|
+| `tests/tools/conftest.py`, `tests/tools/test_support_dev.py` | No findings. |
+| `tests/tools/test_package_dev.py` | 1 brittle (hard-coded tool names and a tier literal), WP-TB. |
+| `tests/tools/test_server_status.py` | No findings. |
+| `tests/tools/test_server_status_dev.py` | 4 deleted (duplicate); 1 brittle (numeric defaults), WP-TB. |
+| `tests/tools/test_cluster.py` | 4 weak oracles, WP-TC1. |
+| `tests/tools/test_cluster_dev.py` | 3 deleted (duplicate); 1 brittle (pins the `[truncated]` suffix), WP-TC1. |
+| `tests/tools/test_snapshots_read.py` | 4 findings (3 weak oracles, 1 hard-coded default cap), WP-TC1. |
+| `tests/tools/test_snapshots_dev.py` | 8 deleted (duplicate); 1 brittle (`str(schema)` repr), WP-TC1. |
+| `tests/tools/test_storage.py` | 6 findings (4 weak oracles, enum order, hard-coded default cap), WP-TC1. |
+| `tests/tools/test_storage_dev.py` | 8 deleted (duplicate). No findings. |
+| `tests/tools/test_tasks.py` | 4 weak oracles, WP-TC2. |
+| `tests/tools/test_tasks_dev.py` | 16 deleted (duplicate). No findings. |
+| `tests/tools/test_qemu_read.py` | 9 findings: 8 weak oracles (WP-TC3), 1 flaky (P1, WP-F1). |
+| `tests/tools/test_qemu_read_dev.py` | 5 deleted (duplicate). No findings. |
+| `tests/tools/test_lxc_read.py` | 9 findings: 8 weak oracles (WP-TC3), 1 flaky (P1, WP-F1). |
+| `tests/tools/test_lxc_read_dev.py` | 4 deleted (duplicate); 1 brittle (`or` of two orderings), WP-TC3. |
+
+### P1: a flaky pattern in `tests/tools` (and one in `tests/unit`)
+
+Every error result carries `correlation_id=<uuid4>` in its text and in `structured_content`. A test that
+asserts a **short, hex-looking string is absent** from such text fails at random, because the id can
+contain it. Measured: a uuid4 contains `101` in 0.50% of draws and `201` in 0.49% (200000 draws).
+
+Found in `tests/tools` (a script and a grep over every `not in` on a result, and over every needle
+loop, both on error and on success outputs; success outputs carry no id and are safe):
+
+* `test_qemu_read.py::test_denied_response_does_not_reveal_guest_existence` (`"101" not in ...`) and
+  `test_lxc_read.py::test_denied_response_does_not_reveal_guest_existence` (`"201" not in ...`).
+  The first arm of the `or` (`real.structured_content == ghost.structured_content`) can never be true
+  because the two results have different ids, so the second arm is the only check. WP-F1.
+* No other needle in `tests/tools` is both hex-only and checked against an error result (`vm100`, `pve1`,
+  `Traceback`, `db01`, `8006`, `201`/`202` on success outputs are either not hex or only seen on
+  success).
+
+Found in `tests/unit` while reviewing the w3 branch: `test_config_dev.py::test_env_value_syntax` asserts
+`value.strip() not in str(err)` for the values `-5`, `5e2`, `1e3`. Measured false-failure rate of that
+assertion over 3000 draws each: 11.8% (`-5`), 0.67% (`5e2`), 0.2% (`1e3`). It failed 3 of 20 alone runs.
+This is the failure the worker saw once after a mutation run and could not reproduce in 6 reruns; it is
+not a stale `.pyc`. Sent back (see "Re-review"). The old `"1" not in str(err)...` clause removed from
+`test_unknown_env_vars_are_fatal` by the same worker was the same defect.
+
+Rule for every WP: never assert the absence of a short string made of `[0-9a-f-]` from text that
+carries a `correlation_id`. Strip the id first (`re.sub(r"\s*\[correlation_id=[^\]]*\]", "", text)` or
+compare `to_client()` minus the `correlation_id` key), or use a needle that cannot occur in a uuid.
+
+### Findings: tests kept, with a rewrite assigned (batch 2)
+
+| File::test | Category | Reason | Resolution |
+|---|---|---|---|
+| tests/tools/test_package_dev.py::test_declared_tools_are_known_read_tools | brittle | Hard-codes four tool names and `spec.tier is Tier.READ  # M2 so far`; breaks when the first lifecycle tool lands. | WP-TB |
+| tests/tools/test_server_status_dev.py::test_defaults | brittle | Pins the numeric tuning defaults (10, 100, 500) inside a whole-dict equality. | WP-TB |
+| tests/tools/test_cluster.py::test_upstream_errors_are_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. 401 reported as `not_found` passes (6 behaviours x 3 tools). | WP-TC1 |
+| tests/tools/test_cluster.py::test_list_nodes_hostile_node_rejected_no_followup | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC1 |
+| tests/tools/test_cluster.py::test_cluster_status_hostile_node_rejected_no_followup | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC1 |
+| tests/tools/test_cluster.py::test_malformed_bodies_are_safe | vacuous | Accepts an error or clean output, and the error arm accepts nine codes. | WP-TC1 |
+| tests/tools/test_cluster_dev.py::test_list_nodes_sanitizes_strings | brittle | Pins the `[truncated]` suffix text. | WP-TC1 |
+| tests/tools/test_snapshots_read.py::test_wrong_type_corpus | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC1 |
+| tests/tools/test_snapshots_read.py::test_malformed_bodies_fail_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. | WP-TC1 |
+| tests/tools/test_snapshots_read.py::test_duplicate_current_entries_fail_closed | vacuous | Accepts both an error and a successful result; the product does one. | WP-TC1 |
+| tests/tools/test_snapshots_read.py::test_huge_list_capped | brittle | Hard-codes the default list cap 500. | WP-TC1 |
+| tests/tools/test_snapshots_dev.py::test_registered_read_only | brittle | `"'qemu'" in str(schema)` matches a dict repr. | WP-TC1 |
+| tests/tools/test_storage.py::test_list_storage_upstream_invalid_ids_rejected_no_partial | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC1 |
+| tests/tools/test_storage.py::test_list_storage_wrong_type_corpus | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC1 |
+| tests/tools/test_storage.py::test_content_wrong_type_corpus | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC1 |
+| tests/tools/test_storage.py::test_list_storage_malformed_bodies_fail_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. | WP-TC1 |
+| tests/tools/test_storage.py::test_content_enum_is_exactly_the_registry_set | brittle | Compares the enum as a list, so it pins the order. | WP-TC1 |
+| tests/tools/test_storage.py::test_content_huge_list_capped_not_fully_returned | brittle | Hard-codes the default list cap 500. | WP-TC1 |
+| tests/tools/test_tasks.py::test_upid_for_other_guest_refused_zero_requests | vacuous | Asserts only `is_error`; a wrong-reason error (for example `invalid_input`) passes. | WP-TC2 |
+| tests/tools/test_tasks.py::test_list_tasks_vmid_allowlist_hides_other_and_nodelevel_tasks | vacuous | Accepts `{"100","200","0100"}` or `{"100","200"}`: ambiguous about a leading-zero id. | WP-TC2 |
+| tests/tools/test_tasks.py::test_log_response_with_oversized_lines_is_bounded | vacuous | Accepts an error or clean output. | WP-TC2 |
+| tests/tools/test_tasks.py::test_malformed_bodies_fail_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. | WP-TC2 |
+| tests/tools/test_qemu_read.py::test_upstream_errors_are_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. (6 behaviours x 3 tools). | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_404_for_missing_guest_is_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. The expected code is `not_found`. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_malformed_bodies_are_safe | vacuous | Accepts an error or clean output, and the error arm accepts nine codes. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_cluster_list_hostile_node_rejected_no_followup | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_cluster_list_hostile_vmid_rejected_no_followup | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_per_node_list_hostile_vmid_rejected_no_partial | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_fullwidth_node_from_upstream_rejected | vacuous | Under an allowlist it accepts both an error and an empty list. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_second_order_wrong_type_corpus_no_followup | vacuous | Accepts an error from `SAFE_ERRORS` or clean output. | WP-TC3 |
+| tests/tools/test_qemu_read.py::test_denied_response_does_not_reveal_guest_existence | brittle | P1 flaky: asserts `"101"`/`"201"` absent from an error result that carries a random uuid4 correlation id (about 0.5% of runs); the `or` leaves the equality arm dead. | WP-F1 |
+| tests/tools/test_lxc_read.py::test_upstream_errors_are_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. (6 behaviours x 3 tools). | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_404_for_missing_guest_is_safe | vacuous | `error_code in SAFE_ERRORS` accepts nine codes, so a wrong-reason error passes. The expected code is `not_found`. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_malformed_bodies_are_safe | vacuous | Accepts an error or clean output, and the error arm accepts nine codes. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_cluster_list_hostile_node_rejected_no_followup | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_cluster_list_hostile_vmid_rejected_no_followup | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_per_node_list_hostile_vmid_rejected_no_partial | vacuous | Accepts either `upstream_invalid_data` or `response_too_large`; the product does one of them for a given input. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_fullwidth_node_from_upstream_rejected | vacuous | Under an allowlist it accepts both an error and an empty list. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_second_order_wrong_type_corpus_no_followup | vacuous | Accepts an error from `SAFE_ERRORS` or clean output. | WP-TC3 |
+| tests/tools/test_lxc_read.py::test_denied_response_does_not_reveal_guest_existence | brittle | P1 flaky: asserts `"101"`/`"201"` absent from an error result that carries a random uuid4 correlation id (about 0.5% of runs); the `or` leaves the equality arm dead. | WP-F1 |
+| tests/tools/test_lxc_read_dev.py::test_get_container_config_drops_lxc_raw_and_secrets | brittle | Compares disk slots with `==` against two literal orderings joined by `or`. | WP-TC3 |
+
+### Findings: tests deleted (batch 2)
+
+| File::test | Category | Surviving test(s) and reason | Resolution |
+|---|---|---|---|
+| tests/tools/test_server_status_dev.py::test_reflects_settings | duplicate | Every case asserted by `tests/tools/test_server_status.py::test_each_field_reflects_config`, `tests/tools/test_server_status.py::test_tls_verify_false_at_every_tier`, `tests/tools/test_server_status.py::test_no_secrets_urls_or_allowlists_in_output`. | deleted (duplicate) |
+| tests/tools/test_server_status_dev.py::test_cached_pve_version_is_sanitized | duplicate | Every case asserted by `tests/tools/test_server_status.py::test_pve_version_hostile_text_sanitized`. | deleted (duplicate) |
+| tests/tools/test_server_status_dev.py::test_no_secrets_in_output | duplicate | Every case asserted by `tests/tools/test_server_status.py::test_no_secrets_urls_or_allowlists_in_output`, `tests/tools/test_server_status.py::test_output_has_no_sensitive_looking_keys`. | deleted (duplicate) |
+| tests/tools/test_server_status_dev.py::test_is_read_tier_and_listed | duplicate | Every case asserted by `tests/tools/test_server_status.py::test_each_field_reflects_config` (asserted only that the tool is listed; every surviving test calls it through the registry). | deleted (duplicate) |
+| tests/tools/test_cluster_dev.py::test_list_nodes_filtered_by_allowlist_before_cap | duplicate | Every case asserted by `tests/tools/test_cluster.py::test_list_cap_applies_after_allowlist` (identical). | deleted (duplicate) |
+| tests/tools/test_cluster_dev.py::test_get_node_status_denied_node_sends_no_request | duplicate | Every case asserted by `tests/tools/test_cluster.py::test_node_status_denied_node_sends_nothing` (identical). | deleted (duplicate) |
+| tests/tools/test_cluster_dev.py::test_get_cluster_status_filtered_by_allowlist | duplicate | Every case asserted by `tests/tools/test_cluster.py::test_cluster_status_hides_nodes_and_omits_cluster_node_count`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_only_current_is_marked | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_untrusted_text_key_and_unknown_fields_from_upstream_ignored`, `tests/tools/test_snapshots_read.py::test_current_flag_depends_on_exact_name_only`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_hostile_description_sanitized | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_description_opt_in_confined_and_clean`, `tests/tools/test_snapshots_read.py::test_hostile_strings_in_non_name_fields_are_clean`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_untrusted_text_key_from_upstream_ignored | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_untrusted_text_key_and_unknown_fields_from_upstream_ignored`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_cap | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_list_cap_applied`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_invalid_guest_type_sends_nothing | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_invalid_guest_type_sends_no_request`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_allowlist_refusal_sends_nothing | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_vmid_not_allowed_refused_zero_requests`, `tests/tools/test_snapshots_read.py::test_node_not_allowed_refused_zero_requests`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_revalidates_parent | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_parent_must_be_a_valid_snapshot_name`, `tests/tools/test_snapshots_read.py::test_hostile_snapshot_identifier_from_upstream_errors_without_partial_output`. | deleted (duplicate) |
+| tests/tools/test_snapshots_dev.py::test_malformed_upstream | duplicate | Every case asserted by `tests/tools/test_snapshots_read.py::test_malformed_payloads_fail_closed`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_storage_hostile_comment_sanitized | duplicate | Every case asserted by `tests/tools/test_storage.py::test_comment_opt_in_confined_and_clean`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_storage_cap | duplicate | Every case asserted by `tests/tools/test_storage.py::test_list_storage_huge_list_capped`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_storage_node_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_storage.py::test_node_not_allowed_refused_zero_requests`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_content_bad_enum_sends_nothing | duplicate | Every case asserted by `tests/tools/test_storage.py::test_content_enum_non_member_sends_nothing`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_content_node_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_storage.py::test_node_not_allowed_refused_zero_requests`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_content_vmid_filter_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_storage.py::test_vmid_filter_outside_allowlist_refused_zero_requests`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_content_vmid_allowlist_filters_before_cap | duplicate | Every case asserted by `tests/tools/test_storage.py::test_vmid_allowlist_applies_before_cap`, `tests/tools/test_storage.py::test_vmid_allowlist_guest_less_volumes_policy`, `tests/tools/test_storage.py::test_content_vmid_field_wrong_type_fails_closed_under_allowlist`. | deleted (duplicate) |
+| tests/tools/test_storage_dev.py::test_list_content_cap | duplicate | Every case asserted by `tests/tools/test_storage.py::test_content_cap_applied_with_flags`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_cap | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_list_tasks_cap_and_huge_list`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_node_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_list_tasks_node_not_allowed_zero_requests`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_vmid_filter_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_list_tasks_vmid_filter_outside_allowlist_zero_requests`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_vmid_allowlist_filters_before_cap | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_list_tasks_allowlist_applied_before_cap`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_allowlist_hides_foreign_guest_tasks | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_list_tasks_vmid_allowlist_hides_other_and_nodelevel_tasks`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_row_node_must_match | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_list_tasks_row_node_must_equal_requested_node`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_list_tasks_hostile_strings_sanitized | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_status_and_list_text_fields_clean_for_every_payload`, `tests/tools/test_tasks.py::test_list_tasks_returned_upids_are_unchanged_and_reusable`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_get_task_status_node_mismatch_sends_nothing | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_upid_for_another_node_sends_nothing`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_task_log_node_mismatch_sends_nothing | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_upid_for_another_node_sends_nothing`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_get_task_status_node_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_upid_node_refused_by_allowlist_sends_nothing`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_task_log_node_not_allowed_sends_nothing | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_upid_node_refused_by_allowlist_sends_nothing`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_get_task_status_exitstatus_sanitized_and_capped | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_exitstatus_is_sanitized_and_capped`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_get_task_status_upstream_identity_not_trusted | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_status_identity_not_taken_from_upstream`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_task_log_hostile_lines_sanitized | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_log_text_opt_in_confined_to_untrusted_text_and_clean`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_task_log_hostile_lines_not_returned_by_default | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_log_text_absent_by_default`. | deleted (duplicate) |
+| tests/tools/test_tasks_dev.py::test_task_of_allowed_guest_passes | duplicate | Every case asserted by `tests/tools/test_tasks.py::test_upid_for_allowed_guest_is_requested`. | deleted (duplicate) |
+| tests/tools/test_qemu_read_dev.py::test_list_vms_denied_node_sends_no_request | duplicate | Every case asserted by `tests/tools/test_qemu_read.py::test_list_denied_node_sends_zero_requests` (identical). | deleted (duplicate) |
+| tests/tools/test_qemu_read_dev.py::test_list_vms_malformed_vmid | duplicate | Every case asserted by `tests/tools/test_qemu_read.py::test_cluster_list_wrong_type_vmid_no_partial` (the dev case 1.5 is the same non-integer-float class as the surviving 100.5; every other case is literally present). | deleted (duplicate) |
+| tests/tools/test_qemu_read_dev.py::test_get_vm_status_drops_unknown_and_uses_arguments | duplicate | Every case asserted by `tests/tools/test_qemu_read.py::test_status_unknown_keys_dropped_and_identity_from_arguments`. | deleted (duplicate) |
+| tests/tools/test_qemu_read_dev.py::test_get_vm_config_description_sanitized | duplicate | Every case asserted by `tests/tools/test_qemu_read.py::test_description_hostile_corpus_sanitized_and_capped`, `tests/tools/test_qemu_read.py::test_config_hostile_strings_in_every_text_field`. | deleted (duplicate) |
+| tests/tools/test_qemu_read_dev.py::test_get_vm_config_free_text_gating | duplicate | Every case asserted by `tests/tools/test_qemu_read.py::test_description_absent_by_default`, `tests/tools/test_qemu_read.py::test_description_opt_in_only_under_untrusted_text`. | deleted (duplicate) |
+| tests/tools/test_lxc_read_dev.py::test_list_containers_denied_node_sends_no_request | duplicate | Every case asserted by `tests/tools/test_lxc_read.py::test_list_denied_node_sends_zero_requests` (identical). | deleted (duplicate) |
+| tests/tools/test_lxc_read_dev.py::test_get_container_status_drops_unknown_and_uses_arguments | duplicate | Every case asserted by `tests/tools/test_lxc_read.py::test_status_unknown_keys_dropped_and_identity_from_arguments`. | deleted (duplicate) |
+| tests/tools/test_lxc_read_dev.py::test_get_container_config_sanitizes | duplicate | Every case asserted by `tests/tools/test_lxc_read.py::test_config_hostile_strings_in_every_text_field`, `tests/tools/test_lxc_read.py::test_description_hostile_corpus_sanitized_and_capped`. | deleted (duplicate) |
+| tests/tools/test_lxc_read_dev.py::test_get_container_config_free_text_gating | duplicate | Every case asserted by `tests/tools/test_lxc_read.py::test_description_absent_by_default`, `tests/tools/test_lxc_read.py::test_description_opt_in_only_under_untrusted_text`. | deleted (duplicate) |
+
+Dev tests kept on purpose (not strict subsets), for the record:
+
+* `test_snapshots_dev.py`: `test_invalid_vmid_sends_nothing` (1.5 and 10**12 are not in the vmid
+  corpus), `test_revalidates_snapshot_name` (exact `upstream_invalid_data`; `1abc`, `Current`, `CURRENT`,
+  `x*41` and the fullwidth name are not in the corpus; the QA lookalike accepts two outcomes),
+  `test_descriptions_gated` (positive case), `test_list_snapshots_qemu/lxc`.
+* `test_storage_dev.py`: `test_list_storage_untrusted_text_key_from_upstream_ignored` (the QA smuggle
+  test runs only with the flag off), `test_list_storage_revalidates_storage_id` and
+  `test_list_content_bad_storage_id_sends_nothing` (ids `../x`, `1abc`, `x*101`, `a..b`, `a b`, `loc\nal`
+  are not in the corpus), `test_list_content_notes_gated_and_hostile`, `test_list_storage_comment_gated`.
+* `test_tasks_dev.py`: `test_list_tasks_revalidates_upid` (non-string upstream UPIDs),
+  `test_get_task_status_malformed_upid_sends_nothing` and `test_task_log_malformed_upid_sends_nothing`
+  (strings outside the corpus), `test_task_log_bounds_send_nothing`, `test_task_log_start_and_limit_required`,
+  `test_task_log_200_line_cap_even_if_upstream_ignores_limit` (limit 7), `test_task_of_disallowed_guest_refused_without_request`
+  (asserts `target_not_allowed`; the QA twin checks only `is_error`), `test_node_level_task_unaffected_by_vmid_allowlist`.
+* `test_qemu_read_dev.py` / `test_lxc_read_dev.py`: `test_list_*_rejects_bad_node` (`pve1/../x` and `5`
+  are not in the node corpus), `test_rejects_bad_arguments`, `test_*_hostile_node_in_cluster_resources`
+  (exact `upstream_invalid_data` where the QA twin accepts `response_too_large` too),
+  `test_list_*_cap` and `test_list_*_allowlists_before_cap` (unfiltered cap and node-plus-vmid filtering
+  are not exercised by the QA cap test), `test_denied_target_sends_no_request` (boundary `102` against
+  `100-101`, qemu), `test_list_vms_sanitizes_and_drops_extras` (opt-in smuggle key),
+  `test_get_container_config_ignores_upstream_untrusted_text_key` (opt-in smuggle key), the
+  malformed-payload tests and the happy paths with exact values.
+* `test_cluster_dev.py`: the exact error-code tests, which are stronger than the QA tests.
+
+### Noted, no action (batch 2)
+
+* `tests/tools` tests go through the public harness (`ToolHarness`) only; the harness's use of the
+  production `tools.REGISTRY` through the policy layer is correct and not a finding.
+* Storage content with `allowed_vmids` set silently drops a row whose `vmid` is malformed, where the
+  same row raises `upstream_invalid_data` without an allowlist. This is fail-closed and consistent with
+  the allowlist design (`test_content_vmid_field_wrong_type_fails_closed_under_allowlist` pins it).
+
+
 ## Work packages
 
 Each WP is sized for one worker. Common acceptance for every WP: the listed tests pass,
@@ -319,6 +517,24 @@ Each WP is sized for one worker. Common acceptance for every WP: the listed test
 it gates, and the rewritten test **fails when the defect it guards is introduced** (mutation spot
 check: revert or weaken the relevant `src/` line locally, see the test fail, restore it). Do not weaken
 any security assertion; do not delete a security-relevant test, rewrite it.
+
+
+Status of every work package after the re-review (see "Re-review of worker branches"):
+
+| WP | Worker branch | Status |
+|---|---|---|
+| WP-C | T-080 | Closed (T-080, m2 904550f). |
+| WP-A, WP-AU, WP-O, WP-E1 | w1 bef8741 | Accepted. |
+| WP-EP, WP-P, WP-T, WP-H, WP-S | w2 17a1819 | Accepted. |
+| WP-CFG | w3 71a144b | Sent back: flaky `test_env_value_syntax`. |
+| WP-V | w3 11d80c3 | Sent back: remove the early return in the UPID property test. |
+| WP-L | w4 b088750, 98a4df1 | Accepted. |
+| WP-CL | w4 f2de09b | Sent back: replace the two `allow_network` tests and restore the client-wiring checks with a constructor spy. |
+| WP-I | w4 5634d0d | Accepted; M3 re-check. |
+| WP-SRV | w5 f177233 | Accepted. |
+| WP-R1, WP-R2, WP-R3, WP-R4 | not started | New (batch-1 deletion gaps). Start after the owning branches merge. |
+| WP-F1 | not started | New, P1 (flaky tools tests). Fix first. |
+| WP-TB, WP-TC1, WP-TC2, WP-TC3 | not started | New (batch 2). |
 
 ### WP-C. Logging global-state isolation (conftest)
 * Files: `tests/conftest.py` (owned by dev-m2-testspeed; start after their merge), then
@@ -522,36 +738,304 @@ any security assertion; do not delete a security-relevant test, rewrite it.
 * Acceptance: both files pass; `server.py` stays above 90%.
 * Model: sonnet.
 
+### WP-R1. Restore errors and validation cases lost with batch-1 deletions
+* Start after w1 (errors) and w3 (validation) are merged; they own the same files.
+* Files: `tests/unit/test_errors_qa.py`, `tests/unit/test_validation.py`, `tests/unit/test_validation_dev.py`.
+* Tests (4): `test_errors_qa.py::test_correlation_ids_unique_and_validated`,
+  `test_errors_qa.py::test_bad_http_status_dropped`, `test_validation.py::test_build_path_rejects_corpus_node`,
+  `test_validation_dev.py::test_v4_upstream_fullwidth_rejected_raw`.
+* Wrong: deleted twins covered cases the survivors do not.
+* Rewrite must assert: generated and replacement correlation IDs are UUID version 4
+  (`uuid.UUID(cid).version == 4`); a dropped status leaves `.http_status is None`; the node test also
+  rejects `pve\x001`, `pve1` + U+202E, fullwidth `100`, `pvé1`, `a?b`, `a#b`, `a:b`; the V-4 test also
+  covers `"pve" + fullwidth("1")`.
+* Acceptance: both files pass; a mutation that stops generating v4 ids, or lets `a?b` through the node
+  validator, fails the matching test.
+* Model: haiku.
+
+### WP-R2. Restore audit and auth cases lost with batch-1 deletions
+* Start after w1 is merged (it owns the same files).
+* Files: `tests/unit/test_audit.py`, `tests/unit/test_auth.py`.
+* Tests (4): `test_audit.py::test_attempt_and_outcome_records` (attempt `upid is None`, file-only logger
+  silent, `audit_degraded is False`), `test_audit.py::test_hostile_strings_cannot_forge_records`,
+  `test_audit.py::test_two_destinations_partial_write_closes_attempt`,
+  `test_auth.py::test_other_modes_rejected`.
+* Rewrite must assert: the attempt record's `upid is None`; a file-only logger writes nothing to stdout
+  or stderr; the raw file bytes are all ASCII after forged input; `call.audit_degraded is False` on
+  success; in the partial-write case the closing outcome has `error_code == internal_error` and
+  `duration_ms is None`; secret-file modes `0o620` and `0o602` are in the rejected list.
+* The auth item "a token built by `load_api_token`, `repr`/`str` of `token.secret`" is **closed** by
+  w1's `test_auth.py::test_loaded_token_never_shows_secret` (see "Re-review", w1).
+* Acceptance: both files pass; `audit.py` and `auth.py` stay above 90%.
+* Model: haiku.
+
+### WP-R3. Restore config and logsetup cases lost with batch-1 deletions
+* Start after w3 (config) and w4 (logsetup) are merged.
+* Files: `tests/unit/test_config.py`, `tests/unit/test_logsetup.py`.
+* Tests (6): `test_config.py::test_minimal_env_only_config`, `test_minimal_file_gives_secure_defaults`,
+  `test_unknown_env_vars_are_fatal`, `test_every_weakening_setting_is_warned`, `test_bounds_reject`;
+  `test_logsetup.py::test_stdout_handlers_removed_and_nothing_on_stdout`.
+* Rewrite must assert: the env-only minimal config yields the secure defaults (tier `read`, TLS verify
+  on, no proxy, `confirm_destructive` default, allowlists unrestricted), not just `base_url` and `tier`;
+  `s.host` for the default URL; the error for a well-formed unknown variable (`PROXMOX_MCP_TEIR`) names
+  it; `confirm_destructive = "client"` parses to `ConfirmMode.CLIENT`; a negative `timeout_pool` is
+  rejected; a handler on a non-stdout stream (`StringIO`, `NullHandler`) survives `configure_logging`
+  (through the public function, not a private helper).
+* Acceptance: the two files pass; `config.py` and `logsetup.py` stay above 90%.
+* Model: sonnet.
+
+### WP-R4. Restore tls and client cases lost with batch-1 deletions
+* Start after w2 (tls) and w4 (client) are merged.
+* Files: `tests/unit/test_tls.py`, `tests/unit/test_client_qa.py`.
+* Tests (3): `test_tls.py::test_bad_bundle_content`, `test_tls.py::test_verifying_context_prints_nothing`,
+  `test_client_qa.py::test_cl1_unterminated_quote_string_body_is_rejected` (w4's name for
+  `test_cl1_unterminated_quote_string_body_finishes_under_one_second`).
+* Rewrite must assert: a well-formed `BEGIN/END CERTIFICATE` block with an invalid body is rejected;
+  `build_ssl_context(None, False)` prints nothing to stdout or stderr; the CL-1 error is an
+  `UpstreamError` with `http_status == status`, not only a `ProxmoxMCPError`.
+* Acceptance: both files pass; `tls.py` stays above 90%, `client.py` stays above 90%.
+* Model: haiku.
+
+### WP-F1. Flaky `does_not_reveal_guest_existence` tests (P1, fix first)
+* Files: `tests/tools/test_qemu_read.py`, `tests/tools/test_lxc_read.py`.
+* Tests (2): `test_denied_response_does_not_reveal_guest_existence` in each file.
+* Wrong: `"101"` / `"201"` is asserted absent from an error result whose `correlation_id` is a random
+  uuid4; it fails about 0.5% of runs per file. The `or` also makes the equality arm dead.
+* Rewrite must assert: the denied result for a hidden guest and for a non-existent guest are
+  **equal** once the correlation id is removed (compare `structured_content` and the text of
+  `res.content` after `re.sub` of the `correlation_id`), with no `or` clause; both carry
+  `target_not_allowed`; zero requests were sent.
+* Acceptance: both files pass; run each test in a loop of 200 (for example
+  `for i in $(seq 200); do pytest -q --no-cov <test> || break; done`) with no failure; a mutation that
+  puts the vmid into the denied message fails the test.
+* Model: haiku.
+
+### WP-TB. package and server_status brittle tests
+* Files: `tests/tools/test_package_dev.py`, `tests/tools/test_server_status_dev.py`.
+* Tests (2): `test_declared_tools_are_known_read_tools`, `test_defaults`.
+* Rewrite must assert: for every declared tool, annotations are consistent with its tier (a read tool is
+  `readOnlyHint=True`, `openWorldHint=False`) with no tier literal and no hard-coded name list; the
+  `server_status` defaults keep the security values literal (tier `read`, TLS verify on,
+  `confirm_destructive` default, free text off, allowlists unrestricted) and compare tuning numbers to
+  `Settings` defaults instead of repeating 10/100/500.
+* Acceptance: both files pass with a lifecycle tool registered locally (mutation); `tools/*` gates stay
+  above 90%.
+* Model: haiku.
+
+### WP-TC1. cluster, snapshots and storage: weak oracles and pinned defaults
+* Files: `tests/tools/test_cluster.py`, `tests/tools/test_cluster_dev.py`, `tests/tools/test_snapshots_read.py`,
+  `tests/tools/test_snapshots_dev.py`, `tests/tools/test_storage.py`.
+* Tests (16): cluster `test_upstream_errors_are_safe`, `test_list_nodes_hostile_node_rejected_no_followup`,
+  `test_cluster_status_hostile_node_rejected_no_followup`, `test_malformed_bodies_are_safe`, dev
+  `test_list_nodes_sanitizes_strings`; snapshots `test_wrong_type_corpus`, `test_malformed_bodies_fail_safe`,
+  `test_duplicate_current_entries_fail_closed`, `test_huge_list_capped`, dev `test_registered_read_only`;
+  storage `test_list_storage_upstream_invalid_ids_rejected_no_partial`, `test_list_storage_wrong_type_corpus`,
+  `test_content_wrong_type_corpus`, `test_list_storage_malformed_bodies_fail_safe`,
+  `test_content_enum_is_exactly_the_registry_set`, `test_content_huge_list_capped_not_fully_returned`.
+* Wrong: the error oracle is `in SAFE_ERRORS` (nine codes) or `in {"upstream_invalid_data",
+  "response_too_large"}`, so a wrong-reason error passes (for example 401 reported as `not_found`); the
+  duplicate-current test accepts both an error and a result; several tests pin the default list cap 500;
+  one pins enum order; one pins the `[truncated]` suffix; one searches `str(schema)` for `'qemu'`.
+* Rewrite must assert: the exact code per behaviour (401 `auth_failed`, 403 `permission_denied`,
+  500 and 595 per the client's documented mapping, read and connect timeouts `upstream_timeout`,
+  malformed or wrong-type body `upstream_invalid_data`); the hostile-id tests say which input yields
+  which code (overlong input `response_too_large` only if that is what the product does, otherwise
+  `upstream_invalid_data`); the duplicate-current test pins the one behaviour the product has; caps use
+  `max_list_items` set by the test (for example 7), not the default; the enum is compared as a set; the
+  truncation check asserts the cut (length bound, marker constant from `output.py`) not the suffix text;
+  the registered-schema check reads the JSON schema's `enum` list, not a repr.
+* Acceptance: the five files pass alone and under `-n 4`; mutations: map 401 to `not_found` in
+  `client.py`, or drop the duplicate-current guard, and see the matching test fail. `tools/*` gates stay
+  above 90%.
+* Model: sonnet.
+
+### WP-TC2. tasks: weak oracles
+* Files: `tests/tools/test_tasks.py`.
+* Tests (4): `test_upid_for_other_guest_refused_zero_requests`,
+  `test_list_tasks_vmid_allowlist_hides_other_and_nodelevel_tasks`,
+  `test_log_response_with_oversized_lines_is_bounded`, `test_malformed_bodies_fail_safe`.
+* Wrong: the first asserts only `is_error` (a wrong-reason error passes); the second accepts
+  `{"100","200","0100"}` or `{"100","200"}` (ambiguous about a leading-zero id); the third accepts an
+  error or clean output; the fourth accepts nine codes.
+* Rewrite must assert: `target_not_allowed` plus zero requests for the other-guest UPID; the exact
+  expected set for the allowlist test (decide from the product's documented behaviour for `0100` and
+  pin it); one outcome for the oversized-lines test (the product either bounds the lines or errors with
+  one code; pin that); exact codes in the malformed-body test.
+* Acceptance: file passes alone and under `-n 4`; a mutation that lets the other-guest UPID through
+  (drop the allowlist check in `tools/tasks.py`) fails the first test.
+* Model: sonnet.
+
+### WP-TC3. qemu and lxc: weak oracles
+* Files: `tests/tools/test_qemu_read.py`, `tests/tools/test_lxc_read.py`, `tests/tools/test_lxc_read_dev.py`.
+* Do WP-F1 first (same files).
+* Tests (17): in each of `test_qemu_read.py` and `test_lxc_read.py`: `test_upstream_errors_are_safe`,
+  `test_404_for_missing_guest_is_safe`, `test_malformed_bodies_are_safe`,
+  `test_cluster_list_hostile_node_rejected_no_followup`, `test_cluster_list_hostile_vmid_rejected_no_followup`,
+  `test_per_node_list_hostile_vmid_rejected_no_partial`, `test_fullwidth_node_from_upstream_rejected`,
+  `test_second_order_wrong_type_corpus_no_followup`; and
+  `test_lxc_read_dev.py::test_get_container_config_drops_lxc_raw_and_secrets`.
+* Wrong: as in WP-TC1 (`in SAFE_ERRORS`, `in {"upstream_invalid_data", "response_too_large"}`); the
+  fullwidth-node test under an allowlist accepts both an error and an empty list; the dev test
+  accepts two disk orderings with `or`.
+* Rewrite must assert: the exact code per behaviour and per hostile input as in WP-TC1; the fullwidth
+  node test pins one outcome; the disk slots are compared as a sorted list or the product's documented order.
+* Acceptance: the three files pass alone and under `-n 4`; mutation: map 404 to `upstream_error` and
+  see the 404 test fail. `tools/qemu_read.py` and `tools/lxc_read.py` stay above 90%.
+* Model: sonnet.
+
+## Re-review of worker branches
+
+Method for every branch: read `git diff m2...<branch>`, extract the branch head with `git archive` into a
+scratch directory (so nothing in this branch changes), run each touched file alone and the set under
+`-n 4`, and run a one-line mutation of `src/` against the rewritten tests (the mutation is applied to the
+scratch copy and restored). Nothing was merged. "Rewritten in <commit>" means the finding is closed once
+the coordinator merges that commit.
+
+Sign-off summary:
+
+| Branch (head) | WP | Verdict |
+|---|---|---|
+| m2-T-079-wp-w1 (bef8741) | WP-AU, WP-A, WP-O, WP-E1 | Accepted. Closes the `test_token_repr_str_dump_hide_secret` gap. |
+| m2-T-079-wp-w2 (17a1819) | WP-EP, WP-P, WP-T, WP-H, WP-S | Accepted. |
+| m2-T-079-wp-w3 (11d80c3) | WP-CFG, WP-V | **Sent back**: one real flake in WP-CFG, one small change in WP-V. |
+| m2-T-079-wp-w4 (98a4df1) | WP-L, WP-CL, WP-I | WP-L and WP-I accepted. **WP-CL sent back** (two points). |
+| m2-T-079-wp-w5 (f177233) | WP-SRV, WP-C | Accepted. WP-C is closed by T-080. |
+
+All touched files pass alone and under `-n 4` on every branch (counts in the per-branch tables).
+
+### w1: m2-T-079-wp-w1 at bef8741 (WP-AU, WP-A, WP-O, WP-E1)
+
+Alone and under `-n 4`: auth 298 + 26, audit 140 + 18, output 404 + 391, errors 44 + 191 passed (1 skip is
+the existing root-only case); the eight files together 1512 passed.
+
+| Finding | Resolution |
+|---|---|
+| `test_auth.py::test_root_at_pam_refused_in_any_case` (wrong exception class) | Rewritten in 8767939: `TokenRefused`. Mutation (accept `root@pam`) not needed; the class is the contract. |
+| `test_auth.py::test_pickle_is_the_only_way_out` | Rewritten in 8767939 as `test_nothing_in_src_pickles`. **Verdict: a useful guard, mildly brittle.** The deleted half tested the `pickle` library (irrelevant), the surviving half is the real contract (nothing in `src/` may pickle a token). The substring match fails on a comment or docstring that merely says "pickle". Accepted; optional later tightening is an `ast` scan for `import pickle`/`pickle.` (low priority). |
+| `test_auth_dev.py::test_load_from_file` | Rewritten in 8767939 as `test_load_from_file_redacts_secret_in_later_logs`: behaviour (a log line after the load has no secret). Mutation: removing `logsetup.register_redaction_literal` in `auth.py` fails this test and `test_auth.py::test_secret_registered_with_redactor_at_load`. |
+| Batch-1 deletion `test_auth_dev.py::test_token_repr_str_dump_hide_secret` was not a strict subset | **Closed** by `test_auth.py::test_loaded_token_never_shows_secret` (8767939): a token from `load_api_token`, `repr`/`str`/`f"{}"`, `model_dump`, `model_dump_json`, and `repr`/`str` of `token.secret`. |
+| `test_audit.py::test_shared_parent_directory_warned` | Rewritten in 817503c: a WARNING record from logger `proxmox_mcp.audit`, no substring. |
+| `test_audit_dev.py::test_values_capped` | Rewritten in 817503c: raw size bound (64 KiB for a 4 MB input), every string leaf `<= VALUE_MAX`, nesting beyond the cap dropped, no placeholder text. Mutation (cap set to 10**9) fails it and two QA tests. Note: the `_truncated` marker is no longer asserted; accepted because it is placeholder text and the cap is pinned by size. |
+| `test_audit_dev.py::test_unknown_objects_recorded_by_type_only` | Rewritten in 817503c: canary `LEAK-CONTENT-7f3a` absent from the file; the type name is present. |
+| `test_audit_dev.py::test_file_failure_does_not_compensate` | Rewritten in 817503c as `test_file_failure_refuses_call_and_reports_nothing`: public `begin`, the write seam `audit._write_all` raises ENOSPC, `InternalError` raised, nothing on stderr. Mutation (swallow the `OSError` in `_emit`) fails it. |
+| `test_output.py::test_sr23_false_inventory` | Rewritten in 2e54ad2 as `test_sr23_false_items_are_suspicious_and_stripped`: an invariant over the corpus, no id list. |
+| `test_output_dev.py::test_envelope` | Rewritten in 2e54ad2, **split in two**: `test_envelope_notice_is_non_empty_and_precedes_data` and `test_envelope_refuses_data_that_already_has_the_notice_key`. No wording pinned. |
+| `test_output_dev.py::test_ob1_extra_validators_and_serializers_rejected` | Rewritten in 2e54ad2: private `_NAME_V`/`_SHORT_V` replaced by `get_args(NameStr)[1]`. The `match=` was dropped; accepted because `test_ob1_constraints_still_allowed` in the same file is the positive control that proves `_define` itself works. |
+| `test_errors.py::test_every_error_has_stable_code_category_and_default_message` | Rewritten in bef8741: literal `STABLE_CODES` table plus `test_stable_table_covers_every_error_class`. Mutation (rename the code of `UpstreamDataError`) fails the matching parametrization. |
+| `test_errors.py::test_input_validation_names_field_not_value`, `test_errors_qa.py::test_upstream_excerpt_cap_512` | Rewritten in bef8741: properties (printable ASCII, capped, field named) and `UPSTREAM_DETAIL_MAX`; the exact 512 stays pinned by the `exact == "x"*512` case. |
+
+Product observations reported by the worker, not verified by QA and not test defects: the audit `args`
+cap is enforced in two places, so neither one alone is observable; the U+3164 entry in
+`_INVISIBLE_RANGES` may be redundant after NFKC.
+
+### w2: m2-T-079-wp-w2 at 17a1819 (WP-EP, WP-P, WP-T, WP-H, WP-S)
+
+Alone and under `-n 4`: endpoints_dev 283, policy_dev 82, tls_dev 14, registry golden 3, fake_pve 54,
+hostile_corpus 22 passed; the six files together 458 passed.
+
+| Finding | Resolution |
+|---|---|
+| WP-EP `test_registry_matches_plan_exactly`, `test_e2_pinned_table`, `test_denylist_patterns_are_ascii_compiled` | Rewritten in b447963. The 33-tuple copy is gone (the golden file pins the exact set). `test_e2_pinned_table` became `test_e2_pinned_mapping_is_read_only`; the pin values are still pinned by `test_registry_matches_golden_file` and `test_e2_pinned_values_always_sent`. Mutation `forceStop` 0 to 1: five tests fail. |
+| WP-EP caveat: `test_registry_covers_every_endpoint_id` mutation fails at collection, not at the assert | **Accepted.** `endpoints._check_registry` raises at import, so the mutation turns the whole suite red (the same happens when a pin is deleted: the golden file test errors at collection). The assert is a belt-and-braces check; the production guard is the primary one. |
+| WP-P `test_default_server_with_subscriptions_refused`, `test_server_with_prompt_refused` assert only `ConfigError` | Rewritten in 9509ee3. **Decision: no distinguishing assertion is needed.** Mutations: removing the `subscriptions/listen` check fails the first test; removing the `resources or templates or prompts` check fails the second. The only other `ConfigError` in `_check_fixed_surface` ("Cannot verify... SDK internals changed") would, if it always fired, fail 38 other tests in the file because every registration would raise. So a wrong-branch pass cannot go unnoticed. |
+| WP-T `test_no_pinning_option`, `test_handshake_rejects_untrusted_ca`, `test_handshake_rejects_wrong_hostname`, `test_context_passed_unchanged_to_httpx2` | Rewritten in d647c27: regex over parameter names; `SSLCertVerificationError` found in the cause chain; `verify_code == 62` for the hostname; the pass-through test is now a handshake test (`test_httpx2_enforces_our_context_on_handshake`). Mutation `check_hostname = False`: two tests fail. Minor: the untrusted-CA test asserts `verify_code != HOSTNAME_MISMATCH` rather than a chain-error set; acceptable. |
+| WP-H `test_json_files_are_ascii_only`, `test_prompt_injections_cover_fields_and_styles`, `test_params_helper_ids`, `test_non_json_bodies` | Rewritten in 7d9381b (formatting in 17a1819). The declared field kinds are read from the `prompt_injections` docstring (`Fields: ...`), which couples the test to a docstring line; it fails with a clear message and is accepted. `test_non_json_bodies` now proves what the fake serves and that the real client raises `UpstreamError` (code `upstream_error`). |
+| WP-S `test_dangerous_params_are_pinned` | Rewritten in 017f822 as `test_task_start_offset_is_not_pinned`. The deleted loop duplicated `test_golden_file_invariants` (lines 198-199 still hold the `_MUST_PIN` loop). Mutation (delete a pin) errors at collection. |
+
+Renames recorded: `test_registry_matches_plan_exactly` to `test_registry_covers_every_endpoint_id`,
+`test_e2_pinned_table` to `test_e2_pinned_mapping_is_read_only`, `test_context_passed_unchanged_to_httpx2` to
+`test_httpx2_enforces_our_context_on_handshake`, `test_params_helper_ids` to
+`test_params_helper_ids_are_unique_and_printable`, `test_dangerous_params_are_pinned` to
+`test_task_start_offset_is_not_pinned`.
+
+### w3: m2-T-079-wp-w3 at 11d80c3 (WP-CFG 71a144b, WP-V 11d80c3)
+
+Alone and under `-n 4`: config 581 + 93 (1 root-only skip), validation 211 + 183; the four files together
+1068 passed.
+
+| Finding | Resolution |
+|---|---|
+| WP-CFG item 2 `test_unknown_env_vars_are_fatal` (no mutation proof given) | Rewritten in 71a144b. **Falsifiable, proven here:** making an unknown `PROXMOX_MCP_*` name be skipped instead of refused fails 15 parametrizations. (Replacing only the `if key not in Settings.model_fields` test with `if False` passes, because pydantic's `extra="forbid"` refuses the key one step later. That is defence in depth, not a gap.) |
+| WP-CFG item 4 `test_hostile_node_names_rejected_in_allowlist` | Rewritten in 71a144b (non-string payloads filtered at parametrization). **Falsifiable, proven here:** making `NodeName` accept any string fails 69 parametrizations. (Bypassing `NodeName(item)` in `_node_list` passes, again because the field type re-validates.) |
+| Other WP-CFG items: defaults to bounds, warnings by keyword not count, no body-level skips, tautological `or "PROXMOX"` removed | Rewritten in 71a144b. The one remaining skip in `test_config.py` is the root-only chown case (environmental, not in the WP). |
+| WP-CFG `test_env_value_syntax` (worker saw one failure after a mutation run, 6 reruns clean) | **Sent back. A real flake, not a stale `.pyc`.** The new line `assert value.strip() not in str(info.value) or not value.strip()` checks the values `-5`, `5e2`, `1e3` against a message that ends in `[correlation_id=<uuid4>]`. Measured: 3 failures in 20 alone runs of the test; per-case false-failure rate 11.8% (`-5`), 0.67% (`5e2`), 0.2% (`1e3`) over 3000 draws. **Feedback to relay:** compare against the message with the correlation id removed (`test_config.py::test_error_reports_further_errors_without_leaking`, from the same branch, already has a `report()` helper with the right regex), or drop the check for the three numeric values and keep it for `yes`. Re-run the test 100 times. Same rule applies to every new assertion of this kind. |
+| WP-V `test_revalidate_upstream_node`, `test_revalidate_upstream_upid_and_vmid` | Rewritten in 11d80c3: per-row parametrization over the corpus (no index slice), `test_revalidate_upstream_node_corpus_has_rejections` as a guard, the vmid cases split. The node test still has an accept/refuse branch, but both arms assert and the guard keeps the refuse arm alive; accepted. |
+| WP-V `test_upid_property_parsed_upids_are_path_safe` ("the property test cannot produce `..`") | **Accepted with one change requested.** The `build_path` forbidden-character check is exercised by `test_second_line_of_defence` (mutation: drop `_FORBIDDEN_SEGMENT_RE.search` fails exactly that test), which is the right layer for it, and `parse_upid` refuses `..` in the free-field example tests. **Feedback to relay:** remove the `try/except InputValidationError: return` around `build_path` in the property test. The generator cannot produce a refusable UPID, so `build_path` must succeed for every example, and the early return lets the path-safety asserts be skipped (the WP asked that they always run). |
+| WP-V other items (`test_build_path_rejects_bad_templates`, `test_build_path_requires_exact_segments`, `test_pydantic_rejects`, `test_node_invalid` echo clause, `_Args` model) | Rewritten in 11d80c3. The `_Args` fields `timeout_s` and `guest_type` were added to the QA test model so the merged reject cases run there. The echo clause became `test_node_error_does_not_echo_value` over strings of 4+ characters; the only hex-only string in that corpus is a long run of `a`, which cannot occur in a uuid, so it is not flaky. |
+
+Deletions made by this branch, recorded with survivors:
+
+| File::test | Category | Surviving test(s) | Resolution |
+|---|---|---|---|
+| tests/unit/test_validation_dev.py::test_build_path_rejects_bad_templates | duplicate | tests/unit/test_validation.py::test_build_path_programming_errors (all 11 templates, plus 5 new) | deleted in 11d80c3 |
+| tests/unit/test_validation_dev.py::test_build_path_requires_exact_segments | duplicate | tests/unit/test_validation.py::test_build_path_programming_errors (`/nodes/{node}/qemu/{vmid}` with one segment; `/nodes/{node}` with an extra one) | deleted in 11d80c3 |
+| tests/unit/test_validation_dev.py::test_pydantic_rejects | duplicate | tests/unit/test_validation.py::test_pydantic_strict_rejects (every patch present; `node: 5` is covered by `node: 1`) | deleted in 11d80c3 |
+
+### w4: m2-T-079-wp-w4 at 98a4df1 (WP-L b088750, WP-CL f2de09b, WP-I 5634d0d)
+
+Alone and under `-n 4`: logsetup 105 + 41, client_dev 107, client_qa 2, stdio smoke 26; the five files
+together 281 passed.
+
+| Finding | Resolution |
+|---|---|
+| WP-L `test_redaction_is_bounded`, `test_record_capped_before_redaction`, `test_type_chain_is_bounded_and_cycle_safe`, `test_cut_then_redact_keeps_marker`, `test_sys_excepthook_routes_through_logging`, `test_broken_repr_in_extra` | Rewritten in b088750 and 98a4df1. Wall-clock limits replaced by a spy on `redact_text` that bounds the work per pass plus a 60 s `SIGALRM` hang guard. Mutation (remove the cap in `_cut_redact`): 13 tests fail. Private `_type_chain` and `_cut_redact` tests replaced by public `log.error(..., exc_info=...)` cases; the excepthook test runs in a subprocess. Both per-file `_restore_logging` fixtures are removed (T-080's conftest fixture replaces them). |
+| WP-CL timing tests | Rewritten in f2de09b: `signal.alarm` hang guard (10 s, a guard and not a speed assertion) plus "at most one `json.loads`". Accepted. The call-count assert is coupled to the parser calling `json.loads` once, which is acceptable for a bounded-work check. |
+| WP-CL `test_compressed_response_refused` | Rewritten in f2de09b: valid JSON body, only the header triggers the refusal; asserts `type(err) is UpstreamError` and the category. |
+| WP-CL `test_http_proxy_uses_connect_tunnel`, `test_proxy_env_ignored` with `@pytest.mark.allow_network` and a real loopback listener | **Sent back.** `allow_network` is documented in `tests/conftest.py` as "live PVE tests only" and switches the AF_INET egress net off for the whole test; these are its only two users. They also bind a real port, so they depend on the host. **Feedback to relay:** do not widen the live-only exemption. Replace both with a spy on the one seam the product owns: `monkeypatch.setattr(proxmox_mcp.client.httpx2, "AsyncClient", spy)` where the spy records its keyword arguments and returns the real client, and assert `proxy == settings.proxy` and `trust_env is False` when a proxy is configured, and `proxy is None` and `trust_env is False` when only `HTTPS_PROXY`/`ALL_PROXY` are set in the environment. (Nothing then touches a socket and the egress net stays on.) |
+| WP-CL `test_client_settings` dropped the private transport/pool checks with no behavioural replacement | **Sent back (same spy).** The deleted lines were the only test that `ProxmoxClient` passes our SSL context, http2 off, no redirects and a pool of `max_concurrent_requests` to httpx2. Redirects and the concurrency bound have behavioural tests (`test_redirect_is_error_and_not_followed`, `test_concurrency_bounded`); the TLS wiring and `http2=False` have none, and `test_tls_dev.py` builds its own client. **Feedback to relay:** with the constructor spy assert `verify` is an `ssl.SSLContext` with `verify_mode == CERT_REQUIRED` and `check_hostname is True` (public attributes), `http2 is False`, `follow_redirects is False`, `limits.max_connections == settings.max_concurrent_requests`. |
+| WP-I `test_in_process_handshake_and_tools_per_tier`, `test_stdio_handshake_tools_and_clean_exit`, `test_startup_failure_exit_codes` | Rewritten in 5634d0d: literal tool-name sets per tier (`MAY_EXPOSE`, `MUST_EXPOSE`, `MUTATING_AT_READ_FORBIDDEN`), hints derived from the literal sets, no log wording, the tier actually served is read from the parametrization. Mutation (rename a read tool to `pve_start_vm`): all three tier cases fail. **Limit:** the production registry has no tool above read yet, so the ceiling cannot be proven by mutation of production code. Interim proof is w5's `test_startup_registers_only_tools_at_or_below_tier` (see w5). **Re-check item for M3:** when the first lifecycle tool lands, add its real name to `MAY_EXPOSE`/`LIFECYCLE_TOOLS` and confirm `test_tier_sets_are_nested_and_disjoint` and the tier cases still hold; the guessed future names in the literal sets must be replaced by the real ones. |
+
+### w5: m2-T-079-wp-w5 at f177233 (WP-SRV, WP-C)
+
+Alone and under `-n 4`: server_dev 38, server_qa 32, canary 17, integration 26; 113 together, all passed.
+
+| Finding | Resolution |
+|---|---|
+| WP-SRV `test_startup_success` (registered-tool count computed from the registry) | Rewritten in 5f5b4d2, 36df246, 2e02640, f177233. The log-text and the computed count are gone; the first tier assertion in `test_startup_success` was flawed (the production registry holds only read tools, so it could not fail) and was replaced by `test_startup_registers_only_tools_at_or_below_tier`, which swaps in a registry holding a read, a lifecycle and a destructive tool and asserts that only the read tool registers at tier read. **Mutation proof, run here:** replacing `if not settings.tier.allows(spec.tier):` in `policy.register_enabled` with `if False:` fails that test and nothing else, so it is the interim proof of the tier gate (and of WP-I's ceiling). `test_startup_success` still compares against `tier.allows`, which is the product's own logic; accepted because the new test carries the literal check. |
+| WP-SRV `test_security_warnings_written_to_stderr_directly`, `test_main_security_warning_appears_once_on_stderr` | Rewritten in 5f5b4d2: expectations come from `Settings.security_warnings()`, each warning is written once as a `SECURITY WARNING:` line. The `SECURITY WARNING` prefix remains as the stable token. |
+| WP-SRV `test_overprivileged_token_refused`, QA `test_permissions_call_transport_failures_use_upstream_codes` | Rewritten in 5f5b4d2: exact exit code and phase (`ConnectError` maps to `TOKEN_REFUSED`, the documented D-10 fail-closed), and a spy on `register_enabled` proves nothing registered. |
+| WP-SRV `test_server_client_locate_guest`, `test_serve_closes_client_on_exit`, `test_main_unconfigured_*`, `test_main_config_failure_exit_code`, QA `test_failure_after_registration_closes_audit_and_reraises`, `test_main_startup_error_prints_safe_message_only` | Rewritten in 5f5b4d2: `UpstreamDataError`; `ProxmoxClient.aclose` spy; the unconfigured test is now `test_main_unconfigured_is_inert`; `correlation_id=` kept as the stable token. Mutations: dropping `audit.close()` or `client.aclose()` from the `startup` failure path each fail `test_failure_after_registration_closes_audit_and_reraises`. |
+| WP-C (logging isolation) | **Closed by T-080** (autouse `_logging_isolation` in `tests/conftest.py`, in m2 at 904550f). The two private `_restore_logging` fixtures are removed by w4. Verified here: the full suite, `tests/harness/test_canary.py` and `tests/integration` pass alone and under `-n 4`. |
+
 ## Counts
 
-| Category | Kept, rewrite assigned | Deleted | Total |
-|---|---|---|---|
-| vacuous | 16 | 1 | 17 |
-| brittle | 54 | 0 | 54 |
-| irrelevant | 1 | 2 | 3 |
-| duplicate | 4 | 135 | 139 |
-| **total** | 75 | 138 | 213 |
+| Category | Batch 1 kept | Batch 1 deleted | Batch 2 kept | Batch 2 deleted | Total |
+|---|---|---|---|---|---|
+| vacuous | 16 | 1 | 31 | 0 | 48 |
+| brittle | 54 | 0 | 10 | 0 | 64 |
+| irrelevant | 1 | 2 | 0 | 0 | 3 |
+| duplicate | 4 | 135 | 0 | 48 | 187 |
+| **total** | 75 | 138 | 41 | 48 | 302 |
 
-"weak" findings are counted as vacuous. Where a test has two categories (for example brittle plus duplicate) the first is counted. Deleted counts are test functions; parametrized functions expand to many pytest cases. Order-dependent tests are counted under brittle.
+"weak" findings are counted as vacuous. Where a test has two categories the first is counted. Deleted counts are test functions; parametrized functions expand to many pytest cases (batch 2: 2502 to 2422 cases). Order-dependent and flaky tests are counted under brittle. Batch-1 deletions with a gap (20 rows) are counted as deleted and restored by WP-R1 to WP-R4. The w3 branch additionally deletes 3 duplicate dev tests (recorded under its re-review), which are not in this table.
 
 ## Verification
 
-Run in the audit worktree after the deletions:
+Batch 1 (run in the audit worktree after the deletions, before the m2 merge that brought T-080):
 
-* `uv run --frozen pytest -q -p no:cacheprovider --no-cov <touched files>`: 1562 passed, 1 failed
-  (`test_foreign_exc_text_suppressed`, failing at baseline, WP-L).
 * `make lint`: passes. `scripts/grep_gates.sh`: OK.
-* `uv run --frozen pytest -q -p no:cacheprovider tests/unit tests/harness tests/security`:
-  3535 passed, 9 skipped, 3 failed (the three baseline failures). `scripts/coverage_gate.py`: every gated
-  module outside `tools/` is at or above 90% (errors 98.5, validation 96.2, output 98.8, config 97.7, auth
-  97.8, tls 100, audit 98.6, logsetup 99.3, policy 94.6, client 97.4, endpoints 98.8, privcheck 100,
-  server 99.6). The `tools/` modules fail the gate in this run only because `tests/tools/` was not
-  run (identical to the baseline numbers, so the deletions did not change them).
+* `uv run --frozen pytest -q -p no:cacheprovider --no-cov <touched files>`: 1562 passed, 1 failed
+  (`test_foreign_exc_text_suppressed`, failing at baseline; fixed since by T-080).
+* `scripts/coverage_gate.py`: every gated module outside `tools/` at or above 90% (errors 98.5,
+  validation 96.2, output 98.8, config 97.7, auth 97.8, tls 100, audit 98.6, logsetup 99.3, policy 94.6,
+  client 97.4, endpoints 98.8, privcheck 100, server 99.6).
 
-Order-dependence check on m2 at 535e115 (merged into this branch): every audited file was run alone
-(`pytest --no-cov <file>`), and the whole audited set was run under `-n 4`. Alone, only
-`test_logsetup.py` fails (`test_foreign_exc_text_suppressed`). Under `-n 4` the full set gave one failure
-(the same test) because the xdist distribution happened to avoid the canary/server ordering; the
-targeted `-n 4` run above reproduces the canary failures. The single test
-`test_server_dev.py::test_startup_failures_never_leak_secret` fails alone. No other audited test is
-order-dependent.
+Batch 2 (this branch = m2 at 904550f + both batches of deletions):
+
+* `uv run --frozen pytest -q -p no:cacheprovider --no-cov -n 4 tests/tools`: 2422 passed (baseline 2502; the
+  80 fewer cases are the 48 deleted functions' parametrizations).
+* Each of the seven touched `*_dev.py` files passed alone: cluster 43, lxc_read 56, qemu_read 65,
+  server_status 1, snapshots 23, storage 37, tasks 101 tests.
+* Whole suite under `-n 4` with coverage: 5991 passed, 9 skipped (environmental), 81 s.
+* `scripts/coverage_gate.py` with `tests/tools` included: every module ok, including all `tools/*` modules
+  (cluster, server_status, storage, tasks, snapshots, lxc_read, and the others 100%; qemu_read 97.9%). No
+  deleted test had to be restored.
+* `make lint`: passes (ruff import order fixed in two files after the deletions). `scripts/grep_gates.sh`: OK.
+
+Order-dependence: all audited files pass alone and under `-n 4` on this branch, and the same was run for
+every worker branch (see the re-review). The only order-dependent tests found, in both batches, were the
+ones listed in "Baseline defects"; they are fixed by T-080.
+
+Not done (needs the product to change, so out of QA's remit): a mutation proof of the tier ceiling through
+the production registry, because it has no tool above tier read yet. Interim proof is
+`test_server_dev.py::test_startup_registers_only_tools_at_or_below_tier` (w5). Re-check at M3.

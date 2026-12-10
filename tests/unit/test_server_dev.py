@@ -7,6 +7,7 @@ import logging
 import os
 import resource
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -14,11 +15,15 @@ from mcp.client.client import Client
 from tests.fakes.canary import LeakChecker, SecretCanary
 from tests.fakes.pve import FakePVE, Raise, Status
 
-from proxmox_mcp.errors import NotFound
+from proxmox_mcp import server as server_mod
+from proxmox_mcp.client import ProxmoxClient
+from proxmox_mcp.config import Tier
+from proxmox_mcp.errors import NotFound, UpstreamDataError
 from proxmox_mcp.logsetup import CAPPED_LOGGERS, configure_logging
+from proxmox_mcp.policy import ToolEnv, ToolRegistry
 from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
 from proxmox_mcp.tools import REGISTRY
-from proxmox_mcp.validation import VMID
+from proxmox_mcp.validation import VMID, NodeName
 
 TOKEN_ID = "mcp@pve!read"  # noqa: S105 - token ID, not a secret
 
@@ -54,13 +59,12 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
         assert started.settings.tier.value == "read"
         assert started.pve_version
         assert fake_pve.request_paths == ["/version", "/access/permissions"]
-        out = err.getvalue()
-        assert "proxmox-mcp: config: tier = read" in out
-        assert "proxmox-mcp: config: tls trust = system" in out
-        assert "connected: Proxmox VE" in out
-        expected = sum(1 for sp in REGISTRY.specs if started.settings.tier.allows(sp.tier))
-        assert f"registered {expected} tool(s) at tier read" in out
-        assert secret_canary.secret not in out
+        assert secret_canary.secret not in err.getvalue()
+        # read tier: some tools are registered, and none above the tier (SR-33 tier gate)
+        assert started.tools
+        assert set(started.tools) == {
+            sp.name for sp in REGISTRY.specs if started.settings.tier.allows(sp.tier)
+        }
         async with Client(started.server) as c:
             caps = c.server_capabilities
             assert caps is not None
@@ -74,6 +78,41 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
         await started.aclose()  # idempotent
 
 
+async def test_startup_registers_only_tools_at_or_below_tier(
+    fake_pve: FakePVE, secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SR-10: with a lifecycle and a destructive tool in the registry, a read-tier
+    start-up still exposes only the read tool (the product registry has none above read yet)."""
+    reg = ToolRegistry(["pve_t_read", "pve_t_lifecycle", "pve_t_destroy"])
+
+    def common(name: str, tier: Tier) -> dict[str, Any]:
+        return {
+            "name": name,
+            "tier": tier,
+            "description": "Test tool.",
+            "destructive": tier is Tier.DESTRUCTIVE,
+            "idempotent": True,
+            "open_world": False,
+        }
+
+    @reg.tool(**common("pve_t_read", Tier.READ), read_only=True)
+    async def _read(env: ToolEnv) -> dict[str, object]:
+        return {}
+
+    for name, tier in (("pve_t_lifecycle", Tier.LIFECYCLE), ("pve_t_destroy", Tier.DESTRUCTIVE)):
+
+        @reg.tool(**common(name, tier), read_only=False, targets={"node": "node", "vmid": "vmid"})
+        async def _mutate(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
+            return {}
+
+    monkeypatch.setattr(server_mod, "TOOL_REGISTRY", reg)
+    started = await start(fake_pve, env_for(secret_canary), io.StringIO())
+    try:
+        assert started.tools == ("pve_t_read",)
+    finally:
+        await started.aclose()
+
+
 async def test_security_warnings_written_to_stderr_directly(
     fake_pve: FakePVE, secret_canary: SecretCanary
 ) -> None:
@@ -85,10 +124,18 @@ async def test_security_warnings_written_to_stderr_directly(
     err = io.StringIO()
     started = await start(fake_pve, env, err)
     await started.aclose()
-    warnings = [ln for ln in err.getvalue().splitlines() if "SECURITY WARNING" in ln]
-    assert len(warnings) == 2
-    assert any("include_untrusted_text" in w for w in warnings)
-    assert any("confirm_destructive" in w for w in warnings)
+    expected = started.settings.security_warnings()
+    assert len(expected) == 2  # both unsafe settings are flagged by the settings layer
+    lines = err.getvalue().splitlines()
+    for warning in expected:  # each is written to the stream exactly once, as a SECURITY line
+        assert (
+            sum(
+                1
+                for ln in lines
+                if ln.startswith("proxmox-mcp: SECURITY WARNING:") and warning in ln
+            )
+            == 1
+        )
 
 
 async def test_overprivileged_token_allowed_by_override(
@@ -183,14 +230,17 @@ async def test_version_failures(
     ],
 )
 async def test_overprivileged_token_refused(
-    fake_pve: FakePVE, secret_canary: SecretCanary, permissions: dict[str, dict[str, int]]
+    fake_pve: FakePVE,
+    secret_canary: SecretCanary,
+    permissions: dict[str, dict[str, int]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_pve.state.permissions.update(permissions)
-    err = io.StringIO()
-    exc = await start_fails(fake_pve, env_for(secret_canary), err)
+    registered: list[object] = []
+    monkeypatch.setattr(server_mod, "register_enabled", lambda *a, **k: registered.append(a))
+    exc = await start_fails(fake_pve, env_for(secret_canary), io.StringIO())
     assert (exc.exit_code, exc.phase) == (ExitCode.TOKEN_REFUSED, "privileges")
-    assert "REFUSED" in err.getvalue()
-    assert "registered" not in err.getvalue()
+    assert registered == []  # refusal happens before any tool is registered
 
 
 @pytest.mark.parametrize("data", [[], "x", {"/": ["VM.Audit"]}])
@@ -265,7 +315,7 @@ async def test_server_client_locate_guest(fake_pve: FakePVE, secret_canary: Secr
         with pytest.raises(NotFound):
             await sc.locate_guest(VMID(999))
         fake_pve.set_json("GET", "/cluster/resources", [{"vmid": 100, "node": "bad/node"}])
-        with pytest.raises(Exception, match="failed validation"):
+        with pytest.raises(UpstreamDataError):
             await sc.locate_guest(VMID(100))
     finally:
         await started.aclose()
@@ -281,14 +331,24 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(key)
 
 
-def test_main_unconfigured_prints_usage(
+def test_main_unconfigured_is_inert(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
+    """Nothing configured: usage exit, with no start-up, no logging set-up, no core-dump change."""
     _clean_env(monkeypatch)
+
+    async def never(**_k: object) -> None:
+        raise AssertionError  # must not start
+
+    monkeypatch.setattr(server_mod, "startup", never)
+    factory = logging.getLogRecordFactory()
+    core = resource.getrlimit(resource.RLIMIT_CORE)
     assert main([]) == ExitCode.USAGE
     out, err = capfd.readouterr()
     assert out == ""
-    assert "usage: proxmox-mcp" in err
+    assert err  # something tells the operator what to do (wording is covered by the smoke test)
+    assert logging.getLogRecordFactory() is factory
+    assert resource.getrlimit(resource.RLIMIT_CORE) == core
 
 
 @pytest.mark.parametrize("argv", [["--version"], ["--help"], ["--bogus"]])
@@ -313,8 +373,7 @@ def test_main_config_failure_exit_code(
     assert main([]) == ExitCode.CONFIG
     out, err = capfd.readouterr()
     assert out == ""
-    assert "startup failed (config)" in err
-    assert "correlation_id=" in err
+    assert "correlation_id=" in err  # the operator can match it to a log line
     assert "Traceback" not in err
     assert secret_canary.secret not in err
     assert resource.getrlimit(resource.RLIMIT_CORE)[0] == 0  # SR-03
@@ -363,16 +422,21 @@ async def test_serve_closes_client_on_exit(
 
     started = await start(fake_pve, env_for(secret_canary), io.StringIO())
     calls: list[str] = []
+    real_aclose = ProxmoxClient.aclose
+
+    async def spy_aclose(self: ProxmoxClient) -> None:
+        calls.append("client_closed")
+        await real_aclose(self)
 
     async def fake_stdio() -> None:
         calls.append("stdio")
         raise RuntimeError
 
+    monkeypatch.setattr(ProxmoxClient, "aclose", spy_aclose)
     monkeypatch.setattr(started.server, "run_stdio_async", fake_stdio)
     with pytest.raises(RuntimeError):
         await server_mod._serve(started)
-    assert calls == ["stdio"]
-    assert started.client._http.is_closed
+    assert calls == ["stdio", "client_closed"]  # closed after serving ended, even on error
 
 
 # ---------------------------------------------------------------- T-069 / T-070
@@ -390,8 +454,7 @@ def test_main_security_warning_appears_once_on_stderr(
         monkeypatch.setenv(key, value)
     assert main([]) == ExitCode.SECRET
     _, err = capfd.readouterr()
-    assert err.count("SECURITY WARNING") == 1
-    # the INFO config summary also names the setting; count only warning lines
+    # the INFO config summary also names the setting; only the warning line is counted
     warnings = [ln for ln in err.splitlines() if "SECURITY WARNING" in ln]
     assert len(warnings) == 1
     assert "confirm_destructive" in warnings[0]

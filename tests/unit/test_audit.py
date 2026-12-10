@@ -553,8 +553,11 @@ def test_shared_parent_directory_warned(
     d.chmod(mode)
     caplog.set_level(logging.WARNING)
     AuditLogger(tls_verify=True, path=d / "audit.log", to_stderr=False).close()
-    got = any("directory" in r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
-    assert got is warned
+    # The warning is an event from the audit logger, checked by level and logger name.
+    events = [
+        r for r in caplog.records if r.name == "proxmox_mcp.audit" and r.levelno >= logging.WARNING
+    ]
+    assert bool(events) is warned
 
 
 # ---------------------------------------------------------------- D-07 failure policy
