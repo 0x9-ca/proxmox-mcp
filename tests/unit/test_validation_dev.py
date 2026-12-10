@@ -323,10 +323,7 @@ def test_upid_property_parsed_upids_are_path_safe(value: str) -> None:
     assert upid.raw == value
     assert upid.raw.isascii()
     assert not any(c in upid.raw for c in "/%\\ \x00")
-    try:
-        path = build_path("/nodes/{node}/tasks/{upid}/status", node=upid.node, upid=upid.raw)
-    except InputValidationError:
-        return  # refused outright (for example a ".." in a free field) is also safe
+    path = build_path("/nodes/{node}/tasks/{upid}/status", node=upid.node, upid=upid.raw)
     segment = str(path).split("/tasks/", 1)[1].removesuffix("/status")
     assert "/" not in segment
     assert ".." not in str(path)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -341,8 +342,10 @@ def test_env_overrides_file(tmp_path: Path) -> None:
 def test_env_value_syntax(key: str, value: str) -> None:
     with pytest.raises(ConfigError) as info:
         load_settings(environ={**MIN_ENV, f"PROXMOX_MCP_{key}": value})
-    assert f"PROXMOX_MCP_{key}" in str(info.value)  # the offending variable is named
-    assert value.strip() not in str(info.value) or not value.strip()  # raw value not echoed
+    # Strip the random correlation id, which could contain the value by chance.
+    message = re.sub(r"\s*\[correlation_id=[^\]]*\]", "", str(info.value))
+    assert f"PROXMOX_MCP_{key}" in message  # the offending variable is named
+    assert not value.strip() or value.strip() not in message  # raw value not echoed
 
 
 def test_env_reserved_vars_ignored_and_secret_untouched(secret_canary: SecretCanary) -> None:
