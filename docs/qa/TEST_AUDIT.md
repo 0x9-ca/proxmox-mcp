@@ -523,18 +523,21 @@ Status of every work package after the re-review (see "Re-review of worker branc
 
 | WP | Worker branch | Status |
 |---|---|---|
-| WP-C | T-080 | Closed (T-080, m2 904550f). |
-| WP-A, WP-AU, WP-O, WP-E1 | w1 bef8741 | Accepted. |
-| WP-EP, WP-P, WP-T, WP-H, WP-S | w2 17a1819 | Accepted. |
+| WP-C | T-080 | Closed (T-080, m2 904550f); the per-file fixtures were removed by w4. |
+| WP-A, WP-AU, WP-O, WP-E1 | w1 bef8741 | Accepted. Merged into m2 in 2dabfdc. |
+| WP-EP, WP-P, WP-T, WP-H, WP-S | w2 17a1819 | Accepted. Merged into m2 in bdf1b65. |
 | WP-CFG | w3 71a144b | Sent back: flaky `test_env_value_syntax`. |
 | WP-V | w3 11d80c3 | Sent back: remove the early return in the UPID property test. |
-| WP-L | w4 b088750, 98a4df1 | Accepted. |
-| WP-CL | w4 f2de09b | Sent back: replace the two `allow_network` tests and restore the client-wiring checks with a constructor spy. |
-| WP-I | w4 5634d0d | Accepted; M3 re-check. |
-| WP-SRV | w5 f177233 | Accepted. |
-| WP-R1, WP-R2, WP-R3, WP-R4 | not started | New (batch-1 deletion gaps). Start after the owning branches merge. |
-| WP-F1 | not started | New, P1 (flaky tools tests). Fix first. |
-| WP-TB, WP-TC1, WP-TC2, WP-TC3 | not started | New (batch 2). |
+| WP-L | w4 b088750, 98a4df1 | Accepted. Awaiting merge (w4 head 8b11a35). |
+| WP-CL | w4 f2de09b, 8b11a35 | Accepted at 8b11a35 (second review, after the send-back). Awaiting merge. |
+| WP-I | w4 5634d0d | Accepted; M3 re-check. Awaiting merge (w4 head 8b11a35). |
+| WP-SRV | w5 f177233 | Accepted. Merged into m2 in 7ddad13. |
+| WP-R2 | qa-w9 | New (batch-1 deletion gap). In progress. |
+| WP-R1, WP-R3, WP-R4 | waiting | New (batch-1 deletion gaps). Wait for the w3 and w4 merges (they own the same files). |
+| WP-F1 | qa-w6 | New, P1 (flaky tools tests). Fix first, then WP-TC3. |
+| WP-TC3 | qa-w6 (after WP-F1) | New (batch 2). |
+| WP-TC1 | qa-w7 | New (batch 2). |
+| WP-TC2, WP-TB | qa-w8 | New (batch 2). |
 
 ### WP-C. Logging global-state isolation (conftest)
 * Files: `tests/conftest.py` (owned by dev-m2-testspeed; start after their merge), then
@@ -895,11 +898,11 @@ Sign-off summary:
 
 | Branch (head) | WP | Verdict |
 |---|---|---|
-| m2-T-079-wp-w1 (bef8741) | WP-AU, WP-A, WP-O, WP-E1 | Accepted. Closes the `test_token_repr_str_dump_hide_secret` gap. |
-| m2-T-079-wp-w2 (17a1819) | WP-EP, WP-P, WP-T, WP-H, WP-S | Accepted. |
+| m2-T-079-wp-w1 (bef8741) | WP-AU, WP-A, WP-O, WP-E1 | Accepted. Closes the `test_token_repr_str_dump_hide_secret` gap. Merged in 2dabfdc. |
+| m2-T-079-wp-w2 (17a1819) | WP-EP, WP-P, WP-T, WP-H, WP-S | Accepted. Merged in bdf1b65. |
 | m2-T-079-wp-w3 (11d80c3) | WP-CFG, WP-V | **Sent back**: one real flake in WP-CFG, one small change in WP-V. |
-| m2-T-079-wp-w4 (98a4df1) | WP-L, WP-CL, WP-I | WP-L and WP-I accepted. **WP-CL sent back** (two points). |
-| m2-T-079-wp-w5 (f177233) | WP-SRV, WP-C | Accepted. WP-C is closed by T-080. |
+| m2-T-079-wp-w4 (8b11a35; first reviewed at 98a4df1) | WP-L, WP-CL, WP-I | All accepted at 8b11a35. WP-CL was sent back at 98a4df1 and reworked in 8b11a35. Awaiting merge. |
+| m2-T-079-wp-w5 (f177233) | WP-SRV, WP-C | Accepted. WP-C is closed by T-080. Merged in 7ddad13. |
 
 All touched files pass alone and under `-n 4` on every branch (counts in the per-branch tables).
 
@@ -971,18 +974,20 @@ Deletions made by this branch, recorded with survivors:
 | tests/unit/test_validation_dev.py::test_build_path_requires_exact_segments | duplicate | tests/unit/test_validation.py::test_build_path_programming_errors (`/nodes/{node}/qemu/{vmid}` with one segment; `/nodes/{node}` with an extra one) | deleted in 11d80c3 |
 | tests/unit/test_validation_dev.py::test_pydantic_rejects | duplicate | tests/unit/test_validation.py::test_pydantic_strict_rejects (every patch present; `node: 5` is covered by `node: 1`) | deleted in 11d80c3 |
 
-### w4: m2-T-079-wp-w4 at 98a4df1 (WP-L b088750, WP-CL f2de09b, WP-I 5634d0d)
+### w4: m2-T-079-wp-w4 at 8b11a35 (WP-L b088750, WP-CL f2de09b and 8b11a35, WP-I 5634d0d)
 
-Alone and under `-n 4`: logsetup 105 + 41, client_dev 107, client_qa 2, stdio smoke 26; the five files
-together 281 passed.
+First review (98a4df1), alone and under `-n 4`: logsetup 105 + 41, client_dev 107, client_qa 2, stdio smoke 26;
+the five files together 281 passed. Second review (8b11a35, which also merges m2): client_dev 108, client_qa 2,
+logsetup 105 + 41, stdio smoke 26 alone; the five files together 282 passed under `-n 4`.
 
 | Finding | Resolution |
 |---|---|
 | WP-L `test_redaction_is_bounded`, `test_record_capped_before_redaction`, `test_type_chain_is_bounded_and_cycle_safe`, `test_cut_then_redact_keeps_marker`, `test_sys_excepthook_routes_through_logging`, `test_broken_repr_in_extra` | Rewritten in b088750 and 98a4df1. Wall-clock limits replaced by a spy on `redact_text` that bounds the work per pass plus a 60 s `SIGALRM` hang guard. Mutation (remove the cap in `_cut_redact`): 13 tests fail. Private `_type_chain` and `_cut_redact` tests replaced by public `log.error(..., exc_info=...)` cases; the excepthook test runs in a subprocess. Both per-file `_restore_logging` fixtures are removed (T-080's conftest fixture replaces them). |
 | WP-CL timing tests | Rewritten in f2de09b: `signal.alarm` hang guard (10 s, a guard and not a speed assertion) plus "at most one `json.loads`". Accepted. The call-count assert is coupled to the parser calling `json.loads` once, which is acceptable for a bounded-work check. |
 | WP-CL `test_compressed_response_refused` | Rewritten in f2de09b: valid JSON body, only the header triggers the refusal; asserts `type(err) is UpstreamError` and the category. |
-| WP-CL `test_http_proxy_uses_connect_tunnel`, `test_proxy_env_ignored` with `@pytest.mark.allow_network` and a real loopback listener | **Sent back.** `allow_network` is documented in `tests/conftest.py` as "live PVE tests only" and switches the AF_INET egress net off for the whole test; these are its only two users. They also bind a real port, so they depend on the host. **Feedback to relay:** do not widen the live-only exemption. Replace both with a spy on the one seam the product owns: `monkeypatch.setattr(proxmox_mcp.client.httpx2, "AsyncClient", spy)` where the spy records its keyword arguments and returns the real client, and assert `proxy == settings.proxy` and `trust_env is False` when a proxy is configured, and `proxy is None` and `trust_env is False` when only `HTTPS_PROXY`/`ALL_PROXY` are set in the environment. (Nothing then touches a socket and the egress net stays on.) |
-| WP-CL `test_client_settings` dropped the private transport/pool checks with no behavioural replacement | **Sent back (same spy).** The deleted lines were the only test that `ProxmoxClient` passes our SSL context, http2 off, no redirects and a pool of `max_concurrent_requests` to httpx2. Redirects and the concurrency bound have behavioural tests (`test_redirect_is_error_and_not_followed`, `test_concurrency_bounded`); the TLS wiring and `http2=False` have none, and `test_tls_dev.py` builds its own client. **Feedback to relay:** with the constructor spy assert `verify` is an `ssl.SSLContext` with `verify_mode == CERT_REQUIRED` and `check_hostname is True` (public attributes), `http2 is False`, `follow_redirects is False`, `limits.max_connections == settings.max_concurrent_requests`. |
+| WP-CL `test_http_proxy_uses_connect_tunnel`, `test_proxy_env_ignored` with `@pytest.mark.allow_network` and a real loopback listener | Sent back at 98a4df1 (`allow_network` is "live PVE tests only" and switches the egress net off for the whole test). **Rewritten in 8b11a35 and accepted:** a `built` fixture spies on `httpx2.AsyncClient` and `build_ssl_context`; both markers and the listener are gone. New `test_http_proxy_is_passed_to_http_client` asserts `proxy == settings.proxy` and `trust_env is False`; `test_proxy_env_ignored` sets `HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `all_proxy`, `HTTP_PROXY` and asserts `proxy is None` and `trust_env is False`. No socket is touched. |
+| WP-CL `test_client_settings` dropped the private transport/pool checks | Sent back at 98a4df1. **Rewritten in 8b11a35 and accepted:** `test_client_passes_hardened_transport_settings` asserts `verify` is the object `build_ssl_context` returned, an `SSLContext` with `CERT_REQUIRED` and `check_hostname` on, `http2 is False`, `follow_redirects is False` and `limits.max_connections == max_concurrent_requests`. |
+| Own mutations against the 8b11a35 tests (each applied to `client.py` in a scratch copy) | `proxy=None`: `test_http_proxy_is_passed_to_http_client` fails. `trust_env=True`: that test and `test_proxy_env_ignored` fail. `verify=True` and `max_connections=1`: `test_client_passes_hardened_transport_settings` fails. `follow_redirects=True`: the redirect tests fail (7). `http2=True`: the client cannot even be built here (the `h2` package is not installed, `ImportError`), so the suite fails on construction; the explicit `http2 is False` assert is still in place. |
 | WP-I `test_in_process_handshake_and_tools_per_tier`, `test_stdio_handshake_tools_and_clean_exit`, `test_startup_failure_exit_codes` | Rewritten in 5634d0d: literal tool-name sets per tier (`MAY_EXPOSE`, `MUST_EXPOSE`, `MUTATING_AT_READ_FORBIDDEN`), hints derived from the literal sets, no log wording, the tier actually served is read from the parametrization. Mutation (rename a read tool to `pve_start_vm`): all three tier cases fail. **Limit:** the production registry has no tool above read yet, so the ceiling cannot be proven by mutation of production code. Interim proof is w5's `test_startup_registers_only_tools_at_or_below_tier` (see w5). **Re-check item for M3:** when the first lifecycle tool lands, add its real name to `MAY_EXPOSE`/`LIFECYCLE_TOOLS` and confirm `test_tier_sets_are_nested_and_disjoint` and the tier cases still hold; the guessed future names in the literal sets must be replaced by the real ones. |
 
 ### w5: m2-T-079-wp-w5 at f177233 (WP-SRV, WP-C)
@@ -996,6 +1001,14 @@ Alone and under `-n 4`: server_dev 38, server_qa 32, canary 17, integration 26; 
 | WP-SRV `test_overprivileged_token_refused`, QA `test_permissions_call_transport_failures_use_upstream_codes` | Rewritten in 5f5b4d2: exact exit code and phase (`ConnectError` maps to `TOKEN_REFUSED`, the documented D-10 fail-closed), and a spy on `register_enabled` proves nothing registered. |
 | WP-SRV `test_server_client_locate_guest`, `test_serve_closes_client_on_exit`, `test_main_unconfigured_*`, `test_main_config_failure_exit_code`, QA `test_failure_after_registration_closes_audit_and_reraises`, `test_main_startup_error_prints_safe_message_only` | Rewritten in 5f5b4d2: `UpstreamDataError`; `ProxmoxClient.aclose` spy; the unconfigured test is now `test_main_unconfigured_is_inert`; `correlation_id=` kept as the stable token. Mutations: dropping `audit.close()` or `client.aclose()` from the `startup` failure path each fail `test_failure_after_registration_closes_audit_and_reraises`. |
 | WP-C (logging isolation) | **Closed by T-080** (autouse `_logging_isolation` in `tests/conftest.py`, in m2 at 904550f). The two private `_restore_logging` fixtures are removed by w4. Verified here: the full suite, `tests/harness/test_canary.py` and `tests/integration` pass alone and under `-n 4`. |
+
+## Merge record
+
+* m2 d080a5a: this branch (batches 1 and 2), as handed back at 2e00c00.
+* m2 2dabfdc: w1. m2 bdf1b65: w2. m2 7ddad13: w5.
+* Not merged yet: w4 (accepted at 8b11a35), w3 (sent back; rework pending).
+* Newer packages: qa-w6 WP-F1 then WP-TC3; qa-w7 WP-TC1; qa-w8 WP-TC2 and WP-TB; qa-w9 WP-R2.
+  WP-R1, WP-R3 and WP-R4 wait for the w3 and w4 merges.
 
 ## Counts
 
