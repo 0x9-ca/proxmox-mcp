@@ -894,34 +894,6 @@ async def test_pve_style_missing_guest_error_is_upstream_error(
     assert_no_leak(secret_canary, res.structured_content, str(res.content))
 
 
-# Expected outcome per malformed body (PVE-shaped, 2xx, application/json). A limit violation
-# (nesting, huge int, NaN/Infinity, null data) is `upstream_invalid_data`; unparseable JSON or a
-# wrong envelope is `upstream_error`. These bodies parse on the guest routes: the list routes
-# still reject them (`upstream_invalid_data`) while status/config return clean output.
-MALFORMED_INVALID_DATA = {
-    "data_null", "deeply_nested_list", "float_overflow", "huge_int", "infinity", "nan",
-}  # fmt: skip
-MALFORMED_UPSTREAM_ERROR = {
-    "bom_prefix", "comments", "empty", "html_error_page", "invalid_utf8", "literal_null",
-    "no_data_key", "overlong_utf8", "raw_control_char", "single_quotes", "top_level_array",
-    "top_level_string", "trailing_comma", "trailing_garbage", "trailing_text", "truncated",
-    "unquoted_keys", "utf16_body", "whitespace",
-}  # fmt: skip
-MALFORMED_PARSEABLE = {
-    "duplicate_data_key", "duplicate_keys", "escaped_lone_surrogate", "escaped_nul",
-}  # fmt: skip
-
-
-def _expected_malformed_code(body_id: str, *, is_list: bool) -> str | None:
-    """The error code for a malformed body, or None when clean output is expected."""
-    if body_id in MALFORMED_INVALID_DATA:
-        return "upstream_invalid_data"
-    if body_id in MALFORMED_UPSTREAM_ERROR:
-        return "upstream_error"
-    assert body_id in MALFORMED_PARSEABLE, f"unclassified malformed body {body_id!r}"
-    return "upstream_invalid_data" if is_list else None
-
-
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
 @pytest.mark.parametrize("body", h.params(h.malformed_json_bodies()))
 async def test_malformed_bodies_are_safe(
@@ -936,7 +908,11 @@ async def test_malformed_bodies_are_safe(
     fake_pve.inject(RawBody(body.body, content_type="application/json"), path=path)
     hn = harness()
     res = await hn.call(tool, args)
-    code = _expected_malformed_code(body.id, is_list=tool == "pve_list_containers")
+    # The guest routes parse the "tolerated" bodies: the list route rejects them, the
+    # status and config routes return clean output.
+    code = h.malformed_error_code(
+        body.id, tolerated="upstream_invalid_data" if tool == "pve_list_containers" else None
+    )
     if code is None:
         _assert_clean(res.structured_content, multiline=True)
     else:

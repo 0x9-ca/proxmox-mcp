@@ -232,20 +232,6 @@ async def test_task_log_wrong_type_corpus(
             assert not h.forbidden_chars(s, multiline=True)
 
 
-# Unparseable bodies and missing envelope: upstream_error; every other body is a limit or
-# integrity violation: upstream_invalid_data.
-SYNTAX_BODIES = {
-    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
-    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
-    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
-    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
-}  # fmt: skip
-# pending Security (T-065 item 1): parsed and accepted on the status route.
-TOLERATED_BODIES = {
-    "duplicate_keys", "duplicate_data_key", "escaped_lone_surrogate", "escaped_nul",
-}  # fmt: skip
-
-
 @pytest.mark.parametrize("body", h.params(h.malformed_json_bodies()))
 @pytest.mark.parametrize("path", ["tasks", "status", "log"])
 async def test_malformed_bodies_fail_safe(
@@ -274,10 +260,13 @@ async def test_malformed_bodies_fail_safe(
             path=_p("log", task.upid),
         )
         res = await _log(hn, task.upid)
-    if body.id in TOLERATED_BODIES and path == "status":
-        hn.ok(res)  # a free-form status record tolerates these; list and log reject them
+    # Status returns clean output for the "tolerated" bodies; the list and log routes reject them.
+    expected = h.malformed_error_code(
+        body.id, tolerated=None if path == "status" else "upstream_invalid_data"
+    )
+    if expected is None:
+        hn.ok(res)
     else:
-        expected = "upstream_error" if body.id in SYNTAX_BODIES else "upstream_invalid_data"
         assert hn.error_code(res) == expected, body.intent
     assert len(fake_pve.requests) == 1
 

@@ -456,16 +456,6 @@ async def test_malformed_payloads_fail_closed(
     assert hn.error_code(res) == "upstream_invalid_data"
 
 
-# Unparseable bodies and missing envelope: upstream_error. Parseable but violating a parser limit
-# or integrity rule (non-finite numbers, duplicate keys, NUL, depth, huge ints): invalid_data.
-SYNTAX_ERROR_BODIES = {
-    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
-    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
-    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
-    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
-}  # fmt: skip
-
-
 @pytest.mark.parametrize("body", h.params(h.malformed_json_bodies()))
 async def test_malformed_bodies_fail_safe(
     harness: HarnessFactory, fake_pve: FakePVE, body: h.HostileBody
@@ -475,7 +465,7 @@ async def test_malformed_bodies_fail_safe(
     )
     hn = harness()
     res = await hn.call("pve_list_snapshots", _args())
-    expected = "upstream_error" if body.id in SYNTAX_ERROR_BODIES else "upstream_invalid_data"
+    expected = h.malformed_error_code(body.id)
     assert hn.error_code(res) == expected, body.intent
     assert len(fake_pve.requests) == 1
 
