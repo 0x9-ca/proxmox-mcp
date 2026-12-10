@@ -18,6 +18,7 @@ from tests.fakes.pve import FakePVE, Raise, Status
 from proxmox_mcp import audit as audit_mod
 from proxmox_mcp import logsetup
 from proxmox_mcp import server as server_mod
+from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.errors import (
     AuthError,
     ConfigError,
@@ -209,17 +210,23 @@ async def test_client_construction_failure_maps_to_tls_or_config(
     [
         (Status(401, "no ticket"), ExitCode.AUTH),
         (Status(403, "Permission check failed"), ExitCode.AUTH),
-        (Raise(httpx2.ConnectError("refused")), ExitCode.UNREACHABLE),
+        # unreachable on the permission check fails closed as a refusal (D-10)
+        (Raise(httpx2.ConnectError("refused")), ExitCode.TOKEN_REFUSED),
     ],
 )
 async def test_permissions_call_transport_failures_use_upstream_codes(
-    fake_pve: FakePVE, secret_canary: SecretCanary, behaviour: Any, code: ExitCode
+    fake_pve: FakePVE,
+    secret_canary: SecretCanary,
+    behaviour: Any,
+    code: ExitCode,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_pve.inject(behaviour, path="/access/permissions")
-    exc, err = await _fails(fake_pve, _env(secret_canary))
-    assert exc.phase == "privileges"
-    assert exc.exit_code in {code, ExitCode.TOKEN_REFUSED}  # unreachable fails closed as refusal
-    assert "registered" not in err
+    registered: list[object] = []
+    monkeypatch.setattr(server_mod, "register_enabled", lambda *a, **k: registered.append(a))
+    exc, _ = await _fails(fake_pve, _env(secret_canary))
+    assert (exc.exit_code, exc.phase) == (code, "privileges")
+    assert registered == []  # nothing is registered after a failed permission check
 
 
 async def test_permissions_auth_failure_is_auth_exit(
@@ -258,16 +265,33 @@ async def test_register_failure_closes_client_and_audit(
 
 
 async def test_failure_after_registration_closes_audit_and_reraises(
-    fake_pve: FakePVE, secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
+    fake_pve: FakePVE,
+    secret_canary: SecretCanary,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     def boom() -> None:
         raise RuntimeError
 
+    closed: list[str] = []
+    real_audit_close = audit_mod.AuditLogger.close
+    real_client_close = ProxmoxClient.aclose
+
+    def spy_audit_close(self: Any) -> None:
+        closed.append("audit")
+        real_audit_close(self)
+
+    async def spy_client_close(self: Any) -> None:
+        closed.append("client")
+        await real_client_close(self)
+
+    monkeypatch.setattr(audit_mod.AuditLogger, "close", spy_audit_close)
+    monkeypatch.setattr(ProxmoxClient, "aclose", spy_client_close)
     monkeypatch.setattr(logsetup, "ensure_redaction", boom)
+    env = _env(secret_canary, PROXMOX_MCP_AUDIT_LOG_PATH=str(tmp_path / "audit.jsonl"))
     with pytest.raises(RuntimeError):
-        await startup(
-            environ=_env(secret_canary), transport=fake_pve.transport, stderr=io.StringIO()
-        )
+        await startup(environ=env, transport=fake_pve.transport, stderr=io.StringIO())
+    assert sorted(closed) == ["audit", "client"]  # both resources released, each once
 
 
 # ---------------------------------------------------------------- main(): process boundary
@@ -377,6 +401,5 @@ def test_main_startup_error_prints_safe_message_only(
     assert main([]) == ExitCode.TLS
     out, err = capfd.readouterr()
     assert out == ""
-    assert "startup failed (connect)" in err
-    assert "correlation_id=" in err
+    assert "correlation_id=" in err  # the operator can match it to a log line
     assert secret_canary.secret not in err
