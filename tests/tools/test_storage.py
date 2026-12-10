@@ -110,7 +110,7 @@ async def test_list_storage_upstream_invalid_ids_rejected_no_partial(
         )
         res = await hn.call("pve_list_storage", {"node": NODE})
         assert res.is_error, bad.reason
-        assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, bad.reason
+        assert hn.error_code(res) == "upstream_invalid_data", bad.reason
         assert fake_pve.request_paths == [LIST_PATH], bad.reason  # no follow-up request
         assert "goodstore" not in _everywhere(res)
 
@@ -140,7 +140,8 @@ async def test_list_storage_lookalike_ids_rejected(
 
 
 def test_content_enum_is_exactly_the_registry_set() -> None:
-    assert list(get_args(ContentType)) == CONTENT_ENUM
+    assert set(get_args(ContentType)) == set(CONTENT_ENUM)
+    assert len(get_args(ContentType)) == len(CONTENT_ENUM)  # no duplicates
 
 
 @pytest.mark.parametrize("value", CONTENT_ENUM)
@@ -225,9 +226,10 @@ async def test_content_huge_list_capped_not_fully_returned(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
     fake_pve.set_json("GET", _content_path(), _isos(5000))
-    hn = harness()  # default cap 500
+    cap = 7
+    hn = harness(max_list_items=cap)
     out = hn.ok(await hn.call("pve_list_storage_content", {"node": NODE, "storage": "local"}))
-    assert len(out["volumes"]) == 500
+    assert len(out["volumes"]) == cap
     assert (out["total"], out["truncated"]) == (5000, True)
 
 
@@ -624,12 +626,8 @@ async def test_list_storage_wrong_type_corpus(
     fake_pve.set_json("GET", LIST_PATH, resp.data)
     hn = harness()
     res = await hn.call("pve_list_storage", {"node": NODE})
-    if res.is_error:
-        assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, resp.intent
-        assert fake_pve.request_paths == [LIST_PATH]
-    else:
-        for s in _walk(res.structured_content):
-            assert not h.forbidden_chars(s, multiline=True)
+    assert hn.error_code(res) == "upstream_invalid_data", resp.intent
+    assert fake_pve.request_paths == [LIST_PATH]
 
 
 @pytest.mark.parametrize("resp", h.params(h.wrong_type_responses()))
@@ -639,25 +637,29 @@ async def test_content_wrong_type_corpus(
     fake_pve.set_json("GET", _content_path(), resp.data)
     hn = harness()
     res = await hn.call("pve_list_storage_content", {"node": NODE, "storage": "local"})
-    if res.is_error:
-        assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, resp.intent
-        assert fake_pve.request_paths == [_content_path()]
-    else:
-        for s in _walk(res.structured_content):
-            assert not h.forbidden_chars(s, multiline=True)
+    assert hn.error_code(res) == "upstream_invalid_data", resp.intent
+    assert fake_pve.request_paths == [_content_path()]
+
+
+# Unparseable bodies and missing envelope: upstream_error. Parseable but violating a parser limit
+# or integrity rule (non-finite numbers, duplicate keys, NUL, depth, huge ints): invalid_data.
+SYNTAX_ERROR_BODIES = {
+    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
+    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
+    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
+    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
+}  # fmt: skip
 
 
 @pytest.mark.parametrize("body", h.params(h.malformed_json_bodies()))
 async def test_list_storage_malformed_bodies_fail_safe(
     harness: HarnessFactory, fake_pve: FakePVE, body: h.HostileBody
 ) -> None:
-    fake_pve.inject(RawBody(body.body), method="GET", path=LIST_PATH)
+    fake_pve.inject(
+        RawBody(body.body, content_type="application/json"), method="GET", path=LIST_PATH
+    )
     hn = harness()
     res = await hn.call("pve_list_storage", {"node": NODE})
-    if res.is_error:
-        assert hn.error_code(res) in {
-            "upstream_invalid_data",
-            "upstream_error",
-            "response_too_large",
-        }, body.intent
-    assert len(fake_pve.requests) <= 1
+    expected = "upstream_error" if body.id in SYNTAX_ERROR_BODIES else "upstream_invalid_data"
+    assert hn.error_code(res) == expected, body.intent
+    assert len(fake_pve.requests) == 1
