@@ -11,6 +11,11 @@ MCP servers are thin, permissive wrappers; this one must not be.
 - **Security Engineer**: owns `docs/security/` (threat model, security
   requirements `SR-xx`), reviews all code, has veto on merges.
 - **Developers**: implement tasks from `docs/TASKS.md`.
+- **QA Lead**: keeps the QA team in line. Audits every test for being vacuous,
+  brittle or irrelevant, records each finding and its reason in
+  `docs/qa/TEST_AUDIT.md`, deletes tests that cannot be rewritten, assigns the
+  rest to QA workers (via the manager), and re-reviews rewrites until each
+  finding is closed. Reviews new QA branches before merge.
 - **QA**: owns `tests/`, writes unit/integration/negative/security tests.
 - **Technical Writer**: owns `README.md`, `docs/` user docs, `SECURITY.md`.
 
@@ -128,3 +133,5 @@ MCP servers are thin, permissive wrappers; this one must not be.
 - Security reviews happen on the task branch (or integration branch for milestone gates).
 
 **D-14 (2026-12-10) — optional node targets:** policy must support optional targets (`NodeName | None`): when the argument is given, the allowlist check runs in policy before the handler; when absent, list results are filtered by `filter_by_allowlist`. Handler-local `node_allowed` checks in `qemu_read`/`lxc_read` are replaced once policy supports this (follow-up task, before T-065). MAC addresses are never returned by v1 read tools.
+
+**D-15 (2026-12-10) — QA Lead and test audit (user direction):** a QA Lead role audits the whole suite. A test is *vacuous* if it cannot fail for a real defect (asserts nothing meaningful, asserts on its own mocks, always-true conditions, tautological parametrization); *brittle* if it fails on harmless change (exact message/ordering/count/timing coupling, private internals, hard-coded registry sizes); *irrelevant* if it tests nothing in this project's contract or duplicates another test exactly. Every finding is recorded in `docs/qa/TEST_AUDIT.md` with file, test, category, reason and resolution (deleted / rewritten in commit X). Deletion is allowed only when the test cannot be rewritten into a useful one and the behaviour is covered elsewhere or worthless; security-relevant tests (SR-xx, hostile corpus, canary, egress) are rewritten, never just deleted, and per-module coverage gates must still pass. Task branches: `m2-T-079-qa-audit-*`.
