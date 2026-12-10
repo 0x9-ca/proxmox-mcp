@@ -258,6 +258,7 @@ async def test_recorder_query_and_json_body(
     assert fake_pve.guest(100).config["cores"] == "4"
 
 
+@pytest.mark.allow_other_origin  # plants a foreign-host request on purpose
 async def test_same_origin_detects_foreign_host(
     fake_pve: FakePVE, pve_client: httpx2.AsyncClient
 ) -> None:
