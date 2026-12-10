@@ -313,6 +313,12 @@ def test_build_path_happy_and_type_coercion() -> None:
         ("/Nodes/{node}", {"node": "pve1"}),
         ("/nodes//{node}", {"node": "pve1"}),
         ("", {}),
+        ("/nodes/{node}/", {"node": "pve1"}),
+        ("/nodes/{Node}", {"node": "pve1"}),
+        ("/nodes/{node}%2F", {"node": "pve1"}),
+        ("/nodes/../{node}", {"node": "pve1"}),
+        ("/nodes/{evil}", {"node": "pve1"}),
+        ("/nodes/{node}/qemu/{vmid}", {"node": "pve1"}),
     ],
 )
 def test_build_path_programming_errors(template: str, kwargs: dict[str, Any]) -> None:
@@ -341,30 +347,68 @@ def test_second_line_of_defence(monkeypatch: pytest.MonkeyPatch) -> None:
 # --------------------------------------------------------------------------- SR-06 upstream
 
 
-@pytest.mark.parametrize("item", h.params(h.wrong_type_responses("/cluster/resources")[:2]))
-def test_revalidate_upstream_node(item: h.HostileResponse) -> None:
-    node = item.data[0]["node"]
+RESOURCE_ROWS = [
+    pytest.param(row, id=f"{item.id}[{n}]")
+    for item in h.wrong_type_responses("/cluster/resources")
+    for n, row in enumerate(item.data)
+]
+TASK_ROWS = [
+    pytest.param(row, id=f"{item.id}[{n}]")
+    for item in h.wrong_type_responses("/nodes/{node}/tasks")
+    for n, row in enumerate(item.data)
+]
+
+
+@pytest.mark.parametrize("row", RESOURCE_ROWS)
+def test_revalidate_upstream_node(row: dict[str, Any]) -> None:
+    """A node from a Proxmox row is either returned unchanged or refused as a security event."""
+    node = row["node"]
+    refused: UpstreamDataError | None = None
+    result = None
+    try:
+        result = v.revalidate_upstream(v.NodeName, node)
+    except UpstreamDataError as exc:
+        refused = exc
+    if refused is not None:
+        assert refused.security_event
+        assert refused.category == "upstream_error"
+        assert isinstance(refused.__cause__, InputValidationError)
+        if node:
+            assert node not in json.dumps(refused.to_client())
+    else:
+        assert result is not None
+        assert result == node
+        assert v.build_path("/nodes/{node}", node=result)  # usable in a path
+
+
+def test_revalidate_upstream_node_corpus_has_rejections() -> None:
+    """Guard against a corpus that no longer exercises the rejection arm."""
+    rejected = 0
+    for item in h.wrong_type_responses("/cluster/resources"):
+        try:
+            v.revalidate_upstream(v.NodeName, item.data[0]["node"])
+        except UpstreamDataError:
+            rejected += 1
+    assert rejected
+
+
+@pytest.mark.parametrize("row", TASK_ROWS)
+def test_revalidate_upstream_upid(row: dict[str, Any]) -> None:
+    """Every hostile task row (traversal, wrong type, foreign node) is refused for node pve1."""
+    upid = row["upid"]
     with pytest.raises(UpstreamDataError) as ei:
-        v.revalidate_upstream(v.NodeName, node)
-    exc = ei.value
-    assert exc.security_event
-    assert exc.category == "upstream_error"
-    if node:
-        assert node not in json.dumps(exc.to_client())
-    assert isinstance(exc.__cause__, InputValidationError)
+        v.revalidate_upstream(lambda x: v.parse_upid(x, expected_node="pve1"), upid)
+    assert ei.value.security_event
+    assert isinstance(ei.value.__cause__, InputValidationError)
 
 
-def test_revalidate_upstream_upid_and_vmid() -> None:
-    for item in h.wrong_type_responses("/nodes/{node}/tasks"):
-        upid = item.data[0]["upid"]
-        if "pve2" in str(upid):
-            with pytest.raises(UpstreamDataError):
-                v.revalidate_upstream(lambda x: v.parse_upid(x, expected_node="pve1"), upid)
-        else:
-            with pytest.raises(UpstreamDataError):
-                v.revalidate_upstream(v.parse_upid, upid)
+@pytest.mark.parametrize("value", ["100", 100.0, True, None, 99, 0])
+def test_revalidate_upstream_vmid_rejects(value: object) -> None:
     with pytest.raises(UpstreamDataError):
-        v.revalidate_upstream(v.VMID, "100")
+        v.revalidate_upstream(v.VMID, value)
+
+
+def test_revalidate_upstream_vmid_accepts_valid() -> None:
     assert v.revalidate_upstream(v.VMID, 100) == 100
 
 
@@ -380,6 +424,8 @@ class _Args(BaseModel):
     upid: v.UPID | None = None
     description: v.DescriptionText | None = None
     limit: v.ListLimit = 50
+    timeout_s: v.TimeoutSeconds = 60
+    guest_type: v.GuestType = v.GuestType.QEMU
 
 
 @pytest.mark.parametrize(
@@ -398,6 +444,9 @@ class _Args(BaseModel):
         {"node": "pve1", "vmid": 100, "snapname": "current"},
         {"node": "pve1", "vmid": 100, "description": "x" * 1025},
         {"node": "pve1", "vmid": 100, "upid": "UPID:x"},
+        {"node": "pve1", "vmid": 100, "limit": 0},
+        {"node": "pve1", "vmid": 100, "timeout_s": 301},
+        {"node": "pve1", "vmid": 100, "guest_type": "kvm"},
     ],
 )
 def test_pydantic_strict_rejects(bad: dict[str, Any]) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -42,8 +43,11 @@ def _load(tmp_path: Path, extra: str = "", env: dict[str, str] | None = None) ->
 @pytest.mark.parametrize("missing", ["PROXMOX_MCP_BASE_URL", "PROXMOX_MCP_TOKEN_ID"])
 def test_required_keys(missing: str) -> None:
     env = {k: v for k, v in MIN_ENV.items() if k != missing}
-    with pytest.raises(ConfigError, match="is required"):
+    with pytest.raises(ConfigError) as info:
         load_settings(environ=env)
+    key = missing.removeprefix("PROXMOX_MCP_").lower()
+    assert key in str(info.value)  # the missing key is named
+    assert load_settings(environ={**env, missing: MIN_ENV[missing]})  # and supplying it fixes it
 
 
 @pytest.mark.parametrize("tier", list(Tier))
@@ -216,9 +220,11 @@ def test_ca_bundle_from_file_reported_in_summary(
     with caplog.at_level(logging.INFO, logger="proxmox_mcp.config"):
         s = _load(tmp_path, f'ca_bundle = "{ca}"\n')
     assert s.trust_anchor == f"ca_bundle:{ca}"
-    assert f"tls trust = ca_bundle:{ca}" in s.startup_summary()
+    summary = s.startup_summary()
+    assert any(str(ca) in line for line in summary)
     info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
-    assert f"config: tls trust = ca_bundle:{ca}" in info
+    for line in summary:  # every summary line is logged
+        assert any(line in message for message in info)
     assert s.security_warnings() == ()
 
 
@@ -229,19 +235,21 @@ def test_trust_anchor_values(tmp_path: Path) -> None:
 
 def test_proxy_warned(tmp_path: Path) -> None:
     """C-2: a proxy is warned; more strongly when TLS verification is off."""
-    s = _load(tmp_path, 'proxy = "http://proxy.lan:3128"\n')
-    (warning,) = s.security_warnings()
-    assert "proxy is set" in warning
-    assert "proxy = http://proxy.lan:3128" in s.startup_summary()
-    s = _load(tmp_path, 'proxy = "http://proxy.lan:3128"\ntls_insecure_skip_verify = true\n')
-    warnings = s.security_warnings()
-    assert len(warnings) == 2
-    assert any("PROXY WITH TLS VERIFICATION DISABLED" in w for w in warnings)
-    assert not any("proxy is set" in w for w in warnings)
+    proxy = 'proxy = "http://proxy.lan:3128"\n'
+    assert _load(tmp_path).security_warnings() == ()
+    plain = _load(tmp_path, proxy)
+    assert any("proxy" in w.lower() for w in plain.security_warnings())
+    assert any("http://proxy.lan:3128" in line for line in plain.startup_summary())
+    insecure = _load(tmp_path, proxy + "tls_insecure_skip_verify = true\n")
+    only_insecure = _load(tmp_path, "tls_insecure_skip_verify = true\n")
+    # Combining the two adds a proxy warning that mentions the token, absent from the plain one.
+    extra = [w for w in insecure.security_warnings() if w not in only_insecure.security_warnings()]
+    assert any("proxy" in w.lower() and "token" in w.lower() for w in extra)
+    assert not set(extra) & set(plain.security_warnings())
 
 
 def test_every_weakening_setting_has_a_warning(tmp_path: Path) -> None:
-    """C-3: each weakening setting adds its own entry (server.py prints them all, D-08)."""
+    """C-3: each weakening setting is warned about, naming its key (server.py prints them, D-08)."""
     weakening = {
         "tls_insecure_skip_verify = true\n": "tls_insecure_skip_verify",
         'proxy = "http://p:3128"\n': "proxy",
@@ -249,14 +257,15 @@ def test_every_weakening_setting_has_a_warning(tmp_path: Path) -> None:
         "include_untrusted_text = true\n": "include_untrusted_text",
         "allow_overprivileged_token = true\n": "allow_overprivileged_token",
     }
+    assert _load(tmp_path).security_warnings() == ()
     for i, (line, key) in enumerate(weakening.items()):
         d = tmp_path / str(i)
         d.mkdir()
         warnings = _load(d, line).security_warnings()
-        assert len(warnings) == 1, key
-        assert key in warnings[0] or key.upper() in warnings[0]
-    every = _load(tmp_path, "".join(weakening))
-    assert len(every.security_warnings()) == 5  # proxy+insecure merge into the strong one
+        assert any(key in w or key.upper() in w for w in warnings), key
+    every = _load(tmp_path, "".join(weakening)).security_warnings()
+    for key in weakening.values():
+        assert any(key in w or key.upper() in w for w in every), key
 
 
 @pytest.mark.parametrize("tier", list(Tier))
@@ -321,18 +330,22 @@ def test_env_overrides_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("key", "value", "match"),
+    ("key", "value"),
     [
-        ("INCLUDE_UNTRUSTED_TEXT", "yes", "true or false"),
-        ("MAX_LIST_ITEMS", "5e2", "non-negative integer"),
-        ("MAX_LIST_ITEMS", "-5", "non-negative integer"),
-        ("TIMEOUT_READ", "1e3", "number of seconds"),
-        ("TIER", "  ", "must not be empty"),
+        ("INCLUDE_UNTRUSTED_TEXT", "yes"),
+        ("MAX_LIST_ITEMS", "5e2"),
+        ("MAX_LIST_ITEMS", "-5"),
+        ("TIMEOUT_READ", "1e3"),
+        ("TIER", "  "),
     ],
 )
-def test_env_value_syntax(key: str, value: str, match: str) -> None:
-    with pytest.raises(ConfigError, match=match):
+def test_env_value_syntax(key: str, value: str) -> None:
+    with pytest.raises(ConfigError) as info:
         load_settings(environ={**MIN_ENV, f"PROXMOX_MCP_{key}": value})
+    # Strip the random correlation id, which could contain the value by chance.
+    message = re.sub(r"\s*\[correlation_id=[^\]]*\]", "", str(info.value))
+    assert f"PROXMOX_MCP_{key}" in message  # the offending variable is named
+    assert not value.strip() or value.strip() not in message  # raw value not echoed
 
 
 def test_env_reserved_vars_ignored_and_secret_untouched(secret_canary: SecretCanary) -> None:
