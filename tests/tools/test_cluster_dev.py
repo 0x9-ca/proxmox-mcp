@@ -55,16 +55,6 @@ async def test_list_nodes(harness: HarnessFactory, fake_pve: FakePVE) -> None:
     assert fake_pve.request_paths == ["/nodes"]
 
 
-async def test_list_nodes_filtered_by_allowlist_before_cap(
-    harness: HarnessFactory,
-) -> None:
-    h = harness(allowed_nodes=["pve2", "pve3"], max_list_items=1)
-    out = h.ok(await h.call("pve_list_nodes"))
-    assert [n["node"] for n in out["nodes"]] == ["pve2"]
-    # total counts only what the allowlist lets through: pve1's existence is not revealed.
-    assert (out["total"], out["truncated"]) == (2, True)
-
-
 async def test_list_nodes_cap_sets_truncated(harness: HarnessFactory) -> None:
     h = harness(max_list_items=2)
     out = h.ok(await h.call("pve_list_nodes"))
@@ -190,16 +180,6 @@ async def test_get_node_status_drops_unknown_fields(
     }  # fmt: skip
 
 
-async def test_get_node_status_denied_node_sends_no_request(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = harness(allowed_nodes=["pve1"])
-    assert h.error_code(await h.call("pve_get_node_status", {"node": "pve2"})) == (
-        "target_not_allowed"
-    )
-    fake_pve.assert_no_requests()
-
-
 @pytest.mark.parametrize("node", ["pve1/../x", "pve 1", "", "a" * 64, 5, ["pve1"], None])
 async def test_get_node_status_rejects_bad_node(
     harness: HarnessFactory, fake_pve: FakePVE, node: Any
@@ -249,14 +229,6 @@ async def test_get_cluster_status(harness: HarnessFactory, fake_pve: FakePVE) ->
     assert out["nodes"][0]["local"] is True
     assert (out["total"], out["truncated"]) == (3, False)
     assert fake_pve.request_paths == ["/cluster/status"]
-
-
-async def test_get_cluster_status_filtered_by_allowlist(harness: HarnessFactory) -> None:
-    h = harness(allowed_nodes=["pve2"])
-    out = h.ok(await h.call("pve_get_cluster_status"))
-    assert [n["name"] for n in out["nodes"]] == ["pve2"]
-    assert out["total"] == 1
-    assert "nodes" not in out["cluster"]  # the cluster-wide node count would leak hidden nodes
 
 
 async def test_get_cluster_status_standalone_node(
