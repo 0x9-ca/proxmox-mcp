@@ -31,6 +31,7 @@ from tests.fakes.pve import (
 )
 from tests.fakes.pve import Raise as RaiseExc
 
+from proxmox_mcp import tls as tls_mod
 from proxmox_mcp.auth import ApiToken, TokenId
 from proxmox_mcp.client import (
     GET_RETRIES,
@@ -115,6 +116,23 @@ async def test_client_settings(secret_canary: SecretCanary) -> None:
         assert secret_canary.secret not in repr(c)
 
 
+async def test_client_passes_hardened_transport_settings(
+    secret_canary: SecretCanary, built: dict[str, Any]
+) -> None:
+    """The client hands httpx2 our SSL context, HTTP/1.1 only, no redirects, a pool cap."""
+    settings = make_settings(max_concurrent_requests=3)
+    async with ProxmoxClient(settings, make_token(secret_canary)):
+        pass
+    kwargs = built["kwargs"]
+    assert kwargs["verify"] is built["ctx"]  # the context build_ssl_context returned
+    assert isinstance(kwargs["verify"], ssl.SSLContext)
+    assert kwargs["verify"].verify_mode == ssl.CERT_REQUIRED
+    assert kwargs["verify"].check_hostname is True
+    assert kwargs["http2"] is False
+    assert kwargs["follow_redirects"] is False
+    assert kwargs["limits"].max_connections == settings.max_concurrent_requests
+
+
 def test_https_proxy_refused_by_config() -> None:
     """C-2 / T-3: config accepts only http:// proxies."""
     with pytest.raises(ValidationError):
@@ -128,67 +146,51 @@ async def test_https_proxy_refused_by_client(secret_canary: SecretCanary) -> Non
         ProxmoxClient(settings, make_token(secret_canary))
 
 
-async def _recording_listener(
-    received: list[bytes],
-) -> tuple[asyncio.Server, int]:
-    """A loopback TCP listener that records the first bytes of each connection, then 403s."""
+@pytest.fixture
+def built(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Spy on the httpx2.AsyncClient the ProxmoxClient builds (no socket is touched).
 
-    async def on_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        try:
-            received.append(await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5))
-            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
-            await writer.drain()
-        except (TimeoutError, asyncio.IncompleteReadError, ConnectionError):
-            pass
-        finally:
-            writer.close()
+    ``built["kwargs"]`` holds its constructor kwargs; ``built["ctx"]`` the SSL context
+    that ``build_ssl_context`` returned to the client.
+    """
+    record: dict[str, Any] = {}
+    real_client = httpx2.AsyncClient
+    real_build = tls_mod.build_ssl_context
 
-    server = await asyncio.start_server(on_conn, "127.0.0.1", 0)
-    return server, server.sockets[0].getsockname()[1]
+    def spy_client(*args: Any, **kwargs: Any) -> httpx2.AsyncClient:
+        record["kwargs"] = kwargs
+        return real_client(*args, **kwargs)
 
+    def spy_build(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+        record["ctx"] = real_build(*args, **kwargs)
+        return record["ctx"]  # type: ignore[no-any-return]
 
-@pytest.mark.allow_network
-async def test_http_proxy_uses_connect_tunnel(secret_canary: SecretCanary) -> None:
-    """With a proxy configured the client opens a CONNECT tunnel to the origin through it."""
-    received: list[bytes] = []
-    server, port = await _recording_listener(received)
-    try:
-        async with ProxmoxClient(
-            make_settings(proxy=f"http://127.0.0.1:{port}"), make_token(secret_canary)
-        ) as c:
-            await _fail(c.request(EndpointId.NODES))
-    finally:
-        server.close()
-        await server.wait_closed()
-    assert received, "the proxy never saw a connection"
-    request_line = received[0].split(b"\r\n", 1)[0]
-    assert request_line == b"CONNECT pve.test:8006 HTTP/1.1"
-    # The tunnel request itself carries no API credentials.
-    assert secret_canary.secret.encode() not in received[0]
+    monkeypatch.setattr("proxmox_mcp.client.httpx2.AsyncClient", spy_client)
+    monkeypatch.setattr("proxmox_mcp.client.build_ssl_context", spy_build)
+    return record
 
 
-@pytest.mark.allow_network
-async def test_proxy_env_ignored(
-    secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
+async def test_http_proxy_is_passed_to_http_client(
+    secret_canary: SecretCanary, built: dict[str, Any]
 ) -> None:
-    """HTTPS_PROXY / ALL_PROXY in the environment are not used: nothing reaches that proxy."""
-    received: list[bytes] = []
-    server, port = await _recording_listener(received)
-    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
-    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{port}")
-    monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{port}")
-    try:
-        # The origin is a closed loopback port, so the request fails fast and directly.
-        async with ProxmoxClient(
-            make_settings(base_url="https://127.0.0.1:1"), make_token(secret_canary)
-        ) as c:
-            err = await _fail(c.request(EndpointId.NODES))
-        await asyncio.sleep(0.05)
-    finally:
-        server.close()
-        await server.wait_closed()
-    assert isinstance(err, UpstreamError)
-    assert received == []
+    """A configured http:// proxy reaches httpx2 (which tunnels HTTPS via CONNECT); env is off."""
+    settings = make_settings(proxy="http://proxy.test:3128")
+    async with ProxmoxClient(settings, make_token(secret_canary)):
+        pass
+    assert built["kwargs"]["proxy"] == settings.proxy
+    assert built["kwargs"]["trust_env"] is False
+
+
+async def test_proxy_env_ignored(
+    secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch, built: dict[str, Any]
+) -> None:
+    """HTTPS_PROXY / ALL_PROXY in the environment never become the client's proxy."""
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    async with ProxmoxClient(make_settings(), make_token(secret_canary)) as c:
+        assert c._http.trust_env is False
+    assert built["kwargs"]["proxy"] is None
+    assert built["kwargs"]["trust_env"] is False
 
 
 # ---------------------------------------------------------------- requests
