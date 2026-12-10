@@ -3,12 +3,15 @@
 Inputs for the Security agent's M2 review. Each needs a decision: accept as is
 (record why) or change the product (open a task). Collected 2026-12-10.
 
-1. **Endpoint-dependent JSON integrity checks.** `pve_get_node_status`
-   accepts some malformed bodies that every other read tool refuses with
-   `upstream_invalid_data`: duplicate keys, a duplicate `data` key, an escaped
-   lone surrogate, an escaped NUL. JSON integrity checks should not depend on
-   the endpoint. Found by QA (T-079 WP-TC1, `tests/tools/test_cluster.py::test_malformed_bodies_are_safe`,
-   which currently pins the tolerant behaviour pending this decision).
+1. **Endpoint-dependent JSON integrity checks.** List routes refuse some
+   malformed bodies with `upstream_invalid_data` that single-object routes
+   (`pve_get_node_status`, and the qemu/lxc status and config tools) accept and
+   return as clean output: duplicate keys, a duplicate `data` key, an escaped
+   lone surrogate, an escaped NUL. JSON integrity should be enforced once, in
+   the client's bounded parse, for every endpoint. Found by QA (T-079 WP-TC1 and
+   WP-TC3; `tests/tools/test_cluster.py`, `test_qemu_read.py` and
+   `test_lxc_read.py` `test_malformed_bodies_are_safe` currently pin the
+   tolerant behaviour pending this decision).
 2. **Duplicate "current" snapshot tolerated.** If upstream marks two snapshots
    as current, `pve_list_snapshots` returns both with `is_current=True`. There
    is no guard; the old test only appeared to guard it because its filler row
