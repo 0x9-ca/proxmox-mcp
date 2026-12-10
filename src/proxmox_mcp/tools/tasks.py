@@ -49,6 +49,7 @@ from proxmox_mcp.validation import (
     NodeName,
     parse_upid,
     revalidate_upstream,
+    upid_guest_vmid,
 )
 
 __all__ = [
@@ -198,6 +199,7 @@ def _parse_task_args(upid: UPID, node: NodeName) -> UPID:
     idempotent=True,
     open_world=False,
     targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},  # a task on a disallowed guest is refused (SR-12)
 )
 async def get_task_status(env: ToolEnv, node: NodeName, upid: UPID) -> TaskStatus:
     parsed = _parse_task_args(upid, node)
@@ -254,6 +256,7 @@ class TaskLog(ToolOutput):
     idempotent=True,
     open_world=False,
     targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},  # a task on a disallowed guest is refused (SR-12)
 )
 async def get_task_log(
     env: ToolEnv, node: NodeName, upid: UPID, start: LogStart, limit: LogLimit

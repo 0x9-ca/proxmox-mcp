@@ -78,6 +78,7 @@ __all__ = [
     "revalidate_upstream",
     "sanitize_description",
     "template_placeholders",
+    "upid_guest_vmid",
 ]
 
 # ---------------------------------------------------------------- shared rules
@@ -293,6 +294,22 @@ class UPID:
 def parse_upid(value: object, *, expected_node: object = None) -> UPID:
     """Parse a UPID string; see `UPID.parse`."""
     return UPID.parse(value, expected_node=expected_node)
+
+
+_GUEST_TASK_ID: Final = re.compile(r"[0-9]+", re.ASCII)
+
+
+def upid_guest_vmid(value: object) -> VMID | None:
+    """The guest a task belongs to, from its UPID: ``None`` for a task with no numeric ID.
+
+    A purely numeric task ID names a guest and must be a valid `VMID`; a numeric
+    ID outside 100..999999999 (or an invalid UPID) raises `ValueError`, so policy
+    refuses it rather than treating it as a node-level task (fail closed, SR-12).
+    """
+    task_id = parse_upid(value).task_id
+    if _GUEST_TASK_ID.fullmatch(task_id) is None:
+        return None
+    return VMID(int(task_id))
 
 
 # ---------------------------------------------------------------- bounded ints and text

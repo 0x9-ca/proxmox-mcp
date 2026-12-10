@@ -11,6 +11,15 @@ list output with `filter_by_allowlist`** (or `tools._support.build_page`, which
 does) so the allowlists (SR-13) still apply to the unscoped result. Handlers
 must not repeat the check themselves.
 
+Derived guest IDs
+-----------------
+A handler parameter that *names* a guest without being a VMID, such as a task
+ID (UPID), is declared with ``vmid_from={"upid": upid_guest_vmid}``. The
+extractor returns the guest's `VMID` (or ``None`` when the value does not refer
+to a guest, such as a node-level task); policy runs that VMID through the same
+allowlist check as a ``vmid`` target. An extractor that raises (malformed or
+out-of-range ID) refuses the call, fail closed: `TargetNotAllowed`, no request.
+
 Declaring tools
 ---------------
 Tools are declared on a `ToolRegistry` with `ToolRegistry.tool`. Every hint
@@ -281,6 +290,8 @@ class ToolSpec:
     signature: inspect.Signature
     """Handler signature without the `ToolEnv` parameter, annotations resolved."""
     audit_params: tuple[str, ...]
+    derived_vmids: Mapping[str, Callable[[Any], object]] = field(default_factory=dict)
+    """Parameter name -> extractor of the guest VMID it refers to (``vmid_from``)."""
     optional_targets: frozenset[str] = frozenset()
     """Targets typed ``X | None`` with default ``None`` (read tier only, D-14). Policy checks
     them only when the argument is given; otherwise the handler filters its output."""
@@ -445,6 +456,7 @@ class ToolRegistry:
         idempotent: bool,
         open_world: bool,
         targets: Mapping[str, TargetKind] | None = None,
+        vmid_from: Mapping[str, Callable[[Any], object]] | None = None,
         title: str | None = None,
     ) -> Callable[[H], H]:
         """Declare a tool; see the module docstring for the rules. Returns the handler unchanged.
@@ -459,6 +471,11 @@ class ToolRegistry:
         request. When it is absent, policy has nothing to check, so the handler **must**
         filter its list output with `filter_by_allowlist` (or `build_page`, which does).
         Handlers must not re-implement the given-argument check.
+
+        *vmid_from* maps a handler parameter that refers to a guest without being a VMID
+        (a task ID) to an extractor returning that guest's VMID, or None if it refers to
+        none. Policy allowlist-checks the result like a ``vmid`` target; an extractor that
+        raises refuses the call (fail closed).
         """
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
@@ -478,11 +495,21 @@ class ToolRegistry:
         if title is not None:
             _check_description(name, title)
         target_map = dict(targets or {})
+        derived = dict(vmid_from or {})
+        for fn in derived.values():
+            if not callable(fn):
+                raise ToolDeclarationError(f"{name}: vmid_from extractors must be callable")
 
         def decorator(handler: H) -> H:
             sig, audit, optional = _handler_signature(
                 name, handler, target_map, mutating=tier is not Tier.READ
             )
+            for param in derived:
+                if param not in sig.parameters or param in target_map:
+                    raise ToolDeclarationError(
+                        f"{name}: vmid_from parameter {param!r} must be a handler parameter"
+                        " that is not a target"
+                    )
             self._specs[name] = ToolSpec(
                 name=name,
                 tier=tier,
@@ -498,6 +525,7 @@ class ToolRegistry:
                 handler=handler,
                 signature=sig,
                 audit_params=audit,
+                derived_vmids=derived,
                 optional_targets=optional,
             )
             return handler
@@ -741,6 +769,13 @@ class Policy:
         }
         nodes = [args[p] for p, k in given.items() if k == "node"]
         vmids = [args[p] for p, k in given.items() if k == "vmid"]
+        for param, extract in spec.derived_vmids.items():
+            try:
+                derived = extract(args[param])
+            except Exception as exc:  # any extractor failure refuses (fail closed)
+                raise TargetNotAllowed() from exc
+            if derived is not None:
+                vmids.append(derived)
         for node in nodes:
             if not isinstance(node, str) or not self.settings.node_allowed(node):
                 raise TargetNotAllowed()

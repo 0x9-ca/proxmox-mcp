@@ -985,3 +985,54 @@ async def test_optional_vmid_without_node_target_resolves_node(h: Harness) -> No
     assert not allowed.is_error
     assert h.target_calls() == []  # only cluster/resources lookups, never the target
     assert [r.path for r in h.fake.requests] == ["/cluster/resources"] * 2
+
+
+# ---------------------------------------------------------------- derived guest IDs (vmid_from)
+
+
+async def _task_handler(env: ToolEnv, node: NodeName, upid: str) -> dict[str, object]:
+    return {}
+
+
+def _guest_of(value: object) -> int | None:
+    return None if value == "node-task" else VMID(int(str(value)))
+
+
+@pytest.mark.parametrize(
+    "vmid_from",
+    [{"nope": _guest_of}, {"node": _guest_of}, {"upid": "not callable"}],
+)
+def test_vmid_from_declaration_rules(vmid_from: dict[str, Any]) -> None:
+    reg = ToolRegistry()
+    with pytest.raises(ToolDeclarationError, match="vmid_from"):
+        _declare(
+            reg,
+            "pve_get_task_status",
+            **_READ_KW,
+            targets={"node": "node"},
+            vmid_from=vmid_from,
+        )(_task_handler)
+    assert reg.specs == ()
+
+
+async def test_vmid_from_checked_by_policy(h: Harness) -> None:
+    reg = ToolRegistry()
+    _declare(
+        reg,
+        "pve_get_task_status",
+        **_READ_KW,
+        targets={"node": "node"},
+        vmid_from={"upid": _guest_of},
+    )(_task_handler)
+    h.registry = reg
+    server, _ = h.build(settings=make_settings(allowed_vmids=[100]))
+    async with Client(server) as c:
+        ok = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "100"})
+        node_level = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "node-task"})
+        other = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "101"})
+        broken = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "x"})
+    assert not ok.is_error
+    assert not node_level.is_error
+    assert error_code(other) == "target_not_allowed"
+    assert error_code(broken) == "target_not_allowed"  # extractor raised: fail closed
+    h.fake.assert_no_requests()
