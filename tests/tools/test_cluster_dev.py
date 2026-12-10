@@ -9,7 +9,7 @@ from mcp.client.client import Client
 from tests.fakes.pve import FakePVE, forbidden, node_unreachable
 from tests.tools.conftest import HarnessFactory
 
-from proxmox_mcp.output import UNTRUSTED_NOTICE
+from proxmox_mcp.output import SHORT_TEXT_MAX, TRUNCATION_MARKER, UNTRUSTED_NOTICE
 
 NODE_FIELDS = {"node", "status", "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "uptime"}
 
@@ -73,8 +73,8 @@ async def test_list_nodes_sanitizes_strings(harness: HarnessFactory, fake_pve: F
     node = out["nodes"][0]
     assert "\x1b" not in node["status"]
     assert "‮" not in node["status"]
-    assert len(node["status"]) <= 256
-    assert node["status"].endswith("[truncated]")
+    assert len(node["status"]) == SHORT_TEXT_MAX  # clipped exactly to the cap
+    assert node["status"].endswith(TRUNCATION_MARKER)
     assert node["level"] == ""
 
 

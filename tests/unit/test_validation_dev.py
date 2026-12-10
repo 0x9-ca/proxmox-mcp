@@ -377,6 +377,7 @@ def test_v3_description_length_checked_on_final_value() -> None:
     [
         (NodeName, _fullwidth("pve1")),
         (NodeName, _fullwidth("pve") + "1"),
+        (NodeName, "pve" + _fullwidth("1")),
         (StorageId, _fullwidth("local")),
         (SnapshotName, _fullwidth("snap")),
     ],

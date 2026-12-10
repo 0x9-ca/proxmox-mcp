@@ -32,3 +32,10 @@ Inputs for the Security agent's M2 review. Each needs a decision: accept as is
 5. **Residual note from T-080:** a handler added after startup could surface a
    foreign `exc_text` set on a record built outside the record factory
    (`LogRecord`/`makeLogRecord`). Judge whether this needs a guard.
+6. **No output schemas advertised.** `register_enabled` registers tools with
+   `structured_output=False`, so `tools/list` carries no `outputSchema`, while
+   SR-32 and T-068 assume output schemas are part of the surface. Decide whether
+   to advertise them (and golden them) or record that structured content is
+   returned without an advertised schema. (T-068, `tests/security/mcp_surface.golden.json`.)
+7. **Approve the new MCP surface golden** `tests/security/mcp_surface.golden.json`
+   (T-068): 16 read-tier tools, capabilities without sampling or listChanged.

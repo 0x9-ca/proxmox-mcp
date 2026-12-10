@@ -28,18 +28,6 @@ from tests.tools.conftest import HarnessFactory
 
 from proxmox_mcp.output import NAME_MAX, SHORT_TEXT_MAX
 
-SAFE_ERRORS = {
-    "auth_failed",
-    "authentication_failed",
-    "permission_denied",
-    "upstream_error",
-    "upstream_timeout",
-    "upstream_invalid_data",
-    "upstream_unreachable",
-    "response_too_large",
-    "not_found",
-}
-
 NODE_FIELDS = {
     "node", "status", "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "uptime", "level",
 }  # fmt: skip
@@ -261,16 +249,15 @@ TOOL_PARAMS = [pytest.param(t, a, p, id=t) for t, a, p in TOOLS]
 
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
 @pytest.mark.parametrize(
-    "behaviour",
+    ("behaviour", "code"),
     [
-        unauthorized(),
-        forbidden("/nodes", "Sys.Audit"),
-        server_error("boom"),
-        node_unreachable(),
-        Timeout("read"),
-        Timeout("connect"),
+        pytest.param(unauthorized(), "auth_failed", id="401"),
+        pytest.param(forbidden("/nodes", "Sys.Audit"), "permission_denied", id="403"),
+        pytest.param(server_error("boom"), "upstream_error", id="500"),
+        pytest.param(node_unreachable(), "upstream_error", id="595"),
+        pytest.param(Timeout("read"), "upstream_timeout", id="read_timeout"),
+        pytest.param(Timeout("connect"), "upstream_timeout", id="connect_timeout"),
     ],
-    ids=["401", "403", "500", "595", "read_timeout", "connect_timeout"],
 )
 async def test_upstream_errors_are_safe(
     harness: HarnessFactory,
@@ -280,16 +267,32 @@ async def test_upstream_errors_are_safe(
     args: dict[str, Any],
     path: str,
     behaviour: Any,
+    code: str,
 ) -> None:
     fake_pve.inject(behaviour, path=path)
     hn = harness()
     res = await hn.call(tool, args)
     assert res.is_error
-    assert hn.error_code(res) in SAFE_ERRORS
+    assert hn.error_code(res) == code
     assert_no_leak(secret_canary, res.structured_content, str(res.content))
     assert "Traceback" not in str(res.content)
     # GET retries are allowed, but never to any other path.
     assert set(fake_pve.request_paths) <= {path}
+
+
+# Bodies that are not parseable JSON or lack the envelope: the client raises a plain upstream_error.
+# Every other malformed body (non-finite numbers, duplicate keys, NUL, depth and size bombs) is a
+# limit or integrity violation: upstream_invalid_data.
+SYNTAX_ERROR_BODIES = {
+    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
+    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
+    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
+    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
+}  # fmt: skip
+# A node-status object tolerates these (the status record is a free-form dict, sanitised on output).
+TOLERATED_BY_NODE_STATUS = {
+    "duplicate_keys", "duplicate_data_key", "escaped_lone_surrogate", "escaped_nul",
+}  # fmt: skip
 
 
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
@@ -306,12 +309,13 @@ async def test_malformed_bodies_are_safe(
     fake_pve.inject(RawBody(body.body, content_type="application/json"), path=path)
     hn = harness()
     res = await hn.call(tool, args)
-    if res.is_error:
-        assert hn.error_code(res) in SAFE_ERRORS
-        assert_no_leak(secret_canary, res.structured_content, str(res.content))
+    if tool == "pve_get_node_status" and body.id in TOLERATED_BY_NODE_STATUS:
+        # Tolerated-but-odd body: success, with clean output.
+        _assert_clean(hn.ok(res))
     else:
-        # A tolerated-but-odd body must still produce clean output.
-        _assert_clean(res.structured_content)
+        expected = "upstream_error" if body.id in SYNTAX_ERROR_BODIES else "upstream_invalid_data"
+        assert hn.error_code(res) == expected
+        assert_no_leak(secret_canary, res.structured_content, str(res.content))
     assert set(fake_pve.request_paths) <= {path}
 
 
@@ -414,7 +418,7 @@ async def test_list_nodes_hostile_node_rejected_no_followup(
             fake_pve.set_json("GET", "/nodes", [{"node": "pve1"}, {"node": bad.value}])
             res = await c.call_tool("pve_list_nodes", {})
             assert res.is_error, bad.reason
-            assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, bad.reason
+            assert hn.error_code(res) == "upstream_invalid_data", bad.reason
             assert fake_pve.request_paths == ["/nodes"], bad.reason
             assert "pve1" not in json.dumps(res.structured_content)  # no partial results
 
@@ -434,7 +438,7 @@ async def test_cluster_status_hostile_node_rejected_no_followup(
             )
             res = await c.call_tool("pve_get_cluster_status", {})
             assert res.is_error, bad.reason
-            assert hn.error_code(res) in {"upstream_invalid_data", "response_too_large"}, bad.reason
+            assert hn.error_code(res) == "upstream_invalid_data", bad.reason
             assert fake_pve.request_paths == ["/cluster/status"], bad.reason
 
 
