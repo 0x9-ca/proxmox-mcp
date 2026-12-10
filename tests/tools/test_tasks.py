@@ -697,3 +697,33 @@ async def test_status_and_log_do_not_leak_other_nodes_tasks(
         assert res.is_error
         assert "OTHER-NODE-LOG" not in _everywhere(res)
     fake_pve.assert_no_requests()
+
+
+# ---------------------------------------------------------------- UPID guest ID vs VMID allowlist
+
+
+@pytest.mark.parametrize("tool", ["pve_get_task_status", "pve_get_task_log"])
+@pytest.mark.parametrize("tid", ["101", "9999", "0101", "999999999"])
+async def test_upid_for_other_guest_refused_zero_requests(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, tid: str
+) -> None:
+    hn = harness(allowed_vmids=[100])
+    args: dict[str, Any] = {"node": NODE, "upid": make_upid(NODE, "qmstart", tid)}
+    if tool == "pve_get_task_log":
+        args |= {"start": 0, "limit": 10}
+    res = await hn.call(tool, args)
+    assert res.is_error
+    fake_pve.assert_no_requests()
+
+
+@pytest.mark.parametrize("tool", ["pve_get_task_status", "pve_get_task_log"])
+async def test_upid_for_allowed_guest_is_requested(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    task = fake_pve.add_task(NODE, "qmstart", "100")
+    hn = harness(allowed_vmids=[100], include_untrusted_text=True)
+    args: dict[str, Any] = {"node": NODE, "upid": task.upid}
+    if tool == "pve_get_task_log":
+        args |= {"start": 0, "limit": 10}
+    hn.ok(await hn.call(tool, args))
+    assert len(fake_pve.requests) == 1
