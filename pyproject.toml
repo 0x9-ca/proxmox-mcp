@@ -2,6 +2,7 @@
 name = "proxmox-mcp"
 version = "0.1.0"
 description = "A secure-by-default Model Context Protocol (MCP) server for the Proxmox VE API"
+readme = "README.md"
 authors = [
     { name = "mrdelayer", email = "proxmox-mcp@0x9.ca" }
 ]
