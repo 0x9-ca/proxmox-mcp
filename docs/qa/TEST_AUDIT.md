@@ -23,8 +23,8 @@ problems, not product bugs:
 | Test | Cause | Resolution |
 |---|---|---|
 | `tests/unit/test_logsetup.py::test_foreign_exc_text_suppressed` | Brittle (order-dependent) and wrong. Fails even alone. It feeds a hand-built `LogRecord` to pytest's `caplog` handler, which has no `RedactingFilter`, so the planted canary is visible. The product behaviour on the configured handler is correct. | assigned: T-080 (dev-m2-logcap) |
-| `tests/harness/test_canary.py::test_leaks_are_detected[log_exc]` and `[log_extra]` | Brittle (order-dependent). Passes alone and under `make test` ordering (harness first). After `tests/integration` runs, the in-process `startup()` has installed the global redacting record factory and `debug_tracebacks=False`, so the canary is redacted before `leak_check` sees it and "DID NOT RAISE" results. Reproduce: `pytest tests/integration tests/harness/test_canary.py`. Random order or xdist will break it. | WP-C (conftest isolation; overlaps T-080 logger-state isolation, so coordinate with dev-m2-logcap before starting) |
-| `tests/unit/test_server_dev.py::test_startup_failures_never_leak_secret` | Brittle (order-dependent), reported by the coordinator after the xdist merge (535e115); fails in isolation. Not re-derived by this audit. | assigned: T-080 (dev-m2-logcap) |
+| `tests/harness/test_canary.py::test_leaks_are_detected[log_exc]` and `[log_extra]` | Brittle (order-dependent). Passes alone and under `make test` ordering (harness first). After `tests/integration` runs, the in-process `startup()` has installed the global redacting record factory and `debug_tracebacks=False`, so the canary is redacted before `leak_check` sees it and "DID NOT RAISE" results. Reproduce: `pytest tests/integration tests/harness/test_canary.py`, or `pytest -n 4 tests/unit/test_server_dev.py tests/unit/test_server_qa.py tests/harness/test_canary.py tests/integration`. Random order or xdist will break it. | WP-C (conftest isolation; overlaps T-080 logger-state isolation, so coordinate with dev-m2-logcap before starting) |
+| `tests/unit/test_server_dev.py::test_startup_failures_never_leak_secret` | Brittle (order-dependent). Reported by the coordinator after the xdist merge (535e115); confirmed here: `pytest tests/unit/test_server_dev.py::test_startup_failures_never_leak_secret` fails alone, passes in a full run. | assigned: T-080 (dev-m2-logcap) |
 
 ## Per-file summary
 
@@ -547,3 +547,11 @@ Run in the audit worktree after the deletions:
   97.8, tls 100, audit 98.6, logsetup 99.3, policy 94.6, client 97.4, endpoints 98.8, privcheck 100,
   server 99.6). The `tools/` modules fail the gate in this run only because `tests/tools/` was not
   run (identical to the baseline numbers, so the deletions did not change them).
+
+Order-dependence check on m2 at 535e115 (merged into this branch): every audited file was run alone
+(`pytest --no-cov <file>`), and the whole audited set was run under `-n 4`. Alone, only
+`test_logsetup.py` fails (`test_foreign_exc_text_suppressed`). Under `-n 4` the full set gave one failure
+(the same test) because the xdist distribution happened to avoid the canary/server ordering; the
+targeted `-n 4` run above reproduces the canary failures. The single test
+`test_server_dev.py::test_startup_failures_never_leak_secret` fails alone. No other audited test is
+order-dependent.
