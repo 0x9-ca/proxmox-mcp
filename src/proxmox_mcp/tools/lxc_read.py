@@ -23,7 +23,6 @@ from pydantic import Field
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import TargetNotAllowed
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     FreeTextStr,
@@ -100,14 +99,11 @@ class ContainerList(ToolOutput):
     destructive=False,
     idempotent=True,
     open_world=False,
+    targets={"node": "node"},  # optional (D-14): checked by policy when given
 )
 async def list_containers(env: ToolEnv, node: NodeName | None = None) -> ContainerList:
     api = api_client(env)
     if node is not None:
-        # `node` is optional, so policy's target check cannot cover it: enforce here,
-        # before any request (SR-12).
-        if not env.settings.node_allowed(str(node)):
-            raise TargetNotAllowed
         data = await api.request(EndpointId.LXC_LIST, correlation_id=env.correlation_id, node=node)
         rows = [summary_row(r, str(node)) for r in upstream_records(data)]
     else:

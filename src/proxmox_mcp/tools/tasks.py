@@ -26,7 +26,7 @@ from pydantic import Field
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import TargetNotAllowed, UpstreamDataError
+from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     SHORT_TEXT_MAX,
@@ -49,6 +49,7 @@ from proxmox_mcp.validation import (
     NodeName,
     parse_upid,
     revalidate_upstream,
+    upid_guest_vmid,
 )
 
 __all__ = [
@@ -124,7 +125,7 @@ def _task_vmid(record: Mapping[str, object]) -> object:
     destructive=False,
     idempotent=True,
     open_world=False,
-    targets={"node": "node"},
+    targets={"node": "node", "vmid": "vmid"},  # vmid optional (D-14)
 )
 async def list_tasks(
     env: ToolEnv,
@@ -134,8 +135,6 @@ async def list_tasks(
     vmid: VMID | None = None,
     errors_only: bool = False,
 ) -> TaskList:
-    if vmid is not None and not env.settings.vmid_allowed(int(vmid)):
-        raise TargetNotAllowed()  # before any request (SR-12)
     params: dict[str, str | int | bool] = {"limit": limit, "start": start}
     if vmid is not None:
         params["vmid"] = int(vmid)
@@ -200,6 +199,7 @@ def _parse_task_args(upid: UPID, node: NodeName) -> UPID:
     idempotent=True,
     open_world=False,
     targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},  # a task on a disallowed guest is refused (SR-12)
 )
 async def get_task_status(env: ToolEnv, node: NodeName, upid: UPID) -> TaskStatus:
     parsed = _parse_task_args(upid, node)
@@ -256,6 +256,7 @@ class TaskLog(ToolOutput):
     idempotent=True,
     open_world=False,
     targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},  # a task on a disallowed guest is refused (SR-12)
 )
 async def get_task_log(
     env: ToolEnv, node: NodeName, upid: UPID, start: LogStart, limit: LogLimit

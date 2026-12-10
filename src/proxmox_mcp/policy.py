@@ -1,5 +1,25 @@
 """Tool declaration, tier gating, allowlists, mutation limits and audit lifecycle (T-018).
 
+Optional targets (D-14)
+-----------------------
+A read tool may take an optional node or VMID (``node: NodeName | None = None``)
+and declare it in ``targets`` like a required one. When the argument is given,
+`Policy.check_targets` checks it against the allowlist before the handler runs,
+exactly as for a required target: `TargetNotAllowed`, no request. When it is
+absent (``None``) there is nothing to check, so **the handler must filter its
+list output with `filter_by_allowlist`** (or `tools._support.build_page`, which
+does) so the allowlists (SR-13) still apply to the unscoped result. Handlers
+must not repeat the check themselves.
+
+Derived guest IDs
+-----------------
+A handler parameter that *names* a guest without being a VMID, such as a task
+ID (UPID), is declared with ``vmid_from={"upid": upid_guest_vmid}``. The
+extractor returns the guest's `VMID` (or ``None`` when the value does not refer
+to a guest, such as a node-level task); policy runs that VMID through the same
+allowlist check as a ``vmid`` target. An extractor that raises (malformed or
+out-of-range ID) refuses the call, fail closed: `TargetNotAllowed`, no request.
+
 Declaring tools
 ---------------
 Tools are declared on a `ToolRegistry` with `ToolRegistry.tool`. Every hint
@@ -28,6 +48,10 @@ Declaration fails (`ToolDeclarationError`, at import time) unless:
 * the first handler parameter is the `ToolEnv`; target parameters exist and
   are typed exactly `NodeName` (kind ``"node"``) or `VMID` (kind ``"vmid"``),
   never a list/tuple/set (SR-18); mutating tools have at least one target.
+* a target may be *optional* (D-14): typed ``NodeName | None`` / ``VMID | None``
+  with default ``None``, and only on read-tier tools. Mutating tools take
+  required targets only, so every mutation has at least one required target
+  checked before the handler (SR-18).
 
 Registration (SR-10, SR-33)
 ---------------------------
@@ -266,6 +290,11 @@ class ToolSpec:
     signature: inspect.Signature
     """Handler signature without the `ToolEnv` parameter, annotations resolved."""
     audit_params: tuple[str, ...]
+    derived_vmids: Mapping[str, Callable[[Any], object]] = field(default_factory=dict)
+    """Parameter name -> extractor of the guest VMID it refers to (``vmid_from``)."""
+    optional_targets: frozenset[str] = frozenset()
+    """Targets typed ``X | None`` with default ``None`` (read tier only, D-14). Policy checks
+    them only when the argument is given; otherwise the handler filters its output."""
 
     @property
     def mutating(self) -> bool:
@@ -280,6 +309,17 @@ def _unwrap_annotated(ann: object) -> object:
     while typing.get_origin(ann) is typing.Annotated:
         ann = typing.get_args(ann)[0]
     return ann
+
+
+def _split_optional(ann: object) -> tuple[object, bool]:
+    """``(base, True)`` for ``X | None`` (exactly one non-None member), else ``(base, False)``."""
+    ann = _unwrap_annotated(ann)
+    if typing.get_origin(ann) in (typing.Union, types.UnionType):
+        members = typing.get_args(ann)
+        rest = [m for m in members if m is not type(None)]
+        if len(rest) == 1 and len(members) == 2:
+            return _unwrap_annotated(rest[0]), True
+    return ann, False
 
 
 def _is_collection(ann: object) -> bool:
@@ -321,7 +361,7 @@ def _check_annotations(
 
 def _handler_signature(
     name: str, handler: Handler, targets: Mapping[str, TargetKind], *, mutating: bool
-) -> tuple[inspect.Signature, tuple[str, ...]]:
+) -> tuple[inspect.Signature, tuple[str, ...], frozenset[str]]:
     if not inspect.iscoroutinefunction(handler):
         raise ToolDeclarationError(f"{name}: handler must be an async function")
     try:
@@ -350,6 +390,7 @@ def _handler_signature(
     by_name = {p.name: p for p in rest}
     if mutating and not targets:
         raise ToolDeclarationError(f"{name}: mutating tools must declare a target")
+    optional: set[str] = set()
     for param, kind in targets.items():
         if kind not in _TARGET_TYPES:
             raise ToolDeclarationError(f"{name}: unknown target kind {kind!r}")
@@ -358,14 +399,33 @@ def _handler_signature(
         ann = by_name[param].annotation
         if _is_collection(ann):
             raise ToolDeclarationError(f"{name}: target {param!r} must be a single value (SR-18)")
-        if _unwrap_annotated(ann) is not _TARGET_TYPES[kind]:
+        base, is_optional = _split_optional(ann)
+        if base is not _TARGET_TYPES[kind]:
             raise ToolDeclarationError(
                 f"{name}: target {param!r} must be typed {_TARGET_TYPES[kind].__name__}"
+                f" (or {_TARGET_TYPES[kind].__name__} | None on a read tool)"
+            )
+        if is_optional:
+            if mutating:
+                raise ToolDeclarationError(
+                    f"{name}: mutating tools take required targets only; "
+                    f"target {param!r} must not be optional (SR-18)"
+                )
+            if by_name[param].default is not None:
+                raise ToolDeclarationError(
+                    f"{name}: optional target {param!r} must default to None"
+                )
+            optional.add(param)
+    for p in rest:
+        base, _ = _split_optional(p.annotation)
+        if base in _TARGET_TYPES.values() and p.name not in targets:
+            raise ToolDeclarationError(
+                f"{name}: parameter {p.name!r} is a node/VMID and must be declared in targets"
             )
     for param in targets:
         if param not in audit:
             audit.append(param)
-    return inspect.Signature(rest), tuple(audit)
+    return inspect.Signature(rest), tuple(audit), frozenset(optional)
 
 
 H = TypeVar("H", bound=Handler)
@@ -396,9 +456,27 @@ class ToolRegistry:
         idempotent: bool,
         open_world: bool,
         targets: Mapping[str, TargetKind] | None = None,
+        vmid_from: Mapping[str, Callable[[Any], object]] | None = None,
         title: str | None = None,
     ) -> Callable[[H], H]:
-        """Declare a tool; see the module docstring for the rules. Returns the handler unchanged."""
+        """Declare a tool; see the module docstring for the rules. Returns the handler unchanged.
+
+        *targets* maps handler parameter names to ``"node"`` / ``"vmid"``. Policy checks
+        every target against the allowlists before the handler runs (SR-12).
+
+        A target may be optional (D-14): typed ``NodeName | None`` or ``VMID | None``
+        with default ``None``, on a read-tier tool only (mutating tools need at least one
+        required target, SR-18; this is enforced at declaration). When the argument is
+        given, it is checked exactly like a required target: `TargetNotAllowed`, no
+        request. When it is absent, policy has nothing to check, so the handler **must**
+        filter its list output with `filter_by_allowlist` (or `build_page`, which does).
+        Handlers must not re-implement the given-argument check.
+
+        *vmid_from* maps a handler parameter that refers to a guest without being a VMID
+        (a task ID) to an extractor returning that guest's VMID, or None if it refers to
+        none. Policy allowlist-checks the result like a ``vmid`` target; an extractor that
+        raises refuses the call (fail closed).
+        """
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
         if name not in self._allowed:
@@ -417,11 +495,21 @@ class ToolRegistry:
         if title is not None:
             _check_description(name, title)
         target_map = dict(targets or {})
+        derived = dict(vmid_from or {})
+        for fn in derived.values():
+            if not callable(fn):
+                raise ToolDeclarationError(f"{name}: vmid_from extractors must be callable")
 
         def decorator(handler: H) -> H:
-            sig, audit = _handler_signature(
+            sig, audit, optional = _handler_signature(
                 name, handler, target_map, mutating=tier is not Tier.READ
             )
+            for param in derived:
+                if param not in sig.parameters or param in target_map:
+                    raise ToolDeclarationError(
+                        f"{name}: vmid_from parameter {param!r} must be a handler parameter"
+                        " that is not a target"
+                    )
             self._specs[name] = ToolSpec(
                 name=name,
                 tier=tier,
@@ -437,6 +525,8 @@ class ToolRegistry:
                 handler=handler,
                 signature=sig,
                 audit_params=audit,
+                derived_vmids=derived,
+                optional_targets=optional,
             )
             return handler
 
@@ -630,7 +720,11 @@ def _upid_of(payload: Mapping[str, object]) -> str | None:
 
 def _target_label(spec: ToolSpec, args: Mapping[str, object]) -> str:
     # Space-separated audit label, not a URL path (SR-05 gate forbids path joins here).
-    return " ".join(f"{kind}={args[p]}" for p, kind in spec.targets.items())
+    return " ".join(
+        f"{kind}={args[p]}"
+        for p, kind in spec.targets.items()
+        if not (p in spec.optional_targets and args.get(p) is None)
+    )
 
 
 class Policy:
@@ -663,9 +757,25 @@ class Policy:
             raise TierNotEnabled()
 
     async def check_targets(self, spec: ToolSpec, args: Mapping[str, object]) -> None:
-        """SR-12: allowlist check for every target, before any request to it."""
-        nodes = [args[p] for p, k in spec.targets.items() if k == "node"]
-        vmids = [args[p] for p, k in spec.targets.items() if k == "vmid"]
+        """SR-12: allowlist check for every given target, before any request to it.
+
+        An optional target (D-14) that is absent (``None``) is skipped here; the
+        handler filters its list output with `filter_by_allowlist` instead.
+        """
+        given = {
+            p: k
+            for p, k in spec.targets.items()
+            if not (p in spec.optional_targets and args.get(p) is None)
+        }
+        nodes = [args[p] for p, k in given.items() if k == "node"]
+        vmids = [args[p] for p, k in given.items() if k == "vmid"]
+        for param, extract in spec.derived_vmids.items():
+            try:
+                derived = extract(args[param])
+            except Exception as exc:  # any extractor failure refuses (fail closed)
+                raise TargetNotAllowed() from exc
+            if derived is not None:
+                vmids.append(derived)
         for node in nodes:
             if not isinstance(node, str) or not self.settings.node_allowed(node):
                 raise TargetNotAllowed()
