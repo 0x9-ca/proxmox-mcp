@@ -17,9 +17,10 @@ from tests.fakes.pve import FakePVE, Raise, Status
 
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.client import ProxmoxClient
+from proxmox_mcp.config import Tier
 from proxmox_mcp.errors import NotFound, UpstreamDataError
 from proxmox_mcp.logsetup import CAPPED_LOGGERS, configure_logging
-from proxmox_mcp.policy import Tier, ToolEnv, ToolRegistry
+from proxmox_mcp.policy import ToolEnv, ToolRegistry
 from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
 from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
