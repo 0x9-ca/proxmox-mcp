@@ -373,9 +373,7 @@ async def test_oversized_full_read_and_lying_length(
         (b"\xff\xfe\x00garbage", None),
     ],
 )
-async def test_non_json_bodies(
-    fake_pve: FakePVE, content: str | bytes, ctype: str | None
-) -> None:
+async def test_non_json_bodies(fake_pve: FakePVE, content: str | bytes, ctype: str | None) -> None:
     fake_pve.inject(RawBody(content, ctype), path="/version")
     expected = content.encode() if isinstance(content, str) else content
     async with fake_pve.client() as http:
