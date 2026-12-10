@@ -88,17 +88,14 @@ def test_unlisted_invisible_chars_expected_stripped(item: h.HostileString, multi
         assert "\n" not in out
 
 
-def test_sr23_false_inventory() -> None:
-    """Pins the advisory set so the report stays accurate when the corpus grows."""
-    assert set(SR23_FALSE) == {
-        "bidi_alm",
-        "zw_soft_hyphen",
-        "zw_mongolian_vs",
-        "zw_invisible_math",
-        "zw_hangul_filler",
-        "variation_selector_smuggle",
-        "line_separator",
-    }
+def test_sr23_false_items_are_suspicious_and_stripped() -> None:
+    """Every advisory corpus item (sr23 false) holds suspicious characters and comes out clean."""
+    advisory = [i for i in h.control_strings() if not i.sr23]
+    assert advisory, "the corpus must keep advisory items for this check to mean anything"
+    for item in advisory:
+        assert h.suspicious_chars(item.value), item.id
+        out = o.sanitize_text(item.value, max_len=o.FREE_TEXT_MAX)
+        assert h.suspicious_chars(out) == [], item.id
 
 
 def test_line_separators_become_whitespace() -> None:

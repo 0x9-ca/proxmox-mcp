@@ -21,7 +21,7 @@ from tests.fakes.canary import SecretCanary, assert_no_leak
 from tests.fixtures import hostile as h
 
 from proxmox_mcp import errors as e
-from proxmox_mcp.output import UNTRUSTED_NOTICE
+from proxmox_mcp.output import TRUNCATION_MARKER, UNTRUSTED_NOTICE
 from proxmox_mcp.validation import VMID, NodeName
 
 SR22_CATEGORIES = {
@@ -333,10 +333,12 @@ def test_upstream_excerpt_cap_512() -> None:
     exact = _upstream({"a": "x" * 512})["untrusted_text"]["upstream_errors"]["a"]
     assert exact == "x" * 512
     over = _upstream({"a": "x" * 513})["untrusted_text"]["upstream_errors"]["a"]
-    assert len(over) == 512
-    assert over.endswith("[truncated]")
+    assert len(over) <= e.UPSTREAM_DETAIL_MAX
+    assert over != "x" * 513  # cut, not passed through
+    assert over.startswith("x")
+    assert over.endswith(TRUNCATION_MARKER)
     huge = _upstream({"a": h.huge_string(10 * h.MiB)})["untrusted_text"]["upstream_errors"]["a"]
-    assert len(huge) <= 512
+    assert len(huge) <= e.UPSTREAM_DETAIL_MAX
 
 
 def test_upstream_errors_bounded_in_count_and_types() -> None:

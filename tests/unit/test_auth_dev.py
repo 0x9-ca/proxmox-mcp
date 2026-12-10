@@ -2,31 +2,23 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 from pathlib import Path
 
 import pytest
-from pydantic import SecretStr
 from tests.fakes.canary import LeakChecker, SecretCanary
 
-from proxmox_mcp import logsetup
 from proxmox_mcp.auth import (
     TokenId,
     load_api_token,
     read_secret_file,
 )
 from proxmox_mcp.errors import ConfigError, TokenRefused
+from proxmox_mcp.logsetup import RedactingFilter
 
 TOKEN_ID = "mcp@pve!read"  # noqa: S105 - token ID, not a secret
-
-
-@pytest.fixture(autouse=True)
-def registered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record what auth registers with the log redactor (D-05) instead of touching global state."""
-    seen: list[str] = []
-    monkeypatch.setattr(logsetup, "register_redaction_literal", seen.append, raising=False)
-    return seen
 
 
 def _write(path: Path, data: bytes, mode: int = 0o600) -> Path:
@@ -114,14 +106,30 @@ def test_secret_file_errors_never_contain_content(
 # ---------------------------------------------------------------- load_api_token
 
 
-def test_load_from_file(tmp_path: Path, secret_canary: SecretCanary, registered: list[str]) -> None:
-    env = {"OTHER": "x"}
+def test_load_from_file_redacts_secret_in_later_logs(
+    tmp_path: Path, secret_canary: SecretCanary
+) -> None:
+    """Behaviour, not the registration call: a log line written after the load has no secret."""
     path = secret_canary.write_secret_file(tmp_path)
+    env = {"OTHER": "x"}
     token = load_api_token(TOKEN_ID, path, environ=env)
     assert token.token_id == TOKEN_ID
-    assert isinstance(token.secret, SecretStr)
-    assert registered == [secret_canary.secret]  # redactor knows it before any request
+    assert token.secret.get_secret_value() == secret_canary.secret
     assert env == {"OTHER": "x"}
+
+    buf = io.StringIO()
+    handler = logging.StreamHandler(buf)
+    handler.addFilter(RedactingFilter())
+    log = logging.getLogger("proxmox_mcp.tests.auth_dev")
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        log.error("secret is %s and header is %s", secret_canary.secret, secret_canary.header_value)
+    finally:
+        log.removeHandler(handler)
+    written = buf.getvalue()
+    assert written, "the record must reach the handler"
+    assert secret_canary.find(written) == []
 
 
 # ---------------------------------------------------------------- secret hygiene (SR-20)

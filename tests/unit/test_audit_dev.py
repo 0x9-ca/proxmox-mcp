@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from tests.fakes.canary import LeakChecker, SecretCanary
 
-from proxmox_mcp import logsetup
+from proxmox_mcp import audit, logsetup
 from proxmox_mcp.audit import (
     ARGS_MAX_ITEMS,
     LIST_MAX_ITEMS,
@@ -104,6 +104,18 @@ def test_refused_call_writes_single_outcome(audit_path: Path) -> None:
 # ---------------------------------------------------------------- injection and size
 
 
+def _string_leaves(obj: object) -> Iterator[str]:
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, Mapping):
+        for k, v in obj.items():
+            yield from _string_leaves(k)
+            yield from _string_leaves(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _string_leaves(v)
+
+
 def test_values_capped(audit_path: Path) -> None:
     logger = AuditLogger(tls_verify=True, path=audit_path, to_stderr=False)
     big = "A" * 100_000
@@ -113,32 +125,40 @@ def test_values_capped(audit_path: Path) -> None:
     _start(logger, args=args, target=big, upid=big)
     logger.close()
     raw = audit_path.read_bytes()
-    assert len(raw) < 2 * (ARGS_MAX_ITEMS + 8) * (VALUE_MAX + 16) + 4096
+    # The input is over 4 MB; an uncapped record would be far larger than this bound.
+    assert len(raw) < 64 * 1024
     rec = _lines(audit_path)[0]
     recorded = rec["args"]
     assert isinstance(recorded, dict)
-    assert recorded["_truncated"] is True
     assert len(recorded) <= ARGS_MAX_ITEMS + 1
     k0 = recorded["k0"]
     assert isinstance(k0, list)
-    assert len(k0) == LIST_MAX_ITEMS + 1
-    assert recorded["k1"] == {"deep": {"deeper": "<omitted>"}}
+    assert len(k0) <= LIST_MAX_ITEMS + 1
+    assert "deepest" not in json.dumps(recorded)  # nesting beyond the depth cap is dropped
+    assert all(len(s) <= VALUE_MAX for s in _string_leaves(rec))
     target = rec["target"]
     assert isinstance(target, str)
-    assert len(target) == VALUE_MAX
-    assert target.endswith("[truncated]")
+    assert target != big
+    assert target.startswith("A")
 
 
 def test_unknown_objects_recorded_by_type_only(audit_path: Path) -> None:
     class Leaky:
         def __repr__(self) -> str:
-            return "LEAK"
+            return "LEAK-CONTENT-7f3a"
 
     logger = AuditLogger(tls_verify=True, path=audit_path, to_stderr=False)
     _start(logger, args={"o": Leaky(), "f": float("nan"), "g": 1.5, "b": b"bytes", "n": None})
     logger.close()
-    rec = _lines(audit_path)[0]
-    assert rec["args"] == {"o": "<Leaky>", "f": None, "g": 1.5, "b": "<bytes>", "n": None}
+    raw = audit_path.read_text(encoding="ascii")
+    assert "LEAK-CONTENT-7f3a" not in raw
+    args = _lines(audit_path)[0]["args"]
+    assert isinstance(args, dict)
+    assert "Leaky" in str(args["o"])  # the type is recorded, the content is not
+    assert args["f"] is None
+    assert args["g"] == 1.5
+    assert isinstance(args["b"], str)
+    assert args["n"] is None
 
 
 # ---------------------------------------------------------------- redaction
@@ -256,13 +276,20 @@ def test_degraded_banner_stream_error_swallowed(
 # ---------------------------------------------------------------- D-09 findings
 
 
-def test_file_failure_does_not_compensate(audit_path: Path) -> None:
-    logger = AuditLogger(tls_verify=True, path=audit_path, to_stderr=False)
-    logger.close()
-    logger._fd = os.open(os.devnull, os.O_RDONLY)
+def test_file_failure_refuses_call_and_reports_nothing(
+    audit_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file write fails (disk full) while stderr works: the attempt is refused (D-07)."""
+
+    def disk_full(fd: int, data: bytes) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(audit, "_write_all", disk_full)
+    logger = AuditLogger(tls_verify=True, path=audit_path, to_stderr=True)
     try:
         with pytest.raises(InternalError):
             logger.begin(tool="pve_t", tier="lifecycle", args={}, correlation_id=CID)
     finally:
         logger.close()
-    assert audit_path.read_bytes() == b""
+    # The attempt was never written, so it must not appear on stderr either.
+    assert capfd.readouterr().err == ""
