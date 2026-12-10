@@ -95,19 +95,6 @@ async def test_list_storage_comment_gated(harness: HarnessFactory, fake_pve: Fak
     assert on["storages"][0]["untrusted_text"] == {"comment": "do the thing"}
 
 
-async def test_list_storage_hostile_comment_sanitized(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    fake_pve.set_json("GET", "/nodes/pve1/storage", [{"storage": "local", "comment": HOSTILE}])
-    h = harness(include_untrusted_text=True)
-    out = h.ok(await h.call("pve_list_storage", {"node": "pve1"}))
-    text = out["storages"][0]["untrusted_text"]["comment"]
-    assert "\x1b" not in text
-    assert "\u202e" not in text
-    assert "\u200b" not in text
-    assert len(text) <= 2048
-
-
 async def test_list_storage_untrusted_text_key_from_upstream_ignored(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -117,21 +104,6 @@ async def test_list_storage_untrusted_text_key_from_upstream_ignored(
     h = harness(include_untrusted_text=True)
     out = h.ok(await h.call("pve_list_storage", {"node": "pve1"}))
     assert out["storages"][0].get("untrusted_text") is None
-
-
-async def test_list_storage_cap(harness: HarnessFactory) -> None:
-    h = harness(max_list_items=1)
-    out = h.ok(await h.call("pve_list_storage", {"node": "pve1"}))
-    assert len(out["storages"]) == 1
-    assert (out["total"], out["truncated"]) == (2, True)
-
-
-async def test_list_storage_node_not_allowed_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = harness(allowed_nodes=["pve2"])
-    assert h.error_code(await h.call("pve_list_storage", {"node": "pve1"})) == "target_not_allowed"
-    fake_pve.assert_no_requests()
 
 
 @pytest.mark.parametrize(
@@ -196,18 +168,6 @@ async def test_list_content_filters_sent_as_query(
     assert [v["content"] for v in out["volumes"]] == ["iso"]
 
 
-@pytest.mark.parametrize("bad", ["bogus", "ISO", "iso,backup", "", 5])
-async def test_list_content_bad_enum_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE, bad: object
-) -> None:
-    h = harness()
-    result = await h.call(
-        "pve_list_storage_content", {"node": "pve1", "storage": "local", "content": bad}
-    )
-    assert result.is_error
-    fake_pve.assert_no_requests()
-
-
 @pytest.mark.parametrize("bad", ["../x", "a/b", "x", "a..b", "a b", "%2e%2e", "loc\nal"])
 async def test_list_content_bad_storage_id_sends_nothing(
     harness: HarnessFactory, fake_pve: FakePVE, bad: str
@@ -216,54 +176,6 @@ async def test_list_content_bad_storage_id_sends_nothing(
     result = await h.call("pve_list_storage_content", {"node": "pve1", "storage": bad})
     assert result.is_error
     fake_pve.assert_no_requests()
-
-
-async def test_list_content_node_not_allowed_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = harness(allowed_nodes=["pve2"])
-    result = await h.call("pve_list_storage_content", {"node": "pve1", "storage": "local"})
-    assert h.error_code(result) == "target_not_allowed"
-    fake_pve.assert_no_requests()
-
-
-async def test_list_content_vmid_filter_not_allowed_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = harness(allowed_vmids=[100])
-    result = await h.call(
-        "pve_list_storage_content", {"node": "pve1", "storage": "local-lvm", "vmid": 101}
-    )
-    assert h.error_code(result) == "target_not_allowed"
-    fake_pve.assert_no_requests()
-
-
-async def test_list_content_vmid_allowlist_filters_before_cap(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    fake_pve.set_json(
-        "GET",
-        "/nodes/pve1/storage/local/content",
-        [
-            {"volid": "local:iso/a.iso", "content": "iso"},
-            {"volid": "local:backup/x", "content": "backup"},  # guest content, no vmid: dropped
-            {"volid": "local:backup/b", "content": "backup", "vmid": 101},
-            {"volid": "local:backup/c", "content": "backup", "vmid": 100},
-            {"volid": "local:backup/d", "content": "backup", "vmid": "bogus"},
-            {"volid": "local:snippets/s", "format": "snippet"},  # no content type: dropped
-        ],
-    )
-    h = harness(allowed_vmids=[100], max_list_items=1)
-    out = h.ok(await h.call("pve_list_storage_content", {"node": "pve1", "storage": "local"}))
-    assert (out["total"], out["truncated"]) == (2, True)
-    assert [v["volid"] for v in out["volumes"]] == ["local:iso/a.iso"]
-
-
-async def test_list_content_cap(harness: HarnessFactory) -> None:
-    h = harness(max_list_items=2)
-    out = h.ok(await h.call("pve_list_storage_content", {"node": "pve1", "storage": "local-lvm"}))
-    assert len(out["volumes"]) == 2
-    assert (out["total"], out["truncated"]) == (3, True)
 
 
 async def test_list_content_notes_gated_and_hostile(

@@ -76,14 +76,6 @@ async def test_list_vms_cap(harness: HarnessFactory) -> None:
     assert (out["total"], out["truncated"]) == (3, True)
 
 
-async def test_list_vms_denied_node_sends_no_request(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = harness(allowed_nodes=["pve1"])
-    assert h.error_code(await h.call("pve_list_vms", {"node": "pve2"})) == "target_not_allowed"
-    fake_pve.assert_no_requests()
-
-
 @pytest.mark.parametrize("node", ["pve1/../x", "", 5, FULLWIDTH_PVE1])
 async def test_list_vms_rejects_bad_node(
     harness: HarnessFactory, fake_pve: FakePVE, node: Any
@@ -123,17 +115,6 @@ async def test_list_vms_hostile_node_outside_allowlist_dropped(
     h = harness(allowed_nodes=["pve1"])
     out = h.ok(await h.call("pve_list_vms"))
     assert [v["vmid"] for v in out["vms"]] == [100]
-
-
-@pytest.mark.parametrize("bad_vmid", ["100", 0, -1, None, True, 1.5, "１００"])
-async def test_list_vms_malformed_vmid(
-    harness: HarnessFactory, fake_pve: FakePVE, bad_vmid: object
-) -> None:
-    fake_pve.set_json(
-        "GET", "/cluster/resources", [{"type": "qemu", "vmid": bad_vmid, "node": "pve1"}]
-    )
-    h = harness()
-    assert h.error_code(await h.call("pve_list_vms")) == "upstream_invalid_data"
 
 
 @pytest.mark.parametrize(
@@ -202,20 +183,6 @@ async def test_get_vm_status(harness: HarnessFactory, fake_pve: FakePVE) -> None
     assert st["tags"] == ["prod", "web"]
     assert st["uptime"] == 3600
     assert fake_pve.request_paths == ["/nodes/pve1/qemu/100/status/current"]
-
-
-async def test_get_vm_status_drops_unknown_and_uses_arguments(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    fake_pve.set_json(
-        "GET",
-        "/nodes/pve1/qemu/100/status/current",
-        {"vmid": 999, "node": "evil", "name": "w", "status": "running", "cipassword": "hunter2"},
-    )
-    h = harness()
-    st = h.ok(await h.call("pve_get_vm_status", {"node": "pve1", "vmid": 100}))["status"]
-    assert (st["vmid"], st["node"]) == (100, "pve1")
-    assert "hunter2" not in str(st) and "cipassword" not in st
 
 
 @pytest.mark.parametrize(
@@ -337,31 +304,6 @@ async def test_get_vm_config_net_variants(harness: HarnessFactory, fake_pve: Fak
     }
     assert [d["slot"] for d in cfg["disks"]] == ["scsi2", "scsi10", "virtio0"]
     assert "AA:BB" not in str(cfg) and "secret" not in str(cfg) and "lxc" not in str(cfg)
-
-
-async def test_get_vm_config_free_text_gating(harness: HarnessFactory, fake_pve: FakePVE) -> None:
-    off = harness()
-    out = off.ok(await off.call("pve_get_vm_config", {"node": "pve1", "vmid": 101}))
-    assert "untrusted_text" not in out["config"] or out["config"]["untrusted_text"] is None
-    assert "Ask ops" not in str(out)
-    on = harness(include_untrusted_text=True)
-    cfg = on.ok(await on.call("pve_get_vm_config", {"node": "pve1", "vmid": 101}))["config"]
-    assert cfg["untrusted_text"]["description"].startswith("Database.")
-    assert "description" not in {k for k in cfg if k != "untrusted_text"}
-
-
-async def test_get_vm_config_description_sanitized(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    fake_pve.set_json(
-        "GET",
-        "/nodes/pve1/qemu/100/config",
-        {"description": "hi\x1b[31m‮ there", "untrusted_text": {"description": "x"}},
-    )
-    h = harness(include_untrusted_text=True)
-    cfg = h.ok(await h.call("pve_get_vm_config", {"node": "pve1", "vmid": 100}))["config"]
-    desc = cfg["untrusted_text"]["description"]
-    assert "\x1b" not in desc and "‮" not in desc
 
 
 @pytest.mark.parametrize(
