@@ -31,6 +31,27 @@ GATES: dict[str, float] = {
     "tls.py": 90.0,  # T-023
     "audit.py": 90.0,  # T-024
     "logsetup.py": 90.0,  # T-041
+    "policy.py": 90.0,  # D-03 F-05
+    "client.py": 90.0,  # D-03 F-05
+    "endpoints.py": 90.0,  # D-03 F-05
+    "privcheck.py": 90.0,  # D-03 F-05
+    "server.py": 90.0,  # D-03 F-05
+    # tool modules (charter 90% rule); stub modules are gated so real code cannot land untested
+    "tools/__init__.py": 90.0,
+    "tools/_support.py": 90.0,
+    "tools/cluster.py": 90.0,
+    "tools/server_status.py": 90.0,
+    "tools/storage.py": 90.0,
+    "tools/tasks.py": 90.0,
+    "tools/snapshots.py": 90.0,
+    "tools/qemu_read.py": 90.0,
+    "tools/lxc_read.py": 90.0,
+    "tools/qemu_config.py": 90.0,
+    "tools/qemu_destroy.py": 90.0,
+    "tools/qemu_power.py": 90.0,
+    "tools/lxc_config.py": 90.0,
+    "tools/lxc_destroy.py": 90.0,
+    "tools/lxc_power.py": 90.0,
 }
 
 
