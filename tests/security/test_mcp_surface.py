@@ -24,9 +24,13 @@ What an MCP client can see of this server is fixed and reviewed:
   the annotation under test. A tool with no row fails the guard.
 * **Config independence** (SR-32): ``tools/list`` is byte-identical across two
   different configs at the same tier, and no config value appears in it.
-* **Fixed surface** (SR-33): no ``listChanged``, no subscriptions, no sampling
-  request and no list-changed notification over a session, resources and
-  prompts empty.
+* **Fixed surface** (SR-33): capabilities advertise no ``listChanged``, no
+  subscriptions and no sampling; resources, templates and prompts are empty.
+  Server-to-client traffic is NOT observed (see the test's docstring).
+
+Limits: at tier ``read`` the tier gate (SR-10, no above-read tool listed) cannot
+be mutation-proven, because no lifecycle tool exists yet; M3 adds one, and T-111
+should then add a mutation check that it is absent at ``read``.
 
 T-111 extends this for the higher tiers: add rows to ``TOOL_TIER`` and a tier
 parametrization; the harness below already takes a tier.
@@ -45,13 +49,6 @@ from typing import Any
 
 import pytest
 from mcp.client.client import Client
-from mcp_types import (
-    CreateMessageRequestParams,
-    ErrorData,
-    PromptListChangedNotification,
-    ResourceListChangedNotification,
-    ToolListChangedNotification,
-)
 from tests.fakes.canary import SecretCanary
 from tests.fakes.pve import FakePVE
 
@@ -379,27 +376,20 @@ async def test_tools_list_is_identical_across_configs_at_same_tier(
 
 
 # ------------------------------------------------------------ fixed surface (SR-33)
-async def test_session_has_no_list_changed_sampling_resources_or_prompts(
+async def test_capabilities_have_no_list_changed_or_sampling_and_surface_is_empty(
     secret_canary: SecretCanary,
 ) -> None:
-    sampling_requests: list[object] = []
-    server_messages: list[object] = []
+    """SR-33, capability level only.
 
-    async def sampling_cb(_ctx: object, params: CreateMessageRequestParams) -> ErrorData:
-        sampling_requests.append(params)
-        return ErrorData(code=-1, message="sampling is not supported")
-
-    async def on_message(message: object) -> None:
-        server_messages.append(message)
-
-    async with (
-        _running(secret_canary) as started,
-        Client(
-            started.server,
-            sampling_callback=sampling_cb,  # type: ignore[arg-type]
-            message_handler=on_message,
-        ) as client,
-    ):
+    This checks what the server advertises and that prompts, resources and
+    resource templates are empty. It does not observe server-to-client traffic:
+    on this in-memory transport a notification recorder never saw a mutated
+    ``tools/list_changed`` and a sampling request cannot be issued (no back
+    channel), so such recorders would pass vacuously. The list-changed and
+    subscription code paths are guarded by `policy._check_fixed_surface` and the
+    capability assertions here (mutation: ``subscriptions=True`` fails this test).
+    """
+    async with _running(secret_canary) as started, Client(started.server) as client:
         caps = client.server_capabilities
         assert caps is not None
         assert caps.tools is not None
@@ -409,26 +399,6 @@ async def test_session_has_no_list_changed_sampling_resources_or_prompts(
         )
         assert caps.prompts is None or not caps.prompts.list_changed
         assert not getattr(caps, "sampling", None)
-
-        listed = await client.list_tools()
-        assert listed.tools
         assert (await client.list_prompts()).prompts == []
         assert (await client.list_resources()).resources == []
         assert (await client.list_resource_templates()).resource_templates == []
-        # Exercise a couple of tools so a late list-changed or sampling request would show up.
-        for name in ("pve_server_status", "pve_list_nodes"):
-            assert not (await client.call_tool(name, {})).is_error, name
-        assert [t.name for t in (await client.list_tools()).tools] == [t.name for t in listed.tools]
-
-    assert sampling_requests == []
-    forbidden = (
-        ToolListChangedNotification,
-        ResourceListChangedNotification,
-        PromptListChangedNotification,
-        CreateMessageRequestParams,
-    )
-    seen = [type(m).__name__ for m in server_messages]
-    for message in server_messages:
-        root = getattr(message, "root", message)
-        assert not isinstance(root, forbidden), f"unexpected server message: {seen}"
-        assert "ListChanged" not in type(root).__name__, f"unexpected server message: {seen}"
