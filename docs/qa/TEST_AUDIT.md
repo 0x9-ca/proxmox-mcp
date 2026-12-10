@@ -1163,6 +1163,20 @@ the five together under `-n 4`: 1283 passed, 1 skipped. `ruff check` and `ruff f
 | `test_config.py` BOUNDS `timeout_pool` gains `-1`. **Coordinator question: not isolated by a mutation (`gt` to `ge` fails only `0`).** | `test_bounds_reject` | **Accepted.** `gt=0` to `gt=-0.5` fails the `0` cases only, but `gt=-5` fails `timeout_pool-0` and `timeout_pool--1`, so a negative bound mutation is caught by `-1` once it is wide enough to admit it. A cheap distinct input class (a negative number), not a vacuous one. |
 | `test_logsetup.py::test_non_stdout_handlers_survive_configure` (a `StringIO` handler and a `NullHandler` survive `configure_logging`, through the public function) | `test_stdout_handlers_removed_and_nothing_on_stdout` | Removing every handler in `configure_logging` (`if True:` in place of the stdout/stderr-handler test) fails it. |
 
+### T-068: m2-T-068-mcp-surface at d139173 (new file `tests/security/test_mcp_surface.py`, golden `mcp_surface.golden.json`)
+
+Not an audit WP; reviewed against the D-15 categories. Alone and under `-n 4`: 12 passed. The golden file's approval is a
+separate Security step (T-065 list).
+
+| Test(s) | Verdict |
+|---|---|
+| `test_tools_list_matches_golden` | Sound. Failing diff is shown; the regenerate switch writes the file and then fails on purpose, so a regeneration cannot pass silently. Mutations, run here: a description that embeds `base_url` fails it and the config-independence test; a non-ASCII description fails it and the live ASCII test. |
+| Golden invariants (`test_golden_text_is_plain_ascii`, `..._tools_are_well_formed`, `..._lists_no_tool_above_tier_read`, `..._annotations_match_expectation_table`, `..._capabilities_are_fixed_and_without_sampling`) | **Coordinator question: do they check literals rather than `src/`? Yes.** `HINTS_BY_TIER`, `TOOL_TIER` and `ABOVE_READ_TOOLS` are written in the test; the golden file is read from disk; nothing imports a tool, a registry or a tier from `src/`, so regenerating the golden cannot approve a bad surface. One-sided: a tool silently removed from the surface is caught only by the snapshot test (which is correct, since removal needs the golden change), and `test_live_annotations_match_expectation_table` falls back to `"read"` for an unknown tool (masked by `test_every_listed_tool_has_an_expectation_row`, which runs in the same file). Accepted. |
+| Live variants (`test_live_text_is_plain_ascii`, `test_live_annotations_match_expectation_table`, `test_no_above_read_tool_is_listed_at_tier_read`) | Largely implied by the snapshot test plus the golden invariants, but they keep working while the golden is being regenerated, which is exactly when they matter. Kept (security-relevant; not deleted). |
+| `test_tools_list_is_identical_across_configs_at_same_tier` | **Coordinator question: the `include_untrusted_text`-dependent description is caught only by this test.** Confirmed: adding text to a description when `include_untrusted_text` is on fails only this test (the snapshot test runs with the default config, so it cannot see it). That is the reason the test varies it, and the test asserts the variation took effect (`allowed_nodes` set, `include_untrusted_text is True`). Sound; the one-test dependency is inherent to the check. |
+| `test_session_has_no_list_changed_sampling_resources_or_prompts` | **Sent back (partly vacuous).** The capability assertions and the empty prompt/resource lists are real. The two "recorder" halves (`sampling_requests == []`, no list-changed notification in `server_messages`) cannot fail in this harness. **Proof here:** (a) a mutation that sends `tools/list_changed` from every tool call (`ctx.session.send_tool_list_changed()` in `policy.make_tool_function`, confirmed to execute) leaves the test green, and `server_messages` is empty even then; (b) a mutation that calls `ctx.session.create_message(...)` raises `NoBackChannelError` ("this transport context has no back-channel for server-initiated requests"), so the SDK refuses to send a sampling request over this transport at all, and the callback can never fire. **Feedback to relay:** either give the check a negative control (a throwaway tool registered in the test that sends `tools/list_changed`, then see whether `message_handler` is called; if this transport cannot deliver it, drop the two recorder halves) or keep the test as a capability-only check and say so in the comment and docstring; the sentence "a late list-changed or sampling request would show up" is false today. The real guard for SR-33 is `_check_fixed_surface` plus the capability assertions in this test and in the golden. The worker's question about the missing sampling mutation proof is answered by (b): there is none to give with this SDK. |
+| Tier gate | Removing `tier.allows` in `register_enabled` passes all 12, because the production registry has no tool above read. Same limit as WP-I and WP-SRV; **M3 re-check**: `ABOVE_READ_TOOLS` is a list of guessed future names and `TOOL_TIER`/`HINTS_BY_TIER` need rows for the real lifecycle and destructive tools; the test's own docstring says T-111 extends it. |
+
 ## Closing counts and M3 re-check list
 
 Counts for the whole audit (all numbers are test functions, not parametrized cases):
@@ -1198,7 +1212,9 @@ M3 re-checks (first lifecycle tool lands):
 4. `test_server_status_dev.py::test_defaults`: add a case for a non-default tier and the lifecycle allowlist summary.
 5. Allowlists and rate limits (`mutations_enabled`, `mutations_per_minute`): the tests for the SR-17 limiter and the
    confirm modes (SR-16) have no mutating tool to drive; re-check each one against a real call.
-6. Re-run `scripts/coverage_gate.py` and the grep gates with the new `tools/*` modules in place.
+6. `tests/security/test_mcp_surface.py` (T-068): replace the guessed names in `ABOVE_READ_TOOLS`, add `TOOL_TIER` rows and
+   `HINTS_BY_TIER` entries for the lifecycle and destructive tiers, regenerate the golden for each tier with Security sign-off.
+7. Re-run `scripts/coverage_gate.py` and the grep gates with the new `tools/*` modules in place.
 
 ## Merge record
 
