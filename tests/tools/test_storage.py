@@ -125,7 +125,7 @@ async def test_list_storage_valid_ids_returned_unchanged(
     assert [s["storage"] for s in out["storages"]] == ids
 
 
-@pytest.mark.parametrize("bad", ["ｌｏｃａｌ", "locаl", "local​"])
+@pytest.mark.parametrize("bad", ["\uff4c\uff4f\uff43\uff41\uff4c", "loc\u0430l", "local\u200b"])
 async def test_list_storage_lookalike_ids_rejected(
     harness: HarnessFactory, fake_pve: FakePVE, bad: str
 ) -> None:
@@ -157,7 +157,7 @@ async def test_content_enum_member_accepted_and_forwarded(
     "bad",
     [
         "bogus", "ISO", "Iso", " iso", "iso ", "iso,backup", "iso;backup", "iso&vmid=1", "iso\n",
-        "images\x00", "", "*", "../iso", "%69so", "iѕo", "iso​", "all", "none",
+        "images\x00", "", "*", "../iso", "%69so", "i\u0455o", "iso\u200b", "all", "none",
         5, True, ["iso"], {"a": 1},
     ],
 )  # fmt: skip
@@ -373,7 +373,9 @@ async def test_upstream_untrusted_text_key_cannot_smuggle(
         "GET", LIST_PATH, [{"storage": "local", "untrusted_text": {"comment": "evil", "x": "y"}}]
     )
     fake_pve.set_json(
-        "GET", _content_path(), [{"volid": "local:x", "untrusted_text": {"notes": "evil", "x": "y"}}]
+        "GET",
+        _content_path(),
+        [{"volid": "local:x", "untrusted_text": {"notes": "evil", "x": "y"}}],
     )
     hn = harness()
     assert "evil" not in _everywhere(await hn.call("pve_list_storage", {"node": NODE}))
@@ -514,7 +516,9 @@ async def test_vmid_filter_inside_allowlist_allowed(
     assert out["total"] == len(out["volumes"])
 
 
-@pytest.mark.parametrize("bad", h.params([b for b in h.invalid_identifiers("vmid") if b.value is not None]))
+@pytest.mark.parametrize(
+    "bad", h.params([b for b in h.invalid_identifiers("vmid") if b.value is not None])
+)
 async def test_vmid_filter_invalid_sends_nothing(
     harness: HarnessFactory, fake_pve: FakePVE, bad: h.HostileValue
 ) -> None:

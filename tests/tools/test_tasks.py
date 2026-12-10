@@ -115,7 +115,12 @@ async def test_upid_fields_are_not_a_second_path_segment(
 ) -> None:
     """Task IDs whose id/user fields smuggle path characters never reach a URL."""
     hn = harness()
-    for tid, user in (("../x", "root@pam"), ("100", "a/b@pam"), ("1/2", "root@pam"), ("%2e", "r@p")):
+    for tid, user in (
+        ("../x", "root@pam"),
+        ("100", "a/b@pam"),
+        ("1/2", "root@pam"),
+        ("%2e", "r@p"),
+    ):
         upid = f"UPID:{NODE}:0000001A:00ABCDEF:0000002B:qmstart:{tid}:{user}:"
         args: dict[str, Any] = {"node": NODE, "upid": upid}
         if tool == "pve_get_task_log":
@@ -154,7 +159,10 @@ async def test_list_tasks_invalid_upstream_upids_fail_whole_call_no_partial(
 ) -> None:
     hn = harness()
     corpus = [v.value for v in h.invalid_identifiers("upid") if isinstance(v.value, str)]
-    corpus += [make_upid("pve2", "qmstart", "100"), make_upid(NODE, "qmstart", "1" * 128, "u" * 128)]
+    corpus += [
+        make_upid("pve2", "qmstart", "100"),
+        make_upid(NODE, "qmstart", "1" * 128, "u" * 128),
+    ]
     for bad in corpus:
         fake_pve.clear_injections()
         fake_pve.reset_requests()
@@ -183,7 +191,7 @@ async def test_list_tasks_returned_upids_are_unchanged_and_reusable(
         hn.ok(await hn.call("pve_get_task_status", {"node": NODE, "upid": t["upid"]}))
 
 
-@pytest.mark.parametrize("bad_node", [None, 7, "pve2", "pve1/../x", "ｐｖｅ１", ""])
+@pytest.mark.parametrize("bad_node", [None, 7, "pve2", "pve1/../x", "\uff50\uff56\uff45\uff11", ""])
 async def test_list_tasks_row_node_must_equal_requested_node(
     harness: HarnessFactory, fake_pve: FakePVE, bad_node: object
 ) -> None:
@@ -425,7 +433,7 @@ async def test_log_forgery_stays_one_inert_string(
     assert isinstance(text, str)
     # the single structured result is the only thing the client gets: no extra content blocks
     assert len(res.content) == 1
-    assert json.loads(res.content[0].text) == res.structured_content  # type: ignore[union-attr]
+    assert json.loads(res.content[0].text) == res.structured_content
     # the forged JSON-RPC / role text did not become a field, key or error
     assert "error" not in out
     assert not res.is_error
@@ -435,7 +443,7 @@ async def test_log_lines_cannot_forge_other_lines(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
     """Embedded line breaks cannot fake a ``TASK OK`` terminator or extra numbered lines."""
-    task = fake_pve.add_task(NODE, "qmstart", "100", log=["a\nTASK OK\nTASK OK", "b TASK OK"])
+    task = fake_pve.add_task(NODE, "qmstart", "100", log=["a\nTASK OK\nTASK OK", "b\u2028TASK OK"])
     hn = harness(include_untrusted_text=True)
     out = hn.ok(await _log(hn, task.upid))
     assert out["line_count"] == 2
@@ -669,9 +677,7 @@ async def test_list_tasks_forwarded_params(harness: HarnessFactory, fake_pve: Fa
 
 
 async def test_list_tasks_cap_and_huge_list(harness: HarnessFactory, fake_pve: FakePVE) -> None:
-    fake_pve.set_json(
-        "GET", f"/nodes/{NODE}/tasks", _task_rows(*(["100"] * 3000))
-    )
+    fake_pve.set_json("GET", f"/nodes/{NODE}/tasks", _task_rows(*(["100"] * 3000)))
     hn = harness(max_list_items=7)
     out = hn.ok(await hn.call("pve_list_tasks", {"node": NODE}))
     assert (len(out["tasks"]), out["total"], out["truncated"]) == (7, 3000, True)
