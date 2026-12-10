@@ -17,7 +17,11 @@ Inputs for the Security agent's M2 review. Each needs a decision: accept as is
    is no guard; the old test only appeared to guard it because its filler row
    had an invalid name. Fail-closed posture suggests `upstream_invalid_data`.
    (T-079 WP-TC1, `tests/tools/test_snapshots_read.py`.)
-3. **Leading-zero task VMIDs.** `pve_list_tasks` filtering maps a task id of
+3. **Duplicate VMIDs in `/cluster/resources`.** The guest list tools list
+   duplicate VMID rows rather than collapsing or refusing them (`total == 2`);
+   pinned by `test_second_order_wrong_type_corpus_no_followup` in
+   `test_qemu_read.py`/`test_lxc_read.py` pending this decision (T-079 WP-TC3).
+3a. **Leading-zero task VMIDs.** `pve_list_tasks` filtering maps a task id of
    `0100` to VMID 100 via `int()`; confirm this cannot create an allowlist
    ambiguity (T-079 WP-TC2).
 4. **Sign-offs carried from the M2 work log:** the `/wakeonlan` denylist
