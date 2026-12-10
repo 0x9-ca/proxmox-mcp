@@ -31,7 +31,7 @@ Use `uv sync --locked`. Do not use `--frozen` (it skips the lock check) or a pla
 | 3 | `grep-gates` | `scripts/grep_gates.sh`: static rules, listed below. Matches in comments and docstrings also fail. |
 | 4 | `lint`, `format-check` | `ruff check` and `ruff format --check`. Markdown is excluded. |
 | 5 | `typecheck` | `mypy` in strict mode over `src`, `tests` and `scripts`, with the pydantic plugin. |
-| 6 | `test` | `pytest` (with `--cov`, `--strict-markers` and warnings as errors), then `scripts/coverage_gate.py`. |
+| 6 | `test` | `pytest -n logical` (parallel via pytest-xdist, with `--cov`, `--strict-markers` and warnings as errors), then `scripts/coverage_gate.py`. |
 | 7 | `bandit` | `bandit -c pyproject.toml -r src`. |
 | 8 | `audit` | `pip-audit --strict` over the hash-checked export of `uv.lock`. |
 
@@ -95,6 +95,19 @@ endpoint, the output model, the `@REGISTRY.tool` declaration, the list helper, e
 handling and tests. Read the reference modules `tools/cluster.py` and
 `tools/server_status.py` first. Tool modules are a fixed list (`TOOL_MODULES`). New
 modules need Security review.
+
+## Running tests fast
+
+Coverage branch tracing makes the suite about 5x slower, and the full suite takes
+well over an hour in one process. So:
+
+- `make check` runs the test step in parallel (`pytest -n logical`, pytest-xdist).
+  pytest-cov combines the worker data into `.coverage`, and `scripts/coverage_gate.py`
+  reads that, so the per-module gates are unchanged.
+- For a targeted run while you work, skip coverage: `uv run pytest --no-cov tests/tools/test_cluster.py`.
+  Plain `pytest <file>` stays serial. Add `-n logical` to a larger selection.
+- Tests must not share state across workers. Use `tmp_path`, never a fixed path, and
+  do not rely on test order or on another test's side effects.
 
 ## Test safety nets
 
