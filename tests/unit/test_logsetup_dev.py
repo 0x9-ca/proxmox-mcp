@@ -282,7 +282,7 @@ def test_broken_repr_in_extra(configured: SecretCanary, capfd: pytest.CaptureFix
     record.bad = Bad()
     assert RedactingFilter().filter(record) is True
     assert configured.find(str(vars(record))) == []
-    assert not isinstance(record.bad, Bad)  # replaced, not left as a live object
+    assert not isinstance(vars(record)["bad"], Bad)  # replaced, not left as a live object
     capfd.readouterr()
 
 
