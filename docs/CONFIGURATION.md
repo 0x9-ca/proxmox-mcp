@@ -72,7 +72,7 @@ Environment values override the file.
 |---|---|
 | Unknown variables are fatal | Any `PROXMOX_MCP_*` variable that is not a known key stops the server. A typo such as `PROXMOX_MCP_TEIR` therefore fails instead of being silently ignored. |
 | Reserved names | `PROXMOX_MCP_CONFIG` (path of the config file) and `PROXMOX_MCP_TOKEN_SECRET` (the token secret; see [below](#the-token-secret)). |
-| File-only keys | `tls_insecure_skip_verify` and `i_understand_tls_risk`. Setting `PROXMOX_MCP_TLS_INSECURE_SKIP_VERIFY` or `PROXMOX_MCP_I_UNDERSTAND_TLS_RISK` stops the server (SR-27: no environment shortcut for turning TLS off). |
+| File-only keys | `tls_insecure_skip_verify`, `i_understand_tls_risk`, `ca_bundle` and `proxy`. Setting the matching `PROXMOX_MCP_*` variable (for example `PROXMOX_MCP_TLS_INSECURE_SKIP_VERIFY` or `PROXMOX_MCP_PROXY`) stops the server (SR-27: no environment shortcut for changing the trust anchor or network path; D-09). |
 | Booleans | `true`, `false`, `1` or `0` (case-insensitive). Anything else (`yes`, `on`) is an error. |
 | Integers | Plain digits, e.g. `4194304`. |
 | Seconds | Plain decimal, e.g. `30` or `2.5` (up to 6 digits each side). |
@@ -93,7 +93,7 @@ is active.
 | `base_url` | string | **required** | `https://host[:port][/api2/json]`. Host is a DNS name, an IPv4 address or `[IPv6]`. Port 1–65535; default 443, and Proxmox normally uses **8006**, so give it. No user/password, query, fragment or other path (SR-04). Only ASCII letters, digits and `. : / [ ] -`. | yes | no |
 | `token_id` | string | **required** | `user@realm!tokenid`, e.g. `mcp@pve!read`. Tokens of `root@pam` are refused in any letter case (SR-37). The user part is stricter than Proxmox's: `[A-Za-z0-9][A-Za-z0-9._+~-]{0,59}`. | yes | no |
 | `token_secret_file` | absolute path | unset | The recommended secret source. See [The token secret](#the-token-secret). | yes | no |
-| `proxy` | string | unset | `http://host[:port]` or `https://host[:port]`; no user/password and no path. The usual `HTTP(S)_PROXY` environment variables are **never** used (SR-26); this key is the only way to use a proxy. | yes | no |
+| `proxy` | string | unset | `http://host[:port]` only; `https://` is rejected. No user/password and no path. The proxy gets a CONNECT tunnel, so TLS to Proxmox stays end-to-end with the server's own trust settings. The usual `HTTP(S)_PROXY` environment variables are **never** used (SR-26); this key is the only way to use a proxy. | **no, file only** | **yes** (stronger with `tls_insecure_skip_verify`) |
 
 ### Tier, allowlists and behaviour
 
@@ -104,7 +104,7 @@ is active.
 | `allowed_vmids` | list of VMIDs and `"N-M"` ranges | unset (all guests the token can see) | Non-empty if set; at most 1024 entries. VMIDs 100–999999999; ranges inclusive, start ≤ end. In TOML, single VMIDs may be integers; ranges are strings: `[100, "200-209"]`. | yes | no |
 | `include_untrusted_text` | bool | `false` | Return Proxmox free text (descriptions, notes, snapshot descriptions, comments, task logs) under `untrusted_text` (SR-24). | yes | **yes** |
 | `confirm_destructive` | `require` \| `client` | `require` | What destructive tools do when the MCP client doesn't support elicitation. `require` refuses them; `client` relies on the client's own approval prompt (SR-16). | yes | **yes** (`client`) |
-| `allow_overprivileged_token` | bool | `false` | Start even if the token holds dangerous privileges (SR-37). A `root@pam` token is refused regardless. | yes | **yes** |
+| `allow_overprivileged_token` | bool | `false` | Start even if the token is over-privileged (SR-37); refusals become warnings. A `root@pam` token or a malformed permissions response is refused regardless. See [the startup privilege check](#allow_overprivileged_token--true). | yes | **yes** |
 
 The allowlists are a second layer on top of the Proxmox ACLs. They don't
 grant anything the token can't already do.
@@ -113,7 +113,7 @@ grant anything the token can't already do.
 
 | Key | Type | Default | Rule | Env | Warned |
 |---|---|---|---|---|---|
-| `ca_bundle` | absolute path | unset (OS trust store) | PEM file with the CA certificate(s) to trust, normally `/etc/pve/pve-root-ca.pem` copied from a node. Must exist and contain at least one certificate. Cannot be combined with `tls_insecure_skip_verify`. | yes | no |
+| `ca_bundle` | absolute path | unset (OS trust store) | PEM file with the CA certificate(s) to trust, normally `/etc/pve/pve-root-ca.pem` copied from a node. Must exist and contain at least one certificate. Cannot be combined with `tls_insecure_skip_verify`. | **no, file only** | no (the path in use is logged at startup) |
 | `tls_insecure_skip_verify` | bool | `false` | **Disables** certificate and hostname verification (SR-27). Cannot be combined with `ca_bundle`. | **no, file only** | **yes**, plus a banner on stderr |
 | `i_understand_tls_risk` | bool | `false` | Required together with `tls_insecure_skip_verify` when `tier` is `lifecycle` or `destructive`; otherwise the server won't start. | **no, file only** | no |
 
@@ -247,6 +247,15 @@ Almost every reason to use it is fixed by setting
 `ca_bundle = "/path/to/pve-root-ca.pem"` instead (PROXMOX_SETUP.md,
 section 9).
 
+### `proxy`
+
+`proxy = "http://host[:port]"` sends traffic through a CONNECT tunnel.
+Only `http://` is accepted. TLS to Proxmox stays end-to-end with the
+server's own trust settings, so the proxy sees which host is contacted and
+when, but not the traffic. Config file only. Every start logs a WARNING.
+If `tls_insecure_skip_verify` is also set, the WARNING is stronger: the
+proxy operator can read and replay the API token.
+
 ### `confirm_destructive = "client"`
 
 By default (`require`), a destructive tool asks the human through MCP
@@ -268,11 +277,28 @@ unless you need it, and especially avoid it at the `destructive` tier.
 
 ### `allow_overprivileged_token = true`
 
-The server normally refuses to start if the token holds
-`Permissions.Modify`, `User.Modify`, `Realm.*`, `Sys.Modify` or
-`Sys.Console` (SR-37). This flag lets it start anyway. Fix the token's
-roles instead (PROXMOX_SETUP.md). A `root@pam` token is refused even with
-this flag.
+At startup the server reads `GET /access/permissions` and compares the
+token with its tier (SR-35, SR-37; `privcheck.py` is authoritative).
+Outcomes:
+
+- **Refused, unless `allow_overprivileged_token = true`** (then each
+  becomes a warning):
+  - privileges on the never-grant list, including `Permissions.Modify`,
+    `User.Modify`, `Realm.*`, `Sys.Modify` and `Sys.Console`
+    (PROXMOX_SETUP.md section 12);
+  - privileges of a higher tier than the configured one;
+  - known privileges that no tool needs;
+  - `Sys.Audit` on `/`, on `/vms` or `/pool` (or below them): guests
+    inherit it, and on PVE 9 it opens the QEMU monitor.
+- **Warning only:** `SDN.Audit` and `Mapping.Audit` (for example from the
+  built-in `PVEAuditor` role; use the custom roles instead), a privilege
+  the tier needs but granted on the wrong path, and privilege names the
+  server doesn't recognise. `Pool.Audit` is allowed silently.
+- **Always refused, no override:** a `root@pam` token, and a malformed
+  permissions response.
+
+Fix the token's roles rather than setting the flag
+(PROXMOX_SETUP.md). The flag itself is warned about on every start.
 
 ## Examples
 

@@ -50,6 +50,11 @@ Each milestone has a **security review gate** (a `sec` task). A milestone is
 | **M4** | Destructive tools | Elicitation confirmation (SR-16), target-echo guard (D-02, *not* a security control), snapshot rollback/delete, guest delete, allowlisted config updates | Destructive tools require elicitation (refused without it by default); golden tier matrix; abuse-case suite; SECURITY.md | T-113 |
 | **M5** | Hardening & release | SR traceability audit, fuzzing, coverage ≥ 90 %, supply chain, live PVE run incl. SR-35 role verification, packaging, final docs | Every SR maps to code + test (or is documented as deferred); all gates green; security sign-off | T-139 |
 
+**Status (2026-12-10).** M0 and M1 are closed (D-12, commit `f620605`; gates
+T-006, T-030, T-031, T-032 done). M2 is in progress: T-050, T-048 and T-064
+(dev-m2-a, including the P-1 fix) and T-047 (qa-m2). The M1 carryovers (T-069 to
+T-076) are scheduled in M2; T-135 carries the live-PVE items from D-12.
+
 Milestones are sequential at their gates. Inside a milestone, work runs in
 parallel batches (TASKS.md §"Parallelizable batches").
 
@@ -160,14 +165,14 @@ src/proxmox_mcp/
   logsetup.py      # stderr logging, redaction filter, httpx loggers >= WARNING
   audit.py         # JSON-lines attempt/outcome records, 0600 + O_APPEND
   output.py        # sanitizer, field allowlists, untrusted_text gating, _notice
-  policy.py        # tiers, call-time re-check, allowlists, annotations, registration
+  policy.py        # tiers, call-time re-check, allowlists, annotations, registration,
+                   # MutationRateLimiter (default pre_mutation hook; T-093 folded into T-018)
   privcheck.py     # startup GET /access/permissions check (SR-37)
   guards.py        # per-guest mutation lock, concurrency cap (M3)
-  ratelimit.py     # mutation rate limit + session budget (M3)
   task_tracker.py  # bounded UPID wait (M3)
   confirm.py       # MCP elicitation confirmation (M4)
   target_guard.py  # echo-string wrong-target guard (M4)
-  server.py        # FastMCP assembly, stdio, startup sequence, RLIMIT_CORE
+  server.py        # MCPServer assembly, stdio, startup sequence, RLIMIT_CORE
   tools/
     __init__.py    # fixed list of tool modules (T-050)
     server_status.py cluster.py qemu_read.py lxc_read.py storage.py tasks.py snapshots.py
@@ -220,6 +225,13 @@ src/proxmox_mcp/
   - Container config update drops the network-related keys.
   - The privilege check is version-aware for PVE 8 and 9: `VM.Monitor` was removed in 9, and on 9 `Sys.Audit` on `/vms` grants monitor `info` (T-044, T-045).
   - Unverified setup-guide items are checked in the live run (T-135) before release.
+- **D-05 to D-12 applied:**
+  - Single secret unwrap in `auth.py` (D-05); logging redaction by literal registration only.
+  - M1 Part A/B/C fixes (D-06, D-09, D-11): `ca_bundle` and `proxy` are file-only and `proxy` is `http://` only; the endpoint registry has pinned values and a method-aware denylist; the **registry golden test is owned by Security** and any registry change needs its sign-off.
+  - Audit semantics (D-07) and startup warning banners (D-08).
+  - SR-37 fails closed (D-10/D-11): REFUSE, WARN or always-refuse by finding kind; `Sys.Audit` on `/`, `/vms` or `/pool` is refused (PC-1).
+  - The mutation rate limiter lives in `policy.py` (T-093 folded into T-018). `pre_mutation` hooks must append (P-1, fixed in T-050) before T-084 and T-100.
+  - D-12 carries into M2: duplicate startup warnings (T-069), early env-secret scrub (T-070), `wakeonlan` denylist (T-071), CL-2 and gate hardening (T-072, T-073), QA leftovers (T-074), and the doc follow-ups (T-075, T-076). Into T-135: PVE 9 `PVEAuditor`, unusual ACL paths, LXC rollback `start=0`.
 - **Deviation to reconcile with Security:** SR-30 says the task wait defaults
   to 120 s with a 600 s cap. D-02 Q5 (a later decision) sets 60 s / 300 s,
   which is within SR-30's bounds. The plan follows D-02. Security is asked to
