@@ -3,7 +3,7 @@
 Inputs for the Security agent's M2 review. Each needs a decision: accept as is
 (record why) or change the product (open a task). Collected 2026-12-10.
 
-1. **Order-dependent JSON integrity across tools.** `pve_get_node_status`
+1. **Endpoint-dependent JSON integrity checks.** `pve_get_node_status`
    accepts some malformed bodies that every other read tool refuses with
    `upstream_invalid_data`: duplicate keys, a duplicate `data` key, an escaped
    lone surrogate, an escaped NUL. JSON integrity checks should not depend on
