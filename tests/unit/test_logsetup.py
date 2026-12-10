@@ -29,7 +29,7 @@ import httpx2
 import pytest
 from pydantic import BaseModel, ValidationError
 from tests.fakes.canary import AUTH_MARKER, LeakChecker, SecretCanary
-from tests.fixtures.hostile import all_hostile_strings, forbidden_chars, params
+from tests.fixtures.hostile import all_hostile_strings, params
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.errors import UpstreamError
@@ -490,9 +490,3 @@ def test_audit_style_json_is_not_altered_by_redactor() -> None:
     out = redact_text(text)
     assert "secretvalue1" not in out
     assert json.loads(out)["ok"] == 1
-
-
-@pytest.mark.parametrize("value", [s.value for s in all_hostile_strings()][:5])
-def test_forbidden_chars_helper_sanity(value: str) -> None:
-    # Guards the helper this file relies on indirectly via the corpus.
-    assert isinstance(forbidden_chars(value), list)

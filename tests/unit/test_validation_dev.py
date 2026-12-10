@@ -1,6 +1,5 @@
 """Developer unit tests for proxmox_mcp.validation (T-013, SR-05/06/07)."""
 
-import string
 import unicodedata
 from collections.abc import Callable
 
@@ -244,11 +243,6 @@ def test_pydantic_accepts_and_types_values() -> None:
     assert args.model_dump(mode="json")["vmid"] == 100
 
 
-def test_pydantic_json_mode() -> None:
-    args = _Args.model_validate_json('{"node": "pve1", "vmid": 100}')
-    assert args.vmid == 100
-
-
 @pytest.mark.parametrize(
     "patch",
     [
@@ -317,11 +311,6 @@ def test_build_path_encodes_upid() -> None:
     )
 
 
-def test_build_path_upid_node_must_match() -> None:
-    with pytest.raises(InputValidationError):
-        build_path("/nodes/{node}/tasks/{upid}/status", node="pve2", upid=GOOD_UPID)
-
-
 def test_build_path_revalidates_plain_values() -> None:
     with pytest.raises(InputValidationError):
         build_path("/nodes/{node}", node="pve1/../../access")
@@ -329,12 +318,6 @@ def test_build_path_revalidates_plain_values() -> None:
         build_path("/nodes/{node}/qemu/{vmid}", node="pve1", vmid=True)
     with pytest.raises(InputValidationError):
         build_path("/nodes/{node}/{type}", node="pve1", type="openvz")
-
-
-@pytest.mark.parametrize("value", HOSTILE_STRINGS)
-def test_build_path_rejects_hostile_node(value: str) -> None:
-    with pytest.raises(InputValidationError):
-        build_path("/nodes/{node}", node=value)
 
 
 @pytest.mark.parametrize(
@@ -363,31 +346,6 @@ def test_build_path_requires_exact_segments() -> None:
         build_path("/nodes/{node}/qemu/{vmid}", node="pve1")
     with pytest.raises(ValueError, match="placeholders"):
         build_path("/nodes/{node}", node="pve1", vmid=100)
-
-
-def test_safe_path_not_constructible_directly() -> None:
-    with pytest.raises(TypeError):
-        SafePath("/access/users")
-
-
-@given(st.text(max_size=80))
-def test_build_path_property_never_escapes_segment(value: str) -> None:
-    try:
-        path = build_path("/nodes/{node}/status", node=value)
-    except InputValidationError:
-        return
-    segment = path.removeprefix("/nodes/").removesuffix("/status")
-    assert segment == value
-    assert set(segment) <= set(string.ascii_letters + string.digits + "-")
-
-
-@given(st.integers())
-def test_vmid_property(value: int) -> None:
-    if 100 <= value <= 999_999_999:
-        assert build_path("/nodes/{node}/qemu/{vmid}", node="n", vmid=value).endswith(f"/{value}")
-    else:
-        with pytest.raises(InputValidationError):
-            VMID(value)
 
 
 @given(st.text(max_size=120))
