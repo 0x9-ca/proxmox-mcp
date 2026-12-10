@@ -883,17 +883,6 @@ async def test_error_body_message_with_canary_not_echoed(
     assert_no_leak(secret_canary, res.structured_content, str(res.content))
 
 
-_REFLECTED = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "BUG: upstream error text (HTTP reason phrase, `errors` map) that reflects the token "
-        "secret is returned to the client in untrusted_text; the server's own secret is not "
-        "redacted from upstream text (defence in depth, SR-20/SR-22)"
-    ),
-)
-
-
-@_REFLECTED
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
 async def test_reflected_secret_in_reason_phrase_not_returned(
     harness: HarnessFactory,
@@ -910,7 +899,6 @@ async def test_reflected_secret_in_reason_phrase_not_returned(
     assert_no_leak(secret_canary, res.structured_content, str(res.content))
 
 
-@_REFLECTED
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
 async def test_reflected_secret_in_errors_map_not_returned(
     harness: HarnessFactory,
