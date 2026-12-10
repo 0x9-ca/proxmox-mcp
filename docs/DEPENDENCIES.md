@@ -116,6 +116,10 @@ None of these ship in the wheel.
   (`asyncio_mode = auto`).
 - `pytest-cov` (7.1.0): coverage measurement and the per-module 90 % gate
   (SR-39, D-03 F-05).
+- `pytest-xdist` (3.8.0): runs the test step in parallel worker processes
+  (`make test` uses `-n logical`, T-078). pytest-dev project. Its only new
+  transitive dependency is `execnet` (2.1.2), the pytest-dev worker transport.
+  Dev only.
 - `hypothesis` (6.170.36): property-based tests for the input validators,
   path builder and output sanitizer (T-022). Dev only, approved in D-02 Q4.
 - `ruff` (0.17.6): linter (including the flake8-bandit `S`, `T20` and

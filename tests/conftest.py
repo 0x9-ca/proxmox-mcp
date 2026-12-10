@@ -94,6 +94,25 @@ def pytest_runtest_makereport(
     """Fail a phase whose captured output contains the canary or the auth marker."""
     outcome = yield
     report = outcome.get_result()
+    _scan_for_canary(item, report)
+    _make_report_serializable(report)
+
+
+def _make_report_serializable(report: pytest.TestReport) -> None:
+    """Escape lone surrogates in captured sections so xdist (execnet) can ship the report.
+
+    Hostile-input tests log strings holding lone surrogates. execnet refuses to encode
+    them, which crashes the worker. The canary scan has already run on the raw text;
+    this only changes how the report text is transported (T-078).
+    """
+
+    def clean(text: str) -> str:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+    report.sections = [(clean(name), clean(text)) for name, text in report.sections]
+
+
+def _scan_for_canary(item: pytest.Item, report: pytest.TestReport) -> None:
     canary = item.stash.get(_CANARY_KEY, None)
     if canary is None or report.outcome != "passed":
         return
