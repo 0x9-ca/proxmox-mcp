@@ -18,7 +18,7 @@ from tests.fakes.pve import FakePVE, Raise
 
 from proxmox_mcp.audit import AuditEvent, AuditLogger
 from proxmox_mcp.config import Settings, Tier
-from proxmox_mcp.errors import InternalError, NotFound, RateLimited
+from proxmox_mcp.errors import ConfigError, InternalError, NotFound, RateLimited
 from proxmox_mcp.policy import (
     KNOWN_TOOL_NAMES,
     MutationRateLimiter,
@@ -257,7 +257,7 @@ async def test_fixed_surface_no_list_changed(h: Harness) -> None:
 
 
 async def test_default_server_with_subscriptions_refused(h: Harness) -> None:
-    with pytest.raises(Exception, match="subscriptions=False"):
+    with pytest.raises(ConfigError):
         register_enabled(
             MCPServer("x"),
             make_settings(),
@@ -274,7 +274,7 @@ async def test_server_with_prompt_refused(h: Harness) -> None:
     def p() -> str:
         return "x"
 
-    with pytest.raises(Exception, match="resources or prompts"):
+    with pytest.raises(ConfigError):
         register_enabled(
             server,
             make_settings(),
