@@ -1,0 +1,27 @@
+# T-065 (M2 security review): open items collected by the manager
+
+Inputs for the Security agent's M2 review. Each needs a decision: accept as is
+(record why) or change the product (open a task). Collected 2026-12-10.
+
+1. **Order-dependent JSON integrity across tools.** `pve_get_node_status`
+   accepts some malformed bodies that every other read tool refuses with
+   `upstream_invalid_data`: duplicate keys, a duplicate `data` key, an escaped
+   lone surrogate, an escaped NUL. JSON integrity checks should not depend on
+   the endpoint. Found by QA (T-079 WP-TC1, `tests/tools/test_cluster.py::test_malformed_bodies_are_safe`,
+   which currently pins the tolerant behaviour pending this decision).
+2. **Duplicate "current" snapshot tolerated.** If upstream marks two snapshots
+   as current, `pve_list_snapshots` returns both with `is_current=True`. There
+   is no guard; the old test only appeared to guard it because its filler row
+   had an invalid name. Fail-closed posture suggests `upstream_invalid_data`.
+   (T-079 WP-TC1, `tests/tools/test_snapshots_read.py`.)
+3. **Leading-zero task VMIDs.** `pve_list_tasks` filtering maps a task id of
+   `0100` to VMID 100 via `int()`; confirm this cannot create an allowlist
+   ambiguity (T-079 WP-TC2).
+4. **Sign-offs carried from the M2 work log:** the `/wakeonlan` denylist
+   addition (T-071, D-12); the `pytest-xdist` 3.8.0 + `execnet` 2.1.2 dev
+   dependencies (T-078); `vmid_from` / `upid_guest_vmid` policy extension,
+   which refuses out-of-range numeric UPID task ids even without an allowlist
+   (T-077); `logsetup.cap_library_loggers()` extraction (T-080).
+5. **Residual note from T-080:** a handler added after startup could surface a
+   foreign `exc_text` set on a record built outside the record factory
+   (`LogRecord`/`makeLogRecord`). Judge whether this needs a guard.
