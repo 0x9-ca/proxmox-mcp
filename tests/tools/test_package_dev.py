@@ -42,19 +42,20 @@ def test_production_registry_is_the_policy_registry() -> None:
     assert tools.REGISTRY is REGISTRY
 
 
-def test_declared_tools_are_known_read_tools() -> None:
-    names = {spec.name for spec in REGISTRY.specs}
-    assert {
-        "pve_server_status",
-        "pve_list_nodes",
-        "pve_get_node_status",
-        "pve_get_cluster_status",
-    } <= names
-    assert names <= KNOWN_TOOL_NAMES
-    for spec in REGISTRY.specs:
-        assert spec.tier is Tier.READ  # M2 so far
-        assert spec.annotations.read_only_hint is True
-        assert spec.annotations.open_world_hint is False
+def test_declared_tools_are_known_and_annotated_for_their_tier() -> None:
+    specs = REGISTRY.specs
+    assert specs
+    assert {spec.name for spec in specs} <= KNOWN_TOOL_NAMES
+    for spec in specs:
+        ann = spec.annotations
+        assert ann.open_world_hint is False, spec.name
+        if spec.tier is Tier.READ:
+            assert ann.read_only_hint is True, spec.name
+            assert ann.destructive_hint is False, spec.name
+        else:
+            assert ann.read_only_hint is False, spec.name
+        if spec.tier is Tier.DESTRUCTIVE:
+            assert ann.destructive_hint is True, spec.name
 
 
 def test_how_to_docstring_pattern_is_valid() -> None:

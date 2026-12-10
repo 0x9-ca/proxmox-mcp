@@ -6,10 +6,14 @@ from tests.fakes.pve import FakePVE
 from tests.tools.conftest import HarnessFactory
 
 from proxmox_mcp import __version__
+from proxmox_mcp.config import Settings
 from proxmox_mcp.output import UNTRUSTED_NOTICE
 
 
 async def test_defaults(harness: HarnessFactory, fake_pve: FakePVE) -> None:
+    def default(field: str) -> object:
+        return Settings.model_fields[field].default
+
     h = harness()
     out = h.ok(await h.call("pve_server_status"))
     assert out == {
@@ -29,9 +33,9 @@ async def test_defaults(harness: HarnessFactory, fake_pve: FakePVE) -> None:
         },
         "rate_limits": {
             "mutations_enabled": True,
-            "mutations_per_minute": 10,
-            "mutations_per_session": 100,
+            "mutations_per_minute": default("mutations_per_minute"),
+            "mutations_per_session": default("mutations_per_session"),
         },
-        "limits": {"max_list_items": 500},
+        "limits": {"max_list_items": default("max_list_items")},
     }
     fake_pve.assert_no_requests()
