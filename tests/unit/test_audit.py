@@ -123,22 +123,35 @@ def test_outcome_values_are_exactly_sr31() -> None:
     assert {o.value for o in Outcome} == {"success", "error", "denied", "declined", "rate_limited"}
 
 
-def test_attempt_and_outcome_records(make_logger: MakeLogger) -> None:
+def test_attempt_and_outcome_records(
+    make_logger: MakeLogger, capfd: pytest.CaptureFixture[str]
+) -> None:
     lg, path = make_logger()
+    call = lg.begin(
+        tool="vm_start",
+        tier="lifecycle",
+        args={"node": "pve1", "vmid": 100},
+        target="pve1/qemu/100",
+        correlation_id=CID,
+    )
     assert (
-        one_call(
-            lg,
-            finish={
-                "upid": "UPID:pve1:0000ABCD:00012345:65A1B2C3:qmstart:100:mcp@pve!qa:",
-                "http_status": 200,
-            },
+        call.finish(
+            Outcome.SUCCESS,
+            upid="UPID:pve1:0000ABCD:00012345:65A1B2C3:qmstart:100:mcp@pve!qa:",
+            http_status=200,
         )
         is False
     )
+    assert call.audit_degraded is False
+    # A file-only logger (to_stderr=False) writes nothing to either stream.
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err == ""
     attempt, outcome = records(path)
     assert attempt["event"] == "attempt"
     assert attempt["outcome"] is None
     assert attempt["duration_ms"] is None
+    assert attempt["upid"] is None
     assert outcome["event"] == "outcome"
     assert outcome["outcome"] == "success"
     assert isinstance(outcome["duration_ms"], int)
@@ -247,7 +260,9 @@ def test_forged_newline_vm_name_adds_no_line(make_logger: MakeLogger) -> None:
         )
     recs = records(path)
     assert len(recs) == 18
-    assert path.read_bytes().count(b"\n") == 18
+    raw = path.read_bytes()
+    assert all(b < 0x80 for b in raw)  # ensure_ascii: no raw U+2028, NEL, CR or LF in content
+    assert raw.count(b"\n") == 18
     assert not any(r["tool"] == "vm_delete" for r in recs)
 
 
@@ -687,6 +702,8 @@ def test_two_destinations_partial_write_closes_attempt(
     assert attempt["event"] == "attempt"
     assert outcome["event"] == "outcome"
     assert outcome["outcome"] == "error"
+    assert outcome["error_code"] == "internal_error"
+    assert outcome["duration_ms"] is None
     assert outcome["correlation_id"] == CID
 
 
