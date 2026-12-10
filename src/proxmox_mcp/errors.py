@@ -404,6 +404,26 @@ def _declared_field(loc: tuple[int | str, ...], err_type: str) -> str | None:
 
 
 _MIN_VALUE_LEN: Final = 16  # room for a little text plus the truncation marker
+_REDACT_WINDOW: Final = 4096
+"""Characters kept after cleaning and *before* redaction; the final clip comes after."""
+
+
+def _clean_redacted(text: str, max_len: int) -> str:
+    """Sanitize upstream text, mask the server's own secrets, then clip (SR-20, SR-23).
+
+    Order matters. Redaction runs on the cleaned but still wide text, so a
+    secret is masked whole before the clip can cut it in half (a clipped
+    secret prefix would no longer match). Cleaning comes first because
+    stripping invisible characters or NFKC-normalizing could otherwise
+    reassemble a secret that a hostile upstream had split. The raw text is
+    redacted too, so nothing depends on cleaning to be recognised.
+    """
+    # Imported here: logsetup imports this module (ProxmoxMCPError) at load time.
+    from proxmox_mcp.logsetup import redact_text
+
+    raw = redact_text(text[: _REDACT_WINDOW * 4])
+    wide = redact_text(sanitize_text(raw, max_len=_REDACT_WINDOW))
+    return sanitize_text(wide, max_len=max_len)
 
 
 def _sanitize_upstream_errors(raw: object) -> dict[str, str]:
@@ -416,11 +436,11 @@ def _sanitize_upstream_errors(raw: object) -> dict[str, str]:
             break
         if not isinstance(key, str) or not isinstance(value, str):
             continue
-        k = sanitize_text(key, max_len=_UPSTREAM_KEY_MAX)
+        k = _clean_redacted(key, _UPSTREAM_KEY_MAX)
         budget = min(UPSTREAM_DETAIL_MAX, remaining - len(k))
         if not k or budget < _MIN_VALUE_LEN:
             continue
-        v = sanitize_text(value, max_len=budget)
+        v = _clean_redacted(value, budget)
         out[k] = v
         remaining -= len(k) + len(v)
     return out

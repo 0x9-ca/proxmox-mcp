@@ -523,3 +523,60 @@ async def test_task_log_malformed(
         "pve_get_task_log", {"node": "pve1", "upid": upid, "start": 0, "limit": 10}
     )
     assert h.error_code(result) == "upstream_invalid_data"
+
+
+# ---------------------------------------------------------------- task guest ID (T-077)
+
+_TASK_TOOLS = [
+    ("pve_get_task_status", {}),
+    ("pve_get_task_log", {"start": 0, "limit": 10}),
+]
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+async def test_task_of_allowed_guest_passes(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any]
+) -> None:
+    task = fake_pve.add_task("pve1", "qmstart", "100")
+    h = harness(allowed_vmids=[100])
+    h.ok(await h.call(tool, {"node": "pve1", "upid": task.upid, **extra}))
+    assert len(fake_pve.requests) == 1
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+async def test_task_of_disallowed_guest_refused_without_request(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any]
+) -> None:
+    task = fake_pve.add_task("pve1", "qmstart", "101")
+    h = harness(allowed_vmids=[100])
+    result = await h.call(tool, {"node": "pve1", "upid": task.upid, **extra})
+    assert h.error_code(result) == "target_not_allowed"
+    fake_pve.assert_no_requests()
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+async def test_node_level_task_unaffected_by_vmid_allowlist(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any]
+) -> None:
+    task = fake_pve.add_task("pve1", "aptupdate", "")
+    h = harness(allowed_vmids=[100])
+    h.ok(await h.call(tool, {"node": "pve1", "upid": task.upid, **extra}))
+    assert len(fake_pve.requests) == 1
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+@pytest.mark.parametrize("task_id", ["99", "0", "1000000000", "9" * 30])
+@pytest.mark.parametrize("allow", [None, [100]])
+async def test_task_with_malformed_guest_id_refused(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tool: str,
+    extra: dict[str, Any],
+    task_id: str,
+    allow: list[int] | None,
+) -> None:
+    upid = make_upid("pve1", "qmstart", task_id)
+    h = harness(allowed_vmids=allow) if allow else harness()
+    result = await h.call(tool, {"node": "pve1", "upid": upid, **extra})
+    assert h.error_code(result) == "target_not_allowed"
+    fake_pve.assert_no_requests()

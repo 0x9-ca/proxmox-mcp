@@ -3,6 +3,7 @@
 import asyncio
 import traceback
 import uuid
+from collections.abc import Iterator
 
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -312,3 +313,47 @@ def test_permission_denied_distinct_from_auth_error() -> None:
     assert isinstance(payload, dict)
     assert payload["code"] == "permission_denied"
     assert "PermissionDenied" in e.__all__
+
+
+_SECRET = "9f3c1d2e-aaaa-4bbb-8ccc-0123456789ab"  # noqa: S105
+
+
+@pytest.fixture
+def registered_secret() -> Iterator[str]:
+    from proxmox_mcp import logsetup
+
+    logsetup.register_redaction_literal(_SECRET)
+    yield _SECRET
+    logsetup._clear_registered_secrets()
+
+
+def _detail(raw: dict[str, str]) -> dict[str, str]:
+    return e.UpstreamError(status=500, upstream_errors=raw).upstream_errors
+
+
+def test_upstream_text_redacts_registered_secret_and_header(registered_secret: str) -> None:
+    out = _detail(
+        {
+            "_reason": f"echo {registered_secret}",
+            "p": f"PVEAPIToken=root@pam!t={registered_secret} bad",
+            registered_secret: "key reflects secret",
+        }
+    )
+    blob = " ".join([*out.keys(), *out.values()])
+    assert registered_secret not in blob
+    assert "PVEAPIToken=root" not in blob
+    assert "***" in blob
+
+
+def test_upstream_secret_split_by_invisible_chars_is_redacted(registered_secret: str) -> None:
+    split = registered_secret[:10] + "​" + registered_secret[10:]
+    out = _detail({"p": f"x {split} y"})
+    assert registered_secret not in out["p"]
+    assert split not in out["p"]
+
+
+def test_upstream_secret_at_clip_boundary_does_not_leak_prefix(registered_secret: str) -> None:
+    # The secret straddles the 512-char clip; redaction must happen before the clip.
+    filler = "a" * (e.UPSTREAM_DETAIL_MAX - 20)
+    out = _detail({"p": filler + registered_secret + " tail"})
+    assert registered_secret[:8] not in out["p"]

@@ -121,7 +121,7 @@ MCP servers are thin, permissive wrappers; this one must not be.
 **D-13 (2026-12-10) — git workflow (user direction):**
 - `main` only receives milestone merges after the Security gate passes and `make check` is green.
 - Each milestone has an integration branch (`m2`, `m3`, ...) cut from `main`.
-- **Each agent works in its own git worktree on its own branch**, named `<milestone>/T-xxx-short-desc` (e.g. `m2/T-053-storage-tools`), cut from the current integration branch. No more shared working tree.
+- **Each agent works in its own git worktree on its own branch**, named `<milestone>-T-xxx-short-desc` (e.g. `m2-T-053-storage-tools`; a `m2/...` name is impossible while the `m2` branch exists), cut from the current integration branch. No more shared working tree.
 - Agents **commit** their own work: small, logical commits; imperative subject ≤ 72 chars referencing the task ID (`T-053: add pve_list_storage`); body says what/why and lists SRs touched; end with the attribution trailer `Co-Authored-By: Claude <noreply@anthropic.com>`. Never commit secrets, `.coverage`, caches or scratch files. Never `git push`, never force-push, never rewrite shared history, never edit git config.
 - Before reporting done: rebase on the latest integration branch, run `make check` in the worktree, and report the branch name and head commit.
 - The manager reviews and merges task branches into the integration branch (`--no-ff`), resolving conflicts, and is the only one who pushes. The integration branch is pushed to GitHub after each merge (user direction).
