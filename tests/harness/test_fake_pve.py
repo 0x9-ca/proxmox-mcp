@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import socket
 from typing import Any
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
+from proxmox_mcp.auth import ApiToken, TokenId
+from proxmox_mcp.client import ProxmoxClient
+from proxmox_mcp.config import Settings
+from proxmox_mcp.errors import UpstreamError
 from tests.fakes.pve import (
     Delay,
     FakePVE,
@@ -370,12 +374,23 @@ async def test_oversized_full_read_and_lying_length(
     ],
 )
 async def test_non_json_bodies(
-    fake_pve: FakePVE, pve_client: httpx2.AsyncClient, content: str | bytes, ctype: str | None
+    fake_pve: FakePVE, content: str | bytes, ctype: str | None
 ) -> None:
     fake_pve.inject(RawBody(content, ctype), path="/version")
-    resp = await pve_client.get("/version")
-    with pytest.raises((json.JSONDecodeError, UnicodeDecodeError)):
-        json.loads(resp.content)
+    expected = content.encode() if isinstance(content, str) else content
+    async with fake_pve.client() as http:
+        resp = await http.get("/version")
+    assert resp.status_code == 200
+    assert resp.content == expected
+    assert resp.headers.get("content-type") == ctype
+    # The real client must refuse this response as a data error, not parse it.
+    settings = Settings.model_validate(
+        {"base_url": "https://pve.test:8006", "token_id": "mcp@pve!harness"}
+    )
+    token = ApiToken(token_id=TokenId("mcp@pve!harness"), secret=SecretStr("harness-secret"))
+    async with ProxmoxClient(settings, token, transport=fake_pve.transport) as client:
+        with pytest.raises(UpstreamError):
+            await client.get_version()
 
 
 async def test_set_json_overrides_route(fake_pve: FakePVE, pve_client: httpx2.AsyncClient) -> None:
