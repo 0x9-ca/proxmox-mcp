@@ -11,6 +11,7 @@ by behaviour (refusal plus zero requests), not by where the check lives.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -656,14 +657,25 @@ async def test_missing_arguments_rejected_before_request(
     fake_pve.assert_no_requests()
 
 
+_CORRELATION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _without_correlation_id(res: Any) -> tuple[str, str]:
+    """Structured content and text of an error result, with the random correlation id removed."""
+    structured = json.dumps(res.structured_content, sort_keys=True)
+    text = "".join(c.text for c in res.content if hasattr(c, "text"))
+    return _CORRELATION_ID.sub("<id>", structured), _CORRELATION_ID.sub("<id>", text)
+
+
 async def test_denied_response_does_not_reveal_guest_existence(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
     hn = harness(allowed_vmids=[200])
-    real = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 201})  # hidden
-    ghost = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 4242})  # absent
+    real = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 201})  # exists, hidden
+    ghost = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 4242})  # does not exist
     assert hn.error_code(real) == hn.error_code(ghost) == "target_not_allowed"
-    assert "201" not in json.dumps(real.structured_content)
+    # Hidden and absent guests are indistinguishable once the random correlation id is removed.
+    assert _without_correlation_id(real) == _without_correlation_id(ghost)
     fake_pve.assert_no_requests()
 
 
