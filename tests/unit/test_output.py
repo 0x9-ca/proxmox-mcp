@@ -3,8 +3,7 @@
 Every control-character and prompt-injection payload from the hostile corpus
 goes through the sanitizers, the projection helpers and the pydantic output
 models. The 7 corpus payloads marked ``sr23: false`` (invisible characters
-SR-23 does not list) are *expected to be stripped* too. Those output.py lets
-through are strict xfails naming the code points.
+SR-23 does not list) are *expected to be stripped* too.
 """
 
 from __future__ import annotations
@@ -75,24 +74,12 @@ def test_tag_smuggled_instruction_removed() -> None:
 
 
 SR23_FALSE = {i.id: i for i in h.control_strings() if not i.sr23}
-# Payload ids that output.py lets through. Each one gets a strict xfail naming the bug.
-# Empty since output.py added the default-ignorable table (Hangul fillers were the last).
-SURVIVORS: dict[str, str] = {}
 
 
 @pytest.mark.parametrize("multiline", [False, True], ids=["single", "multi"])
 @pytest.mark.parametrize(
     "item",
-    [
-        pytest.param(
-            i,
-            id=i.id,
-            marks=[pytest.mark.xfail(strict=True, reason=SURVIVORS[i.id])]
-            if i.id in SURVIVORS
-            else [],
-        )
-        for i in SR23_FALSE.values()
-    ],
+    [pytest.param(i, id=i.id) for i in SR23_FALSE.values()],
 )
 def test_unlisted_invisible_chars_expected_stripped(item: h.HostileString, multiline: bool) -> None:
     out = o.sanitize_text(item.value, max_len=o.FREE_TEXT_MAX, multiline=multiline)
