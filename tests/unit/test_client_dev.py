@@ -455,6 +455,34 @@ async def test_preread_body_over_cap(secret_canary: SecretCanary) -> None:
         assert isinstance(await _fail(c.request(EndpointId.NODES)), ResponseTooLarge)
 
 
+@pytest.mark.parametrize("length_header", ["lying", "absent"])
+async def test_in_memory_body_over_cap_without_true_content_length(
+    secret_canary: SecretCanary, length_header: str
+) -> None:
+    """An already-read body over the cap is refused when Content-Length does not say so.
+
+    The declared-length check and the streamed-read check cannot see this body (the header
+    is false or missing, and the body is already in memory), so only the in-memory length
+    check catches it.
+    """
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        body = b'{"data": "' + b"A" * (CAP * 2) + b'"}'
+        response = httpx2.Response(200, headers={"Content-Type": "application/json"}, content=body)
+        if length_header == "lying":
+            response.headers["Content-Length"] = "10"
+        else:
+            del response.headers["Content-Length"]
+        return response
+
+    async with ProxmoxClient(
+        make_settings(max_response_bytes=CAP),
+        make_token(secret_canary),
+        transport=httpx2.MockTransport(handler),
+    ) as c:
+        assert isinstance(await _fail(c.request(EndpointId.NODES)), ResponseTooLarge)
+
+
 @pytest.mark.parametrize(
     ("content", "content_type"),
     [
