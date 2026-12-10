@@ -89,6 +89,7 @@ def toml_str(value: str) -> str:
 def test_minimal_file_gives_secure_defaults(write_config: WriteConfig) -> None:
     s = load_text(write_config, BASE)
     assert s.base_url == "https://pve.example.com:8006"
+    assert s.host == "pve.example.com"
     assert s.api_url == "https://pve.example.com:8006/api2/json"
     assert s.tier is Tier.READ
     assert s.allowed_nodes is None
@@ -128,7 +129,20 @@ def test_minimal_env_only_config() -> None:
         }
     )
     assert s.base_url == "https://10.0.0.5:8006"
+    assert s.host == "10.0.0.5"
+    # The secure defaults hold on the env-only path too, not just via a file.
     assert s.tier is Tier.READ
+    assert s.allowed_nodes is None
+    assert s.allowed_vmids is None
+    assert s.ca_bundle is None
+    assert s.proxy is None
+    assert s.tls_insecure_skip_verify is False
+    assert s.tls_verify is True
+    assert s.i_understand_tls_risk is False
+    assert s.include_untrusted_text is False
+    assert s.confirm_destructive is ConfirmMode.REQUIRE
+    assert s.allow_overprivileged_token is False
+    assert s.security_warnings() == ()
 
 
 @pytest.mark.parametrize("missing", ["base_url", "token_id"])
@@ -236,6 +250,11 @@ def test_unknown_env_vars_are_fatal(write_config: WriteConfig, name: str) -> Non
     # A well-formed unknown name may be named; anything odd must not be echoed.
     if not re.fullmatch(r"PROXMOX_MCP_[A-Z][A-Z0-9_]{0,63}", name):
         assert_quiet_error(err)
+
+
+def test_unknown_env_var_well_formed_name_is_named(write_config: WriteConfig) -> None:
+    err = config_error(write_config, BASE, {"PROXMOX_MCP_TEIR": "lifecycle"})
+    assert "PROXMOX_MCP_TEIR" in str(err)
 
 
 def test_unknown_env_var_value_not_echoed(write_config: WriteConfig) -> None:
@@ -651,6 +670,11 @@ def test_every_weakening_setting_is_warned(
     assert any(needle in w for w in s.security_warnings())
 
 
+def test_confirm_destructive_client_parses(write_config: WriteConfig) -> None:
+    s = load_text(write_config, BASE + 'confirm_destructive = "client"\n')
+    assert s.confirm_destructive is ConfirmMode.CLIENT
+
+
 def test_warnings_and_summary_logged_at_load(
     write_config: WriteConfig, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -778,7 +802,7 @@ BOUNDS: dict[str, tuple[list[str], list[str]]] = {
     ),
     "timeout_read": (["300", "0.5"], ["0", "300.5", "301", "inf", "nan", "false", '"30"']),
     "timeout_write": (["60", "0.1"], ["0", "60.01", "61", "inf", '"10"']),
-    "timeout_pool": (["30", "0.1"], ["0", "30.5", "inf", "nan"]),
+    "timeout_pool": (["30", "0.1"], ["0", "-1", "30.5", "inf", "nan"]),
     "max_concurrent_requests": (["1", "16"], ["0", "17", "-1", "4.0", "true", '"4"']),
     "max_response_bytes": (["1024", "67108864"], ["1023", "67108865", "0", "1e6", '"4194304"']),
     "max_list_items": (["1", "10000"], ["0", "10001", "-5", "1.5", "false"]),

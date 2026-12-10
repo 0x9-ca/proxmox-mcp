@@ -13,6 +13,7 @@ subprocess) and checks the work stays bounded on hostile input.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import logging
 import os
@@ -247,6 +248,19 @@ def test_stdout_handlers_removed_and_nothing_on_stdout(
     out, err = capfd.readouterr()
     assert out == ""
     assert "hello" in err
+
+
+def test_non_stdout_handlers_survive_configure(configured: SecretCanary) -> None:
+    root = logging.getLogger()
+    keep = [logging.StreamHandler(io.StringIO()), logging.NullHandler()]
+    for handler in keep:
+        root.addHandler(handler)
+    try:
+        configure_logging(logging.DEBUG)
+        assert all(handler in root.handlers for handler in keep)
+    finally:
+        for handler in keep:
+            root.removeHandler(handler)
 
 
 def test_configure_is_idempotent(capfd: pytest.CaptureFixture[str]) -> None:

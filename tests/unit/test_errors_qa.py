@@ -103,16 +103,18 @@ def test_to_client_shape(cls: type[e.ProxmoxMCPError]) -> None:
 def test_correlation_ids_unique_and_validated() -> None:
     ids = {e.InternalError().correlation_id for _ in range(500)}
     assert len(ids) == 500
+    assert all(uuid.UUID(cid).version == 4 for cid in ids)  # generated ids are v4
     for bad in ["", "short", "has space-1234", "abc\n12345678", "x" * 65, "ü" * 10, "a/b-12345678"]:
         exc = e.InternalError(correlation_id=bad)
         assert exc.correlation_id != bad
-        uuid.UUID(exc.correlation_id)
+        assert uuid.UUID(exc.correlation_id).version == 4  # replacement ids are v4
     assert e.InternalError(correlation_id="req-12345678").correlation_id == "req-12345678"
 
 
 @pytest.mark.parametrize("status", [True, False, 0, 99, 600, -1, 10**20])
 def test_bad_http_status_dropped(status: int) -> None:
     exc = e.UpstreamError(status=status)
+    assert exc.http_status is None
     assert "http_status" not in exc.to_client()["error"]  # type: ignore[operator]
 
 

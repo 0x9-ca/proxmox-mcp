@@ -267,6 +267,23 @@ def test_build_path_rejects_corpus_node(item: h.HostileValue) -> None:
         v.build_path("/nodes/{node}/qemu", node=item.value)
 
 
+@pytest.mark.parametrize(
+    "node",
+    [
+        "pve\x001",
+        "pve1\u202e",
+        "\uff11\uff10\uff10",  # fullwidth "100"
+        "pv\u00e91",
+        "a?b",
+        "a#b",
+        "a:b",
+    ],
+)
+def test_build_path_rejects_dev_only_nodes(node: str) -> None:
+    with pytest.raises(InputValidationError):
+        v.build_path("/nodes/{node}/qemu", node=node)
+
+
 def test_build_path_encodes_reserved_chars_in_upid() -> None:
     upid = "UPID:pve1:00001234:00ABCDEF:6757A2C0:qmstart:a?b#c&d=e+f;g@h!:root@pam:"
     path = v.build_path("/nodes/{node}/tasks/{upid}/status", node="pve1", upid=upid)
