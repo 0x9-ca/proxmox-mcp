@@ -59,8 +59,10 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
         assert secret_canary.secret not in err.getvalue()
         # read tier: some tools are registered, and none above the tier (SR-33 tier gate)
         assert started.tools
-        by_name = {sp.name: sp for sp in REGISTRY.specs}
-        assert all(started.settings.tier.allows(by_name[n].tier) for n in started.tools)
+        assert set(started.tools) == {
+            sp.name for sp in REGISTRY.specs if started.settings.tier.allows(sp.tier)
+        }
+        assert any(not started.settings.tier.allows(sp.tier) for sp in REGISTRY.specs)
         async with Client(started.server) as c:
             caps = c.server_capabilities
             assert caps is not None
