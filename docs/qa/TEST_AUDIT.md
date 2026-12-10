@@ -526,18 +526,20 @@ Status of every work package after the re-review (see "Re-review of worker branc
 | WP-C | T-080 | Closed (T-080, m2 904550f); the per-file fixtures were removed by w4. |
 | WP-A, WP-AU, WP-O, WP-E1 | w1 bef8741 | Accepted. Merged into m2 in 2dabfdc. |
 | WP-EP, WP-P, WP-T, WP-H, WP-S | w2 17a1819 | Accepted. Merged into m2 in bdf1b65. |
-| WP-CFG | w3 71a144b | Sent back: flaky `test_env_value_syntax`. |
-| WP-V | w3 11d80c3 | Sent back: remove the early return in the UPID property test. |
-| WP-L | w4 b088750, 98a4df1 | Accepted. Awaiting merge (w4 head 8b11a35). |
-| WP-CL | w4 f2de09b, 8b11a35 | Accepted at 8b11a35 (second review, after the send-back). Awaiting merge. |
-| WP-I | w4 5634d0d | Accepted; M3 re-check. Awaiting merge (w4 head 8b11a35). |
+| WP-CFG | w3 71a144b, 15fc800 | Accepted at 15fc800 (second review, after the send-back for the flaky `test_env_value_syntax`). Awaiting merge. |
+| WP-V | w3 11d80c3, 15fc800 | Accepted at 15fc800 (the early return in the UPID property test is gone). Awaiting merge. |
+| WP-L | w4 b088750, 98a4df1 | Accepted. Merged into m2 in 6fefce1. |
+| WP-CL | w4 f2de09b, 8b11a35 | Accepted at 8b11a35 (second review, after the send-back). Merged into m2 in 6fefce1. |
+| WP-I | w4 5634d0d | Accepted; M3 re-check. Merged into m2 in 6fefce1. |
 | WP-SRV | w5 f177233 | Accepted. Merged into m2 in 7ddad13. |
-| WP-R2 | qa-w9 | New (batch-1 deletion gap). In progress. |
-| WP-R1, WP-R3, WP-R4 | waiting | New (batch-1 deletion gaps). Wait for the w3 and w4 merges (they own the same files). |
-| WP-F1 | qa-w6 | New, P1 (flaky tools tests). Fix first, then WP-TC3. |
-| WP-TC3 | qa-w6 (after WP-F1) | New (batch 2). |
-| WP-TC1 | qa-w7 | New (batch 2). |
-| WP-TC2, WP-TB | qa-w8 | New (batch 2). |
+| WP-R2 | qa-w9 475e703 | Accepted (restores 4 audit/auth cases; see "w9"). Awaiting merge. The worker was stopped; the branch is final. |
+| WP-R4 | qa-w10 c9f2f26 | **Sent back** (see "w10"): the `__cause__ is None` assert (pre-existing) cannot detect a missing `from None`. Everything else accepted. |
+| WP-R1, WP-R3 | waiting | New (batch-1 deletion gaps). Unblocked once w3 (15fc800) is merged; w1 and w4 are already in. |
+| WP-F1 | qa-w6 0cb0441, 5c5cd43 | Accepted (P1 flake closed; see "w6"). Awaiting merge together with WP-TC3. |
+| WP-TC3 | qa-w6 5c5cd43 | Accepted (see "w6"). Awaiting merge. The remaining `SAFE_ERRORS` users are the new WP-TC3b. |
+| WP-TC3b | not started | New (found while reviewing w6): three tolerant tests still using `SAFE_ERRORS`. |
+| WP-TC1 | qa-w7 9418d18 | New (batch 2). Delivered; review queued. |
+| WP-TC2, WP-TB | qa-w8 50ca468 | New (batch 2). Delivered; review queued. |
 
 ### WP-C. Logging global-state isolation (conftest)
 * Files: `tests/conftest.py` (owned by dev-m2-testspeed; start after their merge), then
@@ -886,6 +888,23 @@ Status of every work package after the re-review (see "Re-review of worker branc
   see the 404 test fail. `tools/qemu_read.py` and `tools/lxc_read.py` stay above 90%.
 * Model: sonnet.
 
+### WP-TC3b. qemu and lxc: three remaining tolerant tests (found while reviewing w6)
+* Files: `tests/tools/test_qemu_read.py`, `tests/tools/test_lxc_read.py`. Owner: qa-w6 (same files, so after
+  w6 is merged).
+* Tests (3): `test_qemu_read.py::test_description_wrong_type_is_safe`,
+  `test_lxc_read.py::test_description_wrong_type_is_safe`, `test_lxc_read.py::test_config_numeric_fields_wrong_type_safe`.
+* Wrong: each is `if res.is_error: assert code in SAFE_ERRORS else: _assert_clean(...)`, so a wrong-type
+  description or numeric config value may be refused with any listed code or accepted, and the test cannot
+  fail when the behaviour flips between the two.
+* Rewrite must assert: the observed outcome per input (`None`, `5`, `["a"]`, `{"a": "b"}`, `True` for the
+  description; the 6 bad values for each numeric key), either the exact error code or the exact clean
+  output, with the table of outcomes written next to the test as `SECOND_ORDER_OUTCOME` is. Then delete the
+  `SAFE_ERRORS` constant from both files. `tests/tools/test_cluster.py` lines 288 and 310 also use
+  `SAFE_ERRORS`; those belong to WP-TC1 (w7).
+* Acceptance: the two files pass alone and under `-n 4`; a mutation that makes the product accept a wrong
+  type it now refuses (or refuse one it accepts) fails the matching case.
+* Model: sonnet.
+
 ## Re-review of worker branches
 
 Method for every branch: read `git diff m2...<branch>`, extract the branch head with `git archive` into a
@@ -900,9 +919,13 @@ Sign-off summary:
 |---|---|---|
 | m2-T-079-wp-w1 (bef8741) | WP-AU, WP-A, WP-O, WP-E1 | Accepted. Closes the `test_token_repr_str_dump_hide_secret` gap. Merged in 2dabfdc. |
 | m2-T-079-wp-w2 (17a1819) | WP-EP, WP-P, WP-T, WP-H, WP-S | Accepted. Merged in bdf1b65. |
-| m2-T-079-wp-w3 (11d80c3) | WP-CFG, WP-V | **Sent back**: one real flake in WP-CFG, one small change in WP-V. |
-| m2-T-079-wp-w4 (8b11a35; first reviewed at 98a4df1) | WP-L, WP-CL, WP-I | All accepted at 8b11a35. WP-CL was sent back at 98a4df1 and reworked in 8b11a35. Awaiting merge. |
+| m2-T-079-wp-w3 (15fc800; first reviewed at 11d80c3) | WP-CFG, WP-V | **Accepted at 15fc800.** Sent back at 11d80c3 (one real flake in WP-CFG, one early return in WP-V); both fixed. Awaiting merge. |
+| m2-T-079-wp-w4 (8b11a35; first reviewed at 98a4df1) | WP-L, WP-CL, WP-I | All accepted at 8b11a35. WP-CL was sent back at 98a4df1 and reworked in 8b11a35. Merged in 6fefce1. |
 | m2-T-079-wp-w5 (f177233) | WP-SRV, WP-C | Accepted. WP-C is closed by T-080. Merged in 7ddad13. |
+| m2-T-079-wp-w6 (5c5cd43) | WP-F1, WP-TC3 | **Accepted.** Closes the P1 flake. Merge both commits together. One follow-up WP (WP-TC3b). Two pins are pending Security. |
+| m2-T-079-wp-w9 (475e703) | WP-R2 | Accepted. 4 restored cases, each mutation-checked except the data-only file modes. |
+| m2-T-079-wp-w10 (c9f2f26) | WP-R4 | **Sent back**: one assertion change (`__cause__ is None` to `__suppress_context__ is True`). The other restored cases are accepted. |
+| m2-T-079-wp-w8 (50ca468), m2-T-079-wp-w7 (9418d18) | WP-TC2, WP-TB; WP-TC1 | Review queued. |
 
 All touched files pass alone and under `-n 4` on every branch (counts in the per-branch tables).
 
@@ -974,6 +997,16 @@ Deletions made by this branch, recorded with survivors:
 | tests/unit/test_validation_dev.py::test_build_path_requires_exact_segments | duplicate | tests/unit/test_validation.py::test_build_path_programming_errors (`/nodes/{node}/qemu/{vmid}` with one segment; `/nodes/{node}` with an extra one) | deleted in 11d80c3 |
 | tests/unit/test_validation_dev.py::test_pydantic_rejects | duplicate | tests/unit/test_validation.py::test_pydantic_strict_rejects (every patch present; `node: 5` is covered by `node: 1`) | deleted in 11d80c3 |
 
+**Second review at 15fc800 (accepted).** The commit touches only `test_config_dev.py` and `test_validation_dev.py`.
+
+| Item | Resolution |
+|---|---|
+| `test_env_value_syntax` flake | Rewritten in 15fc800: the correlation id is stripped with `re.sub(r"\s*\[correlation_id=[^\]]*\]", "", str(info.value))` before the checks; the `PROXMOX_MCP_<KEY>` name must be present and the raw value absent. **Measured here: 50 runs alone and 50 under `-n 4`, 100 of 100 passed** (the old assertion failed 3 of 20). Mutations: an integer error message that echoes the raw value fails `[MAX_LIST_ITEMS-5e2]` and `[MAX_LIST_ITEMS--5]`; dropping `{name}` from the bool error fails `[INCLUDE_UNTRUSTED_TEXT-yes]`. |
+| `test_upid_property_parsed_upids_are_path_safe` | Rewritten in 15fc800: the `try/except InputValidationError: return` is gone, so the path-safety asserts always run. Mutation: making `build_path` always refuse (`if not text or True:`) fails this test, which the old early return would have masked. |
+| Checks | `ruff check` on both files passes. Alone: test_config_dev 93, test_config 581 (1 root-only skip), test_validation 211, test_validation_dev 183. The four files together under `-n 4`: 1068 passed, 1 skipped. |
+
+WP-R1 and WP-R3 are unblocked once this branch is merged.
+
 ### w4: m2-T-079-wp-w4 at 8b11a35 (WP-L b088750, WP-CL f2de09b and 8b11a35, WP-I 5634d0d)
 
 First review (98a4df1), alone and under `-n 4`: logsetup 105 + 41, client_dev 107, client_qa 2, stdio smoke 26;
@@ -1002,13 +1035,57 @@ Alone and under `-n 4`: server_dev 38, server_qa 32, canary 17, integration 26; 
 | WP-SRV `test_server_client_locate_guest`, `test_serve_closes_client_on_exit`, `test_main_unconfigured_*`, `test_main_config_failure_exit_code`, QA `test_failure_after_registration_closes_audit_and_reraises`, `test_main_startup_error_prints_safe_message_only` | Rewritten in 5f5b4d2: `UpstreamDataError`; `ProxmoxClient.aclose` spy; the unconfigured test is now `test_main_unconfigured_is_inert`; `correlation_id=` kept as the stable token. Mutations: dropping `audit.close()` or `client.aclose()` from the `startup` failure path each fail `test_failure_after_registration_closes_audit_and_reraises`. |
 | WP-C (logging isolation) | **Closed by T-080** (autouse `_logging_isolation` in `tests/conftest.py`, in m2 at 904550f). The two private `_restore_logging` fixtures are removed by w4. Verified here: the full suite, `tests/harness/test_canary.py` and `tests/integration` pass alone and under `-n 4`. |
 
+### w6: m2-T-079-wp-w6 at 5c5cd43 (WP-F1 0cb0441, WP-TC3 5c5cd43)
+
+Based on m2 7ddad13; touches `test_qemu_read.py`, `test_lxc_read.py`, `test_lxc_read_dev.py`. Merge the two commits
+together: TC3 fixes a line-length problem that F1 introduced. Alone: qemu_read 226, lxc_read 250, lxc_read_dev 56
+passed; the three together under `-n 4`: 532 passed. `ruff check` and `ruff format --check` pass.
+
+| Finding | Resolution |
+|---|---|
+| WP-F1 `test_denied_response_does_not_reveal_guest_existence` (both files; the P1 flake) | Rewritten in 0cb0441: hidden and absent guests must give identical structured content and text once the uuid is replaced (`_without_correlation_id`); the dead `or` arm is gone. **Run here 200 times in one process (both files, 400 test executions): 0 failures** (the worker ran 100). Mutation: the denied message echoing the vmid (`TargetNotAllowed(f"Target {vmid} ...")` in `policy.py`) fails both tests. |
+| WP-TC3 `test_upstream_errors_are_safe` | Rewritten in 5c5cd43: exact code per behaviour (401 `auth_failed`, 403 `permission_denied`, 500 and 595 `upstream_error`, both timeouts `upstream_timeout`). Mutation: mapping 401 to `UpstreamError` fails 8 cases. |
+| WP-TC3 `test_404_for_missing_guest_is_safe` | Rewritten in 5c5cd43: one parametrized case per tool, the 404 is injected on the exact path, the code is `not_found`. **The old test could never see a 404** (the fake served 200 or 500 for an absent guest). Mutation: mapping 404 to `UpstreamError` fails the 4 cases. Added `test_pve_style_missing_guest_error_is_upstream_error`, which pins that PVE's real behaviour (500 for a missing guest) maps to `upstream_error`. |
+| WP-TC3 hostile list tests (`..._hostile_node_...`, `..._hostile_vmid_...`, `per_node_..._hostile_vmid_...`) | Rewritten in 5c5cd43: `== "upstream_invalid_data"`, the `response_too_large` alternative is gone. Mutation: skipping the node revalidation in `build_page` fails 18 cases across both files. |
+| WP-TC3 `test_fullwidth_node_from_upstream_rejected` | Rewritten in 5c5cd43: one outcome (filtered out, `([], 0)`). **Falsifiable, proven here** only by a two-layer mutation: in `filter_by_allowlist`, replacing `NodeName(...)` with an NFKC fold of the raw value fails both tests. Single-layer mutations (folding inside `Settings.node_allowed` alone) pass because `NodeName(...)` already refuses the fullwidth text first: defence in depth, not a gap. |
+| WP-TC3 `test_second_order_wrong_type_corpus_no_followup` | Rewritten in 5c5cd43: a table `SECOND_ORDER_OUTCOME` per corpus id. **Found a real vacuity in the lxc copy**: the corpus is qemu-typed and `list_containers` keeps only `type == "lxc"`, so every cluster-resources case was filtered to an empty list and passed; the rewrite retypes the items as `lxc`. Mutation: skipping the node revalidation fails both copies of the test. The `resources_duplicate_vmid` case pins that duplicates are listed, not collapsed (`total == 2`); a tolerant pin, noted for Security with the items below. |
+| WP-TC3 `test_malformed_bodies_are_safe` | Rewritten in 5c5cd43: each hostile body is classified exactly (`MALFORMED_INVALID_DATA`, `MALFORMED_UPSTREAM_ERROR`, `MALFORMED_PARSEABLE`), and an unclassified body fails the test, so a new corpus entry cannot go unnoticed. **The `MALFORMED_PARSEABLE` pins (`duplicate_keys`, `duplicate_data_key`, `escaped_lone_surrogate`, `escaped_nul`) accept clean output on the status and config routes. Pending Security decision (T-065 item 1, all single-object routes); do not treat them as settled.** |
+| WP-TC3 `test_lxc_read_dev.py::test_get_container_config_drops_lxc_raw_and_secrets` (coordinator: no mutation proof) | Rewritten in 5c5cd43: slot set compared sorted. **Proven here:** the disk pattern `rootfs|mp[0-9]{1,3}` reduced to `rootfs` fails it; making a hook script leak through `features` fails it. A `hwaddr` allowlist mutation in `nic_record` passes: the output model drops unknown NIC keys, so that line is defence in depth (the sibling `test_get_container_config` asserts `hwaddr` and `BC:24` are absent). |
+| Coordinator question: `SAFE_ERRORS` users outside this WP | **Yes, a WP is needed: WP-TC3b** (above). `test_qemu_read.py` line 500 and `test_lxc_read.py` lines 487 and 1047 are the same tolerant pattern; `test_cluster.py` lines 288 and 310 belong to WP-TC1. |
+
+### w9: m2-T-079-wp-w9 at 475e703 (WP-R2)
+
+Based on m2 7ddad13; touches `tests/unit/test_audit.py` and `tests/unit/test_auth.py` only. Alone: audit 140,
+auth 300 (1 skip); the two files under `-n 4`: 440 passed. The worker was stopped by the coordinator; the branch is final.
+
+| Restored case | Batch-1 deletion row it closes | Mutation evidence |
+|---|---|---|
+| `test_audit.py::test_attempt_and_outcome_records`: attempt `upid is None`, file-only logger writes nothing (stdout/stderr via `capfd`), `call.audit_degraded is False` | `test_audit_dev.py::test_attempt_and_outcome_records` (and `test_outcome_ok_returns_not_degraded` for the degraded flag) | Hard-wiring the attempt `upid` to `"UPID:x"` fails this test and one more; forcing `duration_ms` to 0 fails 3 tests including this one. |
+| `test_audit.py::test_forged_newline_vm_name_adds_no_line`: raw bytes all below 0x80 plus the line count | `test_audit_dev.py::test_forged_newline_yields_no_extra_line` | `ensure_ascii=False` fails `test_hostile_strings_cannot_forge_records[multilingual]` and `[combining_flood]` in the same file. **The worker's caveat is right**: the all-ASCII assert in this test alone cannot be falsified by a single-layer mutation. **Decision: keep it.** It is cheap, documents the ASCII contract, and the contract is guarded by the hostile-strings test, so this is not a vacuity finding. |
+| `test_audit.py::test_two_destinations_partial_write_closes_attempt`: outcome `error_code == "internal_error"`, `duration_ms is None` | `test_audit_dev.py::test_stderr_failure_closes_attempt_in_file_au2` | `duration_ms` forced to 0 fails it. |
+| `test_auth.py` rejected secret-file modes: `0o620` and `0o602` added | `test_auth_dev.py::test_secret_file_modes` | Not mutation-tested: the mode check is data in a parametrized list; a mode that is not refused fails the case directly. |
+
+### w10: m2-T-079-wp-w10 at c9f2f26 (WP-R4)
+
+Based on m2 3d7202d; touches `tests/unit/test_tls.py` and `tests/unit/test_client_qa.py`. Alone: tls 43, client_qa 2;
+together under `-n 4`: 45 passed.
+
+| Restored case | Mutation evidence |
+|---|---|
+| `test_bad_bundle_content` gains a well-formed PEM block with an invalid body. **Coordinator question: does it add coverage beyond the existing bad-bundle cases?** Yes, as an input class: the truncated, DER and NUL cases are rejected at PEM framing, this one parses the framing and fails inside the certificate decoder. It reaches the same `except` line in `_load_ca_bundle`, so the proof that the test checks the `__cause__` contract is the bare-`raise` mutation. | Replacing `raise TLSError(...) from None` with a bare `raise` in `tls._load_ca_bundle` fails 8 cases including the new PEM one, but only because the exception class changes (the `pytest.raises(TLSError)` fails). **Sent back:** the `assert info.value.__cause__ is None` (it predates this branch and the new PEM case inherits it; one place) cannot detect a missing `from None`, because `raise X` inside an `except` sets `__context__`, not `__cause__`, so `__cause__` is `None` either way (removing only `from None` leaves all 43 tests green). **Feedback to relay:** assert `info.value.__suppress_context__ is True` instead. Checked here: with that assertion, removing `from None` from `_load_ca_bundle` fails 6 cases, including the new PEM one. |
+| `test_verifying_context_prints_nothing` now calls `build_ssl_context(None, False)` (with `contextlib.suppress(TLSError)` for hosts without a system CA store, which answers the coordinator's second question: fine) | A `print` on the success path of `_load_system_store` fails it. A print only on the failure path cannot fail it on a host that has a store, so the test is only partly effective on a store-less host; accepted. |
+| CL-1 `test_cl1_unterminated_quote_string_body_is_rejected`: `UpstreamError` with `http_status == status` | Passing `status=None` in the `_map_status` error (500 case) fails `[500]`; passing `status=None` in the invalid-JSON branch fails `[200]`. The `JSONLimitError` branch is not reached by any of the three payloads, so it is not covered by this test (it is covered by the JSON-limit tests elsewhere). |
+
 ## Merge record
 
 * m2 d080a5a: this branch (batches 1 and 2), as handed back at 2e00c00.
 * m2 2dabfdc: w1. m2 bdf1b65: w2. m2 7ddad13: w5.
-* Not merged yet: w4 (accepted at 8b11a35), w3 (sent back; rework pending).
-* Newer packages: qa-w6 WP-F1 then WP-TC3; qa-w7 WP-TC1; qa-w8 WP-TC2 and WP-TB; qa-w9 WP-R2.
-  WP-R1, WP-R3 and WP-R4 wait for the w3 and w4 merges.
+* m2 6fefce1: w4 (accepted at 8b11a35); m2 3d7202d: this branch at 0db142f.
+* Accepted, awaiting merge: w3 (15fc800), w6 (5c5cd43; merge 0cb0441 and 5c5cd43 together), w9 (475e703).
+* Sent back: w10 (c9f2f26), one assertion.
+* Review queued: w8 (50ca468), w7 (9418d18).
+* Packages and owners: qa-w6 WP-F1 then WP-TC3 (and WP-TC3b); qa-w7 WP-TC1; qa-w8 WP-TC2 and WP-TB;
+  qa-w9 WP-R2 (stopped, final); qa-w10 WP-R4. WP-R1 and WP-R3 are unblocked once w3 is merged.
 
 ## Counts
 
