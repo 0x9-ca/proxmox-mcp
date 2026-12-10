@@ -22,7 +22,6 @@ from pydantic import Field
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import TargetNotAllowed
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     UNTRUSTED_KEY,
@@ -146,7 +145,7 @@ class StorageContentList(ToolOutput):
     destructive=False,
     idempotent=True,
     open_world=False,
-    targets={"node": "node"},
+    targets={"node": "node", "vmid": "vmid"},  # vmid optional (D-14)
 )
 async def list_storage_content(
     env: ToolEnv,
@@ -155,8 +154,6 @@ async def list_storage_content(
     content: ContentType | None = None,
     vmid: VMID | None = None,
 ) -> StorageContentList:
-    if vmid is not None and not env.settings.vmid_allowed(int(vmid)):
-        raise TargetNotAllowed()  # before any request (SR-12)
     params: dict[str, str | int] = {}
     if content is not None:
         params["content"] = content
