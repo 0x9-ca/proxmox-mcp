@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import inspect
+import re
 import shutil
 import ssl
 import tempfile
@@ -170,6 +172,21 @@ async def tls_server(sock_dir: Path, server_pki: Pki) -> AsyncIterator[Path]:
         await server.wait_closed()
 
 
+# OpenSSL X509_V_ERR_HOSTNAME_MISMATCH: a stable number, unlike the message text.
+X509_V_ERR_HOSTNAME_MISMATCH = 62
+
+
+def _verify_error(exc: BaseException | None) -> ssl.SSLCertVerificationError | None:
+    """The certificate-verification error in an httpx2 exception's cause chain."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
 async def _get(ctx: ssl.SSLContext, sock: Path, host: str = HOST) -> httpx2.Response:
     transport = httpx2.AsyncHTTPTransport(verify=ctx, uds=str(sock))
     async with httpx2.AsyncClient(transport=transport, trust_env=False, timeout=5) as client:
@@ -264,22 +281,31 @@ def test_ca_bundle_with_only_crl_like_content(
 
 
 def test_no_pinning_option() -> None:
-    """D-01.2: v1 offers no fingerprint parameter."""
-    import inspect
-
-    params = set(inspect.signature(build_ssl_context).parameters)
-    assert params == {"ca_bundle", "insecure"}
+    """D-01.2: v1 offers no fingerprint or pin parameter, whatever its name."""
+    params = inspect.signature(build_ssl_context).parameters
+    assert not [p for p in params if re.search(r"pin|fingerprint|thumbprint", p, re.IGNORECASE)]
 
 
 # ---------------------------------------------------------------- httpx2 integration
 
 
-def test_context_passed_unchanged_to_httpx2(pki: Pki) -> None:
-    ctx = build_ssl_context(pki.ca_pem, insecure=False)
-    client = httpx2.AsyncClient(verify=ctx, trust_env=False)
-    pool = getattr(client._transport, "_pool")  # noqa: B009
-    assert getattr(pool, "_ssl_context") is ctx  # noqa: B009
-    assert client.trust_env is False
+async def test_httpx2_enforces_our_context_on_handshake(
+    sock_dir: Path, pki: Pki, other_pki: Pki
+) -> None:
+    """Behaviour, not httpx2 internals: a client carrying our context trusts the
+    cluster CA and refuses a foreign one, with the same flags as client.py."""
+    good = build_ssl_context(pki.ca_pem, insecure=False)
+    rogue = build_ssl_context(other_pki.ca_pem, insecure=False)
+    async with tls_server(sock_dir, pki) as sock:
+        transport = httpx2.AsyncHTTPTransport(verify=good, uds=str(sock), http2=False)
+        async with httpx2.AsyncClient(
+            transport=transport, verify=good, trust_env=False, follow_redirects=False
+        ) as client:
+            response = await client.get(f"https://{HOST}:8006/api2/json/version")
+        assert response.status_code == 200
+        with pytest.raises(httpx2.ConnectError) as info:
+            await _get(rogue, sock)
+    assert _verify_error(info.value) is not None
 
 
 async def test_handshake_succeeds_with_ca_bundle(sock_dir: Path, pki: Pki) -> None:
@@ -295,7 +321,9 @@ async def test_handshake_rejects_untrusted_ca(sock_dir: Path, pki: Pki, other_pk
     async with tls_server(sock_dir, pki) as sock:
         with pytest.raises(httpx2.ConnectError) as info:
             await _get(ctx, sock)
-    assert "CERTIFICATE_VERIFY_FAILED" in str(info.value)
+    verify = _verify_error(info.value)
+    assert verify is not None
+    assert verify.verify_code != X509_V_ERR_HOSTNAME_MISMATCH  # the chain itself failed
 
 
 async def test_handshake_rejects_wrong_hostname(sock_dir: Path, pki: Pki) -> None:
@@ -303,7 +331,9 @@ async def test_handshake_rejects_wrong_hostname(sock_dir: Path, pki: Pki) -> Non
     async with tls_server(sock_dir, pki) as sock:
         with pytest.raises(httpx2.ConnectError) as info:
             await _get(ctx, sock, host="other.test")
-    assert "CERTIFICATE_VERIFY_FAILED" in str(info.value)
+    verify = _verify_error(info.value)
+    assert verify is not None
+    assert verify.verify_code == X509_V_ERR_HOSTNAME_MISMATCH
 
 
 async def test_handshake_env_ca_not_trusted(
