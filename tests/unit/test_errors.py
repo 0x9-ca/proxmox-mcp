@@ -39,17 +39,57 @@ ALL_ERRORS: list[type[e.ProxmoxMCPError]] = [
 ]
 
 
-@pytest.mark.parametrize("cls", ALL_ERRORS)
-def test_every_error_has_stable_code_category_and_default_message(
-    cls: type[e.ProxmoxMCPError],
-) -> None:
+# Stable public contract (SR-22): class name -> (code, category). A new error type must be added
+# here, which forces a decision about its code and category.
+STABLE_CODES: dict[str, tuple[str, str]] = {
+    "ProxmoxMCPError": ("internal_error", "internal"),
+    "ConfigError": ("config_error", "internal"),
+    "InputValidationError": ("invalid_input", "validation"),
+    "PolicyDenied": ("policy_denied", "forbidden"),
+    "TierNotEnabled": ("tier_not_enabled", "forbidden"),
+    "TargetNotAllowed": ("target_not_allowed", "forbidden"),
+    "Declined": ("declined", "forbidden"),
+    "RateLimited": ("rate_limited", "rate_limited"),
+    "AuthError": ("auth_failed", "forbidden"),
+    "PermissionDenied": ("permission_denied", "forbidden"),
+    "NotFound": ("not_found", "not_found"),
+    "TokenRefused": ("token_refused", "internal"),
+    "UpstreamError": ("upstream_error", "upstream_error"),
+    "UpstreamDataError": ("upstream_invalid_data", "upstream_error"),
+    "ResponseTooLarge": ("response_too_large", "upstream_error"),
+    "UpstreamTimeout": ("upstream_timeout", "timeout"),
+    "TLSError": ("tls_error", "tls"),
+    "InternalError": ("internal_error", "internal"),
+}
+
+
+def _error_classes_in_module() -> set[type[e.ProxmoxMCPError]]:
+    found: set[type[e.ProxmoxMCPError]] = set()
+    todo: list[type[e.ProxmoxMCPError]] = [e.ProxmoxMCPError]
+    while todo:
+        cls = todo.pop()
+        if cls.__module__ == e.__name__ and cls not in found:
+            found.add(cls)
+            todo.extend(cls.__subclasses__())
+    return found
+
+
+@pytest.mark.parametrize("cls", ALL_ERRORS, ids=lambda c: c.__name__)
+def test_every_error_has_stable_code_and_category(cls: type[e.ProxmoxMCPError]) -> None:
     err = cls()
     payload = err.to_client()["error"]
     assert isinstance(payload, dict)
-    assert payload["code"] == cls.code
-    assert payload["category"] in {c.value for c in e.ErrorCategory}
-    assert payload["message"] == cls.default_message
+    assert (payload["code"], payload["category"]) == STABLE_CODES[cls.__name__]
     assert payload["correlation_id"] == err.correlation_id
+    message = payload["message"]
+    assert isinstance(message, str)
+    assert message.isascii()
+    assert message.isprintable()
+    assert 0 < len(message) <= e.MESSAGE_MAX
+
+
+def test_stable_table_covers_every_error_class() -> None:
+    assert {c.__name__ for c in _error_classes_in_module()} == set(STABLE_CODES)
 
 
 def test_codes_are_unique() -> None:
@@ -101,13 +141,23 @@ def test_args_str_and_repr_contain_only_safe_data() -> None:
 def test_input_validation_names_field_not_value() -> None:
     err = e.InputValidationError("must be a DNS label", field="node")
     payload = err.to_client()["error"]
-    assert payload == {
-        "category": "validation",
-        "code": "invalid_input",
-        "message": "Invalid value for 'node': must be a DNS label",
-        "correlation_id": err.correlation_id,
-        "field": "node",
-    }
+    assert isinstance(payload, dict)
+    assert payload["category"] == "validation"
+    assert payload["code"] == "invalid_input"
+    assert payload["field"] == "node"
+    assert "node" in payload["message"]
+    assert payload["correlation_id"] == err.correlation_id
+
+
+def test_input_validation_message_is_printable_and_capped() -> None:
+    err = e.InputValidationError("x\x1b[31m\u202e" * 1000, field="node")
+    payload = err.to_client()["error"]
+    assert isinstance(payload, dict)
+    message = payload["message"]
+    assert isinstance(message, str)
+    assert message.isascii()
+    assert message.isprintable()
+    assert len(message) <= e.MESSAGE_MAX
 
 
 def test_input_validation_drops_weird_field_names() -> None:

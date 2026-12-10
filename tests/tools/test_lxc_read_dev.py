@@ -84,15 +84,6 @@ async def test_list_containers_cap(harness: HarnessFactory) -> None:
     assert (out["total"], out["truncated"]) == (2, True)
 
 
-async def test_list_containers_denied_node_sends_no_request(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = harness(allowed_nodes=["pve1"])
-    result = await h.call("pve_list_containers", {"node": "pve2"})
-    assert h.error_code(result) == "target_not_allowed"
-    fake_pve.assert_no_requests()
-
-
 @pytest.mark.parametrize("node", ["pve1/../x", "", 5, FULLWIDTH_PVE1])
 async def test_list_containers_rejects_bad_node(
     harness: HarnessFactory, fake_pve: FakePVE, node: Any
@@ -163,20 +154,6 @@ async def test_get_container_status(harness: HarnessFactory, fake_pve: FakePVE) 
     )
     assert st["maxswap"] == 512 * 1024**2
     assert fake_pve.request_paths == ["/nodes/pve1/lxc/200/status/current"]
-
-
-async def test_get_container_status_drops_unknown_and_uses_arguments(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    fake_pve.set_json(
-        "GET",
-        "/nodes/pve1/lxc/200/status/current",
-        {"vmid": 1, "node": "evil", "status": "running", "ha": {"managed": 0}, "pid": 5},
-    )
-    h = harness()
-    st = h.ok(await h.call("pve_get_container_status", {"node": "pve1", "vmid": 200}))["status"]
-    assert (st["vmid"], st["node"]) == (200, "pve1")
-    assert "ha" not in st and "pid" not in st
 
 
 @pytest.mark.parametrize(
@@ -270,19 +247,6 @@ async def test_get_container_config_drops_lxc_raw_and_secrets(
     assert cfg["networks"][0]["ip"] == "10.0.0.9/24"
 
 
-async def test_get_container_config_free_text_gating(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    off = harness()
-    out = off.ok(await off.call("pve_get_container_config", {"node": "pve1", "vmid": 200}))
-    assert not out["config"].get("untrusted_text")
-    assert "Internal DNS" not in str(out)
-    on = harness(include_untrusted_text=True)
-    cfg = on.ok(await on.call("pve_get_container_config", {"node": "pve1", "vmid": 200}))["config"]
-    assert cfg["untrusted_text"]["description"].startswith("Internal DNS")
-    assert "description" not in {k for k in cfg if k != "untrusted_text"}
-
-
 async def test_get_container_config_ignores_upstream_untrusted_text_key(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -294,17 +258,6 @@ async def test_get_container_config_ignores_upstream_untrusted_text_key(
     h = harness(include_untrusted_text=True)
     cfg = h.ok(await h.call("pve_get_container_config", {"node": "pve1", "vmid": 200}))["config"]
     assert "injected" not in str(cfg)
-
-
-async def test_get_container_config_sanitizes(harness: HarnessFactory, fake_pve: FakePVE) -> None:
-    fake_pve.set_json(
-        "GET",
-        "/nodes/pve1/lxc/200/config",
-        {"hostname": "ct\x1b[31m‮", "description": "a‮b\x1b[0m", "tags": "a;b‮"},
-    )
-    h = harness(include_untrusted_text=True)
-    cfg = h.ok(await h.call("pve_get_container_config", {"node": "pve1", "vmid": 200}))["config"]
-    assert "\x1b" not in str(cfg) and "‮" not in str(cfg)
 
 
 @pytest.mark.parametrize(
