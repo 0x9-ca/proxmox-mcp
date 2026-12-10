@@ -32,18 +32,6 @@ from tests.tools.conftest import HarnessFactory
 
 from proxmox_mcp.output import FREE_TEXT_MAX, NAME_MAX, SHORT_TEXT_MAX
 
-SAFE_ERRORS = {
-    "auth_failed",
-    "authentication_failed",
-    "permission_denied",
-    "upstream_error",
-    "upstream_timeout",
-    "upstream_invalid_data",
-    "upstream_unreachable",
-    "response_too_large",
-    "not_found",
-}
-
 SUMMARY_FIELDS = {
     "vmid", "node", "name", "status", "tags", "template", "lock", "cpu", "cpus", "mem",
     "maxmem", "disk", "maxdisk", "uptime",
@@ -477,16 +465,32 @@ async def test_description_hostile_corpus_sanitized_and_capped(
             _assert_clean({k: v for k, v in cfg.items() if k != "untrusted_text"})
 
 
-async def test_description_wrong_type_is_safe(harness: HarnessFactory, fake_pve: FakePVE) -> None:
+# Outcome per wrong-typed description: None stays null and a number is stringified; a list, a
+# mapping and a bool are refused. ("ok", description) or ("error", code).
+DESCRIPTION_OUTCOME: dict[str, tuple[str, str | None]] = {
+    "None": ("ok", None),
+    "5": ("ok", "5"),
+    "['a']": ("error", "upstream_invalid_data"),
+    "{'a': 'b'}": ("error", "upstream_invalid_data"),
+    "True": ("error", "upstream_invalid_data"),
+}
+
+
+@pytest.mark.parametrize("bad", [None, 5, ["a"], {"a": "b"}, True], ids=repr)
+async def test_description_wrong_type_is_safe(
+    harness: HarnessFactory, fake_pve: FakePVE, bad: object
+) -> None:
     hn = harness(include_untrusted_text=True)
-    for bad in (None, 5, ["a"], {"a": "b"}, True):
-        fake_pve.clear_injections()
-        fake_pve.set_json("GET", CFG, {"hostname": "x", "description": bad})
-        res = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 200})
-        if res.is_error:
-            assert hn.error_code(res) in SAFE_ERRORS, bad
-        else:
-            _assert_clean(res.structured_content, multiline=True)
+    fake_pve.set_json("GET", CFG, {"hostname": "x", "description": bad})
+    res = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 200})
+    outcome, value = DESCRIPTION_OUTCOME[repr(bad)]
+    if outcome == "ok":
+        cfg = hn.ok(res)["config"]
+        assert cfg["untrusted_text"] == {"description": value}
+        _assert_clean(res.structured_content, multiline=True)
+    else:
+        assert res.is_error
+        assert hn.error_code(res) == value
 
 
 # ---------------------------------------------------------------- SR-13: allowlist filtering
@@ -1043,8 +1047,9 @@ async def test_config_numeric_fields_wrong_type_safe(
     fake_pve.set_json("GET", CFG, {"hostname": "x", key: bad})
     hn = harness()
     res = await hn.call("pve_get_container_config", {"node": "pve1", "vmid": 200})
-    if res.is_error:
-        assert hn.error_code(res) in SAFE_ERRORS
+    if bad is None:  # null is treated as absent
+        assert hn.ok(res)["config"].get(key) is None
     else:
-        _assert_clean(res.structured_content)
+        assert res.is_error
+        assert hn.error_code(res) == "upstream_invalid_data"
     assert fake_pve.request_paths == [CFG]
