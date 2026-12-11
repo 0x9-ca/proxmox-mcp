@@ -414,7 +414,9 @@ Recent tasks on one node, newest first.
   cap. While a VMID allowlist is set, tasks not tied to exactly one guest
   (node-level, multi-guest) are dropped as well, and a task whose numeric ID
   is no valid VMID is never listed. A listed task can be fetched by the other
-  two tools; a hidden one is refused by them. Every returned UPID is re-validated and its
+  two tools; a hidden one is refused by them. Visibility is decided from the
+  UPID, and a row whose `id` differs from its UPID's task ID fails the call
+  as invalid upstream data. Every returned UPID is re-validated and its
   node must equal the requested node.
 
 ### `pve_get_task_status`

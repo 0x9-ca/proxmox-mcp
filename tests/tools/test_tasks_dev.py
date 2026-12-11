@@ -444,6 +444,47 @@ async def test_task_list_and_get_routes_agree(
         }
 
 
+@pytest.mark.parametrize("allow", [None, [100]])
+@pytest.mark.parametrize(
+    ("row_id", "upid_id"),
+    [
+        ("100", "200"),  # row claims guest 100, UPID is guest 200: would leak 200's task
+        ("200", "100"),
+        ("", "100"),
+        ("100", ""),
+        ("100", "100,200"),
+        (100, "100"),  # not a string
+        ("0100", "100"),
+    ],
+)
+async def test_list_tasks_row_id_must_match_upid(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    allow: list[int] | None,
+    row_id: object,
+    upid_id: str,
+) -> None:
+    """Visibility comes from the UPID; a row whose id disagrees with it fails the call."""
+    good = make_upid("pve1", "qmstart", "100")
+    bad = make_upid("pve1", "qmstart", upid_id)
+    fake_pve.set_json(
+        "GET", "/nodes/pve1/tasks", [_row(good), _row(bad, id=row_id), _row(good, id="100")]
+    )
+    h = harness(allowed_vmids=allow) if allow else harness()
+    assert h.error_code(await h.call("pve_list_tasks", {"node": "pve1"})) == (
+        "upstream_invalid_data"
+    )
+
+
+async def test_list_tasks_row_without_id_matches_node_level_upid(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    row = {"upid": make_upid("pve1", "aptupdate", ""), "node": "pve1", "type": "aptupdate"}
+    fake_pve.set_json("GET", "/nodes/pve1/tasks", [row])
+    h = harness()
+    assert len(h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))["tasks"]) == 1
+
+
 @pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
 @pytest.mark.parametrize("task_id", ["99", "0", "1000000000", "9" * 30])
 @pytest.mark.parametrize("allow", [None, [100]])

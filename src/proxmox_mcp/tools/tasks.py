@@ -48,7 +48,6 @@ from proxmox_mcp.validation import (
     NodeName,
     parse_upid,
     revalidate_upstream,
-    task_guest_vmid,
     upid_guest_vmid,
 )
 
@@ -104,19 +103,42 @@ class TaskList(ToolOutput):
 
 
 def _task_vmid(record: Mapping[str, object]) -> object:
-    """The guest a task belongs to (`task_guest_vmid`, the same rule as the by-ID tools).
+    """The guest a task belongs to, from its UPID: `upid_guest_vmid`, as in the by-ID tools.
 
-    ``None`` (no single guest) and an out-of-range numeric ID (``ValueError``) are both
-    invalid for `filter_by_allowlist`, so such tasks are dropped while a VMID allowlist is set.
+    The decision uses the same input as the get routes (the UPID), never the row's own
+    ``id``. ``None`` (no single guest), an out-of-range numeric ID and an invalid UPID
+    (``ValueError``) are all invalid for `filter_by_allowlist`, so such tasks are dropped
+    while a VMID allowlist is set.
     """
-    return task_guest_vmid(record.get("id"))
+    return upid_guest_vmid(record.get("upid"))
+
+
+def _check_id_matches_upid(record: Mapping[str, object]) -> None:
+    """A row whose ``id`` differs from its UPID's task ID is invalid upstream data (SR-13).
+
+    Rows with an unparseable UPID are left to the later UPID re-validation.
+    """
+    try:
+        task_id = parse_upid(record.get("upid")).task_id
+    except ValueError:
+        return
+    ident = record.get("id")
+    if (task_id if ident is None else ident) != task_id:
+        raise UpstreamDataError()
 
 
 def _guest_id_valid(record: Mapping[str, object]) -> bool:
-    """False for a task whose numeric ``id`` is no valid VMID: the by-ID tools refuse it."""
+    """False for a task whose numeric ID is no valid VMID: the by-ID tools refuse it.
+
+    An unparseable UPID is not judged here; it fails the call in `_checked_upid`.
+    """
     try:
-        task_guest_vmid(record.get("id"))
+        upid_guest_vmid(record.get("upid"))
     except ValueError:
+        try:
+            parse_upid(record.get("upid"))
+        except ValueError:
+            return True
         return False
     return True
 
@@ -151,8 +173,11 @@ async def list_tasks(
     data = await api_client(env).request(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
+    records = upstream_records(data)
+    for record in records:
+        _check_id_matches_upid(record)
     kept = filter_by_allowlist(
-        upstream_records(data),
+        records,
         env.settings,
         node_of=lambda r: r.get("node"),
         vmid_of=_task_vmid,
