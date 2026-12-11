@@ -110,6 +110,8 @@ state; state without answer; other arguments; expired nonce; full store.
   prompt (a `pre_mutation` hook cannot see `confirm`). Declaring a destructive tool
   without `confirm: str` (strict, max length 128) and a canonical-string builder
   fails at import.
+  *Corrected (T-113.md section 2): the maximum is 192, not 128. The longest
+  canonical string is 141.*
 - [ ] G-2 Exact `==`: no strip, case folding or normalization.
 - [ ] G-3 The error is fixed text and contains neither the expected nor the given
   string, so the model cannot copy the answer from it. Audit `denied`. `confirm` is
