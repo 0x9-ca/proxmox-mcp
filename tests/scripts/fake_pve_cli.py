@@ -23,20 +23,24 @@ from __future__ import annotations
 import json
 import os
 import sys
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
-State = dict[str, Any]
+if TYPE_CHECKING:  # not imported at run time: the stub starts once per CLI call
+    from typing import Any
+
+    State = dict[str, Any]
 
 BUILTIN_ROLES = {"Administrator": "Sys.Modify,VM.Allocate", "PVEAuditor": "VM.Audit,Sys.Audit"}
 
 
 def load() -> State:
-    return json.loads(Path(os.environ["FAKE_STATE"]).read_text())  # type: ignore[no-any-return]
+    with open(os.environ["FAKE_STATE"], encoding="utf-8") as fh:  # noqa: PTH123
+        return json.load(fh)  # type: ignore[no-any-return]
 
 
 def save(state: State) -> None:
-    Path(os.environ["FAKE_STATE"]).write_text(json.dumps(state))
+    with open(os.environ["FAKE_STATE"], "w", encoding="utf-8") as fh:  # noqa: PTH123
+        fh.write(json.dumps(state))
 
 
 def fail(msg: str, code: int = 1) -> None:
@@ -358,7 +362,7 @@ def acl(state: State, pos: list[str], opts: dict[str, str]) -> None:
 
 def main() -> None:
     tool, args = sys.argv[1], sys.argv[2:]
-    with Path(os.environ["FAKE_LOG"]).open("a") as fh:
+    with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:  # noqa: PTH123
         fh.write("\t".join([tool, *args]) + "\n")
     hook = os.environ.get("FAKE_HOOK")
     if hook:

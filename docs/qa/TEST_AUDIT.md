@@ -1449,3 +1449,51 @@ Accepted as they are:
   written three times in `tests/security`.
 * `test_confirm_dev.py::test_longest_prompts_fit` (T-123) overlaps the largest-question test but alone checks the RAM
   state sentence.
+
+## M5
+
+### T-145 audit (QA Lead): M5 tests (`m5-T-145-qa-audit`)
+
+Verdict: ACCEPT with the fixes below. No security behaviour lost its test. Reviewed: `tests/fuzz/`, `tests/scripts/`
+(lab script stubs, supply chain, coverage gate, gate floor), `unit/test_trace_gaps.py`,
+`security/test_leakage_e2e.py`, `integration/test_leakage_stdio.py`, `tools/test_live_shapes.py`,
+`unit/test_log_correlation_dev.py`, and the structure (not the execution; the lab was not touched) of
+`integration/live/`.
+
+| File | Test | Category | Reason | Resolution |
+|---|---|---|---|---|
+| `fuzz/test_fuzz.py` | `test_json_integer_size_limit_is_exact` | vacuous at the boundary | digits 1..5000 at ~100 examples almost never hit 32/33; the limit moved to 33 and the whole fuzz directory still passed | rewritten: `@example` at the limit and one over, both signs; mutation (limit + 1) now fails |
+| `fuzz/test_fuzz.py` | identifier properties | vacuous for one rule | random text almost never makes a grammar-valid ID holding `..`, so removing the `..` rule of `PoolId` or `StorageId` passed | added `test_identifier_with_dot_dot_is_refused_even_when_the_grammar_allows_dots`; both mutations now fail |
+| `fuzz/test_fuzz.py` | `test_json_duplicate_key_is_always_refused` | vacuous line | trailing `assert first` is true for any string | deleted the line |
+| `fuzz/test_fuzz.py` | `test_config_file_loads_or_raises_config_error` | irrelevant side effect | `tempfile.mkdtemp("qa-m5b-")` at import left a directory in `/tmp` per run | module fixture on `tmp_path_factory` |
+| `unit/test_trace_gaps.py` | `test_every_code_point_of_a_removed_category_is_stripped[Cn]` | slow | 830 000 one-character calls, 10 s | one call over the whole category (the removal is per character): 1.3 s for all four, same coverage |
+| `scripts/test_supply_chain.py` | `test_project_version_is_1_0_0_and_contact_is_not_personal` | brittle | failed on the next version bump; the tag check is `test_check_release_version` | version assert dropped, renamed `test_package_contact_is_not_personal` |
+| `security/test_leakage_e2e.py` | `..._from_any_of_the_32_tools_...`, `test_every_tool_is_called_in_every_phase` | brittle | hard-coded 32 tools and 7 failures per tool | counts removed; every tool must meet every failure the same non-zero number of times |
+| `unit/test_log_correlation_dev.py` | `test_the_id_in_a_tool_error_is_on_a_stderr_line` | irrelevant | unused `caplog` fixture | removed |
+
+Accepted as they are: the `IDENTIFIERS` properties read the validators' private `_pattern` (the grammar is the
+subject; a rename fails loudly); `test_documented_defaults_for_caps_and_timeouts` pins the documented numbers on
+purpose ("change both together" with `CONFIGURATION.md`); `test_gate_floor.py` also holds the SR-35 role and SR-38 range
+checks (name only); `test_other_bad_cpu_is_still_refused_or_absent` accepts two outcomes, both documented; the live
+tests are skipped without `PROXMOX_MCP_LIVE=1`, run only with `-n0`, one strict `xfail` (F-2) that agrees with
+`test_live_shapes.py`. The leakage sieve proves itself (`test_the_sieve_is_not_vacuous`) and the stdio twin catches
+the same leak through a real child process.
+
+Mutations spot-checked, all caught: a `logger.debug` of the raw body in `parse_json_bounded` (leakage e2e and stdio);
+JSON depth limit + 1; integer limit + 1 (after the fix); `PoolId` and `StorageId` `..` rule off (after the fix);
+`UPID` `..` check off; `(cleared)` marker removed; lab script: tag check in teardown removed, range floor lowered.
+
+Runtime (`make check`, 8 logical cores): the time is CPU, not waiting. `tests/scripts/test_pve_lab.py` is about a
+quarter of all test CPU: each case runs the bash script, which starts a Python stub (`json`, about 25 ms) per `qm`,
+`pct`, `pveum` or `pvesh` call, about 120 calls for a setup plus teardown, and 36 cases repeat the same setup.
+`setup_ok` now replays the result of an identical pristine setup (state, call log, secret files, output) inside a
+process; anything pre-seeded or run before runs for real, and the cache is keyed on the script, so mutated copies
+(`PVE_LAB_SCRIPT`) are unaffected (checked with two mutations). The stub no longer imports `pathlib` and `typing` at run
+time. Together with the Cn test: pytest 3:48 to 3:30 (228 s to 210 s), `make check` about 4 min; the rest is 8 000
+small tests (`tools/` about 40 %). Not done: a persistent stub server would save more but changes what the script
+runs against.
+
+Ratings (one line each): QA `tests/fuzz` (QA m5b) good, two boundary holes fixed; QA `tests/scripts` supply chain and
+gates good; dev `test_pve_lab.py` strong, but slow by construction; dev `test_trace_gaps.py` good, one slow case;
+QA `test_leakage_e2e.py` excellent (self-testing sieve); dev `test_leakage_stdio.py` good; `test_live_shapes.py` good;
+`test_log_correlation_dev.py` good; `integration/live` well structured and fenced.

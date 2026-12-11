@@ -136,9 +136,8 @@ def test_check_release_version(tmp_path: Path, tag: str, ok: bool) -> None:
     assert (check_release_version.check(tag, pyproject) is None) is ok
 
 
-def test_project_version_is_1_0_0_and_contact_is_not_personal() -> None:
+def test_package_contact_is_not_personal() -> None:
     text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.0.0"' in text
     assert "proxmox-mcp@0x9.ca" in text
 
 

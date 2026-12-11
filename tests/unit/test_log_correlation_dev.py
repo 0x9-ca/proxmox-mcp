@@ -60,7 +60,6 @@ def test_no_other_extra_field_is_printed(capfd: pytest.CaptureFixture[str]) -> N
 async def test_the_id_in_a_tool_error_is_on_a_stderr_line(
     harness: HarnessFactory,
     capfd: pytest.CaptureFixture[str],
-    caplog: pytest.LogCaptureFixture,
     secret_canary: SecretCanary,
 ) -> None:
     logsetup.configure_logging(logging.DEBUG)

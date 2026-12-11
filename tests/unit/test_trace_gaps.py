@@ -33,10 +33,13 @@ def test_every_code_point_of_a_removed_category_is_stripped(category: str) -> No
     """One call over the whole category, so a code point outside the table cannot slip through."""
     chars = _all_of(category)
     assert chars  # the category is not empty on this Python
-    survivors = [
-        f"U+{ord(c):04X}" for c in chars if strip_controls(f"a{c}b", normalize=False) != "ab"
-    ]
+    # One pass over the whole category (the removal is per character); a single character
+    # call per code point took ten seconds for Cn alone. Surrounding "a"/"b" keep the ends
+    # of the string from being a special case.
+    kept = strip_controls("a" + "".join(chars) + "b", normalize=False)
+    survivors = sorted({f"U+{ord(c):04X}" for c in kept if c not in "ab"})
     assert survivors == []
+    assert kept == "ab"
 
 
 def test_every_cc_code_point_is_stripped_or_becomes_whitespace() -> None:
