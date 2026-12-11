@@ -59,3 +59,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-m5a | Sonnet / high | T-134 leakage | A | Four deliberate leaks all caught by the sweep; reported the stderr correlation-id mismatch instead of hiding it. |
 | 2026-12-11 | dev-f1 | Sonnet / low | T-143 live defects | A | Reproduced against the real node (read-only), kept F-2 honest as unresolved instead of guessing. Security sign-off of the golden and the 403 fallback is part of T-139. |
 | 2026-12-11 | writer-m5 | Sonnet / low | T-138, T-137 docs | B | First pass skipped the verification I asked for; the second pass did it properly and fixed an exit-code error. Verify before reporting. |
+| 2026-12-11 | qa-live | Sonnet / high | T-063, T-135 live run | A | Ran the real lab safely (lab VMIDs only, secrets by path), found five real defects, reported one deleted-guest incident immediately. Reward: owns live verification for the release. |
