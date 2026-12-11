@@ -687,3 +687,36 @@ async def test_echo_mismatch_asks_nobody(
     assert rig.events() == [("outcome", "denied", None)]
     shown = json.dumps(result.structured_content) + rig.audit_path.read_text() + caplog.text
     assert "delete vm" not in shown
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "expected"),
+    [
+        (
+            "pve_rollback_snapshot",
+            {"guest_type": GuestType.QEMU, "snapname": SnapshotName("s" * 40)},
+            "A snapshot with RAM state starts the guest.",
+        ),
+        (
+            "pve_update_vm_config",
+            {
+                "name": "n" * 128,
+                "description": "",
+                "tags": "",
+                "onboot": False,
+                "cores": 1024,
+                "sockets": 64,
+                "memory": 8 * 1024 * 1024,
+                "balloon": 8 * 1024 * 1024,
+            },
+            "description (cleared), tags (cleared)",
+        ),
+    ],
+    ids=["rollback", "vm-config"],
+)
+def test_longest_prompts_fit(tool: str, arguments: dict[str, object], expected: str) -> None:
+    args = {"node": NodeName("n" * 63), "vmid": VMID(VMID.MAX), **arguments}
+    prompt = confirmation_prompt(request(tool, arguments=args))
+    assert expected in prompt
+    assert prompt.isascii()
+    assert len(prompt) <= 600

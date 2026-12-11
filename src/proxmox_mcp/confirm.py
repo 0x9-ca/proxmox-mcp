@@ -11,7 +11,8 @@ an unknown protocol version mean no request, audited ``declined``. The prompt is
 server-authored ASCII: the tool name, ``node``, ``vmid``, ``guest_type``,
 ``snapname``, one fixed sentence about the consequence and, for a configuration
 update, the names of the changed keys with the values of integers and booleans
-only. Nothing from Proxmox, no free text, and not the ``confirm`` echo.
+only, marking text that will be sent empty as ``(cleared)``. Nothing from
+Proxmox, no free text, and not the ``confirm`` echo.
 
 Two protocol eras
 -----------------
@@ -89,7 +90,7 @@ _CONSEQUENCES: Final = MappingProxyType(
         "pve_delete_container": "The container and its volumes are permanently deleted.",
         "pve_rollback_snapshot": (
             "Disk data and configuration changes made since the snapshot are lost, "
-            "and a running guest may be stopped."
+            "and a running guest may be stopped. A snapshot with RAM state starts the guest."
         ),
         "pve_delete_snapshot": "The snapshot is permanently deleted.",
         "pve_update_vm_config": "The configuration of the virtual machine is changed.",
@@ -103,7 +104,7 @@ _UNAVAILABLE: Final = "Confirmation could not be requested."
 
 
 def _changes(request: MutationRequest) -> str:
-    """The changed keys: parameter names, with values for integers and booleans only."""
+    """The changed keys: names, values of integers and booleans only, empty text as cleared."""
     changed: list[str] = []
     for key in changed_keys(request.arguments):
         value = request.arguments[key]
@@ -112,7 +113,8 @@ def _changes(request: MutationRequest) -> str:
         elif isinstance(value, int):
             changed.append(f"{key}={int(value)}")
         else:
-            changed.append(key)
+            # The validated value is what is sent: input that normalizes to "" clears too.
+            changed.append(f"{key} (cleared)" if value == "" else key)
     return ", ".join(changed)
 
 

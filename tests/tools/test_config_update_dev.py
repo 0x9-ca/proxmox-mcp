@@ -458,3 +458,19 @@ async def test_upstream_error_is_not_retried(
     assert MARKER not in rig.audit_path.read_text()  # Proxmox text is not audited
     assert len(fake_pve.requests) == 1
     assert rig.records()[-1]["args"]["changed"] == ["cores"]
+
+
+@KINDS
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("tags", ""), ("tags", " ;, "), ("description", ""), ("description", "​‮")],
+    ids=["tags-empty", "tags-separators", "description-empty", "description-invisible"],
+)
+async def test_prompt_says_a_value_is_cleared(
+    build: Build, kind: Kind, key: str, value: str
+) -> None:
+    rig = build()
+    assert not (await rig.call(kind.tool, kind.args(**{key: value}))).is_error
+    assert body(rig.fake, kind) == {key: ""}
+    (prompt,) = rig.prompts
+    assert f"\nchanges: {key} (cleared)\n" in prompt

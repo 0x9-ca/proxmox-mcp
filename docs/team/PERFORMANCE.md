@@ -42,3 +42,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-config | Sonnet / medium | T-104, T-105 | A | Approved; shared parameter types, clean merge notes. |
 | 2026-12-11 | qa-m4b | Sonnet / medium | T-107, T-108 | A | Found a real bug (unconfirmable snapshot targets) that developer and Security both missed. Commended. |
 | 2026-12-11 | sec-m4-tools | Sonnet / high | destructive tools review | A | Checked the RAM-snapshot claim against Proxmox source; owned the 128-cap error. |
+| 2026-12-11 | dev-f1 | Sonnet / low | T-122, T-123 | A | Third quick, clean delivery in a row. Reward: raised to the default fixer for gate findings. |
