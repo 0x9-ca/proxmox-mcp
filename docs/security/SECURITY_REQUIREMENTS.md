@@ -209,6 +209,9 @@ data — are excluded from tool output unless `include_untrusted_text: true` is
 set in config. Even then they are only in the labelled container (SR-25).
 Names and tags are always included (sanitized) because they are needed for
 identification.
+Task exit text (`exitstatus`, the task list `status`) is shown only as `OK`,
+`WARNINGS: <n>` or `error`; the raw text is free text (review T-090-prereview
+section 1).
 - Rationale: T-PI-1 — reduce injection surface by default.
 - Verify: with default config, mocked responses with marker strings in each listed field; assert the marker never appears in output. With opt-in, it appears only under the untrusted container key.
 
@@ -280,6 +283,8 @@ snapshot), `token_id`, `upid`, `http_status`, `duration_ms`, `tls_verify`.
 Denied calls (tier, allowlist, validation of a mutating tool) are also
 audited. Destination: stderr and/or file (`audit_log_path`), file created
 `0o600` with `O_APPEND`. No secrets, no Proxmox free text.
+Exception (accepted, T-090-prereview G-7): arguments rejected by the MCP SDK's
+argument model never reach policy and are not audited.
 - Rationale: T-REP-1, T-PI-3, T-LOC-1.
 - Verify: run each mutating tool success/failure/denied paths; parse every line as JSON; assert required fields and absence of canary secret; assert file mode 0600; a VM name with `\n{"forged":true}` does not create an extra line.
 
