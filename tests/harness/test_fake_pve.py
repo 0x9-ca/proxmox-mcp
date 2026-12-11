@@ -293,6 +293,73 @@ async def test_injection_times_then_normal(
     assert (await pve_client.get("/version")).status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"path": "/nodes"}, {"path": "/nodes"}),
+        ({"path": "/nodes/{node}/qemu"}, {"path": "/nodes/pve1/qemu"}),
+        ({"path": "/nodes/{node}/qemu"}, {"path": "/nodes/{n}/qemu"}),
+        ({}, {"method": "GET", "path": "/version"}),
+        ({"path": "/version"}, {"method": "GET", "path": "/version"}),
+        ({"method": "get", "path": "/version"}, {"method": "GET", "path": "/version"}),
+        ({"path": "/version"}, {"path": "/version", "times": 1}),
+    ],
+)
+def test_shadowed_injection_refused(
+    fake_pve: FakePVE, first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    fake_pve.inject(Status(500), **first)
+    with pytest.raises(AssertionError, match="shadowed"):
+        fake_pve.inject(Status(403), **second)
+
+
+def test_set_json_replant_without_clear_refused(fake_pve: FakePVE) -> None:
+    fake_pve.set_json("GET", "/version", {"release": "1"})
+    with pytest.raises(AssertionError, match="shadowed"):
+        fake_pve.set_json("GET", "/version", {"release": "2"})
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"path": "/nodes/pve1/qemu"}, {"path": "/nodes/{node}/qemu"}),
+        ({"path": "/nodes"}, {"path": "/version"}),
+        ({"method": "GET", "path": "/version"}, {"method": "POST", "path": "/version"}),
+        ({"method": "GET", "path": "/version"}, {"path": "/version"}),
+        ({"path": "/version"}, {}),
+        ({"path": "/version", "times": 1}, {"path": "/version"}),
+    ],
+)
+def test_reachable_injection_accepted(
+    fake_pve: FakePVE, first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    fake_pve.inject(Status(500), **first)
+    fake_pve.inject(Status(403), **second)
+
+
+async def test_injection_after_delay_or_clear_fires(
+    fake_pve: FakePVE, pve_client: httpx2.AsyncClient
+) -> None:
+    fake_pve.inject(Delay(0), path="/version")
+    fake_pve.inject(Status(500), path="/version")
+    assert (await pve_client.get("/version")).status_code == 500
+    fake_pve.clear_injections()
+    fake_pve.inject(Status(403), path="/version")
+    assert (await pve_client.get("/version")).status_code == 403
+
+
+async def test_stack_allows_a_deliberately_shadowed_injection(
+    fake_pve: FakePVE, pve_client: httpx2.AsyncClient
+) -> None:
+    class PassThrough:
+        async def respond(self, request: httpx2.Request) -> httpx2.Response | None:
+            return None
+
+    fake_pve.inject(PassThrough(), path="/version")
+    fake_pve.inject(Status(403), path="/version", stack=True)
+    assert (await pve_client.get("/version")).status_code == 403
+
+
 async def test_redirect_not_followed(fake_pve: FakePVE, pve_client: httpx2.AsyncClient) -> None:
     fake_pve.inject(Redirect("https://evil.example/steal"), path="/nodes")
     resp = await pve_client.get("/nodes")
