@@ -94,7 +94,9 @@ MCP client. Details: [AUDIT_LOG.md](AUDIT_LOG.md).
   (crash or write failure): check the Proxmox task log. `audit_degraded: true`
   means the outcome could not be written; if the record before a change cannot
   be written, the change is not made.
-- Watch stderr for `CRITICAL: ... AUDIT LOG WRITE FAILED`.
+- Watch stderr for `CRITICAL: ... AUDIT LOG WRITE FAILED`. The `correlation_id` of
+  a call also appears in the stderr log lines and the client error, so you can
+  match them to audit records.
 
 ## 7. Run as an unprivileged OS user
 
@@ -133,16 +135,12 @@ default). Know the limits:
 ## 9. Known issues in the release candidate
 
 From the live run on PVE 9.2 ([TEST_REPORT.md](TEST_REPORT.md)); none weakens a
-security control.
+security control. F-1, F-3 and F-4 are fixed.
 
-- `pve_get_cluster_status` returned `permission_denied` for the documented read
-  token (F-1).
-- `pve_list_storage_content` returned an empty list on ZFS storage (F-2). Do not
-  use it to confirm that disks were removed.
-- Just after a guest starts, Proxmox can report a negative `cpu` and the status
-  tools return `upstream_invalid_data` for a few seconds (F-3). Retry.
-- `memory` in the VM config is a string, in the container config an integer (F-4).
-- Status of a deleted guest gives `permission_denied`, not `not_found` (F-5).
+- `pve_list_storage_content` returned an empty list on ZFS storage, cause
+  unexplained (F-2). Do not use it to confirm that disks were removed.
+- The status of a deleted guest gives `permission_denied`, not `not_found`
+  (F-5; the token has no ACL on a path that no longer exists).
 
 ## Checklist
 

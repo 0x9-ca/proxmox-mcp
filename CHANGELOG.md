@@ -29,6 +29,14 @@ First release. Licence: Apache-2.0.
 - Live against Proxmox VE 9.2 only (see docs/TEST_REPORT.md). PVE 8 is untested.
 
 ### Known issues
-- F-1 to F-5 in docs/TEST_REPORT.md (cluster status permission, empty storage
-  content on ZFS, negative `cpu` after start, `memory` type difference, status
-  of a deleted guest).
+- `pve_list_storage_content` returns an empty list on ZFS storage (F-2 in
+  docs/TEST_REPORT.md), cause unexplained.
+- The status of a deleted guest gives `permission_denied`, not `not_found` (F-5).
+
+### Fixed (found in live testing)
+- `pve_get_cluster_status` with the documented read role (F-1), negative `cpu`
+  just after a start (F-3), `memory` type differing between VM and container
+  config (F-4).
+
+### Changed
+- The correlation id now appears in stderr log lines.
