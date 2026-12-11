@@ -46,6 +46,7 @@ def test_declared_tools_are_known_and_annotated_for_their_tier() -> None:
     specs = REGISTRY.specs
     assert specs
     assert {spec.name for spec in specs} <= KNOWN_TOOL_NAMES
+    assert {Tier.READ, Tier.LIFECYCLE} <= {spec.tier for spec in specs}  # no arm is vacuous
     for spec in specs:
         ann = spec.annotations
         assert ann.open_world_hint is False, spec.name

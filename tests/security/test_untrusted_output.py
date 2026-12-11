@@ -390,6 +390,23 @@ SCENARIOS: dict[str, Scenario] = {
 }
 
 
+def _power(kind: str, action: str) -> Scenario:
+    """A power tool that waits, so the task status record it returns gets the corpus."""
+    return Scenario(
+        {"node": NODE, "vmid": VMID, "wait": True, "timeout_s": 1},
+        _task_path("status"),
+        _task_status,
+        has_free=True,
+        settings=SCENARIOS["pve_create_snapshot"].settings,
+        task_post=_vm_path(kind, f"status/{action}"),
+    )
+
+
+for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
+    for _action in ("start", "shutdown", "stop", "reboot"):
+        SCENARIOS[f"pve_{_action}_{_suffix}"] = _power(_kind, _action)
+
+
 # --------------------------------------------------------------------------- helpers
 
 
@@ -739,6 +756,7 @@ async def test_invalid_upstream_identifier_fails_closed_without_follow_up(
             "pve_wait_for_task",
             "pve_get_container_status",
         }
+        or SCENARIOS[t].task_post is not None
     ),
 )
 async def test_identifiers_in_a_single_record_come_from_the_arguments(
@@ -755,4 +773,4 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)
-    assert set(fake_pve.request_paths) == {sc.path}
+    assert set(fake_pve.request_paths) == {sc.path, sc.task_post} - {None}

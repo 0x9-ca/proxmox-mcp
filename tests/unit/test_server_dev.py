@@ -82,7 +82,7 @@ async def test_startup_registers_only_tools_at_or_below_tier(
     fake_pve: FakePVE, secret_canary: SecretCanary, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SR-10: with a lifecycle and a destructive tool in the registry, a read-tier
-    start-up still exposes only the read tool (the product registry has none above read yet)."""
+    start-up still exposes only the read tool."""
     reg = ToolRegistry(["pve_t_read", "pve_t_lifecycle", "pve_t_destroy"])
 
     def common(name: str, tier: Tier) -> dict[str, Any]:
@@ -109,6 +109,18 @@ async def test_startup_registers_only_tools_at_or_below_tier(
     started = await start(fake_pve, env_for(secret_canary), io.StringIO())
     try:
         assert started.tools == ("pve_t_read",)
+    finally:
+        await started.aclose()
+
+
+async def test_production_registry_respects_the_tier(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    """SR-10 on the real tools: a lifecycle tool is not served at tier read."""
+    started = await start(fake_pve, env_for(secret_canary), io.StringIO())
+    try:
+        assert "pve_list_vms" in started.tools
+        assert not {"pve_start_vm", "pve_stop_container"} & set(started.tools)
     finally:
         await started.aclose()
 

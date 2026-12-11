@@ -1,0 +1,992 @@
+{
+  "capabilities": {
+    "prompts": {
+      "listChanged": false
+    },
+    "resources": {
+      "listChanged": false,
+      "subscribe": false
+    },
+    "tools": {
+      "listChanged": false
+    }
+  },
+  "format": 1,
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Start a task that creates a snapshot of one guest, without RAM state. Returns the task ID. With wait, also returns the task status, waiting at most timeout_s seconds.",
+      "inputSchema": {
+        "$defs": {
+          "GuestType": {
+            "description": "Proxmox guest type; also the path segment (``/nodes/{node}/{type}/...``).",
+            "enum": [
+              "qemu",
+              "lxc"
+            ],
+            "title": "GuestType",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Description"
+          },
+          "guest_type": {
+            "$ref": "#/$defs/GuestType"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "snapname": {
+            "maxLength": 40,
+            "title": "Snapname",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "guest_type",
+          "vmid",
+          "snapname"
+        ],
+        "title": "create_snapshotArguments",
+        "type": "object"
+      },
+      "name": "pve_create_snapshot"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the cluster name, quorum state and member nodes with their online state. Only nodes permitted by the server's node allowlist are listed.",
+      "inputSchema": {
+        "properties": {},
+        "title": "get_cluster_statusArguments",
+        "type": "object"
+      },
+      "name": "pve_get_cluster_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the configuration of one LXC container: CPU, memory, swap, root filesystem and mount points, and network devices. Raw lxc.* keys, hook scripts, environment values and MAC addresses are never returned. The description is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_container_configArguments",
+        "type": "object"
+      },
+      "name": "pve_get_container_config"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the current runtime status of one LXC container: power state, CPU, memory, swap, disk and network counters, and uptime.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_container_statusArguments",
+        "type": "object"
+      },
+      "name": "pve_get_container_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the resource status of one node: CPU, load, memory, swap, root filesystem, uptime and software versions.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "title": "get_node_statusArguments",
+        "type": "object"
+      },
+      "name": "pve_get_node_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get a window of one task's log: start line and a limit of at most 200 lines. The log text is returned only when free-text output is enabled; otherwise only the line count is returned. The task ID must belong to the given node.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "start": {
+            "maximum": 10000000,
+            "minimum": 0,
+            "title": "Start",
+            "type": "integer"
+          },
+          "upid": {
+            "maxLength": 512,
+            "title": "Upid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "upid",
+          "start",
+          "limit"
+        ],
+        "title": "get_task_logArguments",
+        "type": "object"
+      },
+      "name": "pve_get_task_log"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the status of one task by its task ID: running or stopped, and the exit status when finished. The task ID must belong to the given node.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "upid": {
+            "maxLength": 512,
+            "title": "Upid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "upid"
+        ],
+        "title": "get_task_statusArguments",
+        "type": "object"
+      },
+      "name": "pve_get_task_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the configuration of one QEMU virtual machine: CPU, memory, boot settings, disks and network devices. Credentials, SSH keys, hook scripts, raw arguments and MAC addresses are never returned. The description is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_vm_configArguments",
+        "type": "object"
+      },
+      "name": "pve_get_vm_config"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the current runtime status of one QEMU virtual machine: power state, CPU, memory, disk and network counters, and uptime.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_vm_statusArguments",
+        "type": "object"
+      },
+      "name": "pve_get_vm_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List LXC containers with status, tags and resource usage, on one node or across the cluster. Only nodes and VMIDs permitted by the server's allowlists are returned.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "anyOf": [
+              {
+                "maxLength": 63,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node"
+          }
+        },
+        "title": "list_containersArguments",
+        "type": "object"
+      },
+      "name": "pve_list_containers"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the cluster nodes visible to the API token with their status and resource usage. Only nodes permitted by the server's node allowlist are returned.",
+      "inputSchema": {
+        "properties": {},
+        "title": "list_nodesArguments",
+        "type": "object"
+      },
+      "name": "pve_list_nodes"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the snapshots of one guest. The entry named current is the live state, not a snapshot, and is marked is_current. Descriptions are returned only when free-text output is enabled.",
+      "inputSchema": {
+        "$defs": {
+          "GuestType": {
+            "description": "Proxmox guest type; also the path segment (``/nodes/{node}/{type}/...``).",
+            "enum": [
+              "qemu",
+              "lxc"
+            ],
+            "title": "GuestType",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "guest_type": {
+            "$ref": "#/$defs/GuestType"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "guest_type",
+          "vmid"
+        ],
+        "title": "list_snapshotsArguments",
+        "type": "object"
+      },
+      "name": "pve_list_snapshots"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the storages available on one node with type, content types, status and space usage. The storage comment is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "title": "list_storageArguments",
+        "type": "object"
+      },
+      "name": "pve_list_storage"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the volumes in one storage on a node, optionally filtered by content type or guest ID. The list is capped. Backup notes are returned only when free-text output is enabled.",
+      "inputSchema": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "enum": [
+                  "images",
+                  "rootdir",
+                  "vztmpl",
+                  "iso",
+                  "backup",
+                  "snippets",
+                  "import"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "storage": {
+            "maxLength": 100,
+            "title": "Storage",
+            "type": "string"
+          },
+          "vmid": {
+            "anyOf": [
+              {
+                "maximum": 999999999,
+                "minimum": 100,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vmid"
+          }
+        },
+        "required": [
+          "node",
+          "storage"
+        ],
+        "title": "list_storage_contentArguments",
+        "type": "object"
+      },
+      "name": "pve_list_storage_content"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List recent tasks on one node, newest first, optionally only failed tasks or the tasks of one guest. At most 500 tasks per call. Tasks of guests outside the server's allowlist are not returned.",
+      "inputSchema": {
+        "properties": {
+          "errors_only": {
+            "default": false,
+            "title": "Errors Only",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 500,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "start": {
+            "default": 0,
+            "maximum": 10000000,
+            "minimum": 0,
+            "title": "Start",
+            "type": "integer"
+          },
+          "vmid": {
+            "anyOf": [
+              {
+                "maximum": 999999999,
+                "minimum": 100,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vmid"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "title": "list_tasksArguments",
+        "type": "object"
+      },
+      "name": "pve_list_tasks"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List QEMU virtual machines with status, tags and resource usage, on one node or across the cluster. Only nodes and VMIDs permitted by the server's allowlists are returned.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "anyOf": [
+              {
+                "maxLength": 63,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node"
+          }
+        },
+        "title": "list_vmsArguments",
+        "type": "object"
+      },
+      "name": "pve_list_vms"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to reboot one LXC container, allowing its shutdown 180 seconds. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "reboot_containerArguments",
+        "type": "object"
+      },
+      "name": "pve_reboot_container"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to reboot one QEMU virtual machine, allowing its shutdown 180 seconds. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "reboot_vmArguments",
+        "type": "object"
+      },
+      "name": "pve_reboot_vm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Report this server's version, capability tier, TLS verification, destructive confirmation mode, free-text setting, allowlist summary and rate-limit settings. Makes no request to Proxmox.",
+      "inputSchema": {
+        "properties": {},
+        "title": "server_statusArguments",
+        "type": "object"
+      },
+      "name": "pve_server_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox for a graceful shutdown of one LXC container, allowing it 180 seconds. A hard stop is not requested if that fails. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "shutdown_containerArguments",
+        "type": "object"
+      },
+      "name": "pve_shutdown_container"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox for a graceful shutdown of one QEMU virtual machine, allowing it 180 seconds. A hard stop is not requested if that fails. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "shutdown_vmArguments",
+        "type": "object"
+      },
+      "name": "pve_shutdown_vm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to start one LXC container. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "start_containerArguments",
+        "type": "object"
+      },
+      "name": "pve_start_container"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to start one QEMU virtual machine. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "start_vmArguments",
+        "type": "object"
+      },
+      "name": "pve_start_vm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to hard stop one LXC container: immediate power off without a guest shutdown. Unsaved data in the guest can be lost. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "stop_containerArguments",
+        "type": "object"
+      },
+      "name": "pve_stop_container"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to hard stop one QEMU virtual machine: immediate power off without a guest shutdown. Unsaved data in the guest can be lost. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "stop_vmArguments",
+        "type": "object"
+      },
+      "name": "pve_stop_vm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Wait until one task has stopped, for at most timeout_s seconds (default 60, maximum 300), and return its status as pve_get_task_status does. A task still running at the end is returned with status running and timed_out true. The task ID must belong to the given node.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "upid": {
+            "maxLength": 512,
+            "title": "Upid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "upid"
+        ],
+        "title": "wait_for_taskArguments",
+        "type": "object"
+      },
+      "name": "pve_wait_for_task"
+    }
+  ]
+}
