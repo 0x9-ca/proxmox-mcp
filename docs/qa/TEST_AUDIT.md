@@ -1385,3 +1385,55 @@ named.
 
 Accepted as they are: `test_power_dev.py::test_audit_write_failure` and the `fake_time` fixture in `test_tasks_dev.py`
 patch private names, because there is no public seam; a rename makes them fail loudly, not pass.
+
+## M4
+
+### T-124 audit (QA Lead): T-106/T-117, T-109/T-110, T-107/T-108 and the M4 developer tests
+
+Verdict: ACCEPT with the fixes below. No security behaviour lost its test. `m4-T-106-qa-confirm` (e055acc) and
+`m4-T-109-qa-config` (708ed76) are merged into `m4-T-124-qa-audit`.
+
+Fixed:
+
+| File | Test | Category | Reason | Resolution |
+|---|---|---|---|---|
+| `unit/test_target_guard.py` | `test_an_over_long_echo_is_stopped_at_the_input_schema` | brittle, duplicate | pinned `CONFIRM_MAX == 128`; failed after T-122 raised it, so the branch did not pass `make check` when merged | deleted; `test_confirm_dev.py::test_over_long_confirm_is_refused_by_its_type` |
+| `fakes/destructive.py` | all of `test_confirm.py`, `test_target_guard.py` | irrelevant | a stand-in `pve_delete_vm` replaced the production tool, which now exists | rewritten: production tool on the production start-up |
+| `unit/test_confirm.py` | `test_the_largest_question_of_every_tool_fits` | brittle | pinned `PROMPT_MAX == 600` and consequence phrases | rewritten: one keyword per consequence |
+| `unit/test_confirm.py` | `test_modern_a_busy_guest_in_round_two_keeps_the_approval` | brittle | took the guard as `pre_mutation[-1]` | selected by type |
+| `unit/test_confirm.py` | `test_legacy_a_failed_question_frees_the_guest_and_the_prompt` | brittle | the approving retry had to finish in 0.2 s | time-out 1 s |
+
+Deleted as duplicates (38 cases, counting the one above):
+
+| File | Test or cases | Covered by |
+|---|---|---|
+| `unit/test_confirm.py` | `test_a_decline_sends_nothing_to_proxmox` | `test_destroy_dev.py::test_declined_call_sends_no_request_at_all` (SR-16, SR-31) |
+| `unit/test_confirm.py` | `test_a_target_outside_the_allowlist_asks_nobody` | `test_destroy_dev.py::test_allowlist_refusal` (SR-12) |
+| `unit/test_target_guard.py` | `legacy` half of `test_a_near_miss_is_refused_before_the_question` | the echo is compared before the protocol era matters; both eras in `test_confirm_dev.py::test_echo_mismatch_asks_nobody` |
+| `unit/test_confirm_dev.py` | `test_legacy_cancelled_while_asking_is_audited_declined` | `test_confirm.py::test_legacy_a_cancelled_call_frees_the_guest_and_the_prompt` (SR-31) |
+| `unit/test_confirm_dev.py` | `test_server_installs_the_confirmer` | every approval in `test_confirm.py`, which runs `server.startup` |
+| `tools/test_destroy_dev.py` | `test_without_elicitation_the_default_refuses` | `test_destroy.py::test_client_without_elicitation_is_refused_by_default` (SR-16) |
+| `tools/test_destroy.py` | `test_longest_valid_target_can_be_confirmed` | delete echoes never neared the cap; `test_target_guard_dev.py::test_the_longest_canonical_string_fits` and the snapshot twin |
+| `tools/test_config_update_dev.py` | `test_client_without_elicitation_is_refused` | `config_cases.py::test_a_refused_change_is_audited_with_key_names_only[cannot-ask]` (SR-16) |
+| `tools/test_config_update_dev.py` | integer-bound rows of `BAD_VALUES` | `config_cases.py::test_one_step_past_a_bound_is_refused` (SR-09) |
+| `tools/config_cases.py` | `None` digest | `test_config_update_dev.py::test_explicit_null_is_refused_for_every_parameter` |
+
+Mutations spot-checked after the pruning, 15 of 15 caught: URL-only counted as capable; `check_targets` removed;
+non-`True` answer accepted; `_asking` never reset; confirmation before the hooks; echo casefolded and stripped; echo
+NFKC-normalised; VM name cap 127; digest lowercased; memory minimum 17; swap maximum plus one; stopped check off;
+`CONFIRM_MAX` 140; `/wakeonlan` pattern removed; over-long consequence sentence.
+
+Accepted as they are:
+
+* `test_confirm.py::test_a_url_only_client_counts_as_unable_to_ask` patches `ClientSession._build_capabilities`. The SDK
+  client has no public way to declare URL mode only, the SDK is pinned by `uv.lock`, and the test cannot pass silently:
+  a rename fails the patch, and an unused method leaves a form-capable client that gets asked.
+  `test_only_form_capable_clients_count` covers the decision table without it.
+* `test_modern_an_approval_cannot_be_moved_to_another_guest` pins the SDK's binding of `requestState`; our own binding
+  is covered by `test_state_is_bound_to_tool_and_all_arguments`.
+* The two exact-prompt tests in `test_confirm_dev.py`: the prompt is a reviewed, server-authored text (SR-16), so a
+  change should be seen. Left alone while its wording is being changed.
+* The `Rig`/`build` setup is written twice (`config_cases.py`, `test_config_update_dev.py`), and QA modules import
+  helpers from `test_destroy_dev.py`. Code duplication, no duplicated assertions; candidate for M5 test infrastructure.
+* Annotation tests in the developer files overlap the surface golden; revisit once T-111 has landed (not audited here,
+  nor T-112).
