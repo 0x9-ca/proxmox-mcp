@@ -142,6 +142,7 @@ _FORBIDDEN_SEGMENTS = (
     "/certificates", "/startall", "/stopall", "/migrateall", "/suspendall", "/bulk-action",
     "/download-url", "/query-url-metadata", "/upload", "/file-restore", "/scan", "/aplinfo",
     "/report", "/journal", "/syslog", "/unlink", "/notifications", "/mapping", "/metrics",
+    "/wakeonlan",
 )  # fmt: skip
 # Keys whose value the registry must pin wherever they are allowed (E-2).
 _MUST_PIN = {"purge": 0, "destroy-unreferenced-disks": 0, "forceStop": 0}
