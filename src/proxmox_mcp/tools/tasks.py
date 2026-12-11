@@ -18,7 +18,6 @@ foreign-node UPID is refused before any request is sent.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Annotated, Final, Literal
 
@@ -66,8 +65,6 @@ Count = Annotated[int, Field(ge=0)]
 LOG_DISABLED_NOTICE: Final = "Task log text is disabled by server configuration."
 LogDisabled = Literal["Task log text is disabled by server configuration."]
 
-_GUEST_TASK_ID: Final = re.compile(r"[0-9]{1,9}", re.ASCII)
-
 
 def _checked_upid(value: object, node: NodeName) -> str:
     """The raw UPID from Proxmox, re-validated against the requested node (SR-06).
@@ -106,11 +103,44 @@ class TaskList(ToolOutput):
 
 
 def _task_vmid(record: Mapping[str, object]) -> object:
-    """The guest a task belongs to: its numeric ``id``, else invalid (fail closed)."""
+    """The guest a task belongs to, from its UPID: `upid_guest_vmid`, as in the by-ID tools.
+
+    The decision uses the same input as the get routes (the UPID), never the row's own
+    ``id``. ``None`` (no single guest), an out-of-range numeric ID and an invalid UPID
+    (``ValueError``) are all invalid for `filter_by_allowlist`, so such tasks are dropped
+    while a VMID allowlist is set.
+    """
+    return upid_guest_vmid(record.get("upid"))
+
+
+def _check_id_matches_upid(record: Mapping[str, object]) -> None:
+    """A row whose ``id`` differs from its UPID's task ID is invalid upstream data (SR-13).
+
+    Rows with an unparseable UPID are left to the later UPID re-validation.
+    """
+    try:
+        task_id = parse_upid(record.get("upid")).task_id
+    except ValueError:
+        return
     ident = record.get("id")
-    if isinstance(ident, str) and _GUEST_TASK_ID.fullmatch(ident):
-        return int(ident)
-    return None
+    if (task_id if ident is None else ident) != task_id:
+        raise UpstreamDataError()
+
+
+def _guest_id_valid(record: Mapping[str, object]) -> bool:
+    """False for a task whose numeric ID is no valid VMID: the by-ID tools refuse it.
+
+    An unparseable UPID is not judged here; it fails the call in `_checked_upid`.
+    """
+    try:
+        upid_guest_vmid(record.get("upid"))
+    except ValueError:
+        try:
+            parse_upid(record.get("upid"))
+        except ValueError:
+            return True
+        return False
+    return True
 
 
 @REGISTRY.tool(
@@ -143,12 +173,18 @@ async def list_tasks(
     data = await api_client(env).request(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
+    records = upstream_records(data)
+    for record in records:
+        _check_id_matches_upid(record)
     kept = filter_by_allowlist(
-        upstream_records(data),
+        records,
         env.settings,
         node_of=lambda r: r.get("node"),
         vmid_of=_task_vmid,
     )
+    # A task the by-ID tools would refuse is not listed either, with or without an
+    # allowlist: whatever the list shows can be fetched (T65-1).
+    kept = [r for r in kept if _guest_id_valid(r)]
     capped = cap_list(kept, env.settings.max_list_items)
     rows: list[dict[str, object]] = []
     for record in capped["items"]:

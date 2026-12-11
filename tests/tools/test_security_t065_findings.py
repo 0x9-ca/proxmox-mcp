@@ -16,10 +16,6 @@ from tests.tools.conftest import HarnessFactory
 NODE = "pve1"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="T65-1: task tools do not apply the VMID allowlist to tasks with no single guest ID",
-)
 @pytest.mark.parametrize("tool", ["pve_get_task_status", "pve_get_task_log"])
 @pytest.mark.parametrize("task_id", ["", "pveproxy", "200,100"])
 async def test_t65_1_task_without_guest_id_refused_under_vmid_allowlist(

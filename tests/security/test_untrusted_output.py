@@ -281,7 +281,7 @@ def _tasks(ps: Sequence[Plant]) -> Any:
                 "upid": _task_upid(p.index),
                 "node": NODE,
                 "type": p.short,
-                "id": p.short,
+                "id": str(VMID),  # must equal the UPID task id (T65-1 follow-up)
                 "user": p.short,
                 "status": p.short,
                 "pid": 1,

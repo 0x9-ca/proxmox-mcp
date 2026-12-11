@@ -411,8 +411,12 @@ Recent tasks on one node, newest first.
 - **Free text:** none. `status` is a short sanitized string.
 - **Allowlist:** `node` and a given `vmid` must be allowed; checked before
   the request. Tasks of guests outside `allowed_vmids` are dropped before the
-  cap. While a VMID allowlist is set, tasks with no guest ID (node-level
-  tasks) are dropped as well. Every returned UPID is re-validated and its
+  cap. While a VMID allowlist is set, tasks not tied to exactly one guest
+  (node-level, multi-guest) are dropped as well, and a task whose numeric ID
+  is no valid VMID is never listed. A listed task can be fetched by the other
+  two tools; a hidden one is refused by them. Visibility is decided from the
+  UPID, and a row whose `id` differs from its UPID's task ID fails the call
+  as invalid upstream data. Every returned UPID is re-validated and its
   node must equal the requested node.
 
 ### `pve_get_task_status`
@@ -428,8 +432,12 @@ Status of one task.
 - **Caps:** per-string caps only.
 - **Free text:** none.
 - **Allowlist:** `node` must be allowed. The UPID is parsed before any
-  request and must belong to `node`. The guest in the UPID is not checked
-  against `allowed_vmids`.
+  request and must belong to `node`. A task ID of digits only names a guest
+  and is checked against `allowed_vmids` (outside 100..999999999 it is
+  refused). While `allowed_vmids` is set, a task not tied to exactly one
+  allowed guest (node-level, `pveproxy`, multi-guest such as `200,100`) is
+  refused before any request. Without `allowed_vmids`, node-level tasks are
+  allowed.
 
 ### `pve_get_task_log`
 
@@ -450,8 +458,12 @@ A window of one task's log.
   is empty, `text_included` is `false`, and `text_disabled` carries a fixed
   notice; only `line_count` is informative.
 - **Allowlist:** `node` must be allowed. The UPID is parsed before any
-  request and must belong to `node`. The guest in the UPID is not checked
-  against `allowed_vmids`.
+  request and must belong to `node`. A task ID of digits only names a guest
+  and is checked against `allowed_vmids` (outside 100..999999999 it is
+  refused). While `allowed_vmids` is set, a task not tied to exactly one
+  allowed guest (node-level, `pveproxy`, multi-guest such as `200,100`) is
+  refused before any request. Without `allowed_vmids`, node-level tasks are
+  allowed.
 
 ## What is never returned
 

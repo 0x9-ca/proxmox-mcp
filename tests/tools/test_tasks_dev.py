@@ -369,13 +369,120 @@ async def test_task_of_disallowed_guest_refused_without_request(
 
 
 @pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
-async def test_node_level_task_unaffected_by_vmid_allowlist(
-    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any]
+@pytest.mark.parametrize("task_id", ["", "pveproxy", "100,200", "200,100"])
+async def test_task_without_single_guest_refused_under_vmid_allowlist(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any], task_id: str
 ) -> None:
-    task = fake_pve.add_task("pve1", "aptupdate", "")
+    """With a VMID allowlist, a task not tied to exactly one guest is refused (T65-1)."""
+    task = fake_pve.add_task("pve1", "aptupdate", task_id)
     h = harness(allowed_vmids=[100])
+    result = await h.call(tool, {"node": "pve1", "upid": task.upid, **extra})
+    assert h.error_code(result) == "target_not_allowed"
+    fake_pve.assert_no_requests()
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+@pytest.mark.parametrize("task_id", ["", "pveproxy", "100,200"])
+async def test_node_level_task_allowed_without_vmid_allowlist(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any], task_id: str
+) -> None:
+    task = fake_pve.add_task("pve1", "aptupdate", task_id)
+    h = harness()
     h.ok(await h.call(tool, {"node": "pve1", "upid": task.upid, **extra}))
     assert len(fake_pve.requests) == 1
+
+
+# One corpus, one rule: the list and the by-ID tools must agree on every task ID.
+_TASK_ID_CORPUS = [
+    "100",
+    "101",
+    "200",
+    "0100",  # leading zero: parsed as 100 by both routes
+    "00200",
+    "999999999",
+    "1000000000",  # out of range
+    "99",
+    "0",
+    "9" * 20,
+    "",
+    "pveproxy",
+    "100,200",
+    "200,100",
+    "100;200",
+    "1e2",
+    "vm100",
+    "-100",
+]
+
+
+@pytest.mark.parametrize("allow", [None, [100], [100, 200], [999999999]])
+async def test_task_list_and_get_routes_agree(
+    harness: HarnessFactory, fake_pve: FakePVE, allow: list[int] | None
+) -> None:
+    """A task visible in pve_list_tasks is gettable; a hidden one is refused (T65-1)."""
+    fake_pve.state.tasks.clear()
+    tasks = {tid: fake_pve.add_task("pve1", "vzdump", tid) for tid in _TASK_ID_CORPUS}
+    h = harness(allowed_vmids=allow) if allow else harness()
+    listed = h.ok(await h.call("pve_list_tasks", {"node": "pve1", "limit": 500}))["tasks"]
+    visible = {t["upid"] for t in listed}
+    assert visible <= {t.upid for t in tasks.values()}
+    for tid, task in tasks.items():
+        for tool, extra in _TASK_TOOLS:
+            fake_pve.reset_requests()
+            res = await h.call(tool, {"node": "pve1", "upid": task.upid, **extra})
+            if task.upid in visible:
+                assert not res.is_error, (tid, tool)
+            else:
+                assert h.error_code(res) == "target_not_allowed", (tid, tool)
+                fake_pve.assert_no_requests()
+    if allow == [100]:
+        assert {tid for tid, t in tasks.items() if t.upid in visible} == {"100", "0100"}
+    if allow is None:
+        assert "99" not in {tid for tid, t in tasks.items() if t.upid in visible}
+        assert {"", "pveproxy", "100,200", "200,100"} <= {
+            tid for tid, t in tasks.items() if t.upid in visible
+        }
+
+
+@pytest.mark.parametrize("allow", [None, [100]])
+@pytest.mark.parametrize(
+    ("row_id", "upid_id"),
+    [
+        ("100", "200"),  # row claims guest 100, UPID is guest 200: would leak 200's task
+        ("200", "100"),
+        ("", "100"),
+        ("100", ""),
+        ("100", "100,200"),
+        (100, "100"),  # not a string
+        ("0100", "100"),
+    ],
+)
+async def test_list_tasks_row_id_must_match_upid(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    allow: list[int] | None,
+    row_id: object,
+    upid_id: str,
+) -> None:
+    """Visibility comes from the UPID; a row whose id disagrees with it fails the call."""
+    good = make_upid("pve1", "qmstart", "100")
+    bad = make_upid("pve1", "qmstart", upid_id)
+    fake_pve.set_json(
+        "GET", "/nodes/pve1/tasks", [_row(good), _row(bad, id=row_id), _row(good, id="100")]
+    )
+    h = harness(allowed_vmids=allow) if allow else harness()
+    assert h.error_code(await h.call("pve_list_tasks", {"node": "pve1"})) == (
+        "upstream_invalid_data"
+    )
+
+
+async def test_list_tasks_row_without_id_matches_node_level_upid(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    row = {"upid": make_upid("pve1", "aptupdate", ""), "node": "pve1", "type": "aptupdate"}
+    fake_pve.set_json("GET", "/nodes/pve1/tasks", [row])
+    h = harness()
+    assert len(h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))["tasks"]) == 1
 
 
 @pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
