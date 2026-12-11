@@ -84,10 +84,17 @@ Per call (in this order; any refusal sends **no** Proxmox request)
    proceeds. If it does, the installed `Confirmer` (T-100) decides; with none
    installed the call is refused (fail closed).
 5. Mutating tools only: the audit ``attempt`` record (fail closed if it
-   cannot be written, D-07), then the handler, then the ``outcome`` record.
+   cannot be written, D-07), then the handler, then the ``outcome`` record. The
+   handler reports the task it started with `ToolEnv.record_upid`; every outcome
+   record written after that carries it, cancellation included. If the handler
+   fails after a mutating request that may have taken effect, the error says
+   ``outcome_unknown: true`` (G-6).
    If the outcome record cannot be written the real result is returned with
    ``audit_degraded: true`` (D-07). Refusals in steps 1-4 are audited as a
    single outcome record (``denied``/``rate_limited``/``declined``).
+
+The whole call runs in `client.call_scope`, so the client refuses any endpoint
+above the tool's tier (G-4).
 
 Every exception becomes a client-safe error through `errors.to_client_error`
 (SR-22); the tool result is ``{"error": {...}}`` with ``isError: true``.
@@ -109,6 +116,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import collections.abc
+import dataclasses
 import inspect
 import json
 import logging
@@ -125,6 +133,7 @@ from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel
 
 from proxmox_mcp.audit import AuditLogger, Outcome
+from proxmox_mcp.client import CallScope, call_scope
 from proxmox_mcp.config import ConfirmMode, Settings, Tier
 from proxmox_mcp.errors import (
     ConfigError,
@@ -267,6 +276,11 @@ class PolicyClient(Protocol):
         ...
 
 
+def _discard_upid(upid: str) -> None:
+    """`ToolEnv.record_upid` for a call that is not audited."""
+    del upid
+
+
 @dataclass(frozen=True, slots=True)
 class ToolEnv:
     """Passed as the first argument to every tool handler."""
@@ -275,6 +289,9 @@ class ToolEnv:
     settings: Settings
     tool: str
     correlation_id: str
+    record_upid: Callable[[str], None] = field(default=_discard_upid, compare=False, repr=False)
+    """Put the task Proxmox started in the audit record. Pass a validated UPID that is
+    bound to this call's target, as soon as there is one (`TaskTracker.follow` does)."""
 
 
 # ---------------------------------------------------------------- specs
@@ -723,17 +740,6 @@ def _success_payload(result: object) -> dict[str, object]:
     return dumped
 
 
-def _upid_of(payload: Mapping[str, object]) -> str | None:
-    """The task a mutation started, for the audit record: ``upid`` or ``task.upid``.
-
-    `ToolOutput` allows no top-level strings, so typed results (``TaskStarted``) carry
-    the UPID in their ``task`` record.
-    """
-    task = payload.get("task")
-    value = task.get("upid") if isinstance(task, Mapping) else payload.get("upid")
-    return value if isinstance(value, str) else None
-
-
 def _target_label(spec: ToolSpec, args: Mapping[str, object]) -> str:
     # Space-separated audit label, not a URL path (SR-05 gate forbids path joins here).
     return " ".join(
@@ -816,7 +822,8 @@ class Policy:
         """Run one tool call through every policy step; always returns a `CallToolResult`."""
         releases: list[Release] = []
         try:
-            return await self._call(spec, kwargs, ctx, releases)
+            with call_scope(spec.tier) as scope:
+                return await self._call(spec, kwargs, ctx, releases, scope)
         finally:
             for release in reversed(releases):
                 try:
@@ -830,6 +837,7 @@ class Policy:
         kwargs: Mapping[str, object],
         ctx: Context[Any, Any] | None,
         releases: list[Release],
+        scope: CallScope,
     ) -> CallToolResult:
         cid = new_correlation_id()
         audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
@@ -894,22 +902,25 @@ class Policy:
             err = to_client_error(exc, correlation_id=cid)
             self._log_error(spec, err)
             return _error_result(err)
+        env = dataclasses.replace(env, record_upid=call.bind_upid)
         try:
             result = await spec.handler(env, **kwargs)
             payload = _success_payload(result)
         except asyncio.CancelledError:
-            call.finish(Outcome.ERROR)
+            call.finish(Outcome.ERROR, http_status=scope.http_status)
             raise
         except Exception as exc:  # noqa: BLE001 - single boundary (SR-22)
             err = to_client_error(exc, correlation_id=cid)
+            if scope.maybe_applied:
+                err.mark_outcome_unknown()
             self._log_error(spec, err)
             degraded = call.finish(
                 _outcome_for(err) if isinstance(err, PolicyDenied) else Outcome.ERROR,
-                http_status=err.http_status,
+                http_status=scope.http_status,  # else the error's own status
                 error=err,
             )
             return _error_result(err, audit_degraded=degraded)
-        degraded = call.finish(Outcome.SUCCESS, upid=_upid_of(payload))
+        degraded = call.finish(Outcome.SUCCESS, http_status=scope.http_status)
         if degraded:
             payload["audit_degraded"] = True
         return self._success(payload)

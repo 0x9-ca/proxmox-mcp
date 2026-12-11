@@ -31,8 +31,8 @@ refused by policy writes a single `outcome` record. Every key is always present,
 | `token_id` | API token ID (`user@realm!name`), never the secret |
 | `outcome` | `null` on `attempt`; otherwise see below |
 | `error_code` | Error code of a failed or refused call |
-| `upid` | Proxmox task ID, from a successful result that has one |
-| `http_status` | Set only when an error carries a Proxmox HTTP status. `null` on success |
+| `upid` | Proxmox task ID, once Proxmox has returned a valid one for this target. On every later `outcome`, including `error` and cancellation |
+| `http_status` | HTTP status of the Proxmox change request, if it was answered, on success too. If no change request was answered, the status of the failed request, if any |
 | `duration_ms` | Attempt to outcome; `null` on `attempt` and on single refusal records |
 | `tls_verify` | `false` when `tls_insecure_skip_verify` is set |
 
@@ -41,14 +41,19 @@ refused by policy writes a single `outcome` record. Every key is always present,
 | `outcome` | Meaning | `error_code` examples |
 |---|---|---|
 | `success` | The handler returned a result. If it started a Proxmox task, this does **not** say the task succeeded; check the `upid`. | none |
-| `error` | Anything else that failed: Proxmox error, timeout, cancellation (no code), internal error. | `upstream_timeout`, `upstream_error` |
-| `denied` | Server policy refused: tier, node/VMID allowlist, or the [concurrency guard](ARCHITECTURE.md#mutation-guards). | `tier_not_enabled`, `target_not_allowed`, `policy_denied` |
+| `error` | Anything else that failed: Proxmox error, timeout, cancellation (no code), internal error. This does **not** say that nothing changed; see below. | `upstream_timeout`, `upstream_error` |
+| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, or the [concurrency guard](ARCHITECTURE.md#mutation-guards). | `tier_not_enabled`, `target_not_allowed`, `policy_denied` |
 | `declined` | A destructive call was not confirmed, including when the client cannot be asked and `confirm_destructive = require`. | `declined` |
 | `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
 
 Calls rejected by argument validation (wrong type or format) are rejected before
 policy runs and are **not** audited. The rate limit is charged before the guard
 and the confirmation step, so `declined` and guard `denied` calls use up quota.
+
+When a change request may have reached Proxmox and the call still fails, the
+client error says `outcome_unknown: true`. The record shows `error`, with the
+`upid` and `http_status` if they are known. Check the guest and the Proxmox task
+log before repeating the change.
 
 ## Examples
 
@@ -58,7 +63,7 @@ A successful call:
 
 ```json
 {"ts":"2026-12-11T04:49:08.411Z","event":"attempt","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":null,"error_code":null,"upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
-{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"success","error_code":null,"upid":"UPID:pve1:0000C530:001C6B2A:66F0A1B2:qmstart:100:mcp@pve!ops:","http_status":null,"duration_ms":0,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"success","error_code":null,"upid":"UPID:pve1:0000C530:001C6B2A:66F0A1B2:qmstart:100:mcp@pve!ops:","http_status":200,"duration_ms":0,"tls_verify":true}
 ```
 
 A timeout (the `outcome` line; its `attempt` line precedes it):

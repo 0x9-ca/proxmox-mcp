@@ -61,6 +61,7 @@ def tracker_for(env: ToolEnv) -> TaskTracker:
         api_client(env),
         include_untrusted_text=env.settings.include_untrusted_text,
         correlation_id=env.correlation_id,
+        on_started=env.record_upid,
     )
 
 

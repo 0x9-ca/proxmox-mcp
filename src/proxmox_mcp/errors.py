@@ -11,6 +11,9 @@ Every error the server raises derives from `ProxmoxMCPError`. Each class has:
 * a correlation ID that appears both in the client-facing error and in the
   stderr log record, so operators can match the two.
 
+A failed mutation whose effect is not known carries ``outcome_unknown: true``
+and a fixed message (`ProxmoxMCPError.mark_outcome_unknown`).
+
 `to_client()` is the only thing that crosses to the MCP client. It never
 contains tracebacks, exception reprs, chained causes or raw upstream bodies.
 Proxmox's per-parameter ``errors`` field may be attached to `UpstreamError`;
@@ -36,6 +39,7 @@ from proxmox_mcp.output import UNTRUSTED_NOTICE, sanitize_text
 
 __all__ = [
     "MESSAGE_MAX",
+    "OUTCOME_UNKNOWN_MESSAGE",
     "UNKNOWN_FIELD",
     "UPSTREAM_DETAIL_MAX",
     "UPSTREAM_DETAIL_TOTAL_MAX",
@@ -78,6 +82,10 @@ _IDENT_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}", re.ASCII)
 UNKNOWN_FIELD: Final = "<unknown>"
 """Placeholder for an argument name the client sent that the model does not declare."""
 _NON_PRINTABLE_ASCII_RE: Final = re.compile(r"[^\x20-\x7e]")
+
+OUTCOME_UNKNOWN_MESSAGE: Final = (
+    "Outcome unknown: Proxmox may have applied the change. Check the guest before retrying."
+)
 
 
 class ErrorCategory(StrEnum):
@@ -135,6 +143,7 @@ class ProxmoxMCPError(Exception):
             http_status = None
         self._http_status = http_status
         self._cause_type: str | None = None
+        self._outcome_unknown = False
         # Only the safe message goes into ``args`` so that str()/repr()/
         # traceback rendering of this exception can never leak more.
         super().__init__(self._message)
@@ -146,6 +155,17 @@ class ProxmoxMCPError(Exception):
     @property
     def http_status(self) -> int | None:
         return self._http_status
+
+    @property
+    def outcome_unknown(self) -> bool:
+        """True if a change may have been made although the call failed (G-6)."""
+        return self._outcome_unknown
+
+    def mark_outcome_unknown(self) -> None:
+        """Replace the message with `OUTCOME_UNKNOWN_MESSAGE`; code and category stay."""
+        self._outcome_unknown = True
+        self._message = OUTCOME_UNKNOWN_MESSAGE
+        self.args = (self._message,)
 
     def safe_message(self) -> str:
         """The client-safe message (printable ASCII, at most `MESSAGE_MAX` chars)."""
@@ -164,6 +184,8 @@ class ProxmoxMCPError(Exception):
         }
         if self._http_status is not None:
             err["http_status"] = self._http_status
+        if self._outcome_unknown:
+            err["outcome_unknown"] = True
         err.update(self._extra_client_fields())
         return {"error": err}
 
