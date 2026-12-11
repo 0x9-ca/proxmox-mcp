@@ -35,6 +35,7 @@ docstring says it implements.
 | `audit.py` | JSON-lines audit of mutating calls (`attempt`/`outcome`), file mode and `O_APPEND` rules, fail-closed rules. | SR-27, SR-31, SR-34 |
 | `output.py` | Output sanitizer, field allowlists (`UntrustedRecord`, `ToolOutput`), free-text gating, list caps, `_notice` envelope. | SR-23, SR-24, SR-25, SR-29 |
 | `policy.py` | Tool declaration (`ToolRegistry.tool`), tier registration, the per-call policy steps, `MutationRateLimiter`, the destructive confirmation gate, `filter_by_allowlist`. | SR-10, SR-11, SR-12, SR-13, SR-15, SR-16, SR-17, SR-18, SR-22, SR-31, SR-32, SR-33 |
+| `guards.py` | `MutationGuard`, the per-guest lock and global cap for mutating calls. | SR-18, SR-30 |
 | `privcheck.py` | Startup over-privilege check of the token against `GET /access/permissions`. | SR-35, SR-37 |
 | `tools/__init__.py` | Fixed `TOOL_MODULES` list, the production `REGISTRY`, and "How to add a tool". | SR-10, SR-32, SR-33 |
 | `tools/_support.py` | `build_page` (allowlist, cap, raw re-validation), `api_client`, `upstream_records`. Not a tool module. | SR-06, SR-13, SR-25, SR-29 |
@@ -48,7 +49,7 @@ docstring says it implements.
 | `tools/qemu_power.py`, `tools/lxc_power.py` | Stubs for the M3 lifecycle tools (`lifecycle` tier). No tools yet. | (M3) |
 | `tools/qemu_destroy.py`, `tools/lxc_destroy.py`, `tools/qemu_config.py`, `tools/lxc_config.py` | Stubs for the M4 destructive and config tools. No tools yet. | (M4) |
 
-Planned in `docs/PLAN.md` but not present yet: `guards.py`, `task_tracker.py`,
+Planned in `docs/PLAN.md` but not present yet: `task_tracker.py`,
 `confirm.py` (MCP elicitation), `target_guard.py`. Until `confirm.py` exists, the
 confirmation gate refuses destructive calls (see step 5 below).
 
@@ -90,6 +91,7 @@ Policy.call (policy.py)
   │ 1. tier re-check (check_tier)                                    → TierNotEnabled
   │ 2. allowlists (check_targets): node, VMID; locate_guest if needed → TargetNotAllowed
   │ 3. [mutating] pre_mutation hooks, rate limiter always first (SR-17) → RateLimited
+  │    then MutationGuard: per-guest lock and concurrency cap           → PolicyDenied
   │ 4. [destructive] confirm_destructive_gate (elicitation, SR-16)    → Declined
   │ 5. [mutating] audit "attempt" record; fails closed (D-07)
   ▼
@@ -126,7 +128,22 @@ Notes:
   call refused in steps 1–4 gets one `outcome` record (`denied`, `rate_limited`, `declined`).
 - Hook order is fixed (P-1, D-12). The built-in rate limiter is always first, and any hooks
   added with `pre_mutation=` or later run after it. All hooks run before the confirmation gate.
+- The record format is in [AUDIT_LOG.md](AUDIT_LOG.md).
 - Redirects are never followed, so the token cannot be sent to a second host (SR-08).
+
+## Mutation guards
+
+`server.startup` passes a `guards.MutationGuard` to `register_enabled` as a `pre_mutation`
+hook. It refuses (`policy_denied`, audited as `denied`, no request) a mutating call when
+another one in flight targets the same guest, or when 4 are already in flight
+(`DEFAULT_MAX_CONCURRENT`; not a setting). It never queues.
+
+- The lock key is the VMID alone, so naming another node does not avoid it. A tool with
+  no VMID target locks its node.
+- A hook may return a `Release`; `Policy.call` runs it when the call ends in any way,
+  including cancellation or a refusal at a later step.
+- The lock covers the tool call, not the Proxmox task it starts, and is per server process.
+- The rate limiter runs first, so a call refused by the guard has used one unit of budget.
 
 ## Trust boundaries
 

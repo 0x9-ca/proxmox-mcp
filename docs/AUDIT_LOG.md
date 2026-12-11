@@ -1,0 +1,122 @@
+# Audit log
+
+The server writes one JSON object per line for every call to a **mutating** tool
+(`lifecycle` or `destructive` tier). Read calls are not audited. No mutating tool
+is registered yet (M3/M4), so the current release writes no records.
+
+## Destination
+
+| `audit_log_path` | Records go to |
+|---|---|
+| unset (default) | stderr only; they are mixed with log lines, and keeping them is up to the MCP client |
+| set | that file only, not stderr |
+
+Nothing is ever written to stdout.
+
+## Records
+
+A call that passes every policy check writes an `attempt` record before the
+handler runs, then an `outcome` record with the same `correlation_id`. A call
+refused by policy writes a single `outcome` record. Every key is always present,
+`null` when unknown.
+
+| Key | Value |
+|---|---|
+| `ts` | UTC, ISO 8601, milliseconds, `Z` |
+| `event` | `attempt` or `outcome` |
+| `correlation_id` | Also in the client error and the stderr log |
+| `tool`, `tier` | Tool name; `lifecycle` or `destructive` |
+| `target` | For example `node=pve1 vmid=100` |
+| `args` | Validated identifier arguments only: node, VMID, snapshot, storage, pool, guest type, task ID |
+| `token_id` | API token ID (`user@realm!name`), never the secret |
+| `outcome` | `null` on `attempt`; otherwise see below |
+| `error_code` | Error code of a failed or refused call |
+| `upid` | Proxmox task ID, from a successful result that has one |
+| `http_status` | Set only when an error carries a Proxmox HTTP status. `null` on success |
+| `duration_ms` | Attempt to outcome; `null` on `attempt` and on single refusal records |
+| `tls_verify` | `false` when `tls_insecure_skip_verify` is set |
+
+## Outcomes
+
+| `outcome` | Meaning | `error_code` examples |
+|---|---|---|
+| `success` | The handler returned a result. If it started a Proxmox task, this does **not** say the task succeeded; check the `upid`. | none |
+| `error` | Anything else that failed: Proxmox error, timeout, cancellation (no code), internal error. | `upstream_timeout`, `upstream_error` |
+| `denied` | Server policy refused: tier, node/VMID allowlist, or the [concurrency guard](ARCHITECTURE.md#mutation-guards). | `tier_not_enabled`, `target_not_allowed`, `policy_denied` |
+| `declined` | A destructive call was not confirmed, including when the client cannot be asked and `confirm_destructive = require`. | `declined` |
+| `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
+
+Calls rejected by argument validation (wrong type or format) are rejected before
+policy runs and are **not** audited. The rate limit is charged before the guard
+and the confirmation step, so `declined` and guard `denied` calls use up quota.
+
+## Examples
+
+Generated with the real policy and audit code and stand-in tool handlers.
+
+A successful call:
+
+```json
+{"ts":"2026-12-11T04:49:08.411Z","event":"attempt","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":null,"error_code":null,"upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"success","error_code":null,"upid":"UPID:pve1:0000C530:001C6B2A:66F0A1B2:qmstart:100:mcp@pve!ops:","http_status":null,"duration_ms":0,"tls_verify":true}
+```
+
+A timeout (the `outcome` line; its `attempt` line precedes it):
+
+```json
+{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"dcaceeca-a8b1-48bc-8b70-a1da734a281f","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=101","args":{"node":"pve1","vmid":101},"token_id":"mcp@pve!ops","outcome":"error","error_code":"upstream_timeout","upid":null,"http_status":null,"duration_ms":0,"tls_verify":true}
+```
+
+Refusals (no `attempt` line, no request to the target):
+
+```json
+{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"50c34515-fd2b-4585-9196-9d7d9a80deda","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=999","args":{"node":"pve1","vmid":999},"token_id":"mcp@pve!ops","outcome":"denied","error_code":"target_not_allowed","upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"39e9ade4-d2f5-402a-a9a1-7d54b519f1cc","tool":"pve_delete_vm","tier":"destructive","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"declined","error_code":"declined","upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"fe24623e-81e9-4da8-8289-de66edeb0771","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"rate_limited","error_code":"rate_limited","upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
+```
+
+## Write failures and `audit_degraded`
+
+- **Before the request** (`attempt`, or a refusal record): the call fails with
+  `internal_error` and no change is made.
+- **After the request** (`outcome`): the real result or error is returned with
+  `audit_degraded: true`, so that the client does not retry a change that already
+  happened. A `CRITICAL: ... AUDIT LOG WRITE FAILED` line with the correlation ID
+  goes to stderr. If the call was cancelled there is no result, only the banner.
+
+So an `attempt` with no `outcome` means the request may have been sent: the
+process died, or the outcome write failed. Check the Proxmox task log.
+
+## File permissions
+
+- The file is created with mode `0600` (subject to the umask) and opened
+  append-only. The server does not create the parent directory.
+- Startup fails if the path is a symlink, is not a regular file, is owned by
+  another user, or has any group or other permission bit.
+- A group- or world-writable parent directory only logs a warning, but others
+  could then rename or delete the log. Use a private directory
+  (`mkdir -p -m 0700 ~/.local/state/proxmox-mcp`).
+- This protects against other local users, not against the account running the
+  server, which can edit the file. Records are not signed or `fsync`ed.
+
+## Retention
+
+The server never rotates, truncates or deletes the log; retention is yours to
+set. It keeps the file open, so after a rename it goes on writing to the renamed
+file until restarted. With `logrotate`, use `copytruncate` (which can lose
+records written during the copy), or rotate while the server is stopped. Keep
+rotated copies private.
+
+## What is never logged
+
+- The API token secret or the `Authorization` header.
+- Proxmox response bodies, error text or free text (descriptions, notes, task logs).
+- Tool arguments that are not identifiers, such as flags or free-text values,
+  and tool output other than the `upid`.
+
+As a second line of defence, values under secret-looking keys and recognised
+secret patterns are masked, control and non-ASCII characters are stripped or
+escaped, and strings are cut at 256 characters.
+
+The log does contain node names, VMIDs, snapshot names and the token ID. Treat
+it as sensitive.

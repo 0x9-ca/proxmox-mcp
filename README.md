@@ -83,6 +83,7 @@ The threat model and security requirements are in [docs/security/](docs/security
 - [docs/TOOLS.md](docs/TOOLS.md): tool reference (read tier)
 - [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md): Proxmox users, roles, tokens, ACLs
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): settings reference
+- [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md): audit records, file permissions, retention
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the server is built
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup and quality gates
 - [docs/security/](docs/security/): security requirements, threat model, reviews
