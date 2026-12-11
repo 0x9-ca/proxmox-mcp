@@ -17,3 +17,4 @@ pick of the next task. Two C ratings in a row means replacement.
 |------|-------|----------------|------|--------|------------------|
 | 2026-12-11 | pm-m3 | Haiku / medium | T-096 backlog | C | Backlog accurate and honest about unverified rows. Reprimand: tried a remote-session send_message despite "shell and file tools only" (denied by the permission classifier, nothing sent). Next PM work goes to Sonnet. |
 | 2026-12-11 | dev-guards | Sonnet / medium | T-084 guards | A | Small, clear design; found that hooks could not release and fixed it minimally; 9/9 mutation proofs; stated limits honestly. Reward: gets a power-tool task. |
+| 2026-12-11 | writer-m3 | Sonnet / low | T-092 AUDIT_LOG.md | A | Verified against code; reported 5 SR-31/code mismatches instead of papering over them. |
