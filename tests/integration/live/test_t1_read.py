@@ -39,11 +39,6 @@ async def test_nodes_and_node_status(live: sup.LiveEnv, cfgdir: Path) -> None:
     sup.observe("node_status", pveversion=status["status"].get("pveversion"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="TEST_REPORT F-1: Proxmox 9.2 answers 403 for the documented read role; "
-    "delete this marker when the docs or the tool are fixed",
-)
 async def test_cluster_status_with_the_documented_read_role(
     live: sup.LiveEnv, cfgdir: Path
 ) -> None:

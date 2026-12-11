@@ -14,8 +14,8 @@ Proxmox first.
 
 ## Supported versions
 
-The project is pre-release (0.1.0). There are no supported releases and no
-backports: fixes land in the current development code.
+Version 1.0.0 is a release candidate. Only the latest release is supported;
+there are no backports.
 
 ## Security model
 
@@ -75,10 +75,9 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
 
 ## Residual risks
 
-- **Not tested against a real Proxmox.** Behaviour is verified only against a
-  fake server and mock transports. API behaviour, per-tier privileges and cases
-  such as HA-managed guests are unconfirmed. Try it on non-critical guests
-  first.
+- **Tested on Proxmox VE 9.2 only.** PVE 8, clusters and HA-managed guests are
+  untested ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). Try it on non-critical
+  guests first.
 - **Elicitation does not protect against the client.** It guards against the
   model, not the MCP client or its host: a client may approve automatically or
   let a model answer, and the server cannot tell. A client that abandons a call

@@ -43,6 +43,9 @@
   debug_tracebacks=True)`` is set, an explicit operator debug switch, and
   even then they go through redaction. In every case ``exc_info`` is
   removed from the record, so no handler can render the raw exception later.
+* **Correlation ID** (SR-22). A record that carries a ``correlation_id`` in ``extra`` (a
+  UUID the server made, checked by pattern) gets ``[correlation_id=...]`` appended. No
+  other ``extra`` field is printed.
 * **No log injection.** The formatter escapes control characters in the
   message (``\\n`` becomes ``\\x0a``), so one log call is always one line. It
   also caps the message at `MESSAGE_MAX` characters. Tracebacks keep their
@@ -287,6 +290,9 @@ class _LibraryLevelFilter(logging.Filter):
         return not any(name == n or name.startswith(n + ".") for n in self._names)
 
 
+_UUID_RE: Final = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII
+)
 _CONTROL_RE: Final = re.compile("[\\x00-\\x08\\x0a-\\x1f\\x7f-\\x9f\\u2028\\u2029]")
 
 
@@ -298,7 +304,14 @@ class _SafeFormatter(logging.Formatter):
         if len(message) > MESSAGE_MAX:
             message = message[:MESSAGE_MAX] + "...[truncated]"
         record.message = message
-        return super().formatMessage(record)
+        line = super().formatMessage(record)
+        # SR-22: the ID in a client error is also in the log, so an operator can match
+        # them. Only this one field of ``extra`` is printed, and only a UUID in the form
+        # `new_correlation_id` makes; any other value is dropped, never shown.
+        cid = getattr(record, "correlation_id", None)
+        if isinstance(cid, str) and _UUID_RE.fullmatch(cid):
+            line += f" [correlation_id={cid}]"
+        return line
 
 
 # ---------------------------------------------------------------- setup
