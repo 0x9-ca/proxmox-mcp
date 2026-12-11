@@ -598,7 +598,8 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "destructive",
             "VM.Snapshot.Rollback",
             _keys("start"),
-            pinned={"start": 0},  # never start the guest after rollback
+            # Requests no start; a snapshot with RAM state (QEMU) starts the VM anyway.
+            pinned={"start": 0},
         ),
         EndpointId.SNAPSHOT_DELETE: _E(
             _D, "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}", "destructive", "VM.Snapshot"

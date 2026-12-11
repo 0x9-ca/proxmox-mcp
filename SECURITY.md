@@ -55,7 +55,10 @@ Rollback, snapshot delete, guest delete and config update exist only at the
 `destructive` tier. The server asks the human through MCP elicitation; a client
 without it is refused unless `confirm_destructive = "client"`, which leaves
 approval to the client. The `confirm` argument only guards against a wrong
-target. Lifecycle tools, including hard stop, have no server-side confirmation.
+target. For a config update the question names the changed keys but not a new
+name, description or tags. Guest `protection` does not stop snapshot deletion or
+config changes. Lifecycle tools, including hard stop, have no server-side
+confirmation.
 See [docs/TOOLS.md](docs/TOOLS.md#destructive-tools).
 
 Use a dedicated, privilege-separated, expiring token for each tier, with the
