@@ -403,22 +403,6 @@ async def test_vmid_only_tool_allowed_node(h: Harness) -> None:
 # ---------------------------------------------------------------- SR-17 rate limit
 
 
-async def test_rate_limit_per_minute(h: Harness) -> None:
-    server, policy = h.build(settings=make_settings(tier="lifecycle", mutations_per_minute=3))
-    args = {"node": "pve1", "vmid": 100}
-    async with Client(server) as c:
-        results = [await c.call_tool("pve_reboot_vm", args) for _ in range(4)]
-        assert [r.is_error for r in results] == [False, False, False, True]
-        assert error_code(results[3]) == "rate_limited"
-        assert len(h.target_calls()) == 3
-        h.clock_value += 60
-        assert not (await c.call_tool("pve_reboot_vm", args)).is_error
-    assert len(h.target_calls()) == 4
-    assert policy.rate_limiter.used == 4
-    outcomes = [r["outcome"] for r in h.records() if r["event"] == "outcome"]
-    assert outcomes.count("rate_limited") == 1
-
-
 def test_rate_limiter_budget_and_zero() -> None:
     now = [0.0]
     rl = MutationRateLimiter(10, 2, clock=lambda: now[0])
@@ -431,14 +415,6 @@ def test_rate_limiter_budget_and_zero() -> None:
             MutationRateLimiter(per_minute, per_session).acquire()
     with pytest.raises(ValueError, match=">= 0"):
         MutationRateLimiter(-1, 1)
-
-
-async def test_mutations_disabled_by_zero(h: Harness) -> None:
-    server, _ = h.build(settings=make_settings(tier="lifecycle", mutations_per_minute=0))
-    async with Client(server) as c:
-        result = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
-    assert error_code(result) == "rate_limited"
-    h.fake.assert_no_requests()
 
 
 async def test_custom_pre_mutation_hook_can_refuse(h: Harness) -> None:

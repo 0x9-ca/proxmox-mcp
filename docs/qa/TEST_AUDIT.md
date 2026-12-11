@@ -1323,3 +1323,22 @@ w3, w6, w9 and w10 (ec5cac4) was 6012 passed, 2 skipped (coordinator, `make chec
 Not done (needs the product to change, so out of QA's remit): a mutation proof of the tier ceiling through
 the production registry, because it has no tool above tier read yet. Interim proof is
 `test_server_dev.py::test_startup_registers_only_tools_at_or_below_tier` (w5). Re-check at M3.
+
+## M3
+
+### T-094 review (QA Lead; `m3-T-094-qa-ratelimit` at a72da36): ACCEPT
+
+* No vacuous, brittle or irrelevant test found. The concurrency test uses a 50 ms real delay and cannot flake on timing:
+  admission is decided before the request is sent.
+* Mutations spot-checked, all caught: window boundary `>` for `>=`; refused calls consuming the window; session budget
+  off; whole window reset on expiry; limiter run before the allowlist check; check/await/consume race; quota refunded on
+  failure; shadow guard off; `times=` ignored by the guard.
+* WP-INF-1 is behaviour-preserving: `ToolHarness` and the `harness` fixture are AST-identical to the old definitions,
+  and no other fixture of that name exists.
+
+| File | Test | Category | Reason | Resolution |
+|---|---|---|---|---|
+| `tests/unit/test_policy_dev.py` | `test_rate_limit_per_minute` | duplicate | SR-17: every assertion is covered by `test_ratelimit.py::test_call_over_the_limit_sends_nothing_until_the_window_moves`, `test_refusal_is_audited_as_a_single_rate_limited_outcome` and `test_refused_calls_consume_neither_window_nor_budget` | deleted (this branch) |
+| `tests/unit/test_policy_dev.py` | `test_mutations_disabled_by_zero` | duplicate | SR-17: subset of `test_ratelimit.py::test_zero_limit_disables_mutations_but_not_reads[mutations_per_minute]` | deleted (this branch) |
+
+`test_rate_limiter_budget_and_zero` stays: it alone checks that negative limits are rejected.
