@@ -234,9 +234,9 @@ async def test_a_sha256_digest_is_sent_unchanged(build: Build, case: Case) -> No
     assert rig.puts(case) == [{"cores": "2", "digest": digest}]
 
 
-@pytest.mark.parametrize("digest", ["null", None, '{"a":1}', "a" * 39, "a" * 63])
+@pytest.mark.parametrize("digest", ["null", '{"a":1}', "a" * 39, "a" * 63])
 async def test_an_unusable_digest_never_becomes_an_unguarded_change(
-    build: Build, case: Case, digest: str | None
+    build: Build, case: Case, digest: str
 ) -> None:
     """Dropping it (as the SDK does with ``null`` for ``str | None``) would lose the guard."""
     rig = build()

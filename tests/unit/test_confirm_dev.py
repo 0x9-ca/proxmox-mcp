@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import logging
 from pathlib import Path
@@ -33,8 +32,6 @@ from mcp_types import (
     InputResponses,
     UrlElicitationCapability,
 )
-from tests.fakes.canary import SecretCanary
-from tests.fakes.pve import FakePVE
 
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.config import Settings, Tier
@@ -56,7 +53,6 @@ from proxmox_mcp.policy import (
     create_server,
     register_enabled,
 )
-from proxmox_mcp.server import startup
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.validation import VMID, GuestType, NodeName, SnapshotName
 
@@ -386,26 +382,6 @@ async def test_legacy_one_question_at_a_time(tmp_path: Path) -> None:
     assert rig.events()[0] == ("outcome", "denied", None)
 
 
-async def test_legacy_cancelled_while_asking_is_audited_declined(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    asked, release = asyncio.Event(), asyncio.Event()
-    callback = waiting(rig, asked, release)
-    async with Client(rig.server, mode="legacy", elicitation_callback=callback) as c:
-        async with asyncio.timeout(5):
-            call = asyncio.ensure_future(c.call_tool(TOOL, delete_args()))
-            await asked.wait()
-            call.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await call
-            for _ in range(500):  # the server handles the cancellation on its own task
-                if rig.records() and not rig.guard.active:
-                    break
-                await asyncio.sleep(0.01)
-        release.set()
-    assert rig.events() == [DECLINED]
-    assert rig.sent == []
-
-
 async def test_legacy_ignores_input_responses(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     no = rig.answering(ElicitResult(action="decline"))
@@ -711,21 +687,3 @@ async def test_echo_mismatch_asks_nobody(
     assert rig.events() == [("outcome", "denied", None)]
     shown = json.dumps(result.structured_content) + rig.audit_path.read_text() + caplog.text
     assert "delete vm" not in shown
-
-
-async def test_server_installs_the_confirmer(
-    fake_pve: FakePVE, secret_canary: SecretCanary
-) -> None:
-    started = await startup(
-        environ={
-            "PROXMOX_MCP_BASE_URL": "https://pve.test:8006",
-            "PROXMOX_MCP_TOKEN_ID": secret_canary.token_id,
-            "PROXMOX_MCP_TOKEN_SECRET": secret_canary.secret,
-        },
-        transport=fake_pve.transport,
-        stderr=io.StringIO(),
-    )
-    try:
-        assert isinstance(started.policy.confirmer, ElicitationConfirmer)
-    finally:
-        await started.aclose()

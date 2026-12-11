@@ -1,10 +1,8 @@
-"""A destructive tool on the server as `server.startup` wires it (T-106, T-117).
+"""A destructive call on the server as `server.startup` wires it (T-106, T-117).
 
-No destructive tool exists in the production registry yet, so `Destructive.start`
-puts a stand-in ``pve_delete_vm`` there. Everything else is production code:
-policy, rate limiter, mutation guard, confirmer, audit file and `ProxmoxClient`.
-The stand-in reads the guest status and deletes the guest, so ``requests`` shows
-what a call really sent to the fake Proxmox.
+Everything is production code: the ``pve_delete_vm`` tool, policy, rate limiter,
+mutation guard, confirmer, audit file and `ProxmoxClient`. ``requests`` shows what
+a call really sent to the fake Proxmox.
 """
 
 from __future__ import annotations
@@ -15,16 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-import pytest
 from mcp_types import CallToolResult, ElicitRequestParams, ElicitResult, ErrorData
 
 from proxmox_mcp import server as server_mod
-from proxmox_mcp.config import Tier
-from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.policy import ToolEnv, ToolRegistry
-from proxmox_mcp.target_guard import ConfirmEcho
-from proxmox_mcp.tools._support import api_client
-from proxmox_mcp.validation import VMID, NodeName
 from tests.fakes.canary import SecretCanary
 from tests.fakes.pve import FakePVE
 
@@ -45,35 +36,6 @@ def error_code(result: object) -> str:
     return str(cast("dict[str, Any]", result.structured_content["error"])["code"])
 
 
-def _registry() -> ToolRegistry:
-    registry = ToolRegistry()
-
-    @registry.tool(
-        TOOL,
-        tier=Tier.DESTRUCTIVE,
-        description="Stand-in delete. confirm repeats the target as: delete vm VMID on NODE",
-        read_only=False,
-        destructive=True,
-        idempotent=False,
-        open_world=False,
-        targets={"node": "node", "vmid": "vmid"},
-    )
-    async def delete_vm(
-        env: ToolEnv, node: NodeName, vmid: VMID, confirm: ConfirmEcho
-    ) -> dict[str, object]:
-        api = api_client(env)
-        await api.request(EndpointId.QEMU_STATUS, node=node, vmid=vmid)
-        upid = await api.start_task(
-            EndpointId.QEMU_DELETE,
-            node=node,
-            vmid=vmid,
-            params={"purge": False, "destroy-unreferenced-disks": False},
-        )
-        return {"upid": str(upid)}
-
-    return registry
-
-
 @dataclass
 class Destructive:
     fake: FakePVE
@@ -85,13 +47,11 @@ class Destructive:
     @classmethod
     async def start(
         cls,
-        monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         fake: FakePVE,
         canary: SecretCanary,
         **env: str,
     ) -> Destructive:
-        monkeypatch.setattr(server_mod, "TOOL_REGISTRY", _registry())
         audit_path = tmp_path / "audit.jsonl"
         environ = {
             "BASE_URL": "https://pve.test:8006",
@@ -130,5 +90,6 @@ class Destructive:
 
 DELETED = [
     f"GET /nodes/pve1/qemu/{VMID_UNDER_TEST}/status/current",
+    f"GET /nodes/pve1/qemu/{VMID_UNDER_TEST}/config",
     f"DELETE /nodes/pve1/qemu/{VMID_UNDER_TEST}",
 ]

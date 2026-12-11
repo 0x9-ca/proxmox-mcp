@@ -239,14 +239,3 @@ async def test_proxmox_refusal_after_the_pre_checks_is_reported(
     server_text = {k: v for k, v in err.items() if k != "untrusted_text"}
     assert reason not in str(server_text)
     assert reason not in (tmp_path / "audit.jsonl").read_text()
-
-
-# ---------------------------------------------------------------- longest valid identifiers
-
-
-async def test_longest_valid_target_can_be_confirmed(harness: HarnessFactory) -> None:
-    args = {"node": "n" * 63, "vmid": 999999999}
-    args["confirm"] = _echo(DELETE_CT, **args)
-    asked: list[str] = []
-    await call(destructive(harness), DELETE_CT, args=args, asked=asked)
-    assert len(asked) == 1

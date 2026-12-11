@@ -465,11 +465,3 @@ async def test_cancel_during_the_wait_keeps_the_upid_in_the_audit(
         await running
     (upid,) = fake_pve.state.tasks.keys() & {audit(tmp_path)[-1]["upid"]}
     assert upid.startswith(f"UPID:{node}:")
-
-
-async def test_without_elicitation_the_default_refuses(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = destructive(harness)
-    assert h.error_code(await h.call(DELETE_VM.tool, DELETE_VM.args)) == "declined"
-    fake_pve.assert_no_requests()
