@@ -47,3 +47,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | qa-m4c | Sonnet / medium | T-109, T-110 | A | Systematic bounds tests, almost no overlap. |
 | 2026-12-11 | qa-m4d | Sonnet / medium | T-111, T-112 | A | Whole-surface sweeps made weaker per-tool tests redundant. |
 | 2026-12-11 | qa-lead-m4 | Sonnet / medium | M4 audit | A | Removed 70 duplicate or stale cases, each traced to a covering test. |
+| 2026-12-11 | sec-m4-gate | Sonnet / high | M4 gate | A | PASS; checked the audit deletions by mutation; resumed cleanly after a usage limit. |

@@ -143,3 +143,5 @@ MCP servers are thin, permissive wrappers; this one must not be.
 **D-18 (2026-12-11) — M3 closed on `m3`:** the lifecycle tier passed the M3 security gate (T-090, `docs/security/reviews/T-090.md`: PASS). Carried into M4: bounded confirmation wait (T-100), the same pre-review rules for destructive tools, SDK text pre-parse (T-104/105), surface/tier matrix (T-111), T65-9. Real Proxmox behaviour is unverified until T-135. M4 and the merge to `main` wait for user direction.
 
 **D-19 (2026-12-11) — M3 merged, M4 opened (user direction):** `m3` is merged into `main`. Integration branch: `m4`. M5 does not start without user direction.
+
+**D-20 (2026-12-11) — M4 closed on `m4`:** the destructive tier passed the M4 security gate (T-113, `docs/security/reviews/T-113.md`: PASS). All 32 v1 tools exist. Behaviour against a real Proxmox is unverified until T-135 (list at the end of the review). The merge to `main` and M5 wait for user direction.
