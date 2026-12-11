@@ -31,12 +31,17 @@ from proxmox_mcp.policy import (
     filter_by_allowlist,
     register_enabled,
 )
+from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.validation import VMID, NodeName, build_path
 
 READ_TOOLS = {"pve_list_vms", "pve_get_vm_status"}
-LIFECYCLE_TOOLS = {"pve_reboot_vm"}
+LIFECYCLE_TOOLS = {"pve_reboot_vm", "pve_start_vm"}
 DESTRUCTIVE_TOOLS = {"pve_delete_vm"}
 TOKEN = "mcp@pve!qa"  # noqa: S105 - token ID, not a secret
+
+
+def _delete_args(vmid: int = 101, node: str = "pve1") -> dict[str, object]:
+    return {"node": node, "vmid": vmid, "confirm": f"delete vm {vmid} on {node}"}
 
 
 # ---------------------------------------------------------------- fixtures: client + dummy tools
@@ -117,6 +122,21 @@ def make_registry() -> ToolRegistry:
         return {"upid": upid}
 
     @reg.tool(
+        "pve_start_vm",  # takes no node: the policy resolves it for a node allowlist
+        tier=Tier.LIFECYCLE,
+        description="Start a virtual machine.",
+        read_only=False,
+        destructive=False,
+        idempotent=True,
+        open_world=False,
+        targets={"vmid": "vmid"},
+    )
+    async def start_vm_by_id(env: ToolEnv, vmid: VMID) -> dict[str, object]:
+        node = await _client(env).locate_guest(vmid)
+        path = build_path("/nodes/{node}/qemu/{vmid}/status/start", node=node, vmid=vmid)
+        return {"upid": await _client(env).call("POST", path)}
+
+    @reg.tool(
         "pve_delete_vm",
         tier=Tier.DESTRUCTIVE,
         description="Delete a virtual machine.",
@@ -124,10 +144,11 @@ def make_registry() -> ToolRegistry:
         destructive=True,
         idempotent=False,
         open_world=False,
-        targets={"vmid": "vmid"},
+        targets={"node": "node", "vmid": "vmid"},
     )
-    async def delete_vm(env: ToolEnv, vmid: VMID) -> dict[str, object]:
-        node = await _client(env).locate_guest(vmid)
+    async def delete_vm(
+        env: ToolEnv, node: NodeName, vmid: VMID, confirm: ConfirmEcho
+    ) -> dict[str, object]:
         path = build_path("/nodes/{node}/qemu/{vmid}", node=node, vmid=vmid)
         return {"upid": await _client(env).call("DELETE", path)}
 
@@ -343,6 +364,7 @@ async def test_direct_call_above_tier_denied_without_request(h: Harness) -> None
     spec = h.registry.get("pve_reboot_vm")
     assert spec is not None
     result = await policy.call(spec, {"node": NodeName("pve1"), "vmid": VMID(100)}, None)
+    assert isinstance(result, CallToolResult)
     assert error_code(result) == "tier_not_enabled"
     h.fake.assert_no_requests()
     (rec,) = h.records()
@@ -378,28 +400,20 @@ async def test_allowlist_denies_before_request(
 
 
 async def test_vmid_only_tool_checks_resolved_node(h: Harness) -> None:
-    server, _ = h.build(
-        settings=make_settings(
-            tier="destructive", confirm_destructive="client", allowed_nodes=["pve1"]
-        )
-    )
+    server, _ = h.build(settings=make_settings(tier="lifecycle", allowed_nodes=["pve1"]))
     async with Client(server) as c:
-        result = await c.call_tool("pve_delete_vm", {"vmid": 102})  # lives on pve2
+        result = await c.call_tool("pve_start_vm", {"vmid": 102})  # lives on pve2
     assert error_code(result) == "target_not_allowed"
     assert h.target_calls() == []  # only the cluster/resources lookup happened
     assert h.records()[-1]["outcome"] == "denied"
 
 
 async def test_vmid_only_tool_allowed_node(h: Harness) -> None:
-    server, _ = h.build(
-        settings=make_settings(
-            tier="destructive", confirm_destructive="client", allowed_nodes=["pve1"]
-        )
-    )
+    server, _ = h.build(settings=make_settings(tier="lifecycle", allowed_nodes=["pve1"]))
     async with Client(server) as c:
-        result = await c.call_tool("pve_delete_vm", {"vmid": 101})
+        result = await c.call_tool("pve_start_vm", {"vmid": 101})
     assert not result.is_error, result.structured_content
-    assert h.target_calls() == ["DELETE /nodes/pve1/qemu/101"]
+    assert h.target_calls() == ["POST /nodes/pve1/qemu/101/status/start"]
 
 
 # ---------------------------------------------------------------- SR-17 rate limit
@@ -490,7 +504,7 @@ async def test_pre_mutation_kwarg_cannot_disable_mutation_limits(h: Harness) -> 
 async def test_destructive_refused_without_elicitation_by_default(h: Harness) -> None:
     server, _ = h.build(settings=make_settings(tier="destructive"))
     async with Client(server) as c:
-        result = await c.call_tool("pve_delete_vm", {"vmid": 101})
+        result = await c.call_tool("pve_delete_vm", _delete_args())
     assert error_code(result) == "declined"
     assert h.target_calls() == []
     assert h.records()[-1]["outcome"] == "declined"
@@ -499,7 +513,7 @@ async def test_destructive_refused_without_elicitation_by_default(h: Harness) ->
 async def test_destructive_client_mode_proceeds_without_elicitation(h: Harness) -> None:
     server, _ = h.build(settings=make_settings(tier="destructive", confirm_destructive="client"))
     async with Client(server) as c:
-        result = await c.call_tool("pve_delete_vm", {"vmid": 101})
+        result = await c.call_tool("pve_delete_vm", _delete_args())
     assert not result.is_error
     assert h.target_calls() == ["DELETE /nodes/pve1/qemu/101"]
 
@@ -507,7 +521,7 @@ async def test_destructive_client_mode_proceeds_without_elicitation(h: Harness) 
 async def test_destructive_with_elicitation_but_no_confirmer_refused(h: Harness) -> None:
     server, _ = h.build(settings=make_settings(tier="destructive", confirm_destructive="client"))
     async with Client(server, elicitation_callback=_accept) as c:
-        result = await c.call_tool("pve_delete_vm", {"vmid": 101})
+        result = await c.call_tool("pve_delete_vm", _delete_args())
     assert error_code(result) == "declined"
     assert h.target_calls() == []
 
@@ -524,7 +538,7 @@ async def test_destructive_confirmer_decides(h: Harness, answer: bool) -> None:
 
     server, _ = h.build(settings=make_settings(tier="destructive"), confirmer=confirmer)
     async with Client(server, elicitation_callback=_accept) as c:
-        result = await c.call_tool("pve_delete_vm", {"vmid": 101})
+        result = await c.call_tool("pve_delete_vm", _delete_args())
     assert len(asked) == 1
     assert asked[0].spec.name == "pve_delete_vm"
     if answer:

@@ -47,6 +47,7 @@ KEYS = {
     "upid",
     "http_status",
     "duration_ms",
+    "confirmation",
     "tls_verify",
 }
 

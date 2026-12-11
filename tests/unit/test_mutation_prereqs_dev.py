@@ -79,7 +79,9 @@ class Rig:
 
         spec = registry.get("pve_start_vm")
         assert spec is not None
-        return await self.policy.call(spec, {"node": NodeName(NODE), "vmid": VMID(100)}, None)
+        result = await self.policy.call(spec, {"node": NodeName(NODE), "vmid": VMID(100)}, None)
+        assert isinstance(result, CallToolResult)
+        return result
 
     def outcome(self) -> dict[str, Any]:
         record: dict[str, Any] = json.loads(self.audit_path.read_text().splitlines()[-1])

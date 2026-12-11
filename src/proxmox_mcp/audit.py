@@ -16,7 +16,8 @@ Every record is one JSON object on one line. All keys are always present
 (``null`` when unknown), so the schema is stable::
 
     ts             UTC ISO-8601, millisecond precision, "Z" suffix
-    event          "attempt" | "outcome"
+    event          "attempt" | "outcome" | "confirmation_requested" (the call ended
+                   by asking the human, MCP 2026-07-28; the answer is a new call)
     correlation_id the ID also used in the client error and the stderr log
     tool, tier     tool name and its capability tier
     target         short target description, e.g. "node=pve1 vmid=100"
@@ -27,6 +28,8 @@ Every record is one JSON object on one line. All keys are always present
     upid           Proxmox task ID, once Proxmox has returned a valid one
     http_status    HTTP status of the Proxmox request, if it was answered
     duration_ms    attempt-to-outcome time (outcome records only)
+    confirmation   "elicitation" | "client" on the attempt and outcome of a
+                   confirmed destructive call, else null
     tls_verify     false when tls_insecure_skip_verify is set (SR-27)
 
 Injection and size
@@ -107,6 +110,7 @@ __all__ = [
     "AuditCall",
     "AuditEvent",
     "AuditLogger",
+    "Confirmation",
     "Outcome",
     "RedactionHook",
 ]
@@ -129,6 +133,16 @@ RedactionHook = Callable[[Mapping[str, object]], Mapping[str, object]]
 class AuditEvent(StrEnum):
     ATTEMPT = "attempt"
     OUTCOME = "outcome"
+    CONFIRMATION_REQUESTED = "confirmation_requested"
+
+
+class Confirmation(StrEnum):
+    """Who confirmed a destructive call (SR-16)."""
+
+    ELICITATION = "elicitation"
+    """The human, through this server's question."""
+    CLIENT = "client"
+    """Nobody here: ``confirm_destructive = client`` and a client that cannot be asked."""
 
 
 class Outcome(StrEnum):
@@ -249,9 +263,13 @@ class AuditLogger:
         args: Mapping[str, object],
         target: str | None = None,
         correlation_id: str,
+        confirmation: Confirmation | None = None,
     ) -> AuditCall:
-        """Write the ``attempt`` record and return a handle for the outcome."""
-        call = AuditCall(self, tool, tier, args, target, correlation_id)
+        """Write the ``attempt`` record and return a handle for the outcome.
+
+        *confirmation* is written on the attempt and on its outcome.
+        """
+        call = AuditCall(self, tool, tier, args, target, correlation_id, confirmation)
         try:
             self._write(
                 AuditEvent.ATTEMPT,
@@ -260,12 +278,13 @@ class AuditLogger:
                 args=args,
                 target=target,
                 correlation_id=correlation_id,
+                confirmation=confirmation,
             )
         except InternalError as exc:
             if self._file_written:
                 # AU-2: the file took the attempt but stderr failed, so the call
                 # is stopped. Close the attempt in the file (best effort).
-                self._compensate(tool, tier, args, target, correlation_id, exc)
+                self._compensate(tool, tier, args, target, correlation_id, exc, confirmation)
             raise
         return call
 
@@ -277,6 +296,7 @@ class AuditLogger:
         target: str | None,
         correlation_id: str,
         error: InternalError,
+        confirmation: Confirmation | None,
     ) -> None:
         # Best effort: the caller already gets an error.
         with contextlib.suppress(Exception):
@@ -290,6 +310,7 @@ class AuditLogger:
                 outcome=Outcome.ERROR,
                 error=error,
                 file_only=True,
+                confirmation=confirmation,
             )
 
     def refused(
@@ -313,6 +334,25 @@ class AuditLogger:
             correlation_id=correlation_id,
             outcome=outcome,
             error=error,
+        )
+
+    def confirmation_requested(
+        self,
+        *,
+        tool: str,
+        tier: str,
+        args: Mapping[str, object],
+        target: str | None = None,
+        correlation_id: str,
+    ) -> None:
+        """Record that a destructive call ended by asking the human (MCP 2026-07-28)."""
+        self._write(
+            AuditEvent.CONFIRMATION_REQUESTED,
+            tool=tool,
+            tier=tier,
+            args=args,
+            target=target,
+            correlation_id=correlation_id,
         )
 
     def close(self) -> None:
@@ -347,6 +387,7 @@ class AuditLogger:
         http_status: int | None = None,
         duration_ms: int | None = None,
         file_only: bool = False,
+        confirmation: Confirmation | None = None,
     ) -> None:
         error_code = None
         if error is not None:
@@ -371,6 +412,7 @@ class AuditLogger:
             "upid": _opt_str(upid),
             "http_status": http_status,
             "duration_ms": None if duration_ms is None else max(0, int(duration_ms)),
+            "confirmation": None if confirmation is None else Confirmation(confirmation).value,
             "tls_verify": self._tls_verify,
         }
         line = json.dumps(record, ensure_ascii=True, separators=(",", ":")) + "\n"
@@ -405,7 +447,9 @@ class AuditCall:
         args: Mapping[str, object],
         target: str | None,
         correlation_id: str,
+        confirmation: Confirmation | None = None,
     ) -> None:
+        self._confirmation = confirmation
         self._logger = logger
         self._tool = tool
         self._tier = tier
@@ -468,6 +512,7 @@ class AuditCall:
                 upid=self._upid if upid is None else upid,
                 http_status=http_status,
                 duration_ms=duration_ms,
+                confirmation=self._confirmation,
             )
         except Exception:  # noqa: BLE001 - AU-1/D-07: never turn a done mutation into an error
             self._degraded = True

@@ -51,6 +51,7 @@ from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import SECRET_ENV_VAR, ApiToken, load_api_token
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX, Settings, load_settings
+from proxmox_mcp.confirm import ElicitationConfirmer
 from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import (
     AuthError,
@@ -313,6 +314,7 @@ async def startup(
                 registry=TOOL_REGISTRY,
                 # T-084: after the rate limiter (P-1)
                 pre_mutation=[MutationGuard(mutation_cap(settings.max_concurrent_requests))],
+                confirmer=ElicitationConfirmer(),  # T-100, SR-16
             )
         except ProxmoxMCPError as exc:
             _fail(ExitCode.CONFIG, "register", exc)
