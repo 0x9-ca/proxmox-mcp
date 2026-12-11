@@ -14,9 +14,11 @@
 # Safety model (all of it is enforced in this file, not by convention):
 #   * Everything lives in one pool (default mcp-lab) and one VMID range
 #     (default 9100-9199). Every guest carries the tag "mcp-lab".
-#   * A guest is touched only if ALL of these hold, checked again right before
-#     each mutating command (lab_guard): VMID inside the range; guest exists on
-#     this node; member of the lab pool; tag mcp-lab present in its config.
+#   * A guest is touched only if ALL of these hold (lab_guard): VMID inside the
+#     range; guest exists on this node; member of the lab pool; tag mcp-lab
+#     present in its config. setup checks an existing lab guest once, when it
+#     starts completing it; teardown re-reads and re-checks the guest right
+#     before each of stop, unprotect and destroy.
 #   * setup refuses if any VMID in the range belongs to something else.
 #   * No rm -rf anywhere. Secret files are removed one by one, by exact name,
 #     inside a directory that is checked first.
@@ -24,7 +26,8 @@
 #     pveam. No curl, no pipe to a shell, no network service is started.
 #   * The guests have no network interface at all, no PCI/USB, 64-256 MB RAM.
 #   * Token secrets go straight from pveum into 0600 files. They are never
-#     printed, never passed on a command line, never logged.
+#     printed, never passed on a command line, never logged (tracing with
+#     "bash -x" is switched off for that reason).
 #
 # Which guests can answer an ACPI/graceful shutdown (be honest about it):
 #   * VMs created here have a blank disk and no operating system. SeaBIOS
@@ -45,6 +48,10 @@
 # PVE; used only to parse JSON) and coreutils.
 
 set -euo pipefail
+# Never trace: token secrets pass through shell variables, and "bash -x" or an
+# exported SHELLOPTS=xtrace would print them to stderr. Use --dry-run to see the plan.
+set +o xtrace
+set +o verbose
 
 # ----------------------------------------------------------------- constants
 readonly TAG="mcp-lab"
@@ -251,6 +258,17 @@ validate_settings() {
         die "invalid ISO volume id: ${ISO}"
     [[ $SECRETS_DIR == /* && $SECRETS_DIR != "/" && $SECRETS_DIR =~ ^[A-Za-z0-9_./-]+$ ]] ||
         die "secrets dir must be an absolute path of plain characters, not /"
+    # Canonical form only: no "//", no trailing "/", no "." or ".." or hidden
+    # component. Otherwise "/root/" or "/root/.ssh" would slip past the list below.
+    if [[ $SECRETS_DIR == *//* || $SECRETS_DIR == */ || $SECRETS_DIR == */.* ]]; then
+        die "secrets dir must be a plain canonical path (no //, trailing /, . .. or hidden components): ${SECRETS_DIR}"
+    fi
+    case $SECRETS_DIR in
+    /etc/pve | /etc/pve/* | /proc/* | /sys/* | /dev/* | /boot/* | /usr/* | /bin/* | /sbin/* | /lib/*)
+        die "secrets dir must be a dedicated directory, not ${SECRETS_DIR}"
+        ;;
+    *) ;;
+    esac
     case $SECRETS_DIR in
     /bin | /boot | /dev | /etc | /home | /lib | /proc | /root | /run | /sbin | /sys | /usr | /var | /tmp)
         die "secrets dir must be a dedicated directory, not ${SECRETS_DIR}"
@@ -724,7 +742,11 @@ setup_user_and_pool() {
 
 prepare_secrets_dir() {
     if ((DRY_RUN)); then return 0; fi
+    local parent=${SECRETS_DIR%/*} pmode
+    [[ -n $parent ]] || parent=/
     if [[ -L $SECRETS_DIR ]]; then die "${SECRETS_DIR} is a symlink; refusing"; fi
+    [[ $(readlink -f -- "$SECRETS_DIR") == "$SECRETS_DIR" ]] ||
+        die "${SECRETS_DIR} goes through a symlink; give the real path"
     if [[ -e $SECRETS_DIR && ! -d $SECRETS_DIR ]]; then die "${SECRETS_DIR} exists and is not a directory"; fi
     if [[ ! -d $SECRETS_DIR ]]; then
         install -d -m 0700 -- "$SECRETS_DIR"
@@ -733,6 +755,14 @@ prepare_secrets_dir() {
         die "${SECRETS_DIR} must have mode 0700 (chmod 700 ${SECRETS_DIR})"
     [[ $(stat -c '%u' -- "$SECRETS_DIR") == "$EUID" ]] ||
         die "${SECRETS_DIR} must be owned by the user running this script"
+    # Nobody else may be able to swap the directory for a symlink or rename it.
+    pmode=$(stat -c '%a' -- "$parent")
+    (((8#$pmode & 8#002) == 0)) ||
+        die "the parent directory ${parent} is world-writable (mode ${pmode}); use a dedicated directory under /root"
+    (((8#$pmode & 8#020) == 0)) || [[ $(stat -c '%g' -- "$parent") == "$(id -g)" ]] ||
+        die "the parent directory ${parent} is writable by a group other than yours (mode ${pmode})"
+    [[ $(stat -c '%u' -- "$parent") == "$EUID" || $(stat -c '%u' -- "$parent") == 0 ]] ||
+        die "the parent directory ${parent} is owned by someone else"
 }
 
 # write_secret FILE VALUE: 0600 from creation, atomic rename, no output.
@@ -778,7 +808,8 @@ setup_tokens() {
         out=$(pveum user token add "$LAB_USER" "$tier" --privsep 1 --expire "$expire" \
             --comment "$MARK" --output-format json) || die "creating token ${tier} failed"
         # shellcheck disable=SC2016  # perl code, not shell
-        secret=$(printf '%s' "$out" | perl -MJSON::PP -e 'local $/; my $d = decode_json(<STDIN>); print $d->{value} // ""') || secret=""
+        # perl's stderr is dropped: its parse errors quote the start of the input.
+        secret=$(printf '%s' "$out" | perl -MJSON::PP -e 'local $/; my $d = decode_json(<STDIN>); print $d->{value} // ""' 2>/dev/null) || secret=""
         out=""
         [[ $secret =~ ^[0-9A-Fa-f-]{36}$ ]] ||
             die "pveum returned unexpected output for token ${tier} (not shown, it may contain the secret); delete the token and retry"
@@ -1018,7 +1049,13 @@ teardown_plan() {
         out=$(pveum user token list "$LAB_USER" --output-format json) || die "cannot list tokens"
         rows=$(printf '%s' "$out" | json_rows tokenid)
         while IFS= read -r tid; do
-            if [[ -n $tid ]]; then TD_TOKENS+=("${tid##*!}"); fi
+            [[ -n $tid ]] || continue
+            tid=${tid##*!}
+            if [[ $tid =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+                TD_TOKENS+=("$tid")
+            else
+                warn "token name '${tid}' of ${LAB_USER} is not a plain name; it is left for 'pveum user delete' to remove"
+            fi
         done <<<"$rows"
     fi
     # Lab roles, unless an ACL entry of someone else uses them.
@@ -1051,22 +1088,35 @@ teardown_plan() {
     done
 }
 
-# remove_guest ID: stop, unprotect, destroy. Re-checks lab_guard first.
-remove_guest() {
-    local id=$1 cmd st prot
-    # Look again: the plan may be minutes old (it waited for a confirmation).
+# guard_fresh ID: re-read the guest list and re-check the guest. Called right
+# before each command that changes a guest during teardown (the plan may be
+# minutes old, and a stop can take a while).
+guard_fresh() {
     load_guests
-    if ! lab_guard "$id"; then
-        warn "refusing to touch ${id}: ${GUARD_REASON}"
+    if ! lab_guard "$1"; then
+        warn "refusing to touch ${1}: ${GUARD_REASON}"
         FAILS=$((FAILS + 1))
-        return 0
+        return 1
     fi
+    return 0
+}
+
+# remove_guest ID: stop, unprotect, destroy. Re-checks lab_guard before each step.
+# Plain "destroy": neither --destroy-unreferenced-disks (it would also delete
+# leftover volumes that merely carry this VMID, possibly from a former real
+# guest) nor --purge (it would edit backup, replication and HA configuration).
+remove_guest() {
+    local id=$1 cmd prot
+    guard_fresh "$id" || return 0
     cmd=$(guest_cmd "$id")
-    st=${G_STATUS[$id]}
-    if [[ $st == running ]]; then run_soft "$cmd" stop "$id"; fi
+    if [[ ${G_STATUS[$id]} == running ]]; then run_soft "$cmd" stop "$id"; fi
     prot=$(guest_conf_value "$id" protection || true)
-    if [[ $prot == 1 ]]; then run_soft "$cmd" set "$id" --protection 0; fi
-    run_soft "$cmd" destroy "$id" --purge 1 --destroy-unreferenced-disks 1
+    if [[ $prot == 1 ]]; then
+        guard_fresh "$id" || return 0
+        run_soft "$cmd" set "$id" --protection 0
+    fi
+    guard_fresh "$id" || return 0
+    run_soft "$cmd" destroy "$id"
 }
 
 # remove_secret_file FILE: exact-name delete, only inside the checked directory.

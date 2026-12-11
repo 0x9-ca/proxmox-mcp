@@ -124,8 +124,9 @@ Be careful when testing `pve_shutdown_*`:
 ## Safety rules the script enforces
 
 - Everything is inside one pool and one VMID range. A guest is touched only
-  if **all** of these hold, re-checked immediately before each command that
-  changes it: its VMID is in the range; it exists on this node; it is a
+  if **all** of these hold (`setup` checks an existing lab guest when it starts
+  completing it; `teardown` re-reads and re-checks it immediately before each of
+  stop, unprotect and destroy): its VMID is in the range; it exists on this node; it is a
   member of the lab pool; its config carries the tag `mcp-lab` (exact tag,
   not a substring).
 - `setup` refuses, and changes nothing, if any VMID in the range belongs to
@@ -138,13 +139,18 @@ Be careful when testing `pve_shutdown_*`:
   cluster-wide.
 - `teardown` prints the full list first, including what it will leave alone
   and why, and asks for `yes` (or `--yes`). It then removes, in this order:
-  the lab's ACL entries, tokens, guests (stop, remove protection, `destroy
-  --purge --destroy-unreferenced-disks`; never `--force` or `--skiplock`), the
+  the lab's ACL entries, tokens, guests (stop, remove protection, `destroy`
+  of the guest and its own disks only; never `--force`, `--skiplock`, `--purge` or
+  `--destroy-unreferenced-disks`), the
   pool (only if empty), the user (only if created by the script), the roles
   (not those still used by an ACL entry of someone else), and the secret
   files by exact name. The secrets directory is removed only if that leaves it
   empty. A failed command is reported and the rest continues; the exit status
   is then non-zero.
+- Tracing is switched off (`bash -x` and `SHELLOPTS=xtrace` have no effect), so a
+  token secret can never reach the terminal or a log through the shell.
+  The secrets directory must be a canonical, non-hidden absolute path, reached
+  without symlinks, whose parent is not world-writable (nor group-writable by another group).
 - No `rm -rf`, no `curl`, no `eval`, nothing piped to a shell, no network
   service. Plain bash with `set -euo pipefail`.
 - Guest names, comments and other text read from Proxmox are treated as
@@ -170,7 +176,7 @@ run (T-135) and report differences:
 1. **Command-line syntax**: `qm create`/`pct create` options (`--tags`,
    `--pool`, `--scsi0 STORAGE:1`, `--rootfs STORAGE:1`, omitting `--net0`
    gives no NIC), `qm snapshot --vmstate 1` on a running VM with no OS,
-   `qm destroy --purge --destroy-unreferenced-disks`, `pct snapshot` of a
+   `qm destroy`, `pct snapshot` of a
    running container, `pveum acl modify/delete` with `--tokens`, `pveum user
    token delete`, `pveum pool add/delete`.
 2. **JSON shapes** parsed from `pvesh get ... --output-format json` and

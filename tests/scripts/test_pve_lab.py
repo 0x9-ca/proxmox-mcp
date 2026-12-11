@@ -261,6 +261,12 @@ def test_refuses_without_root_when_check_not_skipped(lab: Lab) -> None:
         ("--user", "root@pam"),
         ("--user", "mcp-lab"),
         ("--secrets-dir", "/root"),
+        ("--secrets-dir", "/root/"),
+        ("--secrets-dir", "//root"),
+        ("--secrets-dir", "/root/."),
+        ("--secrets-dir", "/root/.ssh"),
+        ("--secrets-dir", "/root/x/../y"),
+        ("--secrets-dir", "/etc/pve/priv"),
         ("--secrets-dir", "relative/dir"),
         ("--secrets-dir", "/"),
         ("--token-days", "0"),
@@ -857,22 +863,14 @@ def test_teardown_stops_and_unprotects_before_destroying(lab: Lab) -> None:
     def idx(c: Call) -> int:
         return calls.index(c)
 
-    assert idx(("qm", "stop", "9101")) < idx(
-        ("qm", "destroy", "9101", "--purge", "1", "--destroy-unreferenced-disks", "1")
-    )
-    assert idx(("qm", "set", "9102", "--protection", "0")) < idx(
-        ("qm", "destroy", "9102", "--purge", "1", "--destroy-unreferenced-disks", "1")
-    )
-    assert idx(("pct", "set", "9112", "--protection", "0")) < idx(
-        ("pct", "destroy", "9112", "--purge", "1", "--destroy-unreferenced-disks", "1")
-    )
+    assert idx(("qm", "stop", "9101")) < idx(("qm", "destroy", "9101"))
+    assert idx(("qm", "set", "9102", "--protection", "0")) < idx(("qm", "destroy", "9102"))
+    assert idx(("pct", "set", "9112", "--protection", "0")) < idx(("pct", "destroy", "9112"))
     assert not [c for c in calls if "--force" in c or "--skiplock" in c]
     # unprotect only the protected ones
     assert sorted(c[2] for c in calls if c[1] == "set") == ["9102", "9112"]
     # pool is deleted after the last guest, roles last-ish
-    assert idx(("pveum", "pool", "delete", "mcp-lab")) > idx(
-        ("pct", "destroy", "9114", "--purge", "1", "--destroy-unreferenced-disks", "1")
-    )
+    assert idx(("pveum", "pool", "delete", "mcp-lab")) > idx(("pct", "destroy", "9114"))
 
 
 def test_teardown_prints_plan_and_asks_before_acting(lab: Lab) -> None:
@@ -1000,3 +998,68 @@ def test_status_on_an_empty_node(lab: Lab) -> None:
     assert r.code == 0
     assert "no guests" in r.out
     assert "absent" in r.out
+
+
+# ------------------------------------------------------------- T-140 security review
+def test_tracing_cannot_leak_the_token_secret(lab: Lab) -> None:
+    r = lab.run("setup", "--yes", env={"SHELLOPTS": "xtrace"})
+    assert r.code == 0, r.err
+    assert SECRET not in r.out + r.err
+
+
+def test_parse_errors_of_token_output_do_not_quote_the_secret(lab: Lab) -> None:
+    bindir = Path(lab.env["PATH"].split(":")[0])
+    real = bindir.parent / "real" / "pveum"
+    real.parent.mkdir()
+    (bindir / "pveum").rename(real)
+    (bindir / "pveum").write_text(
+        '#!/bin/bash\nif [ "$1 $2 $3" = "user token add" ]; then\n'
+        f'  echo "{SECRET} not json"; else exec "{real}" "$@"; fi\n'
+    )
+    (bindir / "pveum").chmod(0o755)
+    r = lab.run("setup", "--yes")
+    assert r.code != 0
+    assert SECRET not in r.out + r.err
+    assert "deadbeef" not in r.out + r.err
+
+
+def test_secrets_dir_under_a_world_writable_parent_is_refused(lab: Lab, tmp_path: Path) -> None:
+    parent = tmp_path / "shared"
+    parent.mkdir()
+    parent.chmod(0o777)
+    r = lab.run("setup", "--yes", "--secrets-dir", str(parent / "s"), secrets=False)
+    assert r.code != 0
+    assert "world-writable" in r.err
+    assert lab.mutating() == []
+
+
+def test_secrets_dir_through_a_symlinked_parent_is_refused(lab: Lab, tmp_path: Path) -> None:
+    real = tmp_path / "realdir"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    r = lab.run("setup", "--yes", "--secrets-dir", str(tmp_path / "link" / "s"), secrets=False)
+    assert r.code != 0
+    assert "symlink" in r.err
+    assert lab.mutating() == []
+
+
+def test_teardown_rechecks_the_guest_again_right_before_destroy(lab: Lab) -> None:
+    """Retagged while it is being stopped: stop happens, destroy must not."""
+    setup_ok(lab)
+    lab.reset_log()
+    hook = json.dumps({"on": "qm\tstop\t9101", "set_tags": {"9101": "prod"}})
+    r = lab.run("teardown", "--yes", env={"FAKE_HOOK": hook})
+    assert r.code != 0
+    assert "refusing to touch 9101: lacks the tag" in r.err
+    assert "9101" in lab.state()["guests"]
+    assert not [c for c in lab.mutating() if c[:3] == ("qm", "destroy", "9101")]
+
+
+def test_destroy_never_purges_or_removes_unreferenced_disks(lab: Lab) -> None:
+    setup_ok(lab)
+    lab.reset_log()
+    assert lab.run("teardown", "--yes").code == 0
+    destroys = [c for c in lab.mutating() if c[1] == "destroy"]
+    assert len(destroys) == 11
+    for c in destroys:
+        assert len(c) == 3, c
