@@ -715,8 +715,14 @@ def filter_by_allowlist[T](
 
 # ---------------------------------------------------------------- unknown arguments (SR-09)
 
-_UNKNOWN_ARGUMENTS: Final = contextvars.ContextVar("proxmox_mcp_unknown_arguments", default=False)
-"""True while the current ``tools/call`` carries an argument its tool does not declare."""
+_UNKNOWN_ARGUMENTS: Final[contextvars.ContextVar[bool | None]] = contextvars.ContextVar(
+    "proxmox_mcp_unknown_arguments", default=None
+)
+"""True while the current ``tools/call`` carries an argument its tool does not declare.
+
+``None`` means the middleware did not check the call; the tool function then refuses it
+(fail closed if the SDK stops calling the middleware or drops its context).
+"""
 
 
 def _closed_input_schemas(result: HandlerResult) -> HandlerResult:
@@ -1008,6 +1014,10 @@ class Policy:
 
         async def tool_fn(**kwargs: object) -> CallToolResult:
             ctx = kwargs.pop(_CONTEXT_PARAM, None)
+            if _UNKNOWN_ARGUMENTS.get() is None:
+                err = PolicyDenied("Arguments were not checked; call refused.")
+                self._log_error(spec, err)
+                return _error_result(err)
             return await self.call(spec, kwargs, ctx if isinstance(ctx, Context) else None)
 
         params = [
