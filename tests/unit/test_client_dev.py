@@ -81,7 +81,7 @@ def fake(secret_canary: SecretCanary) -> FakePVE:
 @pytest.fixture
 async def client(fake: FakePVE, secret_canary: SecretCanary) -> AsyncIterator[ProxmoxClient]:
     async with ProxmoxClient(
-        make_settings(max_response_bytes=CAP),
+        make_settings(max_response_bytes=CAP, tier="destructive"),
         make_token(secret_canary),
         transport=fake.transport,
         retry_delay=0,
@@ -246,12 +246,12 @@ async def test_post_params_in_form_body(
     client: ProxmoxClient, fake: FakePVE, leak_check: LeakChecker
 ) -> None:
     upid = await client.start_task(
-        EndpointId.QEMU_SHUTDOWN, node="pve1", vmid=100, params={"timeout": 30, "forceStop": False}
+        EndpointId.QEMU_SHUTDOWN, node="pve1", vmid=100, params={"timeout": 180, "forceStop": False}
     )
     (rec,) = fake.requests
     assert rec.method == "POST"
     assert rec.query == []
-    assert rec.form() == {"timeout": ["30"], "forceStop": ["0"]}
+    assert rec.form() == {"timeout": ["180"], "forceStop": ["0"]}
     assert str(upid).startswith("UPID:pve1:")
     leak_check.check(upid)
 

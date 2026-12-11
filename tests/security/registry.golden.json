@@ -94,7 +94,9 @@
       "params": [
         "timeout"
       ],
-      "pinned": {},
+      "pinned": {
+        "timeout": 180
+      },
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/lxc/{vmid}/status/reboot",
       "tier": "lifecycle"
@@ -108,7 +110,8 @@
         "timeout"
       ],
       "pinned": {
-        "forceStop": 0
+        "forceStop": 0,
+        "timeout": 180
       },
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/lxc/{vmid}/status/shutdown",
@@ -228,7 +231,9 @@
       "params": [
         "timeout"
       ],
-      "pinned": {},
+      "pinned": {
+        "timeout": 180
+      },
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/qemu/{vmid}/status/reboot",
       "tier": "lifecycle"
@@ -242,7 +247,8 @@
         "timeout"
       ],
       "pinned": {
-        "forceStop": 0
+        "forceStop": 0,
+        "timeout": 180
       },
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/qemu/{vmid}/status/shutdown",
