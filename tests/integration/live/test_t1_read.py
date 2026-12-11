@@ -76,6 +76,7 @@ async def test_guest_status_and_config_shapes(live: sup.LiveEnv, cfgdir: Path) -
             cfg = await sup.config_of(s, kind, vmid)
             assert st["status"] == ("running" if running else "stopped")
             assert type(cfg["protection"]) is bool or cfg["protection"] is None
+            assert type(cfg["memory"]) is int  # F-4: same type for VMs and containers
             assert bool(cfg["protection"]) is protected
             assert re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", cfg["digest"])
             assert cfg["disks"], name

@@ -11,7 +11,6 @@ process. Every call is checked against the lab VMID range before it is sent.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import os
@@ -165,6 +164,7 @@ class Session:
     audit_path: Path
     tier: str
     prompts: list[str] = field(default_factory=list)
+    stderr_path: Path | None = None
 
     async def call(self, tool: str, **args: Any) -> CallToolResult:
         vmid = args.get("vmid")
@@ -179,6 +179,10 @@ class Session:
 
     async def tool_names(self) -> set[str]:
         return {t.name for t in (await self.client.list_tools()).tools}
+
+    def stderr_text(self) -> str:
+        """What the server child wrote to stderr so far."""
+        return self.stderr_path.read_text() if self.stderr_path else ""
 
     def audit(self) -> list[dict[str, Any]]:
         if not self.audit_path.exists():
@@ -265,13 +269,19 @@ async def live_session(
         "PYTHONDONTWRITEBYTECODE": "1",
         **(child_env or {}),
     }
+    stderr_path = cfg.with_suffix(".stderr")
+    # The child's stderr goes to a file so tests can read the log lines (the client library
+    # would send it to this process's stderr).
     params = StdioServerParameters(
-        command=sys.executable, args=["-m", "proxmox_mcp"], env=env, cwd=str(ROOT)
+        command="/bin/sh",
+        args=["-c", 'exec "$0" -m proxmox_mcp 2>"$1"', sys.executable, str(stderr_path)],
+        env=env,
+        cwd=str(ROOT),
     )
     prompts: list[str] = []
     cb = _callback(prompts, answer) if elicit else None
     async with Client(params, mode=live.mode, elicitation_callback=cb) as client:
-        yield Session(live, client, audit, tier, prompts)
+        yield Session(live, client, audit, tier, prompts, stderr_path)
 
 
 # Pre-checks of the destructive tools that a bypass test switches off to let Proxmox itself decide.
@@ -336,17 +346,8 @@ def tool_for(kind: str, action: str) -> str:
 
 
 async def status_of(s: Session, kind: str, vmid: int) -> dict[str, Any]:
-    """The status record. Retries a transient `upstream_invalid_data`: Proxmox reports a slightly
-    negative `cpu` for a moment after a container starts, which the server's model refuses."""
     tool = "pve_get_vm_status" if kind == VM else "pve_get_container_status"
-    for _ in range(6):
-        result = await s.call(tool, node=s.live.node, vmid=vmid)
-        if result.is_error and err_code(result) == "upstream_invalid_data":
-            observe("status_refused_as_invalid_data", kind=kind, vmid=vmid)
-            await asyncio.sleep(1.0)
-            continue
-        return dict(ok(result)["status"])
-    raise AssertionError(f"status of {vmid} stayed invalid for 6 s")
+    return dict((await s.ok(tool, node=s.live.node, vmid=vmid))["status"])
 
 
 async def config_of(s: Session, kind: str, vmid: int) -> dict[str, Any]:
