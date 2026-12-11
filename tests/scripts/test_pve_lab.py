@@ -1170,3 +1170,46 @@ def test_existing_wrong_arch_container_is_caught_on_rerun(lab: Lab) -> None:
     assert r.code != 0
     assert "container 9111 has architecture 'arm64'" in r.err
     assert [c for c in lab.mutating() if c[1] == "start"] == []
+
+
+# --------------------------------------------------------- T-141 security review
+def test_unreadable_container_config_is_not_taken_for_amd64(lab: Lab) -> None:
+    r = lab.run("setup", "--yes", env={"FAKE_FAIL_ON": "pct\tconfig\t9110"})
+    assert r.code != 0
+    assert "cannot read the configuration of container 9110" in r.err
+    assert [c for c in lab.mutating() if c[1] == "start"] == []
+    assert [c for c in lab.mutating() if c[:2] == ("qm", "create")] == []
+
+
+def leave_wrong_arch_cts(lab: Lab) -> None:
+    """The owner's real failure: CTs 9110 and 9111 made from an arm64 template, 9111 'running'."""
+    r = lab.run("setup", "--yes", env={"FAKE_CT_ARCH": "arm64"})
+    assert r.code != 0
+    s = lab.state()
+    assert set(s["guests"]) == {"9110"}
+    s["guests"]["9111"] = {**s["guests"]["9110"], "name": "lab-ct-running", "status": "running"}
+    lab.state_file.write_text(json.dumps(s))
+
+
+def test_setup_refuses_leftover_wrong_arch_containers_and_creates_nothing_more(lab: Lab) -> None:
+    leave_wrong_arch_cts(lab)
+    before = set(lab.state()["guests"])
+    lab.reset_log()
+    r = lab.run("setup", "--yes")
+    assert r.code != 0
+    assert "has architecture 'arm64' but this host is amd64" in r.err
+    assert "teardown" in r.err
+    assert set(lab.state()["guests"]) == before
+    assert [c for c in lab.mutating() if c[1] in {"create", "start", "snapshot", "destroy"}] == []
+    assert lab.state()["guests"]["9111"]["status"] == "running"  # not touched either
+
+
+def test_teardown_removes_leftover_wrong_arch_containers_and_a_later_setup_works(lab: Lab) -> None:
+    leave_wrong_arch_cts(lab)
+    assert lab.run("teardown", "--yes").code == 0
+    assert lab.state()["guests"] == {}
+    assert lab.state()["pools"] == {}
+    setup_ok(lab)
+    cts = [g for g in lab.state()["guests"].values() if g["type"] == "lxc"]
+    assert len(cts) == 5
+    assert {g["config"]["arch"] for g in cts} == {"amd64"}

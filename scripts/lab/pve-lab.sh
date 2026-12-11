@@ -558,8 +558,11 @@ create_ct() {
 
 # check_ct_arch ID: the container's architecture (pct config) must be the host's.
 check_ct_arch() {
-    local id=$1 arch
-    arch=$(pct config "$id" 2>/dev/null | sed -n 's/^arch:[[:space:]]*//p' | head -n 1) || arch=""
+    local id=$1 arch conf
+    # An unreadable config must stop the run: an empty answer would otherwise
+    # pass as the amd64 default on an amd64 host.
+    conf=$(pct config "$id" 2>/dev/null) || die "cannot read the configuration of container ${id}; nothing was started"
+    arch=$(sed -n '/^arch:/{s/^arch:[[:space:]]*//p;q}' <<<"$conf")
     # Proxmox treats a missing arch line as the default, amd64.
     if [[ -z $arch && $HOST_ARCH == amd64 ]]; then arch=amd64; fi
     arch=${arch//[^A-Za-z0-9_-]/?}
