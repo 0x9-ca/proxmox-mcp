@@ -131,6 +131,10 @@ grant anything the token can't already do.
 | `mutations_per_minute` | int | 10 | 0–600; `0` disables all mutating tools | yes |
 | `mutations_per_session` | int | 100 | 0–100000; `0` disables all mutating tools | yes |
 
+Mutating tool calls in flight are capped at `max_concurrent_requests - 1`, at
+least 1 and at most 4. With a value of 2 or more, mutations leave one connection
+free for reads.
+
 None of the limits are warned. Timeouts are per request phase (SR-30);
 `max_response_bytes` caps a single Proxmox response, and longer lists are
 cut to `max_list_items` and marked `truncated` (SR-29). The mutation limits
