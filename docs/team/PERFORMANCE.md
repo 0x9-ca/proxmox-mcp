@@ -48,3 +48,5 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | qa-m4d | Sonnet / medium | T-111, T-112 | A | Whole-surface sweeps made weaker per-tool tests redundant. |
 | 2026-12-11 | qa-lead-m4 | Sonnet / medium | M4 audit | A | Removed 70 duplicate or stale cases, each traced to a covering test. |
 | 2026-12-11 | sec-m4-gate | Sonnet / high | M4 gate | A | PASS; checked the audit deletions by mutation; resumed cleanly after a usage limit. |
+| 2026-12-11 | dev-lab | Sonnet / high | T-140 lab script | B | Strong tests and honest unverified list; but shipped a token leak under xtrace and a destroy with --purge that Security caught. Safety-critical scripts: review your own shell tracing and destructive flags before reporting. |
+| 2026-12-11 | sec-lab | Sonnet / high | T-140 review | A | Reproduced the secret leak, fixed six defects with tests. |
