@@ -224,3 +224,28 @@ async def test_proxmox_itself_refuses_delete_of_protected_and_running_guests(
     )
     assert before == after
     assert res.is_error or not sup.task_ok(sup.ok(res)), "Proxmox deleted a guarded guest"
+
+
+async def test_a_tool_errors_correlation_id_is_on_a_stderr_line(
+    live: sup.LiveEnv, cfgdir: Path
+) -> None:
+    """T-144: the id in a client error also appears on the server's stderr, for an error the
+    server made (allowlist) and one Proxmox made (403 for a read token at the lifecycle tier)."""
+    ids: dict[str, str] = {}
+    text = ""
+    try:
+        async with sup.live_session(live, cfgdir, "lifecycle", as_tier="read") as s:
+            ours = await s.client.call_tool(
+                "pve_get_vm_status", {"node": live.node, "vmid": live.vmid_base - 1}
+            )
+            ids["allowlist"] = str(sup.err(ours)["correlation_id"])
+            theirs = await s.call("pve_start_vm", node=live.node, vmid=live.vmid(0))
+            assert sup.err_code(theirs) == "permission_denied"
+            ids["proxmox_403"] = str(sup.err(theirs)["correlation_id"])
+            text = s.stderr_text()
+    finally:
+        await sup.settle_power(live, cfgdir)
+    for name, cid in ids.items():
+        lines = [x for x in text.splitlines() if f"[correlation_id={cid}]" in x]
+        assert lines, f"no stderr line carries the id of the {name} error"
+    assert "Traceback" not in text
