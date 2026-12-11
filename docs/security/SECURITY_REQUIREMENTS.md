@@ -90,14 +90,28 @@ response is an error.
 - Verify: MockTransport returns `302 Location: https://evil.example/`; assert exactly one request was made and the tool returns an error.
 
 ### SR-09 Strict tool input schemas; no LLM-controlled dangerous flags
-Tool input models: pydantic v2, `extra="forbid"`, strict mode. Request
-bodies/queries are built from an explicit field mapping per tool, never by
-dumping the model. Flags `skiplock`, `force`, `purge`,
-`destroy-unreferenced-disks`, `forceStop`, `timeout` overrides are hard-coded
-per tool (secure value) unless a tool explicitly exposes them at the
-`destructive` tier with security sign-off.
-- Rationale: T-URL-3 (parameter smuggling).
-- Verify: call each tool with an extra argument (`skiplock: 1`) → the argument has no effect: either a validation error, or it is ignored by the MCP SDK's argument model and never reaches the handler (accepted in review T-032 Part D, P-2). Either way, check the recorded request; snapshot each tool's outgoing body/query for a valid call and assert the exact key set.
+Tool inputs are closed and strict: an argument name the tool does not declare is
+refused (never ignored), numbers and booleans are not coerced, and every
+published input schema says `additionalProperties: false`. A call whose argument
+names were never checked is refused (review T-090, F-1). Request bodies/queries
+are built from an explicit field mapping per tool, never by dumping the model.
+Flags `skiplock`, `force`, `purge`, `destroy-unreferenced-disks`, `forceStop`,
+`timeout` overrides and `vmstate` are hard-coded per tool (secure value) or not
+sent, unless a tool explicitly exposes them at the `destructive` tier with
+security sign-off.
+- Rationale: T-URL-3 (parameter smuggling); a caller that believes an ignored
+  argument (`dry_run`, a misspelt option) took effect must not cause a change.
+- Verify, for every registered tool, through a real MCP client session:
+  1. a valid call plus one unknown name (`skiplock`, a look-alike such as `Node`)
+     returns `invalid_input`, sends no request and uses no mutation quota; a
+     mutating tool writes exactly one `denied` outcome record. Neither the name
+     nor the value appears in the result, the audit log or stderr;
+  2. the same call without the unknown name is not refused (control);
+  3. `tools/list` shows `additionalProperties: false` on every input schema;
+  4. with the argument-name check not run (SDK middleware bypassed), the call is
+     refused and no request is sent;
+  5. each mutating tool's valid call produces exactly the expected method, path
+     and body/query key set.
 
 ## C. Agency limits (tiers, allowlists, confirmation)
 
@@ -282,9 +296,9 @@ before the request (after validation/authorization) and one `outcome`
 snapshot), `token_id`, `upid`, `http_status`, `duration_ms`, `tls_verify`.
 `upid` and `http_status` are recorded on every `outcome` written after Proxmox
 returned them, including on cancellation. Calls refused by policy (tier,
-allowlist, guard, rate limit, confirmation) are also audited; arguments rejected
-by the MCP SDK's argument model never reach policy and are not (accepted,
-T-090-prereview G-7). An `attempt` with no `outcome` means the request may have
+allowlist, guard, rate limit, confirmation, unknown argument name) are also
+audited; argument values rejected by the MCP SDK's argument model never reach
+policy and are not (accepted, T-090-prereview G-7). An `attempt` with no `outcome` means the request may have
 been sent. Destination: stderr, or the file named by `audit_log_path` when set
 (both is allowed), file created `0o600` with `O_APPEND`. No secrets, no Proxmox
 free text.
