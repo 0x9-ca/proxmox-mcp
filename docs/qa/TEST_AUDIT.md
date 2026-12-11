@@ -534,15 +534,15 @@ Status of every work package after the re-review (see "Re-review of worker branc
 | WP-SRV | w5 f177233 | Accepted. Merged into m2 in 7ddad13. |
 | WP-R2 | qa-w9 475e703 | Accepted (see "w9"). Merged into m2 (ec5cac4). |
 | WP-R4 | qa-w10 c9f2f26, 3bbc7e8 | **Closed.** Sent back for one assertion; the coordinator applied it in 3bbc7e8 (`__suppress_context__ is True`) and verified that removing `from None` fails 6 cases. Merged into m2 (ec5cac4). |
-| WP-R1, WP-R3 | qa-w3 3fe4925 (68e16ea, 3fe4925) | Accepted (see "w3r"). Awaiting merge. |
+| WP-R1, WP-R3 | qa-w3 3fe4925 (68e16ea, 3fe4925) | Accepted (see "w3r"). Merged into m2 (df86279). |
 | WP-F1 | qa-w6 0cb0441, 5c5cd43 | Accepted; the P1 flake is closed. Merged into m2 (ec5cac4). |
 | WP-TC3 | qa-w6 5c5cd43 | Accepted. Merged into m2 (ec5cac4). |
-| WP-TC3b | qa-w6 b860aa3 | Accepted (see "w6b"). Awaiting merge. |
-| WP-TC1 | qa-w7 9418d18 | Accepted (see "w7"). Awaiting merge. Two pins are pending Security. M3 re-check not needed. |
-| WP-TB | qa-w8 50ca468 | Accepted (see "w8"). Awaiting merge. M3 re-check for the lifecycle annotation arm. |
-| WP-TC2 | qa-w8 50ca468 | **Sent back** (see "w8"): `test_malformed_bodies_fail_safe` never reaches the JSON parser. The other 4 tests are accepted. |
-| WP-TC4 | not started | New (found in w7): one shared classification of the malformed-body corpus. After the w8 rework. |
-| WP-CL2 | not started | New (found in w8): no test guards the in-memory body-size check in `client._read_capped`. |
+| WP-TC3b | qa-w6 b860aa3 | Accepted (see "w6b"). Merged into m2 (a679f1a). |
+| WP-TC1 | qa-w7 9418d18 | Accepted (see "w7"). Merged into m2 (83cb299). Two pins are pending Security. |
+| WP-TB | qa-w8 50ca468 | Accepted (see "w8"). Awaiting merge (w8 head 9519a26). M3 re-check for the lifecycle annotation arm. |
+| WP-TC2 | qa-w8 50ca468, 1d6ac9e | Accepted at 1d6ac9e (the tasks malformed-body test was reworked after the send-back). Awaiting merge (w8 head 9519a26). |
+| WP-TC4 | qa-w8 9519a26 | Accepted (see "w8", second review). Awaiting merge. |
+| WP-CL2 | 3f7eb67 | **Closed.** Merged into m2 (7787f84); the coordinator and I verified that disabling only the in-memory cap fails both new cases. |
 
 ### WP-C. Logging global-state isolation (conftest)
 * Files: `tests/conftest.py` (owned by dev-m2-testspeed; start after their merge), then
@@ -954,10 +954,12 @@ Sign-off summary:
 | m2-T-079-wp-w6 (5c5cd43) | WP-F1, WP-TC3 | **Accepted.** Closes the P1 flake. Merged (ec5cac4). |
 | m2-T-079-wp-w9 (475e703) | WP-R2 | Accepted. Merged (ec5cac4). |
 | m2-T-079-wp-w10 (c9f2f26, fix 3bbc7e8) | WP-R4 | Accepted after one assertion change, applied by the coordinator. Merged (ec5cac4). |
-| m2-T-079-wp-w8 (50ca468) | WP-TB, WP-TC2 | **WP-TB accepted; WP-TC2 sent back** (one test). |
-| m2-T-079-wp-w7 (9418d18) | WP-TC1 | Accepted. |
-| m2-T-079-wp-w6b (b860aa3) | WP-TC3b | Accepted. |
-| m2-T-079-wp-w3r (3fe4925) | WP-R1, WP-R3 | Accepted. |
+| m2-T-079-wp-w8 (9519a26; first reviewed at 50ca468) | WP-TB, WP-TC2, WP-TC4 | **Accepted at 9519a26.** WP-TC2's malformed-body test was sent back at 50ca468 and reworked in 1d6ac9e. Awaiting merge. |
+| m2-T-079-wp-w7 (9418d18) | WP-TC1 | Accepted. Merged (83cb299). |
+| m2-T-079-wp-w6b (b860aa3) | WP-TC3b | Accepted. Merged (a679f1a). |
+| m2-T-079-wp-w3r (3fe4925) | WP-R1, WP-R3 | Accepted. Merged (df86279). |
+| m2-T-062-untrusted-output (fe1223f) | new file `tests/security/test_untrusted_output.py` | Accepted (see "T-062"). |
+| m2-T-068-mcp-surface (d139173, fix 2a8d5e0) | new file `tests/security/test_mcp_surface.py` | Accepted after the SR-33 test was made capability-only (2a8d5e0). Merged (c30f76f). |
 
 All touched files pass alone and under `-n 4` on every branch (counts in the per-branch tables).
 
@@ -1174,8 +1176,57 @@ separate Security step (T-065 list).
 | Golden invariants (`test_golden_text_is_plain_ascii`, `..._tools_are_well_formed`, `..._lists_no_tool_above_tier_read`, `..._annotations_match_expectation_table`, `..._capabilities_are_fixed_and_without_sampling`) | **Coordinator question: do they check literals rather than `src/`? Yes.** `HINTS_BY_TIER`, `TOOL_TIER` and `ABOVE_READ_TOOLS` are written in the test; the golden file is read from disk; nothing imports a tool, a registry or a tier from `src/`, so regenerating the golden cannot approve a bad surface. One-sided: a tool silently removed from the surface is caught only by the snapshot test (which is correct, since removal needs the golden change), and `test_live_annotations_match_expectation_table` falls back to `"read"` for an unknown tool (masked by `test_every_listed_tool_has_an_expectation_row`, which runs in the same file). Accepted. |
 | Live variants (`test_live_text_is_plain_ascii`, `test_live_annotations_match_expectation_table`, `test_no_above_read_tool_is_listed_at_tier_read`) | Largely implied by the snapshot test plus the golden invariants, but they keep working while the golden is being regenerated, which is exactly when they matter. Kept (security-relevant; not deleted). |
 | `test_tools_list_is_identical_across_configs_at_same_tier` | **Coordinator question: the `include_untrusted_text`-dependent description is caught only by this test.** Confirmed: adding text to a description when `include_untrusted_text` is on fails only this test (the snapshot test runs with the default config, so it cannot see it). That is the reason the test varies it, and the test asserts the variation took effect (`allowed_nodes` set, `include_untrusted_text is True`). Sound; the one-test dependency is inherent to the check. |
-| `test_session_has_no_list_changed_sampling_resources_or_prompts` | **Sent back (partly vacuous).** The capability assertions and the empty prompt/resource lists are real. The two "recorder" halves (`sampling_requests == []`, no list-changed notification in `server_messages`) cannot fail in this harness. **Proof here:** (a) a mutation that sends `tools/list_changed` from every tool call (`ctx.session.send_tool_list_changed()` in `policy.make_tool_function`, confirmed to execute) leaves the test green, and `server_messages` is empty even then; (b) a mutation that calls `ctx.session.create_message(...)` raises `NoBackChannelError` ("this transport context has no back-channel for server-initiated requests"), so the SDK refuses to send a sampling request over this transport at all, and the callback can never fire. **Feedback to relay:** either give the check a negative control (a throwaway tool registered in the test that sends `tools/list_changed`, then see whether `message_handler` is called; if this transport cannot deliver it, drop the two recorder halves) or keep the test as a capability-only check and say so in the comment and docstring; the sentence "a late list-changed or sampling request would show up" is false today. The real guard for SR-33 is `_check_fixed_surface` plus the capability assertions in this test and in the golden. The worker's question about the missing sampling mutation proof is answered by (b): there is none to give with this SDK. |
+| `test_session_has_no_list_changed_sampling_resources_or_prompts` | **Sent back (partly vacuous); reworked in 2a8d5e0 as `test_capabilities_have_no_list_changed_or_sampling_and_surface_is_empty`, capability-only, with the limits written in the docstring. Closed.** The capability assertions and the empty prompt/resource lists are real. The two "recorder" halves (`sampling_requests == []`, no list-changed notification in `server_messages`) cannot fail in this harness. **Proof here:** (a) a mutation that sends `tools/list_changed` from every tool call (`ctx.session.send_tool_list_changed()` in `policy.make_tool_function`, confirmed to execute) leaves the test green, and `server_messages` is empty even then; (b) a mutation that calls `ctx.session.create_message(...)` raises `NoBackChannelError` ("this transport context has no back-channel for server-initiated requests"), so the SDK refuses to send a sampling request over this transport at all, and the callback can never fire. **Feedback to relay:** either give the check a negative control (a throwaway tool registered in the test that sends `tools/list_changed`, then see whether `message_handler` is called; if this transport cannot deliver it, drop the two recorder halves) or keep the test as a capability-only check and say so in the comment and docstring; the sentence "a late list-changed or sampling request would show up" is false today. The real guard for SR-33 is `_check_fixed_surface` plus the capability assertions in this test and in the golden. The worker's question about the missing sampling mutation proof is answered by (b): there is none to give with this SDK. |
 | Tier gate | Removing `tier.allows` in `register_enabled` passes all 12, because the production registry has no tool above read. Same limit as WP-I and WP-SRV; **M3 re-check**: `ABOVE_READ_TOOLS` is a list of guessed future names and `TOOL_TIER`/`HINTS_BY_TIER` need rows for the real lifecycle and destructive tools; the test's own docstring says T-111 extends it. |
+
+### w8, second review at 9519a26 (WP-TC2 rework 1d6ac9e, WP-TC4 9519a26)
+
+Cut from m2 with e5bf535 merged in. Alone: cluster 135, lxc_read 254 (run alone, the worker could not), qemu_read 230,
+snapshots_read 326, storage 558, tasks 507, package_dev 6, server_status_dev 1, hostile_corpus 23; all together under
+`-n 4`: 2040 passed. `ruff check` and `ruff format --check` pass.
+
+| Finding | Resolution |
+|---|---|
+| WP-TC2 `test_tasks.py::test_malformed_bodies_fail_safe` (sent back at 50ca468) | **Rewritten in 1d6ac9e and accepted.** Bodies are injected as `application/json`; the tolerated bodies give clean output on the status route and `upstream_invalid_data` on the list and log routes. **Mutation, run here:** `parse_json_bounded` returning `{"data": []}` fails the tasks cases (the coordinator saw 81 of 119; with the same mutation the six malformed-body tests together fail 378 cases). Open nit: the tolerated status case calls `hn.ok(res)` only and does not run the clean-output check the cluster and qemu tests run (`_assert_clean`); low risk because the dedicated status sanitation tests in this file cover it. |
+| WP-TC4 shared classification: `h.malformed_outcome` and `h.malformed_error_code` in `tests/fixtures/hostile/`, the six per-file copies removed, `test_every_malformed_body_is_classified` added | **Accepted.** **Coordinator question: for an unclassified id the helper falls back to the limit code instead of raising; strict enough?** Yes. I mutated both ways: dropping `top_level_array` from the syntax set fails the classification test plus its tool cases; dropping `escaped_nul` from the tolerated set fails the classification test plus the two tolerated-route cases. A new body that really is a limit violation fails only the classification test, which is still a failing test that names the id. Raising an `AssertionError` in the helper would make every tool case name it too; optional, not required. |
+
+### T-062: m2-T-062-untrusted-output at fe1223f (new file `tests/security/test_untrusted_output.py`, 65 tests)
+
+Alone 65 passed (4 further repetitions all green, no flake) and 65 under `-n 4`; `ruff check` and `ruff format --check` pass.
+The file's own file-level design is sound: a `SCENARIOS` table with a guard in both directions (a tool without a scenario, and a
+scenario for a tool that no longer exists, both fail), the whole corpus planted in every upstream string field, free text off
+and on, `_plant` clears the fake's injections every time, and the sentinels (`LEAKME`, `FREEMARK`, `QQHOSTILEID`) are not hex,
+so the correlation id cannot cause a false failure.
+
+| Point | Verdict |
+|---|---|
+| **M8: task-log text leaking with the opt-in off is caught only when both guards are removed. Acceptable as defence in depth, or is a single-layer check needed?** | **Acceptable, no single-layer check needed.** The two guards are `from_upstream` stripping `untrusted_text` (`output.py`) and `lines=lines if include else []` in `tasks.py`. With either one alone removed the product still does not leak, so no test can or should fail. Each layer has its own test: removing the strip fails `tests/unit/test_output.py::test_model_untrusted_text_opt_in`, `test_output_dev.py::test_record_allowlists_and_sanitizes` and five cases here; removing the `if include else []` fails 80 cases in `test_tasks.py` (`test_log_text_absent_by_default`, `test_log_cap_holds_when_upstream_ignores_limit[...-False]`). Same rule as WP-R1's dev-only nodes. |
+| Reserved snapshot name `current` skipped in the invalid-snapshot corpus | Correct. `current` is the live-state pseudo-entry and legitimate upstream data (the scenario's own `_snapshots` appends it). Near-misses (`Current`, `current ` and so on) stay in the corpus. The duplicate-`current` behaviour is a separate pending-Security pin (w7). |
+| Imports the `harness` fixture from `tests/tools/conftest.py` (`harness = tools_conftest.harness`) | Works and is stable, but it is a cross-conftest import. **Proposed WP-INF-1 (optional, low priority, test-infrastructure owner):** move `harness`, `HarnessFactory` and `ToolHarness` to a location both `tests/tools` and `tests/security` can use. I cannot edit conftest files, so this is not mine to do. |
+| About 6 s of the 10 s runtime is `pve_server_status` rebuilding the server per plant | Not a defect. The plant is a start-up value (`pve_version`), so the server has to be rebuilt; the whole file stays under 10 s alone and 6 s under `-n 4`, inside the budget (the full suite is 57 s). If it grows, plant a stride of the corpus for this one tool. |
+| Mutations run here | Removing the strip in `from_upstream` fails 5 free-text-off cases; removing the FREE_TEXT skip in `project()` is invisible here (no tool calls `project()`) and is caught by `test_output.py::test_project_allowlist_drops_unknown_and_sensitive` and `test_output_dev.py::test_project_allowlist_and_free_text_off_by_default`. |
+
+## FakePVE injection sweep
+
+Question: FakePVE injections stack and the first match wins, so a test that re-plants on the same fake without
+`clear_injections()` keeps testing its first plant (a vacuity pattern). **Method:** instead of a grep, which cannot see
+loops, parametrized helpers or fixtures, I patched `FakePVE.inject` in a scratch pytest plugin to record every new injection that
+is shadowed by an earlier injection which has no `times=` limit, is not a `Delay` and covers the same method and path (a
+concrete path counts as covered by a template that matches it). The plugin was checked with a control that stacked two plain
+injections and a template followed by a concrete path: it reported both. It was then run on the whole suite on m2 7787f84
+(6046 passed, 2 skipped).
+
+**Result: 0 shadowed injections in the whole suite.** Every loop-style test already clears (`clear_injections()` before each
+plant: the T-062 helper, the w6 second-order and hostile-list tests, the existing hostile-corpus loops) or uses a new fake per
+case. Stacking that is deliberate uses `times=` (a 500 once and then normal responses) or `Delay`, both of which the check
+skips. No WP is needed for existing tests.
+
+**Proposed WP-INF-2 (guard in `FakePVE.inject`), warranted but not urgent:** because the suite has zero violations today the guard
+can land without changing any test. In `inject`, refuse (raise `AssertionError`) a new injection that is shadowed by an
+earlier unlimited, non-`Delay` injection, with a message that says to call `clear_injections()` or to use `times=`; an explicit
+`stack=True` keyword is the escape hatch. Add one test in `tests/harness/test_fake_pve.py` for the refusal and one for the
+escape hatch. About 15 lines, and it turns a silent vacuity into a loud failure for every future test. The scratch plugin's
+shadow rule is the reference implementation. This is a test-infrastructure change, so it needs the coordinator to assign it.
 
 ## Closing counts and M3 re-check list
 
@@ -1185,12 +1236,12 @@ Counts for the whole audit (all numbers are test functions, not parametrized cas
 |---|---|
 | Findings (tests flagged) | 302: batch 1 75 kept + 138 deleted, batch 2 41 kept + 48 deleted |
 | Deleted (duplicate, irrelevant, vacuous) | 186 by the audit (138 + 48), plus 3 duplicates deleted by w3 in 11d80c3 = 189 |
-| Rewritten (kept findings, assigned to a WP) | 116 (75 + 41); all accepted except one test in WP-TC2 (sent back, see w8) |
+| Rewritten (kept findings, assigned to a WP) | 116 (75 + 41), all accepted |
 | Restored (batch-1 deletions with a gap) | 20 rows, restored by 17 tests in WP-R1 to WP-R4 plus w1's auth test |
 | New tests or cases found missing during review | WP-TC3 added one (`test_pve_style_missing_guest_error_is_upstream_error`); w3r added 4 functions and one parametrization row |
 | Real flakes fixed | 3 classes: the logging-global order dependence (T-080), `test_env_value_syntax` (w3), `test_denied_response_does_not_reveal_guest_existence` x2 (w6) |
-| Vacuous tests found in worker rewrites or their originals | 3 (the parser was never reached or every input was filtered out): `test_malformed_bodies_fail_safe` in snapshots (found by w7) and in tasks (w8, sent back), the lxc second-order corpus test (found by w6). Also sent back once: the `allow_network` loopback tests in w4 (brittle). |
-| Pending Security | 5 pins, see below |
+| Vacuous tests found in worker rewrites or their originals | 3 (the parser was never reached or every input was filtered out): `test_malformed_bodies_fail_safe` in snapshots (found by w7) and in tasks (sent back, reworked in 1d6ac9e), the lxc second-order corpus test (found by w6). Also vacuous: the T-068 SR-33 notification and sampling recorders (made capability-only in 2a8d5e0). Sent back once for brittleness: the `allow_network` loopback tests in w4. |
+| Pending Security | 4 pins and 1 recorded rule, see below |
 
 Pending Security decisions (current behaviour pinned, not settled):
 1. T-065 item 1: duplicate keys, a duplicate `data` key, an escaped lone surrogate and an escaped NUL are accepted
@@ -1222,10 +1273,10 @@ M3 re-checks (first lifecycle tool lands):
 * m2 2dabfdc: w1. m2 bdf1b65: w2. m2 7ddad13: w5.
 * m2 6fefce1: w4 (accepted at 8b11a35); m2 3d7202d: this branch at 0db142f.
 * m2 ec5cac4: w3, w6, w9, w10 (with 3bbc7e8) and this branch at afeed08.
-* Accepted, awaiting merge: w7 (9418d18), w6b (b860aa3), w3r (3fe4925), and WP-TB in w8 (50ca468).
-* Sent back: w8 (50ca468), one test (`test_tasks.py::test_malformed_bodies_fail_safe`); merge the rest after the rework.
+* m2 83cb299: w7. m2 a679f1a: w6b. m2 df86279: w3r. m2 9ec12f4: this branch at 988fcbd. m2 c30f76f: T-068. m2 7787f84: WP-CL2.
+* Accepted, awaiting merge: w8 (9519a26: WP-TB, WP-TC2, WP-TC4) and T-062 (fe1223f).
 * Packages and owners: qa-w6 WP-F1, WP-TC3 and WP-TC3b; qa-w7 WP-TC1; qa-w8 WP-TC2 and WP-TB; qa-w9 WP-R2 (stopped, final);
-  qa-w10 WP-R4; qa-w3 WP-R1 and WP-R3. New: WP-TC4 and WP-CL2 (unassigned).
+  qa-w10 WP-R4; qa-w3 WP-R1 and WP-R3. No package is open.
 
 ## Counts
 
