@@ -156,15 +156,51 @@ tools and hard stop/reset: `destructiveHint=True`.
 - Verify: iterate `tools/list` at `destructive` tier; assert annotations match a per-tool expectation table.
 
 ### SR-16 Human confirmation for destructive actions (elicitation)
-`destructive`-tier tools MUST obtain human confirmation via MCP elicitation
-before the mutating request, when the client advertises elicitation
-capability. The prompt text is server-authored and contains only the tool
-name and validated identifiers (node, VMID, snapshot name) — never
-Proxmox-returned free text. If the client lacks elicitation, behaviour is set
-by `confirm_destructive` = `require` (default: refuse) | `client` (rely on
-client approval; logged warning at startup). Declined/cancelled → no request.
+A `destructive`-tier call MUST be confirmed by the human through MCP form
+elicitation before any request to Proxmox, pre-check `GET`s included (reviews
+T-113-prereview and T-113).
+
+- **Who is asked.** Form-capable means `elicitation` is declared and (`form` is
+  set or `url` is not). A capable client is always asked. Without the capability,
+  `confirm_destructive` decides: `require` (default) refuses; `client` proceeds
+  (warned at startup). A call carrying `requestState` or `inputResponses` on a
+  protocol that uses them is never treated as "cannot be asked". No failure falls
+  back to proceeding; an unknown protocol version is refused.
+- **Order.** Unknown arguments, tier, allowlists, the `confirm` echo and every
+  value check ("something to change" included), rate limit, guard, confirmation,
+  audit `attempt`, pre-checks, the one change.
+- **Question.** Server-authored ASCII, at most 600 characters: tool, node, VMID,
+  guest type, snapshot name and a fixed consequence (a rollback says that a
+  snapshot with RAM state starts the guest). A config update adds the changed key
+  names, with values for integers and booleans only, and `(cleared)` for text that
+  will be sent empty. No Proxmox data, no free text, not the `confirm` string.
+- **Answer.** Proceed only on `action == "accept"` and `approve is True` (one
+  required boolean, no default, no coercion). Anything else is `declined`. No
+  sampling, no URL-mode elicitation.
+- **Before protocol 2026-07-28** the wait is inside the call, at most 120 s, one
+  question per process (a second is `denied`); `requestState` and
+  `inputResponses` are ignored.
+- **2026-07-28 and later** the question is returned and nothing stays held. The
+  state is a random nonce bound to the tool and all validated arguments, single
+  use, 120 s, at most 16 open. All checks run again on the answering call; an
+  answer without state or state without an answer is `declined`. Each of the two
+  calls uses one unit of mutation quota.
+- **Echo.** Every destructive tool takes a required `confirm` string (strict,
+  at most 192 characters) compared exactly. It guards against a wrong target and
+  is **not** a security control (D-02).
+- **Preconditions**, read after the confirmation: delete needs `status` exactly
+  `stopped`; delete and rollback need `protection` absent or the integer `0`.
+  Anything else sends no change. They are not atomic with the change.
+- **Residual (accepted).** Capability and answer are claims of the MCP client:
+  elicitation protects against the model, not against the client or its host. A
+  client that stops waiting without cancelling can still have a later approval
+  executed within 120 s. Documentation MUST say so.
 - Rationale: T-CD-1, T-MCP-2 — the human, not the LLM, authorizes irreversible actions.
-- Verify: in-process client with elicitation that (a) accepts → request made; (b) declines → no request, audit entry `declined`; (c) client without elicitation capability and default config → refused, no request; assert prompt text contains no data from mocked Proxmox responses (use a VM name with a marker string).
+- Verify, in both protocol eras, through an MCP client: accept → exactly the
+  expected requests; decline, cancel, error, malformed answer, time-out → no
+  request, audit `declined`; no capability under both modes; replayed, expired,
+  foreign or missing state; a marker string from mocked Proxmox data and the new
+  text values are absent from the question.
 
 ### SR-17 Rate limit and budget on mutating calls
 Mutating calls are limited (default: 10/minute, 100/session, configurable;
@@ -293,21 +329,31 @@ loops unboundedly on Proxmox data (e.g. pagination following).
 ### SR-31 Audit log for mutating calls
 Every mutating tool invocation writes JSON-lines records: one `attempt`
 before the request (after validation/authorization) and one `outcome`
-(`success` / `error` / `denied` / `declined` / `rate_limited`). Fields: `ts`
-(UTC ISO-8601), `correlation_id`, `tool`, `tier`, validated args (node, vmid,
-snapshot), `token_id`, `upid`, `http_status`, `duration_ms`, `tls_verify`.
+(`success` / `error` / `denied` / `declined` / `rate_limited`). A call that ends
+by returning the confirmation question (SR-16, 2026-07-28) writes one
+`confirmation_requested` record instead (outcome null); if it cannot be written,
+no question is returned. A question that is never answered leaves only that
+record. Fields: `ts` (UTC ISO-8601), `event`, `correlation_id`, `tool`, `tier`,
+`target`, validated args (node, vmid, guest type, snapshot; for a config update
+also `changed`, the key names, on every record of the call), `token_id`,
+`outcome`, `error_code`, `upid`, `http_status`, `duration_ms`, `confirmation`,
+`tls_verify`. `confirmation` is `elicitation` or `client` on the `attempt` and
+`outcome` of a destructive call that went ahead, else null.
 `upid` and `http_status` are recorded on every `outcome` written after Proxmox
-returned them, including on cancellation. Calls refused by policy (tier,
-allowlist, guard, rate limit, confirmation, unknown argument name) are also
-audited; argument values rejected by the MCP SDK's argument model never reach
-policy and are not (accepted, T-090-prereview G-7). A call refused because its
-argument names were never checked (SDK fault, SR-09) is logged as a security
-event, not audited (review T-090). An `attempt` with no `outcome` means the
-request may have been sent. Destination: stderr, or the file named by `audit_log_path` when set
-(both is allowed), file created `0o600` with `O_APPEND`. No secrets, no Proxmox
-free text.
+returned them, including on cancellation. A call cancelled while the human is
+asked is `declined`; a failed precondition (SR-16) is `denied`. Calls refused by
+policy (tier, allowlist, echo, nothing to change, guard, rate limit,
+confirmation, unknown argument name) are also audited; argument values rejected
+by the MCP SDK's argument model never reach policy and are not (accepted,
+T-090-prereview G-7), and neither is a `requestState` the SDK rejects (accepted,
+T-113-prereview E-13). A call refused because its argument names were never
+checked (SDK fault, SR-09) is logged as a security event, not audited (review
+T-090). An `attempt` with no `outcome` means the request may have been sent.
+Destination: stderr, or the file named by `audit_log_path` when set (both is
+allowed), file created `0o600` with `O_APPEND`. No secrets, no Proxmox free
+text, no configuration values, never the `confirm` string.
 - Rationale: T-REP-1, T-PI-3, T-LOC-1.
-- Verify: run each mutating tool success/failure/denied paths; parse every line as JSON; assert required fields and absence of canary secret; assert file mode 0600; a VM name with `\n{"forged":true}` does not create an extra line.
+- Verify: run each mutating tool success/failure/denied/declined paths; parse every line as JSON; assert required fields and absence of canary secret; assert file mode 0600; a VM name with `\n{"forged":true}` does not create an extra line.
 
 ## I. MCP surface
 

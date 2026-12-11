@@ -20,7 +20,8 @@ from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from tests.fakes.harness import HarnessFactory, ToolHarness
 from tests.fakes.pve import FakePVE, make_upid
 
-from proxmox_mcp.policy import ToolSpec
+from proxmox_mcp.policy import CONFIG_UPDATE_TOOLS, ToolSpec
+from proxmox_mcp.target_guard import CONFIRM_PARAM, expected_confirm
 from proxmox_mcp.tools import REGISTRY
 
 VALUES: dict[str, Any] = {
@@ -37,13 +38,21 @@ SPECS = pytest.mark.parametrize("spec", REGISTRY.specs, ids=lambda s: s.name)
 
 
 def _valid_args(spec: ToolSpec) -> dict[str, Any]:
-    return {
-        name: VALUES[name] for name, p in spec.signature.parameters.items() if p.default is p.empty
+    args = {
+        name: VALUES[name]
+        for name, p in spec.signature.parameters.items()
+        if p.default is p.empty and name != CONFIRM_PARAM
     }
+    if CONFIRM_PARAM in spec.signature.parameters:
+        args[CONFIRM_PARAM] = expected_confirm(spec.name, args)
+    if spec.name in CONFIG_UPDATE_TOOLS:
+        args["cores"] = 2  # a call that changes nothing is invalid_input
+    return args
 
 
 def _harness(harness: HarnessFactory, **settings: Any) -> ToolHarness:
-    return harness(tier="lifecycle", **settings)
+    # `client`: the harness client cannot show a question, and destructive tools must get past.
+    return harness(tier="destructive", confirm_destructive="client", **settings)
 
 
 def _records(tmp_path: Path) -> list[dict[str, Any]]:

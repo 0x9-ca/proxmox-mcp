@@ -47,6 +47,9 @@ Declaration fails (`ToolDeclarationError`, at import time) unless:
   ``destructive=False``; tools above ``read`` are mutating and
   ``read_only=False``; ``destructive``-tier tools are ``destructive=True``
   (SR-15);
+* ``destructive``-tier tools have a required ``confirm: ConfirmEcho`` and a
+  canonical string in `target_guard.CONFIRM_FORMATS`; no other tool has a
+  ``confirm`` parameter;
 * the first handler parameter is the `ToolEnv`; target parameters exist and
   are typed exactly `NodeName` (kind ``"node"``) or `VMID` (kind ``"vmid"``),
   never a list/tuple/set (SR-18); mutating tools have at least one target.
@@ -84,10 +87,22 @@ Per call (in this order; any refusal sends **no** Proxmox request)
    A hook that takes something for the duration of the call returns a `Release`,
    which runs when the call ends, however it ends.
 4. ``destructive`` tools only: confirmation (SR-16, D-01.5) via
-   `confirm_destructive_gate`. If the client does not advertise elicitation,
-   ``confirm_destructive = require`` refuses (`Declined`) and ``client``
-   proceeds. If it does, the installed `Confirmer` (T-100) decides; with none
-   installed the call is refused (fail closed).
+   `confirm_destructive_gate`. If the client cannot show a form (no elicitation,
+   or URL mode only), ``confirm_destructive = require`` refuses (`Declined`) and
+   ``client`` proceeds, unless a 2026-07-28 call carries ``requestState`` or
+   ``inputResponses`` (`Declined`). If it can, the installed `Confirmer` (`confirm.py`)
+   decides; with none installed the call is refused (fail closed). On MCP
+   2026-07-28 the confirmer returns the question as an ``input_required`` result:
+   the call is audited ``confirmation_requested`` and ends there (hooks released,
+   no request), and the client's answer is a new call through every step. A call
+   cancelled while the question is open is audited ``declined``. The ``attempt``
+   and ``outcome`` records say who confirmed (``confirmation``).
+
+Between steps 2 and 3 a destructive tool's ``confirm`` argument is compared with
+the target (`target_guard`: a wrong-target guard, not a security control), and a
+configuration update (`CONFIG_UPDATE_TOOLS`) that changes nothing is refused ->
+`InputValidationError`. Every audit record of such an update names the changed
+keys in ``args.changed`` (`changed_keys`), never their values.
 5. Mutating tools only: the audit ``attempt`` record (fail closed if it
    cannot be written, D-07), then the handler, then the ``outcome`` record. The
    handler reports the task it started with `ToolEnv.record_upid`; every outcome
@@ -137,10 +152,11 @@ from typing import Any, Final, Literal, Protocol, TypeVar
 
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
-from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from mcp_types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from pydantic import BaseModel
 
-from proxmox_mcp.audit import AuditLogger, Outcome
+from proxmox_mcp.audit import AuditLogger, Confirmation, Outcome
 from proxmox_mcp.client import CallScope, call_scope
 from proxmox_mcp.config import ConfirmMode, Settings, Tier
 from proxmox_mcp.errors import (
@@ -155,6 +171,13 @@ from proxmox_mcp.errors import (
     new_correlation_id,
     to_client_error,
 )
+from proxmox_mcp.target_guard import (
+    CONFIRM_FORMATS,
+    CONFIRM_PARAM,
+    ConfirmEcho,
+    check_confirm,
+    required_params,
+)
 from proxmox_mcp.validation import (
     UPID,
     VMID,
@@ -166,6 +189,7 @@ from proxmox_mcp.validation import (
 )
 
 __all__ = [
+    "CONFIG_UPDATE_TOOLS",
     "KNOWN_TOOL_NAMES",
     "REGISTRY",
     "Confirmer",
@@ -180,6 +204,7 @@ __all__ = [
     "ToolEnv",
     "ToolRegistry",
     "ToolSpec",
+    "changed_keys",
     "confirm_destructive_gate",
     "create_server",
     "filter_by_allowlist",
@@ -228,6 +253,9 @@ KNOWN_TOOL_NAMES: Final = frozenset(
     }
 )
 """Static allowlist of tool names (docs/PLAN.md). A new tool needs an entry here (SR-32)."""
+
+CONFIG_UPDATE_TOOLS: Final = frozenset({"pve_update_vm_config", "pve_update_container_config"})
+_NOT_CONFIG_KEYS: Final = frozenset({"node", "vmid", CONFIRM_PARAM, "digest"})
 
 _NAME_RE: Final = re.compile(r"pve_[a-z][a-z0-9_]{1,58}", re.ASCII)
 _DESCRIPTION_MAX: Final = 1024
@@ -459,6 +487,32 @@ def _handler_signature(
     return inspect.Signature(rest), tuple(audit), frozenset(optional)
 
 
+def _check_echo(
+    name: str, tier: Tier, signature: inspect.Signature, audit: tuple[str, ...]
+) -> None:
+    """Destructive tools echo their target (T-116); ``confirm`` is reserved for that."""
+    echo = signature.parameters.get(CONFIRM_PARAM)
+    if tier is not Tier.DESTRUCTIVE:
+        if echo is not None:
+            raise ToolDeclarationError(
+                f"{name}: {CONFIRM_PARAM!r} is reserved for destructive tools"
+            )
+        return
+    if (
+        echo is None
+        or echo.annotation != ConfirmEcho
+        or echo.default is not inspect.Parameter.empty
+    ):
+        raise ToolDeclarationError(
+            f"{name}: destructive tools need a required `{CONFIRM_PARAM}: ConfirmEcho`"
+        )
+    if name not in CONFIRM_FORMATS or not required_params(name) <= set(audit):
+        raise ToolDeclarationError(
+            f"{name}: needs a canonical string in target_guard.CONFIRM_FORMATS and "
+            "validated parameters for each of its fields"
+        )
+
+
 H = TypeVar("H", bound=Handler)
 
 
@@ -535,6 +589,7 @@ class ToolRegistry:
             sig, audit, optional = _handler_signature(
                 name, handler, target_map, mutating=tier is not Tier.READ
             )
+            _check_echo(name, tier, sig, audit)
             for param in derived:
                 if param not in sig.parameters or param in target_map:
                     raise ToolDeclarationError(
@@ -584,6 +639,9 @@ class MutationRequest:
     client_supports_elicitation: bool
     context: Context[Any, Any] | None = field(default=None, compare=False, repr=False)
     """The MCP request context, for elicitation (T-100)."""
+    arguments: Mapping[str, object] = field(default_factory=dict, repr=False)
+    """All the validated tool arguments, to tie a confirmation to this exact call and to
+    describe a configuration change. Holds free text: never log or audit it."""
 
 
 Release = Callable[[], None]
@@ -594,8 +652,11 @@ PreMutationHook = Callable[[MutationRequest], Awaitable[Release | None]]
 
 May return a `Release`, which `Policy.call` runs once when the call ends."""
 
-Confirmer = Callable[[MutationRequest], Awaitable[bool]]
-"""Asks the human (MCP elicitation, T-100). True only on explicit acceptance."""
+Confirmer = Callable[[MutationRequest], Awaitable[bool | InputRequiredResult]]
+"""Asks the human (MCP elicitation, `confirm.py`). True only on explicit acceptance.
+
+An `InputRequiredResult` puts the question to the client (MCP 2026-07-28); the tool call
+returns it and nothing is sent."""
 
 
 class MutationRateLimiter:
@@ -657,24 +718,63 @@ def _supports_elicitation(ctx: Context[Any, Any] | None) -> bool:
         caps = ctx.client_capabilities
     except (AttributeError, ValueError, RuntimeError):
         return False
-    return caps is not None and caps.elicitation is not None
+    elicitation = None if caps is None else caps.elicitation
+    # Form mode is needed. An empty capability object means form; URL mode alone does not.
+    return elicitation is not None and (elicitation.form is not None or elicitation.url is None)
 
 
-async def confirm_destructive_gate(request: MutationRequest, confirmer: Confirmer | None) -> None:
+def _carries_answer(ctx: Context[Any, Any] | None) -> bool:
+    """Whether a call outside the handshake versions has ``requestState`` or ``inputResponses``.
+
+    The handshake versions have neither, so what a client puts there is ignored.
+    """
+    if ctx is None or ctx.protocol_version in HANDSHAKE_PROTOCOL_VERSIONS:
+        return False
+    return ctx.request_state is not None or ctx.input_responses is not None
+
+
+async def confirm_destructive_gate(
+    request: MutationRequest, confirmer: Confirmer | None
+) -> Confirmation | InputRequiredResult:
     """SR-16 / D-01.5 decision for a destructive call; raises `Declined` to refuse.
 
-    * client without elicitation: ``require`` refuses; ``client`` proceeds.
-    * client with elicitation: the `Confirmer` must return True; no confirmer
-      installed refuses (fail closed until T-100 provides one).
+    * client without form elicitation: ``require`` refuses; ``client`` proceeds.
+    * client with it: the `Confirmer` must return True, in either mode; no
+      confirmer installed refuses (fail closed).
+
+    A `Confirmation` means go ahead and says who confirmed. An
+    `InputRequiredResult` is the question still to be answered: the caller must
+    return it and send nothing.
     """
     if not request.client_supports_elicitation:
-        if request.settings.confirm_destructive is ConfirmMode.CLIENT:
-            return
+        # A call that answers a question is never "a client that cannot be asked" (T-121).
+        if request.settings.confirm_destructive is ConfirmMode.CLIENT and not _carries_answer(
+            request.context
+        ):
+            return Confirmation.CLIENT
         raise Declined("Confirmation required, but the client does not support it.")
     if confirmer is None:
         raise Declined("Confirmation is not available on this server.")
-    if await confirmer(request) is not True:
+    try:
+        answer = await confirmer(request)
+    except ProxmoxMCPError:
+        raise
+    except Exception:  # noqa: BLE001 - a failed confirmation is not an approval
+        raise Declined() from None
+    if isinstance(answer, InputRequiredResult):
+        return answer
+    if answer is not True:
         raise Declined()
+    return Confirmation.ELICITATION
+
+
+def changed_keys(arguments: Mapping[str, object]) -> tuple[str, ...]:
+    """The configuration keys a call to a `CONFIG_UPDATE_TOOLS` tool sets.
+
+    Every parameter of such a tool other than the target, the echo and ``digest``
+    is one configuration key, ``None`` when it was not given.
+    """
+    return tuple(k for k, v in arguments.items() if k not in _NOT_CONFIG_KEYS and v is not None)
 
 
 # ---------------------------------------------------------------- allowlist output filter
@@ -882,8 +982,12 @@ class Policy:
 
     async def call(
         self, spec: ToolSpec, kwargs: Mapping[str, object], ctx: Context[Any, Any] | None
-    ) -> CallToolResult:
-        """Run one tool call through every policy step; always returns a `CallToolResult`."""
+    ) -> CallToolResult | InputRequiredResult:
+        """Run one tool call through every policy step.
+
+        Returns a `CallToolResult`, or the confirmation question of a destructive call
+        (`confirm_destructive_gate`).
+        """
         releases: list[Release] = []
         try:
             with call_scope(spec.tier) as scope:
@@ -902,18 +1006,27 @@ class Policy:
         ctx: Context[Any, Any] | None,
         releases: list[Release],
         scope: CallScope,
-    ) -> CallToolResult:
+    ) -> CallToolResult | InputRequiredResult:
         cid = new_correlation_id()
         audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
+        changed = changed_keys(kwargs) if spec.name in CONFIG_UPDATE_TOOLS else None
+        if changed is not None:
+            audit_args["changed"] = changed  # names only, on every record of the call
         target = _target_label(spec, kwargs) if spec.targets else None
         tier = spec.tier.value
         # Steps 1-4: refusals before any request.
+        confirming = False
+        confirmation: Confirmation | None = None
         try:
             if _UNKNOWN_ARGUMENTS.get():
                 # The names are the client's text: never echoed, logged or audited.
                 raise InputValidationError("Unknown argument.", correlation_id=cid)  # noqa: TRY301
             self.check_tier(spec)
             await self.check_targets(spec, kwargs)
+            if CONFIRM_PARAM in spec.signature.parameters:
+                check_confirm(spec.name, audit_args, kwargs.get(CONFIRM_PARAM), correlation_id=cid)
+            if changed == ():
+                raise InputValidationError("Nothing to change.", correlation_id=cid)  # noqa: TRY301
             if spec.mutating:
                 request = MutationRequest(
                     spec=spec,
@@ -923,13 +1036,31 @@ class Policy:
                     settings=self.settings,
                     client_supports_elicitation=_supports_elicitation(ctx),
                     context=ctx,
+                    arguments=dict(kwargs),
                 )
                 for hook in self.pre_mutation:
                     release = await hook(request)
                     if release is not None:
                         releases.append(release)
                 if spec.destructive:
-                    await confirm_destructive_gate(request, self.confirmer)
+                    confirming = True
+                    decision = await confirm_destructive_gate(request, self.confirmer)
+                    confirming = False
+                    if isinstance(decision, InputRequiredResult):
+                        # Raises if it cannot be written: then no question is put.
+                        self.audit.confirmation_requested(
+                            tool=spec.name,
+                            tier=tier,
+                            args=audit_args,
+                            target=target,
+                            correlation_id=cid,
+                        )
+                        return decision
+                    confirmation = decision
+        except asyncio.CancelledError:
+            if confirming:
+                self._audit_abandoned(spec, audit_args, target, cid)
+            raise
         except Exception as exc:  # noqa: BLE001 - mapped at this single boundary (SR-22)
             err = to_client_error(exc, correlation_id=cid)
             self._log_error(spec, err)
@@ -963,7 +1094,12 @@ class Policy:
         # Step 5: audited mutation. The attempt record fails closed (D-07).
         try:
             call = self.audit.begin(
-                tool=spec.name, tier=tier, args=audit_args, target=target, correlation_id=cid
+                tool=spec.name,
+                tier=tier,
+                args=audit_args,
+                target=target,
+                correlation_id=cid,
+                confirmation=confirmation,
             )
         except Exception as exc:  # noqa: BLE001
             err = to_client_error(exc, correlation_id=cid)
@@ -992,6 +1128,23 @@ class Policy:
             payload["audit_degraded"] = True
         return self._success(payload)
 
+    def _audit_abandoned(
+        self, spec: ToolSpec, args: Mapping[str, object], target: str | None, cid: str
+    ) -> None:
+        """``declined`` for a call cancelled before the confirmation was answered."""
+        try:
+            self.audit.refused(
+                tool=spec.name,
+                tier=spec.tier.value,
+                args=args,
+                target=target,
+                correlation_id=cid,
+                outcome=Outcome.DECLINED,
+                error=Declined(correlation_id=cid),
+            )
+        except Exception as exc:  # noqa: BLE001 - the cancellation must still propagate
+            self._log_error(spec, to_client_error(exc, correlation_id=cid))
+
     @staticmethod
     def _success(result: object) -> CallToolResult:
         payload = _success_payload(result)
@@ -1009,10 +1162,12 @@ class Policy:
 
     # ---------------------------------------------------------- MCP glue
 
-    def make_tool_function(self, spec: ToolSpec) -> Callable[..., Awaitable[CallToolResult]]:
+    def make_tool_function(
+        self, spec: ToolSpec
+    ) -> Callable[..., Awaitable[CallToolResult | InputRequiredResult]]:
         """The function registered with the SDK: handler parameters plus the MCP context."""
 
-        async def tool_fn(**kwargs: object) -> CallToolResult:
+        async def tool_fn(**kwargs: object) -> CallToolResult | InputRequiredResult:
             ctx = kwargs.pop(_CONTEXT_PARAM, None)
             if _UNKNOWN_ARGUMENTS.get() is None:
                 err = PolicyDenied("Arguments were not checked; call refused.")

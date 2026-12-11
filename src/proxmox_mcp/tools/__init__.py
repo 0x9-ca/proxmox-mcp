@@ -88,7 +88,43 @@ the reference implementations.
    filtering, the list cap, hostile upstream strings, malformed upstream data,
    and that a refusal sends no request.
 
-7. **Surface.** Update the golden ``tools/list`` snapshot and docs (TOOLS.md,
+7. **Destructive tools** (``tier=Tier.DESTRUCTIVE``, ``destructive=True``).
+   Confirmation, locking, rate limit and audit come from policy: the handler does
+   not elicit, ask or check anything about confirmation, and it runs only after
+   the human accepted (`confirm.py`, SR-16). What you add::
+
+       from proxmox_mcp.target_guard import ConfirmEcho
+
+       async def delete_vm(
+           env: ToolEnv, node: NodeName, vmid: VMID, confirm: ConfirmEcho
+       ) -> TaskStarted: ...
+
+   * a required ``confirm: ConfirmEcho`` (declaration fails without it), with the
+     expected form in the description (``target_guard.CONFIRM_FORMATS``). It is a
+     wrong-target guard, **not** a security control, and must not be described as
+     one. Policy checks it; the handler ignores it.
+   * the parameter names ``node``, ``vmid``, ``snapname``, ``guest_type``, typed
+     with their `validation` types: the question shows exactly these.
+   * for the two configuration tools, every parameter other than ``node``,
+     ``vmid``, ``confirm`` and ``digest`` is one config key, named as the key,
+     with default ``None``. Declare each optional parameter (``digest`` too) with
+     a non-Optional type, for example
+     ``description: DescriptionText = None  # type: ignore[assignment]``: the SDK
+     turns the text ``null`` (or JSON text) into a value for an Optional one, so
+     a change is silently dropped (rule U-4). Policy refuses a call with none given, audits the
+     names in ``args.changed`` and lists them in the question (values for ``int``
+     and ``bool`` only); do not repeat any of that in the handler.
+   * every value check belongs in the parameter types, which run before the
+     question; a check left to the handler or `endpoints` runs after the human
+     has approved.
+   * state pre-checks in the handler: they run after the answer, so they see the
+     state at the time of the change.
+   * tests with an elicitation callback that approves
+     (``ElicitResult(action="accept", content={"approve": True})``) and one that
+     declines, in both ``Client(mode="legacy")`` and the default mode, asserting
+     no request on refusal.
+
+8. **Surface.** Update the golden ``tools/list`` snapshot and docs (TOOLS.md,
    SR-35 privileges) when your task says so; do not edit another module.
 """
 

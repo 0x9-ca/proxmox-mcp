@@ -50,10 +50,10 @@ Each milestone has a **security review gate** (a `sec` task). A milestone is
 | **M4** | Destructive tools | Elicitation confirmation (SR-16), target-echo guard (D-02, *not* a security control), snapshot rollback/delete, guest delete, allowlisted config updates | Destructive tools require elicitation (refused without it by default); golden tier matrix; abuse-case suite; SECURITY.md | T-113 |
 | **M5** | Hardening & release | SR traceability audit, fuzzing, coverage ≥ 90 %, supply chain, live PVE run incl. SR-35 role verification, packaging, final docs | Every SR maps to code + test (or is documented as deferred); all gates green; security sign-off | T-139 |
 
-**Status (2026-12-10).** M0 and M1 are closed (D-12, commit `f620605`; gates
-T-006, T-030, T-031, T-032 done). M2 is in progress: T-050, T-048 and T-064
-(dev-m2-a, including the P-1 fix) and T-047 (qa-m2). The M1 carryovers (T-069 to
-T-076) are scheduled in M2; T-135 carries the live-PVE items from D-12.
+**Status (2026-12-11).** M0 to M3 are closed (D-12, D-16, D-18; gate T-090
+PASS) and M3 is merged into `main`. M4 is open on the `m4` branch (D-19); its
+waves are in TASKS.md. M5 does not start without user direction. Real Proxmox
+behaviour is unverified until T-135.
 
 Milestones are sequential at their gates. Inside a milestone, work runs in
 parallel batches (TASKS.md §"Parallelizable batches").

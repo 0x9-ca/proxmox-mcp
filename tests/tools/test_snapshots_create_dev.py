@@ -9,6 +9,7 @@ from typing import Any
 import httpx2
 import pytest
 from mcp.client.client import Client
+from mcp_types import CallToolResult
 from tests.fakes.pve import FakePVE, Json, Raise, Status
 from tests.tools.conftest import HarnessFactory, ToolHarness
 
@@ -162,6 +163,7 @@ async def test_direct_call_at_tier_read_is_denied(
         "snapname": SnapshotName("before_x"),
     }
     result = await harness().policy.call(spec, kwargs, None)
+    assert isinstance(result, CallToolResult)
     assert result.is_error
     assert result.structured_content is not None
     assert result.structured_content["error"]["code"] == "tier_not_enabled"

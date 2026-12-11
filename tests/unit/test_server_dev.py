@@ -22,6 +22,7 @@ from proxmox_mcp.errors import NotFound, UpstreamDataError
 from proxmox_mcp.logsetup import CAPPED_LOGGERS, configure_logging
 from proxmox_mcp.policy import ToolEnv, ToolRegistry
 from proxmox_mcp.server import ExitCode, ServerClient, Started, StartupError, main, startup
+from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
 
@@ -83,7 +84,7 @@ async def test_startup_registers_only_tools_at_or_below_tier(
 ) -> None:
     """SR-10: with a lifecycle and a destructive tool in the registry, a read-tier
     start-up still exposes only the read tool."""
-    reg = ToolRegistry(["pve_t_read", "pve_t_lifecycle", "pve_t_destroy"])
+    reg = ToolRegistry(["pve_t_read", "pve_t_lifecycle", "pve_delete_vm"])
 
     def common(name: str, tier: Tier) -> dict[str, Any]:
         return {
@@ -99,11 +100,17 @@ async def test_startup_registers_only_tools_at_or_below_tier(
     async def _read(env: ToolEnv) -> dict[str, object]:
         return {}
 
-    for name, tier in (("pve_t_lifecycle", Tier.LIFECYCLE), ("pve_t_destroy", Tier.DESTRUCTIVE)):
+    targets: dict[str, Any] = {"node": "node", "vmid": "vmid"}
 
-        @reg.tool(**common(name, tier), read_only=False, targets={"node": "node", "vmid": "vmid"})
-        async def _mutate(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
-            return {}
+    @reg.tool(**common("pve_t_lifecycle", Tier.LIFECYCLE), read_only=False, targets=targets)
+    async def _mutate(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
+        return {}
+
+    @reg.tool(**common("pve_delete_vm", Tier.DESTRUCTIVE), read_only=False, targets=targets)
+    async def _destroy(
+        env: ToolEnv, node: NodeName, vmid: VMID, confirm: ConfirmEcho
+    ) -> dict[str, object]:
+        return {}
 
     monkeypatch.setattr(server_mod, "TOOL_REGISTRY", reg)
     started = await start(fake_pve, env_for(secret_canary), io.StringIO())

@@ -33,3 +33,18 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | sec-gate | Sonnet / high | lifecycle review | A | 20 own mutations, found the fail-open path in the argument check (F-1). |
 | 2026-12-11 | dev-closer | Sonnet / low | T-099 | A | Three findings closed in one pass, approved. |
 | 2026-12-11 | sec-gate | Sonnet / high | M3 gate | A | Gate PASS with 15 further mutations; survived a usage-limit interruption. |
+| 2026-12-11 | writer-m4 | Sonnet / low | T-115 SECURITY.md | A | Concise; flagged the repository setting the report link depends on. |
+| 2026-12-11 | pm-m4 | Sonnet / low | T-120 M4 backlog | A | Stayed within tools; verified against git rather than the brief. |
+| 2026-12-11 | sec-m4 | Sonnet / high | M4 pre-review | A | Verified the two protocol flows by running them; found replay and forged-answer paths before code existed. |
+| 2026-12-11 | dev-confirm | Sonnet / high | T-100, T-116 | A | Found the second protocol flow before the ruling; approved after 49 security mutations, one Low finding. Reward: noted as first pick for M5 lead work. |
+| 2026-12-11 | dev-f1 | Sonnet / low | T-121 | A | Narrow fix, verification left to the gate. |
+| 2026-12-11 | dev-destroy | Sonnet / high | T-101..T-103 | A | 46 of 47 security mutations killed; raised the RAM-snapshot restart risk, confirmed by Security. |
+| 2026-12-11 | dev-config | Sonnet / medium | T-104, T-105 | A | Approved; shared parameter types, clean merge notes. |
+| 2026-12-11 | qa-m4b | Sonnet / medium | T-107, T-108 | A | Found a real bug (unconfirmable snapshot targets) that developer and Security both missed. Commended. |
+| 2026-12-11 | sec-m4-tools | Sonnet / high | destructive tools review | A | Checked the RAM-snapshot claim against Proxmox source; owned the 128-cap error. |
+| 2026-12-11 | dev-f1 | Sonnet / low | T-122, T-123 | A | Third quick, clean delivery in a row. Reward: raised to the default fixer for gate findings. |
+| 2026-12-11 | qa-m4a | Sonnet / medium | T-106, T-117 | B | QA Lead: good proofs, but a stand-in tool and duplicates; branch lagged a cap change. |
+| 2026-12-11 | qa-m4c | Sonnet / medium | T-109, T-110 | A | Systematic bounds tests, almost no overlap. |
+| 2026-12-11 | qa-m4d | Sonnet / medium | T-111, T-112 | A | Whole-surface sweeps made weaker per-tool tests redundant. |
+| 2026-12-11 | qa-lead-m4 | Sonnet / medium | M4 audit | A | Removed 70 duplicate or stale cases, each traced to a covering test. |
+| 2026-12-11 | sec-m4-gate | Sonnet / high | M4 gate | A | PASS; checked the audit deletions by mutation; resumed cleanly after a usage limit. |
