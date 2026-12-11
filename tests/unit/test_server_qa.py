@@ -6,6 +6,7 @@ exit code, close what was opened, send no further request and leak no secret.
 
 from __future__ import annotations
 
+import contextlib
 import io
 from pathlib import Path
 from typing import Any
@@ -446,3 +447,45 @@ def test_main_startup_error_prints_safe_message_only(
     assert out == ""
     assert "correlation_id=" in err  # the operator can match it to a log line
     assert secret_canary.secret not in err
+
+
+# ---------------------------------------------------------------- SR-03 core dumps (T130-1)
+
+
+def test_disable_core_dumps_sets_rlimit_core_to_zero() -> None:
+    """The control itself: the process core limit really is (0, 0) afterwards."""
+    import resource
+
+    old = resource.getrlimit(resource.RLIMIT_CORE)
+    try:
+        resource.setrlimit(
+            resource.RLIMIT_CORE, (old[1], old[1])
+        )  # start from a non-zero soft limit
+        server_mod.disable_core_dumps()
+        assert resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+    finally:
+        # Lowering the hard limit is irreversible for an unprivileged process; restore what we can.
+        with contextlib.suppress(ValueError, OSError):
+            resource.setrlimit(resource.RLIMIT_CORE, old)
+
+
+def test_main_disables_core_dumps_before_startup(
+    monkeypatch: pytest.MonkeyPatch, secret_canary: SecretCanary
+) -> None:
+    _clean_env(monkeypatch)
+    for key, value in _env(secret_canary).items():
+        monkeypatch.setenv(key, value)
+    order: list[str] = []
+    monkeypatch.setattr(server_mod, "disable_core_dumps", lambda: order.append("core"))
+
+    async def fake_startup(**_k: Any) -> str:
+        order.append("startup")
+        return "started"
+
+    async def fake_serve(_s: object) -> None:
+        order.append("serve")
+
+    monkeypatch.setattr(server_mod, "startup", fake_startup)
+    monkeypatch.setattr(server_mod, "_serve", fake_serve)
+    assert main([]) == ExitCode.OK
+    assert order == ["core", "startup", "serve"]

@@ -402,6 +402,16 @@ Rules:
   never granted on `/` either, because that would expose cluster and access
   configuration.
 - `Datastore.Audit` is granted on `/storage/<id>` only.
+- **`pve_get_cluster_status` (live finding F-1, T-143, T-139).** Proxmox answers
+  `GET /cluster/status` only with `Sys.Audit` on `/`, which this requirement never
+  grants and SR-37 refuses at start-up (PC-1). The read role cannot be widened for
+  one tool. The tool therefore asks once and, on a 403 (`PermissionDenied`), reads
+  `GET /nodes` (a read-tier endpoint, filtered by the token's ACL, which needs only
+  the `Sys.Audit` on `/nodes/<node>` already granted). The result has no cluster
+  name, quorum, node id or address, and `online` comes from the node `status`. The
+  node allowlist applies to both paths. A 403 on the second request is returned as
+  `permission_denied`. No new endpoint and no new privilege were added; the
+  registry golden is unchanged.
 - `Pool.Audit` is optional; no v1 tool needs it.
 - `VM.Snapshot` alone already permits snapshot deletion and rollback in PVE.
   The `lifecycle` boundary for those actions is therefore enforced by the

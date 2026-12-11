@@ -254,7 +254,7 @@ async def test_get_vm_config_drops_secrets(harness: HarnessFactory, fake_pve: Fa
     for key in ("cipassword", "sshkeys", "args", "hookscript", "ciuser", "smbios1", "meta"):
         assert key not in cfg
     assert (cfg["vmid"], cfg["node"], cfg["name"]) == (101, "pve1", "db01")
-    assert cfg["cores"] == 2 and cfg["memory"] == "4096"
+    assert cfg["cores"] == 2 and cfg["memory"] == 4096
     assert cfg["disks"] == [
         {"slot": "scsi0", "spec": "local-lvm:vm-101-disk-0,iothread=1,size=32G"}
     ]

@@ -48,3 +48,17 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | qa-m4d | Sonnet / medium | T-111, T-112 | A | Whole-surface sweeps made weaker per-tool tests redundant. |
 | 2026-12-11 | qa-lead-m4 | Sonnet / medium | M4 audit | A | Removed 70 duplicate or stale cases, each traced to a covering test. |
 | 2026-12-11 | sec-m4-gate | Sonnet / high | M4 gate | A | PASS; checked the audit deletions by mutation; resumed cleanly after a usage limit. |
+| 2026-12-11 | dev-lab | Sonnet / high | T-140 lab script | B | Strong tests and honest unverified list; but shipped a token leak under xtrace and a destroy with --purge that Security caught. Safety-critical scripts: review your own shell tracing and destructive flags before reporting. |
+| 2026-12-11 | sec-lab | Sonnet / high | T-140 review | A | Reproduced the secret leak, fixed six defects with tests. |
+| 2026-12-11 | dev-lab | Sonnet / high | T-141 template arch | B | Real-world failure fixed with a post-create check and 7 mutation proofs. Second review in a row where Security found a residual defect (empty pct config accepted). |
+| 2026-12-11 | sec-lab | Sonnet / high | T-141 review | A | Tested the exact half-built lab state from the owner's failed run. |
+| 2026-12-11 | dev-m5b | Sonnet / medium | T-136 packaging | A | Refused to guess action SHAs and left a failing lint instead; Manager resolved them. Raised licence, environment and PyPI decisions. |
+| 2026-12-11 | qa-m5a | Sonnet / medium | T-131 coverage | A | Found the real weakness (combined figure hid branch gaps), added no padding tests. |
+| 2026-12-11 | qa-m5b | Sonnet / medium | T-132 fuzzing | A | 46 properties, a 7-minute 20000-example run, honest about four surviving equivalent mutants and its own over-strict assertions. |
+| 2026-12-11 | sec-m5 | Sonnet / high | T-130 traceability | A | About 105 own mutations, 8 real gaps found and rated honestly; nothing above Low. |
+| 2026-12-11 | dev-m5a | Sonnet / high | T-134 leakage | A | Four deliberate leaks all caught by the sweep; reported the stderr correlation-id mismatch instead of hiding it. |
+| 2026-12-11 | dev-f1 | Sonnet / low | T-143 live defects | A | Reproduced against the real node (read-only), kept F-2 honest as unresolved instead of guessing. Security sign-off of the golden and the 403 fallback is part of T-139. |
+| 2026-12-11 | writer-m5 | Sonnet / low | T-138, T-137 docs | B | First pass skipped the verification I asked for; the second pass did it properly and fixed an exit-code error. Verify before reporting. |
+| 2026-12-11 | qa-live | Sonnet / high | T-063, T-135 live run | A | Ran the real lab safely (lab VMIDs only, secrets by path), found five real defects, reported one deleted-guest incident immediately. Reward: owns live verification for the release. |
+| 2026-12-11 | qa-lead-m5 | Sonnet / medium | M5 audit | A | Found two real fuzz holes and cut test runtime by about a quarter without deleting coverage. |
+| 2026-12-11 | sec-release | Sonnet / high | T-139 release sign-off | A | PASS; verified every pinned SHA, inspected the built artifacts, added a test for the one gap found. |

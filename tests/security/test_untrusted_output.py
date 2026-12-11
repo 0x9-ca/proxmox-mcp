@@ -209,7 +209,7 @@ def _vm_config(ps: Sequence[Plant]) -> Any:
     p = ps[0]
     shorts = (
         "name tags digest lock agent ostype bios machine arch boot bootdisk startup cpu cpulimit"
-        " memory scsihw vga"
+        " scsihw vga"
     )
     return _x(
         {

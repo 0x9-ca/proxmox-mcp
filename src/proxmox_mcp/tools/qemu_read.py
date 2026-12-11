@@ -35,6 +35,7 @@ from proxmox_mcp.output import (
     FreeTextStr,
     NameStr,
     PveBool,
+    PveRatio,
     ShortStr,
     TagList,
     ToolOutput,
@@ -60,7 +61,7 @@ __all__ = [
 ]
 
 Count = Annotated[int, Field(ge=0)]
-Ratio = Annotated[float, Field(ge=0)]
+Ratio = PveRatio
 
 # ---------------------------------------------------------------- shared helpers
 
@@ -315,7 +316,7 @@ class VmConfig(UntrustedRecord):
     cpulimit: ShortStr | None = None
     cpuunits: Count | None = None
     numa: PveBool | None = None
-    memory: ShortStr | None = None
+    memory: Count | None = None
     balloon: Count | None = None
     scsihw: ShortStr | None = None
     vga: ShortStr | None = None
@@ -337,11 +338,11 @@ class VmConfigOutput(ToolOutput):
 
 _CONFIG_PLAIN: Final = (
     "name", "tags", "digest", "lock", "onboot", "protection", "template", "numa",
-    "cores", "sockets", "vcpus", "cpuunits", "balloon",
+    "cores", "sockets", "vcpus", "cpuunits", "balloon", "memory",
 )  # fmt: skip
 _CONFIG_TEXT: Final = (
     "agent", "ostype", "bios", "machine", "arch", "boot", "bootdisk", "startup", "cpu",
-    "cpulimit", "memory", "scsihw", "vga",
+    "cpulimit", "scsihw", "vga",
 )  # fmt: skip
 _DISK_RE: Final = re.compile(r"(?:ide|sata|scsi|virtio)[0-9]{1,2}|efidisk0|tpmstate0", re.ASCII)
 _NET_RE: Final = re.compile(r"net[0-9]{1,2}", re.ASCII)
@@ -363,9 +364,40 @@ def nic_record(slot: str, value: str) -> dict[str, object]:
     return rec
 
 
+_MEMORY_KEYS: Final = frozenset({"current", "max", "virtio"})
+_MEMORY_MAX_MIB: Final = 8 * 1024 * 1024
+_MEMORY_INT_RE: Final = re.compile(r"[0-9]{1,9}", re.ASCII)
+
+
+def memory_mib(value: object) -> object:
+    """The memory in MiB from a whole number or Proxmox's property string (``current=..``).
+
+    Strict: only the keys ``current`` (required), ``max`` and ``virtio``, each once with a
+    whole number up to 8 TiB. Anything else is returned unchanged, so the model refuses it.
+    """
+    if not isinstance(value, str) or "=" not in value:
+        return value
+    parts = value.split(",")
+    found: dict[str, int] = {}
+    for part in parts:
+        key, sep, number = part.partition("=")
+        if (
+            not sep
+            or key not in _MEMORY_KEYS
+            or key in found
+            or not _MEMORY_INT_RE.fullmatch(number)
+            or int(number) > _MEMORY_MAX_MIB
+        ):
+            return value
+        found[key] = int(number)
+    return found.get("current", value)
+
+
 def config_input(conf: Mapping[str, object], node: NodeName, vmid: VMID) -> dict[str, object]:
     """Build the model input for a VM config from the explicit allowlist (SR-25)."""
     row: dict[str, object] = {k: conf[k] for k in _CONFIG_PLAIN if k in conf}
+    if "memory" in row:
+        row["memory"] = memory_mib(row["memory"])
     row.update(upstream_mapping_text(conf, _CONFIG_TEXT))
     row["disks"] = [{"slot": s, "spec": v} for s, v in slot_values(conf, _DISK_RE)]
     row["networks"] = [nic_record(s, v) for s, v in slot_values(conf, _NET_RE)]

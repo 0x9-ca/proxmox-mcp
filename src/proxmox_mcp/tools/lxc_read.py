@@ -28,6 +28,7 @@ from proxmox_mcp.output import (
     FreeTextStr,
     NameStr,
     PveBool,
+    PveRatio,
     ShortStr,
     TagList,
     ToolOutput,
@@ -60,7 +61,7 @@ __all__ = [
 ]
 
 Count = Annotated[int, Field(ge=0)]
-Ratio = Annotated[float, Field(ge=0)]
+Ratio = PveRatio
 
 # ---------------------------------------------------------------- list
 

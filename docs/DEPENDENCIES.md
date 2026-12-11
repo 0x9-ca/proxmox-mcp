@@ -135,3 +135,45 @@ The dev group has lower bounds only, by decision (T-009, manager ruling
 dependencies. Dev tools never ship in the wheel, `uv.lock` pins their exact
 versions with hashes, and any `uv lock --upgrade` that moves them shows up in
 the reviewed lock diff.
+
+## Licence review (T-133, 2026-12-11)
+
+Read from the installed package metadata of the locked environment
+(`uv sync --locked`). Re-run the check whenever `uv.lock` changes.
+
+- **Runtime (shipped in the dependency tree).** All permissive: MIT
+  (`mcp`, `mcp-types`, `pydantic`, `pydantic-core`, `anyio`, `h11`, `attrs`,
+  `jsonschema`, `jsonschema-specifications`, `referencing`, `rpds-py`,
+  `pyjwt`, `truststore`, `annotated-types`), BSD-3-Clause (`httpx2`, `httpcore2`, `click`, `uvicorn`,
+  `starlette`, `sse-starlette`, `idna`, `pycparser`), Apache-2.0
+  (`opentelemetry-api`, `python-multipart`), `cffi` (MIT-0),
+  `cryptography` (Apache-2.0 OR BSD-3-Clause), `typing-extensions` (PSF-2.0).
+  No GPL, LGPL, AGPL or SSPL package, and nothing source-available.
+- **Development only, weak copyleft.** `hypothesis` (MPL-2.0), `certifi` and
+  `pathspec` (MPL-2.0). MPL-2.0 is file-level copyleft and applies only if we
+  modify and redistribute those files; we do neither, and none of them is in
+  the sdist or wheel (`uv build` packages only `src/proxmox_mcp`). Accepted.
+- **Development only, other.** `defusedxml` (PSF), `boolean.py` (BSD-2-Clause),
+  `license-expression`, `cyclonedx-python-lib`, `pip-audit`, `bandit`,
+  `pytest-asyncio`, `coverage` and `requests` (Apache-2.0), the rest MIT or
+  BSD. No restriction on our use.
+- **This project's own licence is Apache-2.0.** `LICENSE` is in the repository
+  and `pyproject.toml` sets `license = "Apache-2.0"`.
+
+## SBOM
+
+`make sbom` writes a CycloneDX 1.5 SBOM of the locked runtime dependencies
+(`uv export --format cyclonedx1.5`, no network needed) to `sbom/sbom.cdx.json`.
+The release workflow uploads it as a separate artifact; it is not part of the
+PyPI upload. `uv` marks this export format experimental, so the uv version is
+pinned in CI and the Makefile passes `--preview-features sbom-export`.
+
+## Audit canary
+
+`make audit-canary` (`scripts/audit_canary.sh`) runs the same `pip-audit`
+flags as `make audit` against `scripts/audit_canary_requirements.txt`, which
+pins a known-vulnerable `urllib3`, and fails unless `pip-audit` rejects it
+(SR-39 verify). It needs network access to the vulnerability service, so the
+pytest wrapper skips when the service is unreachable. CI and the release
+workflow run it. If `urllib3==1.26.4` ever stops being flagged, pick another
+old pin; the script says so when the canary passes.

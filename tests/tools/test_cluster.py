@@ -270,6 +270,8 @@ async def test_upstream_errors_are_safe(
     code: str,
 ) -> None:
     fake_pve.inject(behaviour, path=path)
+    if tool == "pve_get_cluster_status":
+        fake_pve.inject(behaviour, path="/nodes")  # the degraded path (T-143 F-1) fails too
     hn = harness()
     res = await hn.call(tool, args)
     assert res.is_error
@@ -277,7 +279,8 @@ async def test_upstream_errors_are_safe(
     assert_no_leak(secret_canary, res.structured_content, str(res.content))
     assert "Traceback" not in str(res.content)
     # GET retries are allowed, but never to any other path.
-    assert set(fake_pve.request_paths) <= {path}
+    allowed = {path, "/nodes"} if tool == "pve_get_cluster_status" else {path}
+    assert set(fake_pve.request_paths) <= allowed
 
 
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
