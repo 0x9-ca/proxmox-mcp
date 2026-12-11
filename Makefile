@@ -5,7 +5,7 @@ SHELL := bash
 UV ?= uv
 RUN := $(UV) run --frozen
 
-.PHONY: check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc \
+.PHONY: fuzz check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc \
 	wflint build repro sbom audit-canary
 
 check: lockcheck depsdoc wflint grep-gates lint format-check typecheck test bandit audit
@@ -75,3 +75,9 @@ sbom:
 # Prove the audit gate fails on a known-vulnerable pin (SR-39). Needs network.
 audit-canary:
 	scripts/audit_canary.sh
+
+# Opt-in long-run property fuzzing (T-132). Not part of `check`. FUZZ_EXAMPLES sets
+# examples per test (default 20000). Failing inputs are saved in .hypothesis/; pin each
+# one as an @example in tests/fuzz/test_fuzz.py.
+fuzz:
+	$(RUN) pytest tests/fuzz --hypothesis-profile=fuzz --no-cov -p no:randomly -n logical
