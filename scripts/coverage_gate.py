@@ -1,9 +1,9 @@
 """Per-module coverage gate for security-critical modules (D-03 F-05; owned by QA).
 
 Reads the ``.coverage`` data written by ``pytest --cov`` (line + branch, as
-configured in pyproject.toml) and fails if any module in ``GATES`` is below
-its threshold. A gated module with no data (not imported by any test) counts
-as 0 %. Each module's QA task adds its own entry as the module lands.
+configured in pyproject.toml) and fails if any module under src/proxmox_mcp is
+below the line or the branch threshold. A module with no data (not imported by
+any test) counts as 0 %.
 
 Usage: ``python scripts/coverage_gate.py [.coverage]``. Exit status 0 when
 every gate passes, 1 otherwise.
@@ -11,8 +11,9 @@ every gate passes, 1 otherwise.
 
 from __future__ import annotations
 
-import io
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 import coverage
@@ -21,70 +22,57 @@ from coverage.exceptions import NoDataError, NoSource
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "src" / "proxmox_mcp"
 
-# module file -> minimum combined line+branch coverage, in percent
-GATES: dict[str, float] = {
-    "errors.py": 90.0,  # T-029
-    "validation.py": 90.0,  # T-022
-    "output.py": 90.0,  # T-025
-    "config.py": 90.0,  # T-020
-    "auth.py": 90.0,  # T-021
-    "tls.py": 90.0,  # T-023
-    "audit.py": 90.0,  # T-024
-    "logsetup.py": 90.0,  # T-041
-    "policy.py": 90.0,  # D-03 F-05
-    "client.py": 90.0,  # D-03 F-05
-    "endpoints.py": 90.0,  # D-03 F-05
-    "privcheck.py": 90.0,  # D-03 F-05
-    "server.py": 90.0,  # D-03 F-05
-    "task_tracker.py": 90.0,  # T-085
-    "guards.py": 90.0,  # T-089
-    "confirm.py": 90.0,  # T-100
-    "target_guard.py": 90.0,  # T-116
-    # tool modules (charter 90% rule); stub modules are gated so real code cannot land untested
-    "tools/__init__.py": 90.0,
-    "tools/_support.py": 90.0,
-    "tools/_destroy.py": 90.0,  # T-101 to T-103
-    "tools/_power.py": 90.0,  # T-081
-    "tools/cluster.py": 90.0,
-    "tools/server_status.py": 90.0,
-    "tools/storage.py": 90.0,
-    "tools/tasks.py": 90.0,
-    "tools/snapshots.py": 90.0,
-    "tools/qemu_read.py": 90.0,
-    "tools/lxc_read.py": 90.0,
-    "tools/qemu_config.py": 90.0,
-    "tools/qemu_destroy.py": 90.0,
-    "tools/qemu_power.py": 90.0,
-    "tools/lxc_config.py": 90.0,
-    "tools/lxc_destroy.py": 90.0,
-    "tools/lxc_power.py": 90.0,
-}
+# Minimum line coverage and minimum branch coverage, in percent, applied to every
+# module (T-131, SR-39). Line and branch are enforced separately: a combined figure
+# would let a fully-covered line set hide untested branches.
+MIN_LINE = 90.0
+MIN_BRANCH = 90.0
 
 
-def module_percent(cov: coverage.Coverage, path: Path) -> float:
-    try:
-        return cov.report(include=[str(path)], file=io.StringIO(), show_missing=False)
-    except (NoDataError, NoSource):
-        return 0.0
+def gated_modules() -> list[str]:
+    """Every module under the package, so a new file cannot land ungated (T-131)."""
+    return sorted(p.relative_to(PKG).as_posix() for p in PKG.rglob("*.py"))
+
+
+def module_percents(cov: coverage.Coverage, path: Path) -> tuple[float, float]:
+    """Return (line %, branch %) for one file. No data counts as 0 %; no branches as 100 %."""
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "cov.json"
+        try:
+            cov.json_report(include=[str(path)], outfile=str(report))
+        except (NoDataError, NoSource):
+            return 0.0, 0.0
+        files = json.loads(report.read_text())["files"]
+    if not files:
+        return 0.0, 0.0
+    summary = next(iter(files.values()))["summary"]
+    stmts = summary["num_statements"]
+    branches = summary["num_branches"]
+    line = 100.0 * summary["covered_lines"] / stmts if stmts else 100.0
+    branch = 100.0 * summary["covered_branches"] / branches if branches else 100.0
+    return line, branch
+
+
+def check(cov: coverage.Coverage, modules: list[str], min_line: float, min_branch: float) -> bool:
+    """Write one line per module to stderr; return True when every module passes."""
+    passed = True
+    for name in modules:
+        line, branch = module_percents(cov, PKG / name)
+        ok = line >= min_line and branch >= min_branch
+        passed = passed and ok
+        status = "ok  " if ok else "FAIL"
+        sys.stderr.write(
+            f"coverage gate: {status} {name}: line {line:.1f}% (min {min_line:.0f}%), "
+            f"branch {branch:.1f}% (min {min_branch:.0f}%)\n"
+        )
+    return passed
 
 
 def main(argv: list[str]) -> int:
     data_file = argv[1] if len(argv) > 1 else str(ROOT / ".coverage")
     cov = coverage.Coverage(data_file=data_file, config_file=str(ROOT / "pyproject.toml"))
     cov.load()
-    failed = False
-    for name, minimum in GATES.items():
-        path = PKG / name
-        if not path.is_file():
-            sys.stderr.write(f"coverage gate: FAIL {name}: module file is missing\n")
-            failed = True
-            continue
-        pct = module_percent(cov, path)
-        ok = pct >= minimum
-        failed = failed or not ok
-        status = "ok  " if ok else "FAIL"
-        sys.stderr.write(f"coverage gate: {status} {name}: {pct:.1f}% (minimum {minimum:.0f}%)\n")
-    return 1 if failed else 0
+    return 0 if check(cov, gated_modules(), MIN_LINE, MIN_BRANCH) else 1
 
 
 if __name__ == "__main__":
