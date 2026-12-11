@@ -5,16 +5,26 @@ Run on a disposable lab (`scripts/lab/pve-lab.sh`), harness `tests/integration/l
 clustered, storage `local-zfs` (zfspool). TLS verified against the cluster root CA. Server
 `0.1.0`, MCP handshake mode `legacy`. PVE 8 was not available. No secrets appear here.
 
-The runs were made piecewise while the harness was written (the lifecycle module took about
-8 minutes in one go); a single final end-to-end run is still to do once the lab is rebuilt (see
-Lab state).
+## Full end-to-end run (rebuilt lab, no deletes)
+
+One run of `tests/integration/live` with `PVE_LIVE_ALLOW_DELETE` unset, serial, PVE 9.2, the
+three real tokens, `legacy` handshake: **41 passed, 7 skipped, 2 xfailed in 10 min 30 s**.
+Skipped: the guest-delete tests (2), the four "Proxmox refuses to delete a running or protected
+guest" checks (they risk a guest; verified in the first run, below) and the over-privileged
+token test (no such token). The two xfails are F-1 and F-2, still open. No test failed and no new
+defect appeared. F-3 reproduced on containers 9111 and 9114 (after reboot, start and rollback),
+about 1 to 3 seconds each time; the harness retries it. The preflight test passes after the run:
+every guest is back in its starting power state with its starting snapshots and tags. The lab
+was left intact (no guest created or deleted).
+
+The tables below come from the first run (delete tests included) and the full run agrees with
+them.
 
 ## Lab state
 
-The delete tests removed **VM 9104** and **container 9110**. Run `pve-lab.sh setup` to rebuild
-them. Everything else was back at its starting state after each test (checked by the preflight
-test). Residue that no tool can undo: VM 9100 now has explicit `balloon: 64`, `onboot: 0` and
-`sockets: 1` in its config (equal to the defaults).
+The first run's delete tests removed VM 9104 and container 9110; the owner rebuilt them with
+`pve-lab.sh setup` before the full run. Residue that no tool can undo: VM 9100 has explicit
+`balloon: 64`, `onboot: 0` and `sockets: 1` (equal to the defaults).
 
 ## Defects and differences (product code was not changed)
 
