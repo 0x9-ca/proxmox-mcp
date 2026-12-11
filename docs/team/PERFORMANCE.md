@@ -23,3 +23,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-hygiene | Sonnet / medium | T-095 follow-ups | A | Security approved first time; one commit per finding; golden diff reported exactly. |
 | 2026-12-11 | dev-tracker | Sonnet / high | T-080 tracker | A | Applied the late T65-3 ruling cleanly, flagged its own side effects (audit UPID on cancel, slot holding). Security approved. |
 | 2026-12-11 | sec-m3 | Sonnet / high | M3 pre-review, 3 branch reviews | A | Reproduced every gap; found two High mutation-path gaps before any tool existed. Reward: keeps the M3 gate. |
+| 2026-12-11 | dev-guards | Sonnet / medium | T-097 mutation prerequisites | A | Closed five security gaps in one pass, 18 mutation proofs, approved first time. |
