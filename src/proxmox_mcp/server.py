@@ -147,17 +147,26 @@ class ServerClient:
         self.pve_version = pve_version
 
     async def locate_guest(self, vmid: VMID) -> NodeName:
-        """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06)."""
+        """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06).
+
+        A VMID is unique in a healthy cluster. More than one row for it is ambiguous, so
+        it fails closed with `UpstreamDataError` rather than picking one (T65-7, SR-12).
+        """
         data = await self.api.request(EndpointId.CLUSTER_RESOURCES, params={"type": "vm"})
         if not isinstance(data, list):
             raise UpstreamDataError()
+        matches: list[Mapping[object, object]] = []
         for item in data:
             if not isinstance(item, Mapping):
                 continue
             found = item.get("vmid")
             if isinstance(found, int) and not isinstance(found, bool) and found == int(vmid):
-                return revalidate_upstream(NodeName, item.get("node"))
-        raise NotFound()
+                matches.append(item)
+        if not matches:
+            raise NotFound()
+        if len(matches) > 1:
+            raise UpstreamDataError()
+        return revalidate_upstream(NodeName, matches[0].get("node"))
 
 
 # ---------------------------------------------------------------- start-up
