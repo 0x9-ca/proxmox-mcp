@@ -483,6 +483,9 @@ _LXC_CONFIG_KEYS: Final = _keys(
     "description", "tags", "onboot", "cores", "memory", "swap", "digest", "delete"
 )
 
+_GUEST_TIMEOUT_S: Final = 180
+"""How long Proxmox waits for a guest to shut down (shutdown and reboot, C-4)."""
+
 _E = Endpoint
 
 REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
@@ -546,7 +549,7 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "lifecycle",
             "VM.PowerMgmt",
             _keys("timeout", "forceStop"),
-            pinned={"forceStop": 0},
+            pinned={"forceStop": 0, "timeout": _GUEST_TIMEOUT_S},
         ),
         EndpointId.QEMU_STOP: _E(
             _P, "/nodes/{node}/qemu/{vmid}/status/stop", "lifecycle", "VM.PowerMgmt"
@@ -557,6 +560,7 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "lifecycle",
             "VM.PowerMgmt",
             _keys("timeout"),
+            pinned={"timeout": _GUEST_TIMEOUT_S},
         ),
         EndpointId.LXC_START: _E(
             _P, "/nodes/{node}/lxc/{vmid}/status/start", "lifecycle", "VM.PowerMgmt"
@@ -567,7 +571,7 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "lifecycle",
             "VM.PowerMgmt",
             _keys("timeout", "forceStop"),
-            pinned={"forceStop": 0},
+            pinned={"forceStop": 0, "timeout": _GUEST_TIMEOUT_S},
         ),
         EndpointId.LXC_STOP: _E(
             _P, "/nodes/{node}/lxc/{vmid}/status/stop", "lifecycle", "VM.PowerMgmt"
@@ -578,6 +582,7 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "lifecycle",
             "VM.PowerMgmt",
             _keys("timeout"),
+            pinned={"timeout": _GUEST_TIMEOUT_S},
         ),
         EndpointId.SNAPSHOT_CREATE: _E(
             _P,

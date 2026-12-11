@@ -530,13 +530,17 @@ _FREE_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=FREE_TEXT_MAX, 
 _TAGS_V: Final = BeforeValidator(_model_tags)
 _BOOL_V: Final = BeforeValidator(_model_bool)
 
-NameStr = Annotated[str, _NAME_V]
+# The `Field(max_length=...)` beside each validator puts the cap in the JSON schema, so
+# the output-model golden shows it (T65-10). The validator has already clipped, so the
+# constraint never rejects Proxmox data.
+NameStr = Annotated[str, _NAME_V, Field(max_length=NAME_MAX)]
 """Sanitized identifying string from Proxmox, capped at `NAME_MAX`."""
-ShortStr = Annotated[str, _SHORT_V]
+ShortStr = Annotated[str, _SHORT_V, Field(max_length=SHORT_TEXT_MAX)]
 """Sanitized short string from Proxmox, capped at `SHORT_TEXT_MAX`."""
-FreeTextStr = Annotated[str, _FREE_V]
+FreeTextStr = Annotated[str, _FREE_V, Field(max_length=FREE_TEXT_MAX)]
 """Sanitized multi-line free text, capped at `FREE_TEXT_MAX`. Only inside ``untrusted_text``."""
-TagList = Annotated[list[str], _TAGS_V]
+_TagItem = Annotated[str, Field(max_length=NAME_MAX)]
+TagList = Annotated[list[_TagItem], _TAGS_V, Field(max_length=TAGS_MAX)]
 """Proxmox ``tags`` string as a sanitized, capped list."""
 PveBool = Annotated[bool, _BOOL_V]
 """Proxmox boolean (``0``/``1``/``true``/``false``)."""
@@ -623,8 +627,8 @@ def _scan_type(tp: object, meta: Sequence[object], scan: _FieldScan, where: str)
         (item,) = get_args(tp)
         if _validators_in(meta):
             _require_validators(meta, (_TAGS_V,), where, required=True)
-            if item is not str:
-                raise TypeError(f"{where}: TagList must be list[str]")  # noqa: TRY003
+            if item is not _TagItem:
+                raise TypeError(f"{where}: TagList must be the capped list of strings")  # noqa: TRY003
             scan.text = True
             return
         caps = [m for m in meta if isinstance(m, annotated_types.MaxLen)]

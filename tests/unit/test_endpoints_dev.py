@@ -86,7 +86,7 @@ def test_tier_and_mutating_follow_method() -> None:
 
 def test_check_params() -> None:
     spec = REGISTRY[EndpointId.QEMU_SHUTDOWN]
-    spec.check_params({"timeout": 60, "forceStop": 0})
+    spec.check_params({"timeout": 180, "forceStop": 0})
     with pytest.raises(InputValidationError, match="not allowed") as info:
         spec.check_params({"skiplock": 1})
     assert info.value.field == UNKNOWN_FIELD
@@ -151,14 +151,14 @@ def test_denylist_patterns_are_ascii_compiled() -> None:
 
 def test_prepare_returns_validated_request() -> None:
     req = endpoint(EndpointId.QEMU_SHUTDOWN).prepare(
-        {"timeout": 60, "forceStop": False}, node="pve1", vmid=100
+        {"timeout": 180, "forceStop": False}, node="pve1", vmid=100
     )
     assert isinstance(req, PreparedRequest)
     assert req.method is Method.POST
     assert req.mutating
     assert req.path == "/nodes/pve1/qemu/100/status/shutdown"
     assert type(req.path) is SafePath
-    assert dict(req.params or {}) == {"timeout": 60, "forceStop": 0}
+    assert dict(req.params or {}) == {"timeout": 180, "forceStop": 0}
     with pytest.raises(TypeError):
         req.params["skiplock"] = 1  # type: ignore[index]
 
@@ -248,8 +248,10 @@ def test_e1_cannot_set_and_delete_same_key() -> None:
 # ---------------------------------------------------------------- T-031 E-2: pinned values
 
 PINS = {
-    EndpointId.QEMU_SHUTDOWN: {"forceStop": 0},
-    EndpointId.LXC_SHUTDOWN: {"forceStop": 0},
+    EndpointId.QEMU_SHUTDOWN: {"forceStop": 0, "timeout": 180},
+    EndpointId.LXC_SHUTDOWN: {"forceStop": 0, "timeout": 180},
+    EndpointId.QEMU_REBOOT: {"timeout": 180},
+    EndpointId.LXC_REBOOT: {"timeout": 180},
     EndpointId.SNAPSHOT_ROLLBACK: {"start": 0},
     EndpointId.QEMU_DELETE: {"purge": 0, "destroy-unreferenced-disks": 0},
     EndpointId.LXC_DELETE: {"purge": 0, "destroy-unreferenced-disks": 0},
@@ -258,6 +260,8 @@ PINS = {
 _SEGMENTS: dict[EndpointId, dict[str, Any]] = {
     EndpointId.QEMU_SHUTDOWN: {"node": "pve1", "vmid": 100},
     EndpointId.LXC_SHUTDOWN: {"node": "pve1", "vmid": 100},
+    EndpointId.QEMU_REBOOT: {"node": "pve1", "vmid": 100},
+    EndpointId.LXC_REBOOT: {"node": "pve1", "vmid": 100},
     EndpointId.SNAPSHOT_ROLLBACK: {"node": "pve1", "type": "lxc", "vmid": 100, "snapname": "s1"},
     EndpointId.QEMU_DELETE: {"node": "pve1", "vmid": 100},
     EndpointId.LXC_DELETE: {"node": "pve1", "vmid": 100},
@@ -270,7 +274,7 @@ def test_e2_pinned_mapping_is_read_only() -> None:
         pinned = REGISTRY[eid].pinned
         assert isinstance(pinned, MappingProxyType), eid
         with pytest.raises(TypeError):
-            pinned["forceStop"] = 1  # type: ignore[index]
+            pinned["timeout"] = 1  # type: ignore[index]
 
 
 @pytest.mark.parametrize("eid", list(PINS))
@@ -414,8 +418,8 @@ def test_e2_snapshot_create_values() -> None:
         (EndpointId.STORAGE_CONTENT, {"node": "pve1", "storage": "local"}, {"content": "x"}, False),
         (EndpointId.CLUSTER_RESOURCES, {}, {"type": "vm"}, True),
         (EndpointId.CLUSTER_RESOURCES, {}, {"type": "sdn"}, False),
-        (EndpointId.QEMU_REBOOT, {"node": "pve1", "vmid": 100}, {"timeout": 300}, True),
-        (EndpointId.QEMU_REBOOT, {"node": "pve1", "vmid": 100}, {"timeout": 0}, False),
+        (EndpointId.QEMU_REBOOT, {"node": "pve1", "vmid": 100}, {"timeout": 180}, True),
+        (EndpointId.QEMU_REBOOT, {"node": "pve1", "vmid": 100}, {"timeout": 60}, False),
         (EndpointId.QEMU_SHUTDOWN, {"node": "pve1", "vmid": 100}, {"timeout": 301}, False),
     ],
 )

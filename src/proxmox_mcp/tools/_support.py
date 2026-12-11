@@ -26,6 +26,7 @@ from proxmox_mcp.config import Settings
 from proxmox_mcp.errors import InternalError, UpstreamDataError
 from proxmox_mcp.output import UntrustedRecord, cap_list
 from proxmox_mcp.policy import ToolEnv, filter_by_allowlist
+from proxmox_mcp.task_tracker import TaskTracker
 from proxmox_mcp.validation import VMID, NodeName, revalidate_upstream
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "api_client",
     "build_page",
     "cached_pve_version",
+    "tracker_for",
     "upstream_mapping",
     "upstream_records",
 ]
@@ -51,6 +53,16 @@ def api_client(env: ToolEnv) -> ProxmoxClient:
     if not isinstance(api, ProxmoxClient):
         raise InternalError()
     return api
+
+
+def tracker_for(env: ToolEnv) -> TaskTracker:
+    """A `TaskTracker` for this call (see `task_tracker` for the reuse pattern)."""
+    return TaskTracker(
+        api_client(env),
+        include_untrusted_text=env.settings.include_untrusted_text,
+        correlation_id=env.correlation_id,
+        on_started=env.record_upid,
+    )
 
 
 def cached_pve_version(env: ToolEnv) -> str | None:

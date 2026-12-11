@@ -207,14 +207,15 @@ _MALFORMED_SYNTAX = frozenset({
     "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
     "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
 })  # fmt: skip
-# Pending Security (T-065 item 1): these parse and the client accepts them; whether that is
-# right is Security's call. A route that reads a free-form record returns clean output, a list
-# route rejects them as a shape error.
+# Accepted by Security (T-065 decision 1): these parse and output sanitizing cleans them. A
+# route that reads a free-form record returns clean output, a list route rejects them as a
+# shape error. Duplicate keys are refused by the parser (T65-4), so they are "limit".
 _MALFORMED_TOLERATED = frozenset({
-    "duplicate_keys", "duplicate_data_key", "escaped_lone_surrogate", "escaped_nul",
+    "escaped_lone_surrogate", "escaped_nul",
 })  # fmt: skip
 _MALFORMED_LIMIT = frozenset({
-    "data_null", "deeply_nested_list", "float_overflow", "huge_int", "infinity", "nan",
+    "data_null", "deeply_nested_list", "duplicate_data_key", "duplicate_keys",
+    "float_overflow", "huge_int", "infinity", "nan",
 })  # fmt: skip
 
 
@@ -223,7 +224,7 @@ def malformed_outcome(body_id: str) -> MalformedOutcome | None:
 
     ``"syntax"``: not parseable JSON or no envelope -> ``upstream_error``.
     ``"limit"``: a parser limit or integrity violation -> ``upstream_invalid_data``.
-    ``"tolerated"``: parses; see the Security note above.
+    ``"tolerated"``: parses; see the note above.
     """
     if body_id in _MALFORMED_SYNTAX:
         return "syntax"

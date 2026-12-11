@@ -1323,3 +1323,65 @@ w3, w6, w9 and w10 (ec5cac4) was 6012 passed, 2 skipped (coordinator, `make chec
 Not done (needs the product to change, so out of QA's remit): a mutation proof of the tier ceiling through
 the production registry, because it has no tool above tier read yet. Interim proof is
 `test_server_dev.py::test_startup_registers_only_tools_at_or_below_tier` (w5). Re-check at M3.
+
+## M3
+
+### T-094 review (QA Lead; `m3-T-094-qa-ratelimit` at a72da36): ACCEPT
+
+* No vacuous, brittle or irrelevant test found. The concurrency test uses a 50 ms real delay and cannot flake on timing:
+  admission is decided before the request is sent.
+* Mutations spot-checked, all caught: window boundary `>` for `>=`; refused calls consuming the window; session budget
+  off; whole window reset on expiry; limiter run before the allowlist check; check/await/consume race; quota refunded on
+  failure; shadow guard off; `times=` ignored by the guard.
+* WP-INF-1 is behaviour-preserving: `ToolHarness` and the `harness` fixture are AST-identical to the old definitions,
+  and no other fixture of that name exists.
+
+| File | Test | Category | Reason | Resolution |
+|---|---|---|---|---|
+| `tests/unit/test_policy_dev.py` | `test_rate_limit_per_minute` | duplicate | SR-17: every assertion is covered by `test_ratelimit.py::test_call_over_the_limit_sends_nothing_until_the_window_moves`, `test_refusal_is_audited_as_a_single_rate_limited_outcome` and `test_refused_calls_consume_neither_window_nor_budget` | deleted (this branch) |
+| `tests/unit/test_policy_dev.py` | `test_mutations_disabled_by_zero` | duplicate | SR-17: subset of `test_ratelimit.py::test_zero_limit_disables_mutations_but_not_reads[mutations_per_minute]` | deleted (this branch) |
+
+`test_rate_limiter_budget_and_zero` stays: it alone checks that negative limits are rejected.
+
+### T-085 / T-089 / T65-8 review (QA Lead; `m3-T-085-qa-tracker-guards` at 9281409): ACCEPT
+
+* No vacuous or irrelevant test found. The source gate also fails on the word "sampling" in a comment or docstring;
+  accepted, because T65-8 asks that `src/` not name it.
+* Mutations spot-checked, all caught: deadline break removed; one poll too few; caller's timeout dropped; `follow` or the
+  poll loop swallowing `CancelledError`; `follow` catching only `UpstreamDataError`; UPID length and VMID binding; lock
+  not taken; no cap; lock taken before the cap check; release no-op or early; node in the lock key; hooks run for reads;
+  a `create_message` line in `src/`. (Widening `follow` to `except BaseException` is an equivalent mutant:
+  `to_client_error` re-raises.)
+
+| File | Test | Category | Reason | Resolution |
+|---|---|---|---|---|
+| `tests/unit/test_task_tracker_dev.py` | `test_from_upstream_refuses_a_upid_that_output_would_clip` | duplicate | SR-06: subset of `test_task_tracker.py::test_from_upstream_length_limit_is_the_output_string_limit`, which tests the exact boundary | deleted (this branch) |
+
+### T-086 / T-087 / T-088 review (QA Lead; `m3-T-086-qa-lifecycle` at 7dccab9): ACCEPT
+
+* Mutations spot-checked, all caught: tier re-check removed; T-098 flag ignored; quota taken before the allowlists; 500
+  treated as certain and 404 as unknown; UPID not recorded before the wait; hooks run only for destructive tools;
+  `nodes_restricted` always false; description cut, logged or unsanitized; guard key per tool.
+* The two unknown-argument tests accepted any error; they now require `invalid_input` (and the power one covers
+  `vmstate`), so they replace the developer copies below.
+* `power_cases.py` asserts are not rewritten by pytest (not a `test_*.py` file): failures show less detail. Harmless.
+
+### M3 developer tests (D-15): task tracker, guards, mutation prerequisites, power, snapshot, unknown arguments
+
+No vacuous or irrelevant test found. Nine duplicates deleted (this branch); security behaviour stays covered by the test
+named.
+
+| File | Test | Category | Covered by |
+|---|---|---|---|
+| `tools/test_power_dev.py` | `test_unwanted_arguments_are_refused` | duplicate | `power_cases.py::test_unknown_argument_is_refused_with_no_request` (SR-09) |
+| `tools/test_power_dev.py` | `test_rate_limited_call_sends_nothing` | duplicate | `test_lifecycle_limits.py::test_one_budget_is_shared_by_all_lifecycle_tools`; audit record in `unit/test_ratelimit.py` (SR-17) |
+| `tools/test_snapshots_create_dev.py` | `test_unwanted_argument_is_refused` | duplicate | `test_snapshots_create.py::test_unknown_argument_is_refused_with_no_request` (SR-09) |
+| `tools/test_snapshots_create_dev.py` | `test_rate_limited_call_sends_nothing` | duplicate | as for power (SR-17) |
+| `tools/test_snapshots_create_dev.py` | `test_description_is_omitted_when_not_given` | duplicate | `test_snapshots_create.py::test_valid_boundary_name_is_sent_verbatim` (exact form) |
+| `tools/test_snapshots_create_dev.py` | `test_audit_write_failure` | duplicate, brittle | same policy path as `test_power_dev.py::test_audit_write_failure` (D-07); patched a private method |
+| `unit/test_task_tracker_dev.py` | `test_documented_reuse_pattern_is_audited_with_its_upid` | duplicate | `test_power_dev.py::test_one_exact_post_and_upid_in_result_and_audit` and `test_wait_returns_the_task_status`, on real tools |
+| `unit/test_task_tracker_dev.py` | `test_slow_clock_jump_stops_early` | duplicate, brittle | `test_task_tracker.py::test_time_spent_in_requests_counts_against_the_deadline`; pinned an exact grace-poll count |
+| `unit/test_mutation_prereqs_dev.py` | `test_upid_for_another_guest_is_not_recorded` | duplicate | `test_power_dev.py::test_a_task_of_another_guest_is_refused_and_not_recorded` (SR-06, SR-31) |
+
+Accepted as they are: `test_power_dev.py::test_audit_write_failure` and the `fake_time` fixture in `test_tasks_dev.py`
+patch private names, because there is no public seam; a rename makes them fail loudly, not pass.

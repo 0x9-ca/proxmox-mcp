@@ -5,8 +5,10 @@ Each mutating tool call produces:
 * one ``attempt`` record after validation and authorization, before the
   Proxmox request (`AuditLogger.begin`); and
 * one ``outcome`` record (`AuditCall.finish`) with one of the `Outcome`
-  values. A call that is refused before any request (tier, allowlist,
-  validation, rate limit) gets only an ``outcome`` record (`AuditLogger.refused`).
+  values. A call that policy refuses before the attempt (tier, allowlist, rate
+  limit, guard, confirmation, unknown argument name) gets only an ``outcome`` record
+  (`AuditLogger.refused`). Arguments that the MCP SDK's argument model rejects
+  never reach policy and are not audited.
 
 Record schema
 -------------
@@ -17,13 +19,13 @@ Every record is one JSON object on one line. All keys are always present
     event          "attempt" | "outcome"
     correlation_id the ID also used in the client error and the stderr log
     tool, tier     tool name and its capability tier
-    target         short target description, e.g. "node1/qemu/100"
+    target         short target description, e.g. "node=pve1 vmid=100"
     args           validated arguments, after the redaction hook
     token_id       the API token ID (not secret; never the secret)
     outcome        null on attempt; Outcome value on outcome records
     error_code     the ProxmoxMCPError code on error/denied outcomes
-    upid           Proxmox task ID, if the call started a task
-    http_status    Proxmox HTTP status, if a request was made
+    upid           Proxmox task ID, once Proxmox has returned a valid one
+    http_status    HTTP status of the Proxmox request, if it was answered
     duration_ms    attempt-to-outcome time (outcome records only)
     tls_verify     false when tls_insecure_skip_verify is set (SR-27)
 
@@ -64,8 +66,8 @@ record) can't be written, `InternalError` is raised, so the call stops before
 any request is sent (fail closed). With two destinations, if the file took
 the attempt but stderr failed, an ``outcome`` record (``error``,
 ``internal_error``, no ``duration_ms``) is written to the file on a best-effort
-basis before raising (AU-2). In any case, **an attempt with no outcome means
-the request was not sent**, or the process died while it was in flight.
+basis before raising (AU-2). **An attempt with no outcome means the request
+may have been sent**: the process died, or the outcome write failed.
 
 If an ``outcome`` record can't be written for any reason (I/O, or an
 exception while building the record; AU-1), nothing is raised: the
@@ -413,6 +415,14 @@ class AuditCall:
         self._start = time.monotonic()
         self._finished = False
         self._degraded = False
+        self._upid: str | None = None
+
+    def bind_upid(self, upid: str) -> None:
+        """Remember the task Proxmox started; `finish` records it, however the call ends.
+
+        *upid* must already be validated and bound to this call's target.
+        """
+        self._upid = upid
 
     @property
     def correlation_id(self) -> str:
@@ -432,6 +442,8 @@ class AuditCall:
         error: ProxmoxMCPError | None = None,
     ) -> bool:
         """Write the ``outcome`` record and return ``audit_degraded``.
+
+        Without *upid*, the one given to `bind_upid` is recorded.
 
         Only the first call has an effect; later calls return the same flag.
         A write failure does **not** raise (charter D-07): the mutation has
@@ -453,7 +465,7 @@ class AuditCall:
                 correlation_id=self._correlation_id,
                 outcome=outcome,
                 error=error,
-                upid=upid,
+                upid=self._upid if upid is None else upid,
                 http_status=http_status,
                 duration_ms=duration_ms,
             )

@@ -1,0 +1,35 @@
+# Team performance log (manager-owned)
+
+Each agent is reviewed after every delivery. Ratings: **A** exceeds, **B** meets,
+**C** needs improvement (written reprimand with the fix expected), **D** removed
+from the team. Rewards: harder or lead assignments, a higher effort level, first
+pick of the next task. Two C ratings in a row means replacement.
+
+## Carried from M2
+- Dev and Security agents: caught and fixed real defects (SR-20, T65-1). Rating A/B.
+- QA workers: several vacuous tests found by the QA Lead. Every new test now needs
+  a mutation proof (break the code, watch the test fail, restore).
+- qa-w9 (Haiku): used tools outside its scope and wrote outside the repo. Stopped.
+  Workers are now limited to shell and file tools.
+
+## M3
+| Date | Agent | Model / effort | Task | Rating | Notes and action |
+|------|-------|----------------|------|--------|------------------|
+| 2026-12-11 | pm-m3 | Haiku / medium | T-096 backlog | C | Backlog accurate and honest about unverified rows. Reprimand: tried a remote-session send_message despite "shell and file tools only" (denied by the permission classifier, nothing sent). Next PM work goes to Sonnet. |
+| 2026-12-11 | dev-guards | Sonnet / medium | T-084 guards | A | Small, clear design; found that hooks could not release and fixed it minimally; 9/9 mutation proofs; stated limits honestly. Reward: gets a power-tool task. |
+| 2026-12-11 | writer-m3 | Sonnet / low | T-092 AUDIT_LOG.md | A | Verified against code; reported 5 SR-31/code mismatches instead of papering over them. |
+| 2026-12-11 | qa-m3a | Sonnet / medium | T-094, WP-INF-1/2 | A | QA Lead accepted without changes; mutation notes belong in commit bodies next time. Also flagged the shared-scratchpad hazard: agents now use a per-agent subdirectory. |
+| 2026-12-11 | qa-lead | Sonnet / medium | review of T-094 | A | Independent mutations, removed two duplicates. |
+| 2026-12-11 | dev-hygiene | Sonnet / medium | T-095 follow-ups | A | Security approved first time; one commit per finding; golden diff reported exactly. |
+| 2026-12-11 | dev-tracker | Sonnet / high | T-080 tracker | A | Applied the late T65-3 ruling cleanly, flagged its own side effects (audit UPID on cancel, slot holding). Security approved. |
+| 2026-12-11 | sec-m3 | Sonnet / high | M3 pre-review, 3 branch reviews | A | Reproduced every gap; found two High mutation-path gaps before any tool existed. Reward: keeps the M3 gate. |
+| 2026-12-11 | dev-guards | Sonnet / medium | T-097 mutation prerequisites | A | Closed five security gaps in one pass, 18 mutation proofs, approved first time. |
+| 2026-12-11 | qa-m3b | Sonnet / medium | T-085, T-089, T65-8 | A | Accurate mutation notes in every commit; spotted the read-stall under four slow POSTs. |
+| 2026-12-11 | dev-snapshot | Sonnet / medium | T-083 create snapshot | B | Delivered and reported honestly; probed a colleague's worktree (refused, not retried). Stay in your own worktree. |
+| 2026-12-11 | dev-power | Sonnet / medium | T-081, T-082, T-098 | A | Approved with one Low finding (F-1). Found and reported the ignored-unknown-argument hole, then closed it. Team MVP for M3. |
+| 2026-12-11 | writer-m3 | Sonnet / low | T-091 lifecycle docs | A | Surfaced the held-lock hard-stop behaviour for Security. |
+| 2026-12-11 | qa-m3c | Sonnet / medium | T-086..T-088 | B | QA Lead: strong coverage, but repeated dev unknown-argument tests and asserted only is_error. Assert the exact error category next time. |
+| 2026-12-11 | qa-lead | Sonnet / medium | M3 audit | A | 9 duplicates removed, 12 mutations spot-checked. |
+| 2026-12-11 | sec-gate | Sonnet / high | lifecycle review | A | 20 own mutations, found the fail-open path in the argument check (F-1). |
+| 2026-12-11 | dev-closer | Sonnet / low | T-099 | A | Three findings closed in one pass, approved. |
+| 2026-12-11 | sec-gate | Sonnet / high | M3 gate | A | Gate PASS with 15 further mutations; survived a usage-limit interruption. |

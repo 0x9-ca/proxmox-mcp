@@ -142,6 +142,19 @@ MUST_EXPOSE = frozenset(
         "pve_get_task_log",
     }
 )
+# The power tools (T-081, T-082): served at lifecycle and above.
+POWER_TOOLS = frozenset(
+    {
+        "pve_start_vm",
+        "pve_stop_vm",
+        "pve_shutdown_vm",
+        "pve_reboot_vm",
+        "pve_start_container",
+        "pve_stop_container",
+        "pve_shutdown_container",
+        "pve_reboot_container",
+    }
+)
 # Tools that change state, whatever tier they belong to: never at tier read.
 MUTATING_AT_READ_FORBIDDEN = frozenset(
     {
@@ -149,6 +162,10 @@ MUTATING_AT_READ_FORBIDDEN = frozenset(
         "pve_stop_vm",
         "pve_shutdown_vm",
         "pve_reboot_vm",
+        "pve_start_container",
+        "pve_stop_container",
+        "pve_shutdown_container",
+        "pve_reboot_container",
         "pve_create_snapshot",
         "pve_rollback_snapshot",
         "pve_delete_snapshot",
@@ -163,6 +180,8 @@ def assert_tool_set(tier: str, names: set[str]) -> None:
     """The served names are within the tier's literal ceiling and keep the read tools."""
     assert names >= MUST_EXPOSE, f"missing read tools: {sorted(MUST_EXPOSE - names)}"
     assert names <= MAY_EXPOSE[tier], f"above tier {tier}: {sorted(names - MAY_EXPOSE[tier])}"
+    if tier != "read":
+        assert names >= POWER_TOOLS, f"missing power tools: {sorted(POWER_TOOLS - names)}"
     if tier == "read":
         assert not names & MUTATING_AT_READ_FORBIDDEN
     if tier != "destructive":

@@ -19,6 +19,7 @@ from proxmox_mcp import audit as audit_mod
 from proxmox_mcp import logsetup
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.client import ProxmoxClient
+from proxmox_mcp.config import Tier
 from proxmox_mcp.errors import (
     AuthError,
     ConfigError,
@@ -31,6 +32,7 @@ from proxmox_mcp.errors import (
     UpstreamError,
     UpstreamTimeout,
 )
+from proxmox_mcp.policy import ToolEnv, ToolRegistry, create_server, register_enabled
 from proxmox_mcp.server import (
     ExitCode,
     ServerClient,
@@ -157,21 +159,62 @@ async def test_locate_guest_skips_non_mapping_and_bool_vmids(
         await started.aclose()
 
 
-async def test_locate_guest_first_match_is_revalidated(
+async def test_locate_guest_match_is_revalidated(
     fake_pve: FakePVE, secret_canary: SecretCanary
 ) -> None:
     started = await startup(
         environ=_env(secret_canary), transport=fake_pve.transport, stderr=io.StringIO()
     )
     try:
-        fake_pve.set_json(
-            "GET",
-            "/cluster/resources",
-            [{"vmid": 100, "node": "../../etc"}, {"vmid": 100, "node": "pve1"}],
-        )
+        fake_pve.set_json("GET", "/cluster/resources", [{"vmid": 100, "node": "../../etc"}])
         with pytest.raises(UpstreamDataError):
             await ServerClient(started.client).locate_guest(VMID(100))
         assert fake_pve.request_paths[-1] == "/cluster/resources"
+    finally:
+        await started.aclose()
+
+
+@pytest.mark.parametrize(
+    "nodes", [("pve1", "pve2"), ("pve2", "pve1"), ("pve2", "pve2")], ids=["second", "first", "same"]
+)
+async def test_locate_guest_duplicate_vmid_fails_closed(
+    fake_pve: FakePVE, secret_canary: SecretCanary, nodes: tuple[str, str]
+) -> None:
+    """T65-7: an ambiguous VMID is refused, whichever row the node allowlist would allow."""
+    started = await startup(
+        environ=_env(secret_canary), transport=fake_pve.transport, stderr=io.StringIO()
+    )
+    try:
+        fake_pve.set_json("GET", "/cluster/resources", [{"vmid": 100, "node": n} for n in nodes])
+        registry = ToolRegistry()
+
+        @registry.tool(
+            "pve_get_vm_status",
+            tier=Tier.READ,
+            description="Get the status of a virtual machine.",
+            read_only=True,
+            destructive=False,
+            idempotent=True,
+            open_world=False,
+            targets={"vmid": "vmid"},  # no node: policy must resolve it
+        )
+        async def status(env: ToolEnv, vmid: VMID) -> dict[str, object]:
+            return {}
+
+        settings = started.settings.model_copy(update={"allowed_nodes": frozenset({"pve2"})})
+        policy = register_enabled(
+            create_server(),
+            settings,
+            client=ServerClient(started.client),
+            audit=started.audit,
+            registry=registry,
+        )
+        spec = registry.get("pve_get_vm_status")
+        assert spec is not None
+        fake_pve.reset_requests()
+        with pytest.raises(UpstreamDataError):
+            await policy.check_targets(spec, {"vmid": VMID(100)})
+        assert fake_pve.request_paths == ["/cluster/resources"]
     finally:
         await started.aclose()
 

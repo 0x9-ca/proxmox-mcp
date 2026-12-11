@@ -81,7 +81,7 @@ def fake(secret_canary: SecretCanary) -> FakePVE:
 @pytest.fixture
 async def client(fake: FakePVE, secret_canary: SecretCanary) -> AsyncIterator[ProxmoxClient]:
     async with ProxmoxClient(
-        make_settings(max_response_bytes=CAP),
+        make_settings(max_response_bytes=CAP, tier="destructive"),
         make_token(secret_canary),
         transport=fake.transport,
         retry_delay=0,
@@ -246,12 +246,12 @@ async def test_post_params_in_form_body(
     client: ProxmoxClient, fake: FakePVE, leak_check: LeakChecker
 ) -> None:
     upid = await client.start_task(
-        EndpointId.QEMU_SHUTDOWN, node="pve1", vmid=100, params={"timeout": 30, "forceStop": False}
+        EndpointId.QEMU_SHUTDOWN, node="pve1", vmid=100, params={"timeout": 180, "forceStop": False}
     )
     (rec,) = fake.requests
     assert rec.method == "POST"
     assert rec.query == []
-    assert rec.form() == {"timeout": ["30"], "forceStop": ["0"]}
+    assert rec.form() == {"timeout": ["180"], "forceStop": ["0"]}
     assert str(upid).startswith("UPID:pve1:")
     leak_check.check(upid)
 
@@ -392,6 +392,18 @@ async def test_error_body_garbage_still_maps(client: ProxmoxClient, fake: FakePV
     err = await _fail(client.request(EndpointId.NODES))
     assert type(err) is UpstreamError
     assert err.http_status == 502
+
+
+async def test_error_body_with_duplicate_keys_is_ignored(
+    client: ProxmoxClient, fake: FakePVE
+) -> None:
+    body = b'{"data": null, "errors": {"vmid": "first", "vmid": "second"}}'
+    fake.inject(RawBody(body, "application/json", status=400), path="/nodes")
+    err = await _fail(client.request(EndpointId.NODES))
+    assert type(err) is UpstreamError
+    assert err.http_status == 400
+    assert "first" not in str(err.to_client())
+    assert "second" not in str(err.to_client())
 
 
 # ---------------------------------------------------------------- body checks, SR-29
@@ -911,3 +923,21 @@ async def test_forged_param_value_type_refused(client: ProxmoxClient, fake: Fake
     with pytest.raises((TypeError, ValueError)):  # rejected by validate_params or type check
         await client.send(req)
     fake.assert_no_requests()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"a": 1, "a": 2}',
+        b'{"a": 1, "a": 1}',
+        b'{"data": [{"b": {"k": 1, "\\u006b": 2}}]}',
+    ],
+    ids=["top", "same-value", "nested-escaped"],
+)
+def test_parse_json_bounded_refuses_duplicate_keys(body: bytes) -> None:
+    with pytest.raises(JSONLimitError):
+        parse_json_bounded(body)
+
+
+def test_parse_json_bounded_same_key_in_sibling_objects_is_fine() -> None:
+    assert parse_json_bounded(b'[{"k": 1}, {"k": {"k": 2}}]') == [{"k": 1}, {"k": {"k": 2}}]

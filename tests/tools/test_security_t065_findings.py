@@ -1,8 +1,7 @@
-"""Strict xfails that reproduce the open T-065 findings (docs/security/reviews/T-065.md).
+"""Regression tests for T-065 findings (docs/security/reviews/T-065.md).
 
-Each test states the behaviour Security requires. It fails today, so it is a strict
-xfail: when a developer fixes the finding the test starts to pass, strict mode turns
-that into a failure, and the fix commit removes the marker. Do not delete the tests.
+Each test states the behaviour Security requires. They began as strict xfails; do not
+delete them.
 """
 
 from __future__ import annotations
@@ -34,9 +33,6 @@ async def test_t65_1_task_without_guest_id_refused_under_vmid_allowlist(
     fake_pve.assert_no_requests()
 
 
-@pytest.mark.xfail(
-    strict=True, reason="T65-2: two 'current' snapshot entries are returned instead of refused"
-)
 async def test_t65_2_duplicate_current_snapshot_is_invalid_data(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -50,9 +46,6 @@ async def test_t65_2_duplicate_current_snapshot_is_invalid_data(
     assert hn.error_code(res) == "upstream_invalid_data"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="T65-4: duplicate JSON object keys are accepted (last one wins)"
-)
 async def test_t65_4_duplicate_json_keys_are_invalid_data(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:

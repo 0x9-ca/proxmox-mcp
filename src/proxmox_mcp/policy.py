@@ -66,6 +66,11 @@ subscriptions bus (`create_server` does this): otherwise the SDK advertises
 
 Per call (in this order; any refusal sends **no** Proxmox request)
 ------------------------------------------------------------------
+0. Unknown arguments (SR-09) -> `InputValidationError`; every published input
+   schema says ``additionalProperties: false``. The SDK would drop the extra
+   names, so `register_enabled` installs server middleware (`_strict_arguments`).
+   On a mutating tool the refusal is audited as ``denied``, without the unknown
+   names or values.
 1. Tier re-check (SR-11) -> `TierNotEnabled`.
 2. Allowlists (SR-12): ``node`` targets against ``allowed_nodes``, ``vmid``
    targets against ``allowed_vmids``. A tool with a VMID but no node target
@@ -76,21 +81,31 @@ Per call (in this order; any refusal sends **no** Proxmox request)
    `MutationRateLimiter` (SR-17, `RateLimited`) is always first and cannot be
    replaced or removed; T-084 guards and others are appended after it, whether
    passed as ``pre_mutation=`` or appended to ``Policy.pre_mutation`` later (P-1).
+   A hook that takes something for the duration of the call returns a `Release`,
+   which runs when the call ends, however it ends.
 4. ``destructive`` tools only: confirmation (SR-16, D-01.5) via
    `confirm_destructive_gate`. If the client does not advertise elicitation,
    ``confirm_destructive = require`` refuses (`Declined`) and ``client``
    proceeds. If it does, the installed `Confirmer` (T-100) decides; with none
    installed the call is refused (fail closed).
 5. Mutating tools only: the audit ``attempt`` record (fail closed if it
-   cannot be written, D-07), then the handler, then the ``outcome`` record.
+   cannot be written, D-07), then the handler, then the ``outcome`` record. The
+   handler reports the task it started with `ToolEnv.record_upid`; every outcome
+   record written after that carries it, cancellation included. If the handler
+   fails after a mutating request that may have taken effect, the error says
+   ``outcome_unknown: true`` (G-6).
    If the outcome record cannot be written the real result is returned with
    ``audit_degraded: true`` (D-07). Refusals in steps 1-4 are audited as a
    single outcome record (``denied``/``rate_limited``/``declined``).
 
+The whole call runs in `client.call_scope`, so the client refuses any endpoint
+above the tool's tier (G-4).
+
 Every exception becomes a client-safe error through `errors.to_client_error`
 (SR-22); the tool result is ``{"error": {...}}`` with ``isError: true``.
 Argument validation done by the SDK (pydantic, before the handler) is not
-audited: it is rejected before any policy step and sends no request.
+audited: it is rejected before any policy step and sends no request (unknown
+argument names pass the SDK, so step 0 sees and audits them).
 
 Client interface
 ----------------
@@ -107,6 +122,8 @@ from __future__ import annotations
 import asyncio
 import collections
 import collections.abc
+import contextvars
+import dataclasses
 import inspect
 import json
 import logging
@@ -118,15 +135,18 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, Protocol, TypeVar
 
+from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel
 
 from proxmox_mcp.audit import AuditLogger, Outcome
+from proxmox_mcp.client import CallScope, call_scope
 from proxmox_mcp.config import ConfirmMode, Settings, Tier
 from proxmox_mcp.errors import (
     ConfigError,
     Declined,
+    InputValidationError,
     PolicyDenied,
     ProxmoxMCPError,
     RateLimited,
@@ -154,6 +174,7 @@ __all__ = [
     "Policy",
     "PolicyClient",
     "PreMutationHook",
+    "Release",
     "TargetKind",
     "ToolDeclarationError",
     "ToolEnv",
@@ -264,6 +285,11 @@ class PolicyClient(Protocol):
         ...
 
 
+def _discard_upid(upid: str) -> None:
+    """`ToolEnv.record_upid` for a call that is not audited."""
+    del upid
+
+
 @dataclass(frozen=True, slots=True)
 class ToolEnv:
     """Passed as the first argument to every tool handler."""
@@ -272,6 +298,9 @@ class ToolEnv:
     settings: Settings
     tool: str
     correlation_id: str
+    record_upid: Callable[[str], None] = field(default=_discard_upid, compare=False, repr=False)
+    """Put the task Proxmox started in the audit record. Pass a validated UPID that is
+    bound to this call's target, as soon as there is one (`TaskTracker.follow` does)."""
 
 
 # ---------------------------------------------------------------- specs
@@ -557,8 +586,13 @@ class MutationRequest:
     """The MCP request context, for elicitation (T-100)."""
 
 
-PreMutationHook = Callable[[MutationRequest], Awaitable[None]]
-"""Runs before a mutating request; raises a `ProxmoxMCPError` (e.g. `RateLimited`) to refuse."""
+Release = Callable[[], None]
+"""Gives back what a hook took for one call. Synchronous, so cancellation cannot skip it."""
+
+PreMutationHook = Callable[[MutationRequest], Awaitable[Release | None]]
+"""Runs before a mutating request; raises a `ProxmoxMCPError` (e.g. `RateLimited`) to refuse.
+
+May return a `Release`, which `Policy.call` runs once when the call ends."""
 
 Confirmer = Callable[[MutationRequest], Awaitable[bool]]
 """Asks the human (MCP elicitation, T-100). True only on explicit acceptance."""
@@ -567,8 +601,8 @@ Confirmer = Callable[[MutationRequest], Awaitable[bool]]
 class MutationRateLimiter:
     """Sliding one-minute window plus a per-session budget (SR-17). ``0`` blocks all mutations.
 
-    Usable directly as a ``pre_mutation`` hook. A refused call does not
-    consume quota. The clock is injectable for tests.
+    Usable directly as a ``pre_mutation`` hook. A call the limiter refuses does
+    not consume quota; one refused by a later step does. The clock is injectable for tests.
     """
 
     def __init__(
@@ -679,6 +713,61 @@ def filter_by_allowlist[T](
     return out
 
 
+# ---------------------------------------------------------------- unknown arguments (SR-09)
+
+_UNKNOWN_ARGUMENTS: Final[contextvars.ContextVar[bool | None]] = contextvars.ContextVar(
+    "proxmox_mcp_unknown_arguments", default=None
+)
+"""True while the current ``tools/call`` carries an argument its tool does not declare.
+
+``None`` means the middleware did not check the call; the tool function then refuses it
+(fail closed if the SDK stops calling the middleware or drops its context).
+"""
+
+
+def _closed_input_schemas(result: HandlerResult) -> HandlerResult:
+    """The ``tools/list`` wire result with ``additionalProperties: false`` on every input.
+
+    An unexpected result shape raises, so a changed SDK cannot silently drop it.
+    """
+    if not isinstance(result, dict):
+        raise TypeError("unexpected tools/list result from the MCP SDK")
+    tools = [
+        {**tool, "inputSchema": {**tool["inputSchema"], "additionalProperties": False}}
+        for tool in result["tools"]
+    ]
+    return {**result, "tools": tools}
+
+
+def _strict_arguments(parameters: Mapping[str, frozenset[str]]) -> ServerMiddleware[Any]:
+    """Server middleware that makes every tool's arguments closed (``extra="forbid"``).
+
+    The SDK's argument model silently drops unknown names and has no option to refuse
+    them. Middleware sees the raw ``arguments`` first: it flags the call, and
+    `Policy.call` refuses it before any other step, so nothing is sent and no mutation
+    quota is used. *parameters* maps each registered tool to its parameter names.
+    """
+
+    async def middleware(ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+        if ctx.method == "tools/list":
+            return _closed_input_schemas(await call_next(ctx))
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+        params = ctx.params or {}
+        name, arguments = params.get("name"), params.get("arguments")
+        known = parameters.get(name) if isinstance(name, str) else None
+        unknown = (
+            known is not None and isinstance(arguments, Mapping) and not known.issuperset(arguments)
+        )
+        token = _UNKNOWN_ARGUMENTS.set(unknown)
+        try:
+            return await call_next(ctx)
+        finally:
+            _UNKNOWN_ARGUMENTS.reset(token)
+
+    return middleware
+
+
 # ---------------------------------------------------------------- policy / call wrapper
 
 
@@ -687,7 +776,7 @@ def _outcome_for(err: ProxmoxMCPError) -> Outcome:
         return Outcome.DECLINED
     if isinstance(err, RateLimited):
         return Outcome.RATE_LIMITED
-    if isinstance(err, PolicyDenied):
+    if isinstance(err, PolicyDenied | InputValidationError):
         return Outcome.DENIED
     return Outcome.ERROR
 
@@ -713,11 +802,6 @@ def _success_payload(result: object) -> dict[str, object]:
     if not isinstance(dumped, dict):
         raise TypeError("tool output must serialize to an object")
     return dumped
-
-
-def _upid_of(payload: Mapping[str, object]) -> str | None:
-    value = payload.get("upid")
-    return value if isinstance(value, str) else None
 
 
 def _target_label(spec: ToolSpec, args: Mapping[str, object]) -> str:
@@ -800,12 +884,34 @@ class Policy:
         self, spec: ToolSpec, kwargs: Mapping[str, object], ctx: Context[Any, Any] | None
     ) -> CallToolResult:
         """Run one tool call through every policy step; always returns a `CallToolResult`."""
+        releases: list[Release] = []
+        try:
+            with call_scope(spec.tier) as scope:
+                return await self._call(spec, kwargs, ctx, releases, scope)
+        finally:
+            for release in reversed(releases):
+                try:
+                    release()
+                except Exception:  # noqa: BLE001 - never replace the result of a done mutation
+                    _log.error("mutation hook release failed", extra={"tool": spec.name})
+
+    async def _call(
+        self,
+        spec: ToolSpec,
+        kwargs: Mapping[str, object],
+        ctx: Context[Any, Any] | None,
+        releases: list[Release],
+        scope: CallScope,
+    ) -> CallToolResult:
         cid = new_correlation_id()
         audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
         target = _target_label(spec, kwargs) if spec.targets else None
         tier = spec.tier.value
         # Steps 1-4: refusals before any request.
         try:
+            if _UNKNOWN_ARGUMENTS.get():
+                # The names are the client's text: never echoed, logged or audited.
+                raise InputValidationError("Unknown argument.", correlation_id=cid)  # noqa: TRY301
             self.check_tier(spec)
             await self.check_targets(spec, kwargs)
             if spec.mutating:
@@ -819,7 +925,9 @@ class Policy:
                     context=ctx,
                 )
                 for hook in self.pre_mutation:
-                    await hook(request)
+                    release = await hook(request)
+                    if release is not None:
+                        releases.append(release)
                 if spec.destructive:
                     await confirm_destructive_gate(request, self.confirmer)
         except Exception as exc:  # noqa: BLE001 - mapped at this single boundary (SR-22)
@@ -861,22 +969,25 @@ class Policy:
             err = to_client_error(exc, correlation_id=cid)
             self._log_error(spec, err)
             return _error_result(err)
+        env = dataclasses.replace(env, record_upid=call.bind_upid)
         try:
             result = await spec.handler(env, **kwargs)
             payload = _success_payload(result)
         except asyncio.CancelledError:
-            call.finish(Outcome.ERROR)
+            call.finish(Outcome.ERROR, http_status=scope.http_status)
             raise
         except Exception as exc:  # noqa: BLE001 - single boundary (SR-22)
             err = to_client_error(exc, correlation_id=cid)
+            if scope.maybe_applied:
+                err.mark_outcome_unknown()
             self._log_error(spec, err)
             degraded = call.finish(
                 _outcome_for(err) if isinstance(err, PolicyDenied) else Outcome.ERROR,
-                http_status=err.http_status,
+                http_status=scope.http_status,  # else the error's own status
                 error=err,
             )
             return _error_result(err, audit_degraded=degraded)
-        degraded = call.finish(Outcome.SUCCESS, upid=_upid_of(payload))
+        degraded = call.finish(Outcome.SUCCESS, http_status=scope.http_status)
         if degraded:
             payload["audit_degraded"] = True
         return self._success(payload)
@@ -903,6 +1014,10 @@ class Policy:
 
         async def tool_fn(**kwargs: object) -> CallToolResult:
             ctx = kwargs.pop(_CONTEXT_PARAM, None)
+            if _UNKNOWN_ARGUMENTS.get() is None:
+                err = PolicyDenied("Arguments were not checked; call refused.")
+                self._log_error(spec, err)
+                return _error_result(err)
             return await self.call(spec, kwargs, ctx if isinstance(ctx, Context) else None)
 
         params = [
@@ -969,9 +1084,12 @@ def register_enabled(
         confirmer=confirmer,
         clock=clock,
     )
+    parameters: dict[str, frozenset[str]] = {}
+    server.middleware.append(_strict_arguments(parameters))
     for spec in registry.specs:
         if not settings.tier.allows(spec.tier):
             continue
+        parameters[spec.name] = frozenset(spec.signature.parameters)
         server.add_tool(
             policy.make_tool_function(spec),
             name=spec.name,

@@ -1,4 +1,4 @@
-"""MCP surface tests at tier ``read`` (T-068; SR-10, SR-15, SR-32, SR-33).
+"""MCP surface tests at tiers ``read`` and ``lifecycle`` (T-068; SR-10, SR-15, SR-32, SR-33).
 
 OWNER: Security Engineer (golden file) / QA Engineer (tests). Updating
 ``mcp_surface.golden.json`` needs Security sign-off.
@@ -7,7 +7,8 @@ What an MCP client can see of this server is fixed and reviewed:
 
 * **Golden ``tools/list``** (SR-32): names, descriptions, input schemas, output
   schemas and annotations of every tool, plus the server capabilities, are
-  compared with ``mcp_surface.golden.json``. Any change fails until the golden
+  compared with ``mcp_surface.golden.json`` (tier ``read``) and
+  ``mcp_surface_lifecycle.golden.json`` (tier ``lifecycle``). Any change fails until the golden
   is regenerated, which is a *security change*:
 
   1. ``PROXMOX_MCP_UPDATE_GOLDEN=1 uv run pytest tests/security/test_mcp_surface.py``
@@ -28,12 +29,7 @@ What an MCP client can see of this server is fixed and reviewed:
   subscriptions and no sampling; resources, templates and prompts are empty.
   Server-to-client traffic is NOT observed (see the test's docstring).
 
-Limits: at tier ``read`` the tier gate (SR-10, no above-read tool listed) cannot
-be mutation-proven, because no lifecycle tool exists yet; M3 adds one, and T-111
-should then add a mutation check that it is absent at ``read``.
-
-T-111 extends this for the higher tiers: add rows to ``TOOL_TIER`` and a tier
-parametrization; the harness below already takes a tier.
+T-111 extends this for the destructive tier: add rows to ``TOOL_TIER`` and a golden.
 """
 
 from __future__ import annotations
@@ -55,6 +51,8 @@ from tests.fakes.pve import FakePVE
 from proxmox_mcp.server import Started, startup
 
 GOLDEN_PATH = Path(__file__).with_name("mcp_surface.golden.json")
+LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_lifecycle.golden.json")
+GOLDENS = {"read": GOLDEN_PATH, "lifecycle": LIFECYCLE_GOLDEN_PATH}
 UPDATE_ENV = "PROXMOX_MCP_UPDATE_GOLDEN"
 FORMAT_VERSION = 1
 TOKEN_ID = "mcp@pve!surface"  # noqa: S105 - token ID, not a secret
@@ -79,7 +77,27 @@ HINTS_BY_TIER: dict[str, dict[str, bool]] = {
         "idempotentHint": True,
         "openWorldHint": False,
     },
+    "lifecycle": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
 }
+# Where a tool differs from its tier's default (C-3).
+HINT_EXCEPTIONS: dict[str, dict[str, bool]] = {
+    "pve_stop_vm": {"destructiveHint": True},
+    "pve_stop_container": {"destructiveHint": True},
+    "pve_reboot_vm": {"idempotentHint": False},
+    "pve_reboot_container": {"idempotentHint": False},
+    "pve_create_snapshot": {"idempotentHint": False},
+}
+
+
+def _hints(name: str) -> dict[str, bool]:
+    return {**HINTS_BY_TIER[TOOL_TIER.get(name, "read")], **HINT_EXCEPTIONS.get(name, {})}
+
+
 TOOL_TIER: dict[str, str] = {
     "pve_server_status": "read",
     "pve_list_nodes": "read",
@@ -97,6 +115,16 @@ TOOL_TIER: dict[str, str] = {
     "pve_list_tasks": "read",
     "pve_get_task_status": "read",
     "pve_get_task_log": "read",
+    "pve_wait_for_task": "read",
+    "pve_start_vm": "lifecycle",
+    "pve_shutdown_vm": "lifecycle",
+    "pve_stop_vm": "lifecycle",
+    "pve_reboot_vm": "lifecycle",
+    "pve_start_container": "lifecycle",
+    "pve_shutdown_container": "lifecycle",
+    "pve_stop_container": "lifecycle",
+    "pve_reboot_container": "lifecycle",
+    "pve_create_snapshot": "lifecycle",
 }
 # Tools above tier read, by literal name: must never be listed at tier read (SR-10).
 ABOVE_READ_TOOLS = frozenset(
@@ -132,7 +160,11 @@ async def _running(
 ) -> AsyncIterator[Started]:
     """The real start-up path (`server.startup`) on the fake PVE's transport."""
     fake = FakePVE(base_url=f"{base_url}/api2/json")
-    fake.state.permissions = PERMISSIONS
+    fake.state.permissions = (
+        PERMISSIONS
+        if tier == "read"
+        else {**PERMISSIONS, "/vms": {"VM.Audit": 1, "VM.PowerMgmt": 1, "VM.Snapshot": 1}}
+    )
     started = await startup(
         config_path=config_path,
         environ={**_env(canary, tier, **extra), "PROXMOX_MCP_BASE_URL": base_url},
@@ -171,11 +203,10 @@ async def surface(secret_canary: SecretCanary) -> dict[str, Any]:
         return await _capture(started)
 
 
-def _golden() -> dict[str, Any]:
-    assert GOLDEN_PATH.is_file(), (
-        f"{GOLDEN_PATH.name} missing; generate it with {UPDATE_ENV}=1 (Security sign-off)"
-    )
-    data = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+def _golden(tier: str = "read") -> dict[str, Any]:
+    path = GOLDENS[tier]
+    assert path.is_file(), f"{path.name} missing; generate it with {UPDATE_ENV}=1 (sign-off)"
+    data = json.loads(path.read_text(encoding="utf-8"))
     assert data.get("format") == FORMAT_VERSION
     return data  # type: ignore[no-any-return]
 
@@ -200,30 +231,31 @@ def _is_plain_ascii(text: str) -> bool:
 
 
 # ------------------------------------------------------------ golden snapshot (SR-32)
-async def test_tools_list_matches_golden(surface: dict[str, Any]) -> None:
-    current = _dump(surface)
+@pytest.mark.parametrize("tier", sorted(GOLDENS))
+async def test_tools_list_matches_golden(secret_canary: SecretCanary, tier: str) -> None:
+    async with _running(secret_canary, tier) as started:
+        current = _dump(await _capture(started))
+    path = GOLDENS[tier]
     if os.environ.get(UPDATE_ENV) == "1":
-        GOLDEN_PATH.write_text(current, encoding="utf-8")
+        path.write_text(current, encoding="utf-8")
         pytest.fail(
-            f"{GOLDEN_PATH.name} regenerated. Review the diff and get Security sign-off; "
+            f"{path.name} regenerated. Review the diff and get Security sign-off; "
             f"then rerun without {UPDATE_ENV}."
         )
-    golden = GOLDEN_PATH.read_text(encoding="utf-8") if GOLDEN_PATH.is_file() else ""
-    assert golden, (
-        f"{GOLDEN_PATH.name} missing; generate it with {UPDATE_ENV}=1 (Security sign-off)"
-    )
+    golden = path.read_text(encoding="utf-8") if path.is_file() else ""
+    assert golden, f"{path.name} missing; generate it with {UPDATE_ENV}=1 (Security sign-off)"
     diff = "".join(
         difflib.unified_diff(
             golden.splitlines(keepends=True),
             current.splitlines(keepends=True),
-            "tests/security/mcp_surface.golden.json (approved)",
-            "tools/list at tier read (current)",
+            f"tests/security/{path.name} (approved)",
+            f"tools/list at tier {tier} (current)",
             n=2,
         )
     )
     assert not diff, (
         "The MCP tools/list surface differs from the Security-approved golden file "
-        "(tests/security/mcp_surface.golden.json). Changes to tool names, descriptions, "
+        f"(tests/security/{path.name}). Changes to tool names, descriptions, "
         "schemas, annotations or capabilities need Security sign-off; see this module's "
         "docstring.\n" + diff
     )
@@ -231,20 +263,22 @@ async def test_tools_list_matches_golden(surface: dict[str, Any]) -> None:
 
 # ------------------------------------------------------------ golden-file invariants
 # Checked on the golden file, independently of src/: regenerating cannot approve these.
-def test_golden_text_is_plain_ascii() -> None:
+@pytest.mark.parametrize("tier", sorted(GOLDENS))
+def test_golden_text_is_plain_ascii(tier: str) -> None:
     """SR-32: names, descriptions and every schema string are printable ASCII (plus newline)."""
     bad = [
         f"{tool['name']}{path}: {text!r}"
-        for tool in _golden()["tools"]
+        for tool in _golden(tier)["tools"]
         for path, text in _strings(tool)
         if not _is_plain_ascii(text)
     ]
     assert not bad, "\n".join(bad)
 
 
-def test_golden_tools_are_well_formed() -> None:
+@pytest.mark.parametrize("tier", sorted(GOLDENS))
+def test_golden_tools_are_well_formed(tier: str) -> None:
     problems: list[str] = []
-    tools = _golden()["tools"]
+    tools = _golden(tier)["tools"]
     assert tools
     names = [t["name"] for t in tools]
     assert len(names) == len(set(names)), "duplicate tool names"
@@ -266,19 +300,30 @@ def test_golden_lists_no_tool_above_tier_read() -> None:
     assert {TOOL_TIER[n] for n in names if n in TOOL_TIER} <= {"read"}
 
 
-def test_golden_annotations_match_expectation_table() -> None:
+def test_lifecycle_golden_is_the_read_tools_plus_the_lifecycle_tools() -> None:
+    """SR-10: nothing above the tier, and the read tools are unchanged by it."""
+    read = {t["name"]: t for t in _golden()["tools"]}
+    both = {t["name"]: t for t in _golden("lifecycle")["tools"]}
+    assert {n: both.get(n) for n in read} == read
+    extra = set(both) - set(read)
+    assert extra
+    assert {TOOL_TIER.get(n) for n in extra} == {"lifecycle"}, sorted(extra)
+
+
+@pytest.mark.parametrize("tier", sorted(GOLDENS))
+def test_golden_annotations_match_expectation_table(tier: str) -> None:
     """SR-15 on the golden file: each tool's hints equal the hints its tier demands."""
     problems: list[str] = []
-    for tool in _golden()["tools"]:
+    for tool in _golden(tier)["tools"]:
         name = tool["name"]
-        tier = TOOL_TIER.get(name)
-        if tier is None:
+        tool_tier = TOOL_TIER.get(name)
+        if tool_tier is None:
             problems.append(f"{name}: no expectation row in TOOL_TIER")
             continue
         got = tool.get("annotations") or {}
-        want = HINTS_BY_TIER[tier]
+        want = _hints(name)
         problems.extend(
-            f"{name}: {hint}={got.get(hint)!r}, expected {value!r} (tier {tier})"
+            f"{name}: {hint}={got.get(hint)!r}, expected {value!r} (tier {tool_tier})"
             for hint, value in want.items()
             if got.get(hint) is not value
         )
@@ -308,7 +353,7 @@ async def test_live_annotations_match_expectation_table(surface: dict[str, Any])
     problems: list[str] = []
     for tool in surface["tools"]:
         name = tool["name"]
-        want = HINTS_BY_TIER[TOOL_TIER.get(name, "read")]
+        want = _hints(name)
         got = tool.get("annotations") or {}
         if set(got) != set(want):
             problems.append(f"{name}: hint keys {sorted(got)} != {sorted(want)}")

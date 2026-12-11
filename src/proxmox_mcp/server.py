@@ -63,6 +63,7 @@ from proxmox_mcp.errors import (
     UpstreamTimeout,
     to_client_error,
 )
+from proxmox_mcp.guards import MutationGuard, mutation_cap
 from proxmox_mcp.policy import Policy, create_server, register_enabled
 from proxmox_mcp.privcheck import check_privileges
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
@@ -146,17 +147,26 @@ class ServerClient:
         self.pve_version = pve_version
 
     async def locate_guest(self, vmid: VMID) -> NodeName:
-        """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06)."""
+        """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06).
+
+        A VMID is unique in a healthy cluster. More than one row for it is ambiguous, so
+        it fails closed with `UpstreamDataError` rather than picking one (T65-7, SR-12).
+        """
         data = await self.api.request(EndpointId.CLUSTER_RESOURCES, params={"type": "vm"})
         if not isinstance(data, list):
             raise UpstreamDataError()
+        matches: list[Mapping[object, object]] = []
         for item in data:
             if not isinstance(item, Mapping):
                 continue
             found = item.get("vmid")
             if isinstance(found, int) and not isinstance(found, bool) and found == int(vmid):
-                return revalidate_upstream(NodeName, item.get("node"))
-        raise NotFound()
+                matches.append(item)
+        if not matches:
+            raise NotFound()
+        if len(matches) > 1:
+            raise UpstreamDataError()
+        return revalidate_upstream(NodeName, matches[0].get("node"))
 
 
 # ---------------------------------------------------------------- start-up
@@ -301,6 +311,8 @@ async def startup(
                 client=ServerClient(client, pve_version=report.pve_version),
                 audit=audit,
                 registry=TOOL_REGISTRY,
+                # T-084: after the rate limiter (P-1)
+                pre_mutation=[MutationGuard(mutation_cap(settings.max_concurrent_requests))],
             )
         except ProxmoxMCPError as exc:
             _fail(ExitCode.CONFIG, "register", exc)

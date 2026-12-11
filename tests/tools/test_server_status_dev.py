@@ -39,3 +39,22 @@ async def test_defaults(harness: HarnessFactory, fake_pve: FakePVE) -> None:
         "limits": {"max_list_items": default("max_list_items")},
     }
     fake_pve.assert_no_requests()
+
+
+async def test_restricted_lifecycle_server_reports_what_it_enforces(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """TEST_AUDIT M3 re-check 4: the posture reported is the one a mutating call meets."""
+    h = harness(tier="lifecycle", allowed_nodes=["pve1"], allowed_vmids=[100, "200-299"])
+    out = h.ok(await h.call("pve_server_status"))
+    assert out["security"]["tier"] == "lifecycle"
+    assert out["allowlists"] == {
+        "nodes_restricted": True,
+        "node_count": 1,
+        "vmids_restricted": True,
+        "vmid_range_count": 2,
+    }
+    assert "pve_stop_vm" in await h.tool_names()
+    refused = await h.call("pve_stop_vm", {"node": "pve1", "vmid": 101})
+    assert h.error_code(refused) == "target_not_allowed"
+    fake_pve.assert_no_requests()

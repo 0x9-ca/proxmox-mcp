@@ -68,8 +68,10 @@ Responses (SR-29, SR-22)
   only finite numbers (no ``NaN``/``Infinity``, and no ``1e999``, CL-2).
   Parsing is ``json.loads`` alone, which is linear-time. ``RecursionError``
   and ``MemoryError`` from it are caught, and depth is checked afterwards by
-  an iterative walk (CL-1; there is no regex pre-pass). A limit violation is
-  `UpstreamDataError` (a security event); malformed JSON is `UpstreamError`.
+  an iterative walk (CL-1; there is no regex pre-pass). A repeated object key is
+  refused, so a document has one meaning (T65-4). A limit violation or a
+  repeated key is `UpstreamDataError` (a security event); malformed JSON is
+  `UpstreamError`. The same parser reads error bodies.
 * Status mapping. Upstream text (the reason phrase and PVE's ``errors``
   map) is passed only to `UpstreamError`, which sanitizes it and puts it
   under ``untrusted_text``. It never becomes part of a message.
@@ -90,6 +92,18 @@ Responses (SR-29, SR-22)
 * Retries: only ``GET`` requests, only on a non-TLS ``ConnectError``, at
   most `GET_RETRIES` times.
 
+Tool call scope (SR-11, SR-31)
+------------------------------
+`call_scope` is entered by `policy.Policy.call` for the duration of one tool
+call. Inside it, `send` refuses an endpoint whose tier is above the tool's;
+always, also outside any scope, it refuses one above ``settings.tier``
+(`TierNotEnabled`, before any I/O, G-4). The scope also records what the call's
+mutating requests came to: the last HTTP status, for the audit record, and
+whether Proxmox may have applied a change (`CallScope.maybe_applied`, G-6).
+That is true from the moment such a request is sent, unless it certainly had no
+effect: it never reached Proxmox (connect, pool or proxy failure, TLS
+handshake) or was answered with 400, 401, 403 or 404.
+
 UPIDs returned by mutating calls are re-validated before use (`start_task`,
 SR-06). A bad one raises `UpstreamDataError`, which is a security event.
 """
@@ -100,13 +114,16 @@ SR-06). A bad one raises `UpstreamDataError`, which is a security event.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
 import re
 import ssl
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self
 
@@ -114,7 +131,7 @@ import httpx2
 
 from proxmox_mcp import __version__
 from proxmox_mcp.auth import ApiToken, authorization_header_value
-from proxmox_mcp.config import Settings
+from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import (
     REGISTRY,
     Endpoint,
@@ -132,6 +149,7 @@ from proxmox_mcp.errors import (
     PermissionDenied,
     ProxmoxMCPError,
     ResponseTooLarge,
+    TierNotEnabled,
     TLSError,
     UpstreamDataError,
     UpstreamError,
@@ -144,8 +162,10 @@ __all__ = [
     "GET_RETRIES",
     "JSON_MAX_DEPTH",
     "JSON_MAX_INT_DIGITS",
+    "CallScope",
     "JSONLimitError",
     "ProxmoxClient",
+    "call_scope",
     "parse_json_bounded",
 ]
 
@@ -159,13 +179,51 @@ _RETRY_DELAY: Final = 0.25
 _REASON_KEY: Final = "_reason"
 _USER_AGENT: Final = f"proxmox-mcp/{__version__}"
 _JSON_CT_RE: Final = re.compile(r"application/json\s*(;.*)?", re.IGNORECASE | re.ASCII)
+_REJECTED_STATUSES: Final = frozenset({400, 401, 403, 404})
+"""Answers that mean Proxmox did nothing."""
+_NEVER_SENT: Final = (
+    httpx2.ConnectError,  # includes the TLS handshake
+    httpx2.ConnectTimeout,
+    httpx2.PoolTimeout,
+    httpx2.ProxyError,
+)
+
+
+# ---------------------------------------------------------------- tool call scope
+
+
+@dataclass(slots=True)
+class CallScope:
+    """One tool call: the tier it may use and what its mutating requests came to."""
+
+    tier: Tier
+    http_status: int | None = None
+    """HTTP status of the last mutating request that was answered."""
+    maybe_applied: bool = False
+    """Proxmox may have applied a change (see the module docstring)."""
+
+
+_SCOPE: ContextVar[CallScope | None] = ContextVar("proxmox_mcp_call_scope", default=None)
+
+
+@contextlib.contextmanager
+def call_scope(tier: Tier) -> Iterator[CallScope]:
+    """Limit requests made in this context to *tier* and record their results."""
+    scope = CallScope(tier)
+    reset = _SCOPE.set(scope)
+    try:
+        yield scope
+    finally:
+        _SCOPE.reset(reset)
 
 
 # ---------------------------------------------------------------- bounded JSON
 
 
 class JSONLimitError(ValueError):
-    """The JSON document breaks a resource limit (depth, integer size, non-finite number)."""
+    """The JSON document breaks a parser limit (depth, integer size, non-finite number)
+    or repeats an object key.
+    """
 
 
 def _parse_int(text: str) -> int:
@@ -183,6 +241,13 @@ def _parse_float(text: str) -> float:
 
 def _parse_constant(_text: str) -> object:
     raise JSONLimitError  # NaN, Infinity, -Infinity
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):  # T65-4: no "last one wins"
+        raise JSONLimitError
+    return obj
 
 
 def _depth_exceeds(value: object, max_depth: int) -> bool:
@@ -203,7 +268,7 @@ def _depth_exceeds(value: object, max_depth: int) -> bool:
 
 
 def parse_json_bounded(raw: bytes) -> object:
-    """Parse UTF-8 JSON with depth, integer-size and finite-number limits.
+    """Parse UTF-8 JSON with depth, integer-size, finite-number and unique-key checks.
 
     ``json.loads`` runs in linear time; nesting deeper than the interpreter's
     recursion limit raises `RecursionError` inside it, which is caught (CL-1).
@@ -211,7 +276,7 @@ def parse_json_bounded(raw: bytes) -> object:
 
     Raises:
         JSONLimitError: a limit is exceeded, including `RecursionError` and
-            `MemoryError` while parsing.
+            `MemoryError` while parsing, or an object repeats a key.
         ValueError: malformed JSON or invalid UTF-8.
     """
     text = raw.decode("utf-8")  # strict; raises UnicodeDecodeError (a ValueError)
@@ -221,6 +286,7 @@ def parse_json_bounded(raw: bytes) -> object:
             parse_int=_parse_int,
             parse_float=_parse_float,
             parse_constant=_parse_constant,
+            object_pairs_hook=_unique_object,
         )
     except (RecursionError, MemoryError):
         raise JSONLimitError from None
@@ -252,6 +318,7 @@ class ProxmoxClient:
         retry_delay: float = _RETRY_DELAY,
     ) -> None:
         self._token = token
+        self._tier = settings.tier
         self._max_bytes = settings.max_response_bytes
         self._retry_delay = retry_delay
         self._prefix = httpx2.URL(settings.api_url)
@@ -326,11 +393,13 @@ class ProxmoxClient:
         security event, and sends nothing.
 
         Raises:
+            TierNotEnabled: the endpoint is above the tool's or the server's tier.
             TypeError: *req* is not a genuine, registry-built `PreparedRequest`.
             ValueError, InputValidationError: from re-validating segments/params.
             ProxmoxMCPError: the mapped upstream failure (see the module doc).
         """
         spec, path, query, form = self._recheck(req)
+        self._check_tier(spec, correlation_id)
         url = self._prefix.copy_with(raw_path=self._prefix_raw + str.__str__(path).encode("ascii"))
         return await self._send(spec, url, query, form, correlation_id)
 
@@ -391,6 +460,18 @@ class ProxmoxClient:
         return self._require_mapping(data, correlation_id)
 
     # -------------------------------------------------- internals
+
+    def _check_tier(self, spec: Endpoint, correlation_id: str | None) -> None:
+        """G-4: the server's tier and, inside a tool call, the tool's."""
+        needed = Tier(spec.tier)
+        scope = _SCOPE.get()
+        if self._tier.allows(needed) and (scope is None or scope.tier.allows(needed)):
+            return
+        logger.warning(
+            "Refused a request above the caller's tier",
+            extra={"endpoint": _endpoint_name(spec), "security_event": True},
+        )
+        raise TierNotEnabled(correlation_id=correlation_id)
 
     @staticmethod
     def _require_mapping(data: object, correlation_id: str | None) -> Mapping[str, object]:
@@ -496,14 +577,21 @@ class ProxmoxClient:
             headers={"Authorization": authorization_header_value(self._token)},
         )
         failure: _Retryable | ProxmoxMCPError
+        scope = _SCOPE.get() if spec.mutating else None
         async with self._sem:
+            applied_before = False
+            if scope is not None:
+                # Set before sending, so cancellation in flight leaves it set.
+                applied_before, scope.maybe_applied = scope.maybe_applied, True
             try:
                 response = await self._http.send(request, stream=True)
             except httpx2.TimeoutException as exc:
                 failure = UpstreamTimeout(correlation_id=correlation_id)
                 kind = type(exc).__name__
+                never_sent = isinstance(exc, _NEVER_SENT)
             except httpx2.ConnectError as exc:
                 kind = type(exc).__name__
+                never_sent = True
                 if _is_tls_failure(exc):
                     failure = TLSError(correlation_id=correlation_id)
                 else:
@@ -514,6 +602,7 @@ class ProxmoxClient:
                     )
             except httpx2.HTTPError as exc:
                 kind = type(exc).__name__
+                never_sent = isinstance(exc, _NEVER_SENT)
                 failure = (
                     TLSError(correlation_id=correlation_id)
                     if _is_tls_failure(exc)
@@ -522,10 +611,16 @@ class ProxmoxClient:
                     )
                 )
             else:
+                if scope is not None:
+                    scope.http_status = response.status_code
+                    if response.status_code in _REJECTED_STATUSES:
+                        scope.maybe_applied = applied_before
                 try:
                     return await self._handle_response(response, correlation_id)
                 finally:
                     await response.aclose()
+        if scope is not None and never_sent:
+            scope.maybe_applied = applied_before
         err = failure.error if isinstance(failure, _Retryable) else failure
         logger.warning(
             "proxmox transport failure",
@@ -565,7 +660,7 @@ class ProxmoxClient:
             parsed = parse_json_bounded(body)
         except JSONLimitError:
             return UpstreamDataError(
-                "Proxmox returned a JSON document that exceeds the parser limits.",
+                "Proxmox returned a JSON document that the parser refuses.",
                 status=status,
                 correlation_id=correlation_id,
             )
