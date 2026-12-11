@@ -8,17 +8,9 @@ SR-30, SR-31.
 **Status:** no mutating tool exists yet, so nothing is exploitable today.
 T-084, T-095 and T-080 are approved (section 4).
 
-**Still blocking the first mutating tool (T-081 to T-083):**
-
-| Item | Open work |
-|---|---|
-| G-1, G-2 | UPID and `http_status` in every outcome record, cancellation included |
-| G-4 | refuse an endpoint above the calling tool's tier |
-| G-6 | `outcome_unknown` on an ambiguous mutation failure |
-| C-4 | pin `timeout=180` in the registry (golden sign-off) |
-
-G-3 is closed (T-084). G-5 is closed by T-080 for tools that use
-`TaskRef.from_upstream`. C-23 and C-24 are closed (T-095).
+**Nothing in sections 1 to 3 blocks the first mutating tool once T-097 is merged**
+(section 6). G-3 was closed by T-084; G-5 holds for tools that use
+`TaskRef.from_upstream`; C-23 and C-24 were closed by T-095.
 
 ## 1. Ruling on T65-3: task exit text
 
@@ -71,7 +63,7 @@ file or stderr. The output-model golden changes and needs my sign-off.
   for reboot and create snapshot. `pve_wait_for_task`: read-only, idempotent.
 
 ### Endpoints and requests (exact method, path, key set)
-- [ ] C-4 Registry change: pin `timeout=180` on `QEMU_SHUTDOWN`, `LXC_SHUTDOWN`,
+- [x] C-4 Registry change: pin `timeout=180` on `QEMU_SHUTDOWN`, `LXC_SHUTDOWN`,
   `QEMU_REBOOT`, `LXC_REBOOT` (today `prepare` omits it, or accepts 1). Golden
   regenerated and signed off by Security. No other new key.
 
@@ -266,3 +258,22 @@ sanitizing leaves token-user UPIDs intact; `forceStop=0` is pinned.
 | 3 | `target` example `node1/qemu/100` | Fix the docstring to `node=pve1 vmid=100` | no |
 | 4 | `http_status` null on success | Fix the code, with the G-1 change; then update `AUDIT_LOG.md` | no on its own |
 | 5 | Only the file is written when `audit_log_path` is set | Accept: "and/or" allows it. SR-31 reworded | no |
+
+## 6. T-097 `36c18e1`: APPROVED
+
+- **G-1, G-2, G-4, G-6 and C-4 are closed.** The reproductions of section 3 were
+  rerun: the UPID and `http_status` are audited on success, failed wait and
+  cancellation; a `read` tool's POST and a `lifecycle` tool's DELETE are refused with
+  nothing sent. 10 mutations of the change all fail the suite; `make check` passed
+  (6,420 passed).
+- `registry.golden.json` sha256
+  `1120406c03b1c1344177a77e17c71ea6d5cd9e1b9bac7cfd2a2a0ba6dadde0d5`:
+  **SIGNED OFF.** Checked by script: only `pinned.timeout = 180` on the four
+  shutdown and reboot entries.
+- **Other 4xx and mid-stream TLS errors count as `outcome_unknown`: accepted.** Only
+  400/401/403/404 and failures before the request was sent are certain.
+- Residual, accepted: a call cancelled while the POST is still unanswered audits no
+  UPID, because none exists yet on our side.
+- **Condition on T-081 to T-083:** the UPID is now audited only through
+  `TaskTracker.follow` (or `env.record_upid`). Each tool's test asserts the `upid`
+  in the audit file.
