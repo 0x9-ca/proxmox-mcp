@@ -55,3 +55,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-m5b | Sonnet / medium | T-136 packaging | A | Refused to guess action SHAs and left a failing lint instead; Manager resolved them. Raised licence, environment and PyPI decisions. |
 | 2026-12-11 | qa-m5a | Sonnet / medium | T-131 coverage | A | Found the real weakness (combined figure hid branch gaps), added no padding tests. |
 | 2026-12-11 | qa-m5b | Sonnet / medium | T-132 fuzzing | A | 46 properties, a 7-minute 20000-example run, honest about four surviving equivalent mutants and its own over-strict assertions. |
+| 2026-12-11 | sec-m5 | Sonnet / high | T-130 traceability | A | About 105 own mutations, 8 real gaps found and rated honestly; nothing above Low. |
