@@ -76,6 +76,8 @@ Per call (in this order; any refusal sends **no** Proxmox request)
    `MutationRateLimiter` (SR-17, `RateLimited`) is always first and cannot be
    replaced or removed; T-084 guards and others are appended after it, whether
    passed as ``pre_mutation=`` or appended to ``Policy.pre_mutation`` later (P-1).
+   A hook that takes something for the duration of the call returns a `Release`,
+   which runs when the call ends, however it ends.
 4. ``destructive`` tools only: confirmation (SR-16, D-01.5) via
    `confirm_destructive_gate`. If the client does not advertise elicitation,
    ``confirm_destructive = require`` refuses (`Declined`) and ``client``
@@ -154,6 +156,7 @@ __all__ = [
     "Policy",
     "PolicyClient",
     "PreMutationHook",
+    "Release",
     "TargetKind",
     "ToolDeclarationError",
     "ToolEnv",
@@ -557,8 +560,13 @@ class MutationRequest:
     """The MCP request context, for elicitation (T-100)."""
 
 
-PreMutationHook = Callable[[MutationRequest], Awaitable[None]]
-"""Runs before a mutating request; raises a `ProxmoxMCPError` (e.g. `RateLimited`) to refuse."""
+Release = Callable[[], None]
+"""Gives back what a hook took for one call. Synchronous, so cancellation cannot skip it."""
+
+PreMutationHook = Callable[[MutationRequest], Awaitable[Release | None]]
+"""Runs before a mutating request; raises a `ProxmoxMCPError` (e.g. `RateLimited`) to refuse.
+
+May return a `Release`, which `Policy.call` runs once when the call ends."""
 
 Confirmer = Callable[[MutationRequest], Awaitable[bool]]
 """Asks the human (MCP elicitation, T-100). True only on explicit acceptance."""
@@ -567,8 +575,8 @@ Confirmer = Callable[[MutationRequest], Awaitable[bool]]
 class MutationRateLimiter:
     """Sliding one-minute window plus a per-session budget (SR-17). ``0`` blocks all mutations.
 
-    Usable directly as a ``pre_mutation`` hook. A refused call does not
-    consume quota. The clock is injectable for tests.
+    Usable directly as a ``pre_mutation`` hook. A call the limiter refuses does
+    not consume quota; one refused by a later step does. The clock is injectable for tests.
     """
 
     def __init__(
@@ -800,6 +808,23 @@ class Policy:
         self, spec: ToolSpec, kwargs: Mapping[str, object], ctx: Context[Any, Any] | None
     ) -> CallToolResult:
         """Run one tool call through every policy step; always returns a `CallToolResult`."""
+        releases: list[Release] = []
+        try:
+            return await self._call(spec, kwargs, ctx, releases)
+        finally:
+            for release in reversed(releases):
+                try:
+                    release()
+                except Exception:  # noqa: BLE001 - never replace the result of a done mutation
+                    _log.error("mutation hook release failed", extra={"tool": spec.name})
+
+    async def _call(
+        self,
+        spec: ToolSpec,
+        kwargs: Mapping[str, object],
+        ctx: Context[Any, Any] | None,
+        releases: list[Release],
+    ) -> CallToolResult:
         cid = new_correlation_id()
         audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
         target = _target_label(spec, kwargs) if spec.targets else None
@@ -819,7 +844,9 @@ class Policy:
                     context=ctx,
                 )
                 for hook in self.pre_mutation:
-                    await hook(request)
+                    release = await hook(request)
+                    if release is not None:
+                        releases.append(release)
                 if spec.destructive:
                     await confirm_destructive_gate(request, self.confirmer)
         except Exception as exc:  # noqa: BLE001 - mapped at this single boundary (SR-22)
