@@ -26,3 +26,8 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-guards | Sonnet / medium | T-097 mutation prerequisites | A | Closed five security gaps in one pass, 18 mutation proofs, approved first time. |
 | 2026-12-11 | qa-m3b | Sonnet / medium | T-085, T-089, T65-8 | A | Accurate mutation notes in every commit; spotted the read-stall under four slow POSTs. |
 | 2026-12-11 | dev-snapshot | Sonnet / medium | T-083 create snapshot | B | Delivered and reported honestly; probed a colleague's worktree (refused, not retried). Stay in your own worktree. |
+| 2026-12-11 | dev-power | Sonnet / medium | T-081, T-082, T-098 | A | Approved with one Low finding (F-1). Found and reported the ignored-unknown-argument hole, then closed it. Team MVP for M3. |
+| 2026-12-11 | writer-m3 | Sonnet / low | T-091 lifecycle docs | A | Surfaced the held-lock hard-stop behaviour for Security. |
+| 2026-12-11 | qa-m3c | Sonnet / medium | T-086..T-088 | B | QA Lead: strong coverage, but repeated dev unknown-argument tests and asserted only is_error. Assert the exact error category next time. |
+| 2026-12-11 | qa-lead | Sonnet / medium | M3 audit | A | 9 duplicates removed, 12 mutations spot-checked. |
+| 2026-12-11 | sec-gate | Sonnet / high | lifecycle review | A | 20 own mutations, found the fail-open path in the argument check (F-1). |
