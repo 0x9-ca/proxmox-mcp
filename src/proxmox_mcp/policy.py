@@ -66,6 +66,11 @@ subscriptions bus (`create_server` does this): otherwise the SDK advertises
 
 Per call (in this order; any refusal sends **no** Proxmox request)
 ------------------------------------------------------------------
+0. Unknown arguments (SR-09) -> `InputValidationError`; every published input
+   schema says ``additionalProperties: false``. The SDK would drop the extra
+   names, so `register_enabled` installs server middleware (`_strict_arguments`).
+   On a mutating tool the refusal is audited as ``denied``, without the unknown
+   names or values.
 1. Tier re-check (SR-11) -> `TierNotEnabled`.
 2. Allowlists (SR-12): ``node`` targets against ``allowed_nodes``, ``vmid``
    targets against ``allowed_vmids``. A tool with a VMID but no node target
@@ -99,7 +104,8 @@ above the tool's tier (G-4).
 Every exception becomes a client-safe error through `errors.to_client_error`
 (SR-22); the tool result is ``{"error": {...}}`` with ``isError: true``.
 Argument validation done by the SDK (pydantic, before the handler) is not
-audited: it is rejected before any policy step and sends no request.
+audited: it is rejected before any policy step and sends no request (unknown
+argument names pass the SDK, so step 0 sees and audits them).
 
 Client interface
 ----------------
@@ -116,6 +122,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import collections.abc
+import contextvars
 import dataclasses
 import inspect
 import json
@@ -128,6 +135,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, Protocol, TypeVar
 
+from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel
@@ -138,6 +146,7 @@ from proxmox_mcp.config import ConfirmMode, Settings, Tier
 from proxmox_mcp.errors import (
     ConfigError,
     Declined,
+    InputValidationError,
     PolicyDenied,
     ProxmoxMCPError,
     RateLimited,
@@ -704,6 +713,55 @@ def filter_by_allowlist[T](
     return out
 
 
+# ---------------------------------------------------------------- unknown arguments (SR-09)
+
+_UNKNOWN_ARGUMENTS: Final = contextvars.ContextVar("proxmox_mcp_unknown_arguments", default=False)
+"""True while the current ``tools/call`` carries an argument its tool does not declare."""
+
+
+def _closed_input_schemas(result: HandlerResult) -> HandlerResult:
+    """The ``tools/list`` wire result with ``additionalProperties: false`` on every input.
+
+    An unexpected result shape raises, so a changed SDK cannot silently drop it.
+    """
+    if not isinstance(result, dict):
+        raise TypeError("unexpected tools/list result from the MCP SDK")
+    tools = [
+        {**tool, "inputSchema": {**tool["inputSchema"], "additionalProperties": False}}
+        for tool in result["tools"]
+    ]
+    return {**result, "tools": tools}
+
+
+def _strict_arguments(parameters: Mapping[str, frozenset[str]]) -> ServerMiddleware[Any]:
+    """Server middleware that makes every tool's arguments closed (``extra="forbid"``).
+
+    The SDK's argument model silently drops unknown names and has no option to refuse
+    them. Middleware sees the raw ``arguments`` first: it flags the call, and
+    `Policy.call` refuses it before any other step, so nothing is sent and no mutation
+    quota is used. *parameters* maps each registered tool to its parameter names.
+    """
+
+    async def middleware(ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+        if ctx.method == "tools/list":
+            return _closed_input_schemas(await call_next(ctx))
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+        params = ctx.params or {}
+        name, arguments = params.get("name"), params.get("arguments")
+        known = parameters.get(name) if isinstance(name, str) else None
+        unknown = (
+            known is not None and isinstance(arguments, Mapping) and not known.issuperset(arguments)
+        )
+        token = _UNKNOWN_ARGUMENTS.set(unknown)
+        try:
+            return await call_next(ctx)
+        finally:
+            _UNKNOWN_ARGUMENTS.reset(token)
+
+    return middleware
+
+
 # ---------------------------------------------------------------- policy / call wrapper
 
 
@@ -712,7 +770,7 @@ def _outcome_for(err: ProxmoxMCPError) -> Outcome:
         return Outcome.DECLINED
     if isinstance(err, RateLimited):
         return Outcome.RATE_LIMITED
-    if isinstance(err, PolicyDenied):
+    if isinstance(err, PolicyDenied | InputValidationError):
         return Outcome.DENIED
     return Outcome.ERROR
 
@@ -845,6 +903,9 @@ class Policy:
         tier = spec.tier.value
         # Steps 1-4: refusals before any request.
         try:
+            if _UNKNOWN_ARGUMENTS.get():
+                # The names are the client's text: never echoed, logged or audited.
+                raise InputValidationError("Unknown argument.", correlation_id=cid)  # noqa: TRY301
             self.check_tier(spec)
             await self.check_targets(spec, kwargs)
             if spec.mutating:
@@ -1013,9 +1074,12 @@ def register_enabled(
         confirmer=confirmer,
         clock=clock,
     )
+    parameters: dict[str, frozenset[str]] = {}
+    server.middleware.append(_strict_arguments(parameters))
     for spec in registry.specs:
         if not settings.tier.allows(spec.tier):
             continue
+        parameters[spec.name] = frozenset(spec.signature.parameters)
         server.add_tool(
             policy.make_tool_function(spec),
             name=spec.name,

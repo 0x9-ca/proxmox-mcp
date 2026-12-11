@@ -6,7 +6,7 @@ Each mutating tool call produces:
   Proxmox request (`AuditLogger.begin`); and
 * one ``outcome`` record (`AuditCall.finish`) with one of the `Outcome`
   values. A call that policy refuses before the attempt (tier, allowlist, rate
-  limit, guard, confirmation) gets only an ``outcome`` record
+  limit, guard, confirmation, unknown argument name) gets only an ``outcome`` record
   (`AuditLogger.refused`). Arguments that the MCP SDK's argument model rejects
   never reach policy and are not audited.
 

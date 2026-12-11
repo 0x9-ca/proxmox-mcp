@@ -59,10 +59,6 @@ async def test_request_result_and_audit(
         "guest_type": guest_type,
         "vmid": vmid,
         "description": "marker\x1b‮ line\nnext",
-        # none of these may reach the wire (C-6)
-        "vmstate": 1,
-        "force": True,
-        "skiplock": True,
     }
     out = h.ok(await h.call(TOOL, args))
     (post,) = fake_pve.requests
@@ -80,6 +76,15 @@ async def test_request_result_and_audit(
         "before_x",
     )
     assert "marker" not in (tmp_path / "audit.jsonl").read_text()
+
+
+@pytest.mark.parametrize("extra", ["vmstate", "force", "skiplock"])
+async def test_unwanted_argument_is_refused(
+    harness: HarnessFactory, fake_pve: FakePVE, extra: str
+) -> None:
+    h = lifecycle(harness)
+    assert h.error_code(await h.call(TOOL, {**ARGS, extra: 1})) == "invalid_input"
+    fake_pve.assert_no_requests()
 
 
 async def test_description_is_omitted_when_not_given(

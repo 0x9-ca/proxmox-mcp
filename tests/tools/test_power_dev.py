@@ -165,16 +165,15 @@ async def test_failed_wait_is_not_an_error_and_keeps_the_upid(
 
 
 @EVERY
-async def test_unwanted_arguments_never_reach_the_wire(
+async def test_unwanted_arguments_are_refused(
     harness: HarnessFactory, fake_pve: FakePVE, power: Power
 ) -> None:
     h = _lifecycle(harness)
     guest = _guest(fake_pve, power)
-    extra = {"skiplock": 1, "force": 1, "forceStop": 1, "timeout": 1, "vmstate": 1}
-    await h.call(power.tool, _args(guest, **extra))
-    for request in fake_pve.requests:  # refusing the call would send nothing at all
-        assert dict(urllib.parse.parse_qsl(request.body.decode())) == power.body
-        assert not request.url.query
+    for extra in ("skiplock", "force", "forceStop", "timeout", "vmstate"):
+        result = await h.call(power.tool, _args(guest, **{extra: 1}))
+        assert h.error_code(result) == "invalid_input", extra
+    fake_pve.assert_no_requests()
 
 
 @pytest.mark.parametrize(
