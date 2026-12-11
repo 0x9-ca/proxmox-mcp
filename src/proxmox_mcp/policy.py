@@ -89,7 +89,8 @@ Per call (in this order; any refusal sends **no** Proxmox request)
 4. ``destructive`` tools only: confirmation (SR-16, D-01.5) via
    `confirm_destructive_gate`. If the client cannot show a form (no elicitation,
    or URL mode only), ``confirm_destructive = require`` refuses (`Declined`) and
-   ``client`` proceeds. If it can, the installed `Confirmer` (`confirm.py`)
+   ``client`` proceeds, unless a 2026-07-28 call carries ``requestState`` or
+   ``inputResponses`` (`Declined`). If it can, the installed `Confirmer` (`confirm.py`)
    decides; with none installed the call is refused (fail closed). On MCP
    2026-07-28 the confirmer returns the question as an ``input_required`` result:
    the call is audited ``confirmation_requested`` and ends there (hooks released,
@@ -152,6 +153,7 @@ from typing import Any, Final, Literal, Protocol, TypeVar
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from pydantic import BaseModel
 
 from proxmox_mcp.audit import AuditLogger, Confirmation, Outcome
@@ -721,6 +723,16 @@ def _supports_elicitation(ctx: Context[Any, Any] | None) -> bool:
     return elicitation is not None and (elicitation.form is not None or elicitation.url is None)
 
 
+def _carries_answer(ctx: Context[Any, Any] | None) -> bool:
+    """Whether a call outside the handshake versions has ``requestState`` or ``inputResponses``.
+
+    The handshake versions have neither, so what a client puts there is ignored.
+    """
+    if ctx is None or ctx.protocol_version in HANDSHAKE_PROTOCOL_VERSIONS:
+        return False
+    return ctx.request_state is not None or ctx.input_responses is not None
+
+
 async def confirm_destructive_gate(
     request: MutationRequest, confirmer: Confirmer | None
 ) -> Confirmation | InputRequiredResult:
@@ -735,7 +747,10 @@ async def confirm_destructive_gate(
     return it and send nothing.
     """
     if not request.client_supports_elicitation:
-        if request.settings.confirm_destructive is ConfirmMode.CLIENT:
+        # A call that answers a question is never "a client that cannot be asked" (T-121).
+        if request.settings.confirm_destructive is ConfirmMode.CLIENT and not _carries_answer(
+            request.context
+        ):
             return Confirmation.CLIENT
         raise Declined("Confirmation required, but the client does not support it.")
     if confirmer is None:
