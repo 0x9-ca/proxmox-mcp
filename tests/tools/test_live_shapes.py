@@ -102,3 +102,50 @@ async def test_storage_content_passes_an_empty_real_response_through(
     hn = harness()
     out = hn.ok(await hn.call("pve_list_storage_content", {"node": "pve1", "storage": "local-zfs"}))
     assert (out["volumes"], out["total"], out["truncated"]) == ([], 0, False)
+
+
+@pytest.mark.parametrize(
+    ("memory", "expected"),
+    [
+        ("current=2048,max=4096", 2048),
+        ("max=4096,current=2048", 2048),
+        ("current=1024,max=2048,virtio=512", 1024),
+        ("current=8388608", 8388608),
+        ("2048", 2048),
+    ],
+)
+async def test_vm_memory_property_string_returns_current(
+    harness: HarnessFactory, fake_pve: FakePVE, memory: str, expected: int
+) -> None:
+    fake_pve.set_json("GET", VM_CFG, {"name": "lab-vm", "memory": memory})
+    hn = harness()
+    out = hn.ok(await hn.call("pve_get_vm_config", {"node": "pve1", "vmid": 100}))
+    assert out["config"]["memory"] == expected
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "max=4096",
+        "current=2048,max=4096,max=8192",
+        "current=2048,hugepages=1024",
+        "current=2048,max=",
+        "current=-1",
+        "current=1e3",
+        "current=8388609",
+        "current=0x10",
+        "current=2048,",
+        "current=2048;max=4096",
+        "current=2048, max=4096",
+        "current=1234567890",
+        "=2048",
+        "current",
+    ],
+)
+async def test_other_vm_memory_property_strings_are_refused(
+    harness: HarnessFactory, fake_pve: FakePVE, bad: str
+) -> None:
+    fake_pve.set_json("GET", VM_CFG, {"name": "lab-vm", "memory": bad})
+    hn = harness()
+    res = await hn.call("pve_get_vm_config", {"node": "pve1", "vmid": 100})
+    assert hn.error_code(res) == "upstream_invalid_data"

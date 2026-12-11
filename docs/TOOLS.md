@@ -225,8 +225,9 @@ Cluster name, quorum state and member nodes.
   after a guest starts (seen: -0.0104); it is returned as `0.0`. NaN, infinity
   and non-numbers are still refused.
 - **`memory`** is an integer (MiB) in both VM and container configs, although
-  Proxmox sends a string for VMs. A value that is not a whole number (a property
-  string) makes the config call fail with `upstream_invalid_data`.
+  Proxmox sends a string for VMs. The hotplug form `current=2048,max=4096` (keys
+  `current`, `max`, `virtio`; whole numbers up to 8388608) returns `current`. Any
+  other value makes the config call fail with `upstream_invalid_data`.
 - **A guest that no longer exists** gives `permission_denied` (403), not
   `not_found`, because the token has no ACL on a path that is gone.
 
