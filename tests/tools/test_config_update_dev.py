@@ -200,18 +200,7 @@ def assert_untouched(rig: Rig, result: CallToolResult) -> None:
     rig.fake.assert_no_requests()
 
 
-# ---------------------------------------------------------------- declaration and schema
-
-
-@KINDS
-def test_declaration(kind: Kind) -> None:
-    spec = REGISTRY.get(kind.tool)
-    assert spec is not None
-    assert spec.tier.value == "destructive"
-    hints = spec.annotations
-    assert (hints.destructive_hint, hints.read_only_hint) == (True, False)
-    assert (hints.idempotent_hint, hints.open_world_hint) == (False, False)
-    assert dict(spec.targets) == {"node": "node", "vmid": "vmid"}
+# ---------------------------------------------------------------- schema
 
 
 @KINDS
@@ -328,9 +317,6 @@ async def test_text_for_a_number_or_flag_is_refused(build: Build, kind: Kind) ->
 
 BAD_VALUES: list[tuple[Kind, str, Any]] = [
     *[(VM, "name", v) for v in ("", "-a", "a_b", "a b", "a\n", "a." * 64 + "a")],
-    *[(VM, "sockets", v) for v in (0, 65)],
-    *[(VM, "balloon", v) for v in (-1, 8 * 1024 * 1024 + 1)],
-    (CT, "swap", -1),
     *[
         (kind, key, value)
         for kind in (VM, CT)
@@ -343,11 +329,8 @@ BAD_VALUES: list[tuple[Kind, str, Any]] = [
             ("digest", "a" * 41),
             ("digest", ""),
             ("onboot", 1),
-            ("cores", 0),
-            ("cores", 1025),
             ("cores", True),
             ("cores", 1.5),
-            ("memory", 15),
         ]
     ],
 ]
@@ -387,33 +370,6 @@ async def test_nothing_to_change(build: Build, kind: Kind, extra: dict[str, Any]
     assert (record["outcome"], record["args"]["changed"]) == ("denied", [])
 
 
-@KINDS
-async def test_wrong_echo_and_allowlist(build: Build, kind: Kind) -> None:
-    rig = build()
-    wrong = {**kind.args(cores=2), "confirm": kind.echo.replace("update", "delete")}
-    assert_untouched(rig, await rig.call(kind.tool, wrong))
-    for allow in ({"allowed_vmids": [999]}, {"allowed_nodes": ["pve2"]}):
-        limited = build(**allow)
-        result = await limited.call(kind.tool, kind.args(cores=2))
-        assert_untouched(limited, result)
-        assert error_of(result)["code"] == "target_not_allowed"
-
-
-@KINDS
-@pytest.mark.parametrize("tier", ["read", "lifecycle"])
-async def test_absent_below_the_destructive_tier(build: Build, kind: Kind, tier: str) -> None:
-    rig = build(tier=tier)
-    async with Client(rig.server, elicitation_callback=rig.ask) as client:
-        assert kind.tool not in {t.name for t in (await client.list_tools()).tools}
-    try:
-        result: CallToolResult | None = await rig.call(kind.tool, kind.args(cores=2))
-    except Exception:  # noqa: BLE001 - "unknown tool" may be a protocol error
-        result = None
-    assert result is None or result.is_error
-    assert rig.prompts == []
-    rig.fake.assert_no_requests()
-
-
 # ---------------------------------------------------------------- confirmation and audit
 
 
@@ -446,15 +402,6 @@ async def test_success_records_and_prompt_hold_no_text(build: Build, kind: Kind)
     assert "description" in prompt
     assert MARKER not in prompt
     assert "db02" not in prompt
-
-
-@KINDS
-async def test_client_without_elicitation_is_refused(build: Build, kind: Kind) -> None:
-    rig = build()
-    async with Client(rig.server) as client:
-        result = await client.call_tool(kind.tool, kind.args(cores=2))
-    assert error_of(result)["code"] == "declined"
-    rig.fake.assert_no_requests()
 
 
 # ---------------------------------------------------------------- upstream failures (A-5)

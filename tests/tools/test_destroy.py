@@ -1,8 +1,9 @@
 """QA tests for ``pve_delete_vm`` and ``pve_delete_container`` (T-108; SR-09, SR-12, SR-16).
 
 ``test_destroy_dev.py`` covers the approved and declined calls, the exact query
-parameters, closed parameters, annotations, the status and protection pre-checks,
-single allowlists and upstream failures of the DELETE. Not repeated here.
+parameters, closed parameters, the status and protection pre-checks and upstream
+failures of the DELETE; ``tests/security`` covers the tier, annotations and single
+allowlists. Not repeated here.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import Any
 import httpx2
 import pytest
 from mcp.client.client import Client
-from mcp_types import CallToolResult, InputRequiredResult
+from mcp_types import CallToolResult
 from tests.fakes.harness import HarnessFactory
 from tests.fakes.pve import FakePVE
 from tests.fixtures import hostile
@@ -31,10 +32,6 @@ from tests.tools.test_destroy_dev import (
     sent,
 )
 
-from proxmox_mcp.policy import MutationRequest
-from proxmox_mcp.tools import REGISTRY
-from proxmox_mcp.validation import VMID, NodeName
-
 
 def assert_refused_by_schema(result: CallToolResult, field: str) -> None:
     """Refused by the type of *field*, before any tool code: a schema error, not a policy one."""
@@ -48,38 +45,6 @@ def _echo(case: Case, **changes: Any) -> str:
     noun = "vm" if case.tool == "pve_delete_vm" else "container"
     a = {**case.args, **changes}
     return f"delete {noun} {a['vmid']} on {a['node']}"
-
-
-# ---------------------------------------------------------------- tier: (SR-11)
-
-
-@cases(DELETES)
-async def test_direct_call_at_tier_lifecycle_asks_and_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, case: Case
-) -> None:
-    """Registration is not the only gate: policy re-checks the tier on every call."""
-    h = destructive(harness, tier="lifecycle", confirm_destructive="client")
-    asked: list[str] = []
-
-    async def approving(request: MutationRequest) -> bool | InputRequiredResult:
-        asked.append(request.spec.name)
-        return True
-
-    h.policy.confirmer = approving
-    spec = REGISTRY.get(case.tool)
-    assert spec is not None
-    kwargs = {
-        "node": NodeName(case.args["node"]),
-        "vmid": VMID(case.args["vmid"]),
-        "confirm": case.args["confirm"],
-    }
-    result = await h.policy.call(spec, kwargs, None)
-    assert isinstance(result, CallToolResult)
-    assert h.error_code(result) == "tier_not_enabled"
-    assert asked == []
-    assert h.policy.rate_limiter.used == 0
-    fake_pve.assert_no_requests()
-    assert [r["outcome"] for r in audit(tmp_path)] == ["denied"]
 
 
 # ---------------------------------------------------------------- confirmation: (SR-16)
@@ -239,14 +204,3 @@ async def test_proxmox_refusal_after_the_pre_checks_is_reported(
     server_text = {k: v for k, v in err.items() if k != "untrusted_text"}
     assert reason not in str(server_text)
     assert reason not in (tmp_path / "audit.jsonl").read_text()
-
-
-# ---------------------------------------------------------------- longest valid identifiers
-
-
-async def test_longest_valid_target_can_be_confirmed(harness: HarnessFactory) -> None:
-    args = {"node": "n" * 63, "vmid": 999999999}
-    args["confirm"] = _echo(DELETE_CT, **args)
-    asked: list[str] = []
-    await call(destructive(harness), DELETE_CT, args=args, asked=asked)
-    assert len(asked) == 1

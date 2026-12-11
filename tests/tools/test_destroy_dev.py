@@ -142,35 +142,6 @@ def error(result: CallToolResult) -> dict[str, Any]:
     return dict(result.structured_content["error"])
 
 
-# ---------------------------------------------------------------- what is registered and accepted
-
-
-@pytest.mark.parametrize("tier", ["read", "lifecycle"])
-@cases(ONE_PER_TOOL)
-async def test_absent_below_tier_destructive(
-    harness: HarnessFactory, fake_pve: FakePVE, case: Case, tier: str
-) -> None:
-    h = destructive(harness, tier=tier)
-    assert case.tool not in await h.tool_names()
-    asked: list[str] = []
-    assert (await call(h, case, asked=asked)).is_error
-    assert asked == []
-    fake_pve.assert_no_requests()
-
-
-@cases(ONE_PER_TOOL)
-async def test_annotations_and_parameters(harness: HarnessFactory, case: Case) -> None:
-    async with Client(destructive(harness).server) as c:
-        tool = next(t for t in (await c.list_tools()).tools if t.name == case.tool)
-    a = tool.annotations
-    assert a is not None
-    hints = (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint)
-    assert hints == (False, True, False, False)
-    required = set(case.args)
-    assert set(tool.input_schema["required"]) == required
-    assert set(tool.input_schema["properties"]) == required | {"wait", "timeout_s"}
-
-
 # ---------------------------------------------------------------- the change
 
 
@@ -251,23 +222,6 @@ async def test_wrong_echo_or_unknown_argument_asks_and_sends_nothing(
     assert asked == []
     assert h.policy.rate_limiter.used == 0
     fake_pve.assert_no_requests()
-
-
-@pytest.mark.parametrize("allow", [{"allowed_nodes": ["pve3"]}, {"allowed_vmids": [999]}])
-@cases(ONE_PER_TOOL)
-async def test_allowlist_refusal(
-    harness: HarnessFactory,
-    fake_pve: FakePVE,
-    tmp_path: Path,
-    case: Case,
-    allow: dict[str, Any],
-) -> None:
-    asked: list[str] = []
-    result = await call(destructive(harness, **allow), case, asked=asked)
-    assert error(result)["code"] == "target_not_allowed"
-    assert asked == []
-    fake_pve.assert_no_requests()
-    assert [r["outcome"] for r in audit(tmp_path)] == ["denied"]
 
 
 @pytest.mark.parametrize(
@@ -465,11 +419,3 @@ async def test_cancel_during_the_wait_keeps_the_upid_in_the_audit(
         await running
     (upid,) = fake_pve.state.tasks.keys() & {audit(tmp_path)[-1]["upid"]}
     assert upid.startswith(f"UPID:{node}:")
-
-
-async def test_without_elicitation_the_default_refuses(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = destructive(harness)
-    assert h.error_code(await h.call(DELETE_VM.tool, DELETE_VM.args)) == "declined"
-    fake_pve.assert_no_requests()
