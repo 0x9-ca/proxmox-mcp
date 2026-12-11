@@ -1,13 +1,14 @@
 # T-090 pre-review: rulings and merge conditions for M3
 
-Reviewer: Security Engineer. Date: 2026-12-11. Base: `m3` @ `c7b4d6e`.
+Reviewer: Security Engineer. Date: 2026-12-11. Base: `m3` @ `f295834` (includes
+T-084, merged while this review was being written).
 SRs: SR-06, SR-07, SR-09, SR-10, SR-11, SR-12, SR-15, SR-17, SR-18, SR-24, SR-25,
 SR-30, SR-31.
 
-**Status:** no mutating tool exists yet, so nothing is exploitable today. Findings
-G-1 to G-6 (section 3) and section 2 are **merge conditions** for the M3 tool
-branches (T-080 to T-084). The shared fixes (G-1 to G-4) should land first, in one
-change, before the first mutating tool.
+**Status:** no mutating tool exists yet, so nothing is exploitable today. Open
+findings G-1, G-2, G-4, G-5, G-6 (section 3) and section 2 are **merge conditions**
+for the M3 tool branches (T-080 to T-083). The shared fixes (G-1, G-2, G-4) should
+land first, in one change, before the first mutating tool. G-3 is closed by T-084.
 
 ## 1. Ruling on T65-3: task exit text
 
@@ -89,14 +90,17 @@ file or stderr. The output-model golden changes and needs my sign-off.
   Proxmox accepted the task, not that the task succeeded (T-092 documents this).
 - [ ] C-10 Polling uses no mutation quota.
 
-### Per-guest lock and cap (T-084)
-- [ ] C-11 Keyed on **vmid** alone (VMIDs are cluster-wide; stricter than
+### Per-guest lock and cap (T-084, met)
+- [x] C-11 Keyed on **vmid** alone (VMIDs are cluster-wide; stricter than
   `(node, vmid)`). Global cap 4. A conflict is refused at once (no queueing),
   `policy_denied`, no request, audit `denied`.
-- [ ] C-12 Held from before the `attempt` record until the handler returns, the
+- [x] C-12 Held from before the `attempt` record until the handler returns, the
   wait included. Released after: success, upstream error, timeout, audit-attempt
   failure, a later hook refusing, and cancellation. One test each, ending with a
   second call that is admitted. See G-3.
+
+For M4: the guard is taken before the confirmation gate, so a pending elicitation
+holds one of the four slots. T-100 needs a bounded confirmation wait.
 
 ### Task tracker and `pve_wait_for_task` (T-080)
 - [ ] C-13 `timeout_s`: `TimeoutSeconds` (strict 1..300), default 60. The interval
@@ -138,7 +142,8 @@ file or stderr. The output-model golden changes and needs my sign-off.
 ## 3. Gaps in the current mutation path
 
 Each was reproduced with a throw-away lifecycle registry on a `MockTransport`
-(real `Policy`, `ProxmoxClient`, `AuditLogger`), except G-3 (code reading).
+(real `Policy`, `ProxmoxClient`, `AuditLogger`); G-1, G-2, G-4, G-5, G-6 and T65-7
+were rerun on `f295834` and are still open.
 
 **G-1 (High, SR-31): the audit log never records the UPID.** `Policy.call` takes it
 from `payload["upid"]` (`_upid_of`), but `ToolOutput` refuses a top-level string,
@@ -155,11 +160,11 @@ cancellation after the POST. The model is then likely to repeat the mutation.
 `wait: "unavailable"` with the `TaskRef`; every outcome record written after the
 UPID is known carries it, including on cancellation.
 
-**G-3 (High, SR-30): `pre_mutation` cannot hold a lock.** Hooks are awaited and
-nothing runs afterwards (`policy.py`, `Policy.call`), so T-084 as specified would
-never release, or would leak when a later step refuses. *Required:* a guard that is
-an async context manager entered after the hooks and exited in a `finally` around
-audit and handler.
+**G-3 (High, SR-30): CLOSED by T-084.** At `c7b4d6e` `pre_mutation` hooks had no
+release path. Hooks may now return a `Release` that `Policy.call` runs in a
+`finally`, and `MutationGuard` is installed at start-up. Reproduced: a second node
+with the same VMID is refused while held; the slot is free after cancellation, an
+upstream timeout, success and a failed audit `attempt`.
 
 **G-4 (Medium, SR-11): nothing ties a request to the tool's tier.** A `read` tool
 sent `POST .../status/start` at tier `read`, with no audit and no rate limit; a
