@@ -20,3 +20,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | writer-m3 | Sonnet / low | T-092 AUDIT_LOG.md | A | Verified against code; reported 5 SR-31/code mismatches instead of papering over them. |
 | 2026-12-11 | qa-m3a | Sonnet / medium | T-094, WP-INF-1/2 | A | QA Lead accepted without changes; mutation notes belong in commit bodies next time. Also flagged the shared-scratchpad hazard: agents now use a per-agent subdirectory. |
 | 2026-12-11 | qa-lead | Sonnet / medium | review of T-094 | A | Independent mutations, removed two duplicates. |
+| 2026-12-11 | dev-hygiene | Sonnet / medium | T-095 follow-ups | A | Security approved first time; one commit per finding; golden diff reported exactly. |
