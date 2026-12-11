@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -56,6 +57,7 @@ class FakeTime:
         return self.now
 
     async def sleep(self, seconds: float) -> None:
+        assert len(self.slept) < 1000, "unbounded wait loop"
         self.slept.append(seconds)
         if not self.frozen:
             self.now += seconds
@@ -196,8 +198,9 @@ async def test_hung_first_request_is_cut_off(
     ref = _ref(fake_pve)
     fake_pve.inject(Hang(), path=STATUS_PATH)
     tracker = TaskTracker(api, include_untrusted_text=False, correlation_id="c")
-    with pytest.raises(UpstreamTimeout):
-        await tracker.await_task(ref, 0.05)
+    async with asyncio.timeout(5):  # fails the test, not the run, if nothing cuts it off
+        with pytest.raises(UpstreamTimeout):
+            await tracker.await_task(ref, 0.05)
 
 
 async def test_hung_later_request_returns_the_last_status(
@@ -217,7 +220,8 @@ async def test_hung_later_request_returns_the_last_status(
         clock=time.clock,
         sleep=sleep_then_hang,
     )
-    outcome = await tracker.await_task(ref, 0.2)
+    async with asyncio.timeout(5):
+        outcome = await tracker.await_task(ref, 0.2)
     assert (outcome.timed_out, outcome.record.status) == (True, "running")
 
 

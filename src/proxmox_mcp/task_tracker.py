@@ -187,12 +187,10 @@ def _status_record(data: object, ref: TaskRef, *, include_untrusted_text: bool) 
     stopped always has one, and its absence is ``error``, never success)."""
     if not isinstance(data, Mapping):
         raise UpstreamDataError()
-    state = data.get("status")
-    if state not in ("running", "stopped"):
-        raise UpstreamDataError()
     shown: str | None = None
     raw: str | None = None
-    if state == "stopped":
+    # Any other or missing `status` is refused by the record's Literal type below.
+    if data.get("status") == "stopped":
         exit_text = classify_exit_text(data.get("exitstatus"))
         shown, raw = exit_text.shown or "error", exit_text.raw
     return TaskStatusRecord.from_upstream(
