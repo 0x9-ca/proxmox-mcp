@@ -280,11 +280,14 @@ before the request (after validation/authorization) and one `outcome`
 (`success` / `error` / `denied` / `declined` / `rate_limited`). Fields: `ts`
 (UTC ISO-8601), `correlation_id`, `tool`, `tier`, validated args (node, vmid,
 snapshot), `token_id`, `upid`, `http_status`, `duration_ms`, `tls_verify`.
-Denied calls (tier, allowlist, validation of a mutating tool) are also
-audited. Destination: stderr and/or file (`audit_log_path`), file created
-`0o600` with `O_APPEND`. No secrets, no Proxmox free text.
-Exception (accepted, T-090-prereview G-7): arguments rejected by the MCP SDK's
-argument model never reach policy and are not audited.
+`upid` and `http_status` are recorded on every `outcome` written after Proxmox
+returned them, including on cancellation. Calls refused by policy (tier,
+allowlist, guard, rate limit, confirmation) are also audited; arguments rejected
+by the MCP SDK's argument model never reach policy and are not (accepted,
+T-090-prereview G-7). An `attempt` with no `outcome` means the request may have
+been sent. Destination: stderr, or the file named by `audit_log_path` when set
+(both is allowed), file created `0o600` with `O_APPEND`. No secrets, no Proxmox
+free text.
 - Rationale: T-REP-1, T-PI-3, T-LOC-1.
 - Verify: run each mutating tool success/failure/denied paths; parse every line as JSON; assert required fields and absence of canary secret; assert file mode 0600; a VM name with `\n{"forged":true}` does not create an extra line.
 

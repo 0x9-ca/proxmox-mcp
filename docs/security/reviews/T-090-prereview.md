@@ -1,14 +1,24 @@
 # T-090 pre-review: rulings and merge conditions for M3
 
-Reviewer: Security Engineer. Date: 2026-12-11. Base: `m3` @ `f295834` (includes
-T-084, merged while this review was being written).
+Reviewer: Security Engineer. Date: 2026-12-11. Sections 1 to 3 were written on
+`m3` @ `f295834`; sections 4 and 5 add the branch verdicts and later rulings.
 SRs: SR-06, SR-07, SR-09, SR-10, SR-11, SR-12, SR-15, SR-17, SR-18, SR-24, SR-25,
 SR-30, SR-31.
 
-**Status:** no mutating tool exists yet, so nothing is exploitable today. Open
-findings G-1, G-2, G-4, G-5, G-6 (section 3) and section 2 are **merge conditions**
-for the M3 tool branches (T-080 to T-083). The shared fixes (G-1, G-2, G-4) should
-land first, in one change, before the first mutating tool. G-3 is closed by T-084.
+**Status:** no mutating tool exists yet, so nothing is exploitable today.
+T-084, T-095 and T-080 are approved (section 4).
+
+**Still blocking the first mutating tool (T-081 to T-083):**
+
+| Item | Open work |
+|---|---|
+| G-1, G-2 | UPID and `http_status` in every outcome record, cancellation included |
+| G-4 | refuse an endpoint above the calling tool's tier |
+| G-6 | `outcome_unknown` on an ambiguous mutation failure |
+| C-4 | pin `timeout=180` in the registry (golden sign-off) |
+
+G-3 is closed (T-084). G-5 is closed by T-080 for tools that use
+`TaskRef.from_upstream`. C-23 and C-24 are closed (T-095).
 
 ## 1. Ruling on T65-3: task exit text
 
@@ -103,22 +113,24 @@ For M4: the guard is taken before the confirmation gate, so a pending elicitatio
 holds one of the four slots. T-100 needs a bounded confirmation wait.
 
 ### Task tracker and `pve_wait_for_task` (T-080)
-- [ ] C-13 `timeout_s`: `TimeoutSeconds` (strict 1..300), default 60. The interval
+- [x] C-13 `timeout_s`: `TimeoutSeconds` (strict 1..300), default 60. The interval
   is a server constant of at least 1 s, not a parameter.
-- [ ] C-14 The deadline is wall-clock and covers requests in flight
-  (`asyncio.timeout` or equivalent): a hanging status route returns by `timeout_s`.
-  Polls are at most `timeout_s / interval + 1`.
-- [ ] C-15 Declared like `pve_get_task_status`: `targets={"node": "node"}`,
+- [x] C-14 The deadline is wall-clock and covers requests in flight
+  (`asyncio.timeout` or equivalent): a hanging status route returns within
+  `timeout_s` plus one interval (relaxed from `timeout_s`; accepted). Polls are at
+  most `timeout_s / interval + 1`.
+- [x] C-15 Declared like `pve_get_task_status`: `targets={"node": "node"}`,
   `vmid_from={"upid": upid_guest_vmid}`; UPID node must equal `node` before any
   request. Disallowed or node-level task under a VMID allowlist: zero requests.
-- [ ] C-16 Result `{task: TaskStatusRecord, timed_out: bool}` per section 1. If no
+- [x] C-16 Result `{task: TaskStatusRecord, timed_out: bool}` per section 1. If no
   poll ever succeeded, an error is correct.
-- [ ] C-17 Cancellation stops polling (no further request after cancel).
+- [x] C-17 Cancellation stops polling (no further request after cancel).
 
 ### Power tools and `pve_create_snapshot`
-- [ ] C-18 Output `{task: TaskRef{node, upid}, wait, result}` with `wait` a
-  `Literal` of `not_requested|finished|timed_out|unavailable` and `result` a
-  `TaskStatusRecord` or null. Parameters: `wait: bool = false`, `timeout_s` as C-13.
+- [ ] C-18 Return `task_tracker.TaskStarted` (`task`, `task_status`, `timed_out`,
+  `status_unavailable`) through `follow`. Parameters: `wait: bool = false`,
+  `timeout_s: WaitSeconds` (C-13). Bind the UPID with
+  `TaskRef.from_upstream(upid, node=node, vmid=vmid)`.
 - [ ] C-19 The returned UPID is bound to the call (G-5) before it is returned,
   audited or polled.
 - [ ] C-20 After a valid UPID, nothing turns the result into an error (G-2).
@@ -129,11 +141,11 @@ holds one of the four slots. T-100 needs a bounded confirmation wait.
   guests the task is believed to mean "request queued" (unverified, T-135).
 
 ### Carried items due in M3
-- [ ] C-23 **T65-7** (due before T-081): `locate_guest` raises
+- [x] C-23 **T65-7** (due before T-081): `locate_guest` raises
   `upstream_invalid_data` when more than one row has the VMID. Confirmed still open:
   rows `100@pve2`, `100@pve1` return `pve2`. Test both row orders with a node
   allowlist.
-- [ ] C-24 **T65-10** (due before the first mutation output): `max_length` /
+- [x] C-24 **T65-10** (due before the first mutation output): `max_length` /
   `maxItems` visible beside the sanitizing types, strict xfail removed, golden
   regenerated, my sign-off. A UPID is never returned clipped (over 256 characters
   is an invalid UPID, handled as G-5).
@@ -194,3 +206,63 @@ validation denials. Accepted: nothing reaches policy or Proxmox. SR-31 is amende
 `Content-Length: 0`; the rate limiter is first; mutating tools cannot declare
 optional or list targets; `guest_type` and `snapname` are audited; audit
 sanitizing leaves token-user UPIDs intact; `forceStop=0` is pinned.
+
+## 4. Branch verdicts
+
+### T-084 guards (merged, `f295834`): APPROVED
+- **Lock keyed on VMID alone, cluster-wide:** approved; this is C-11.
+- **A lock conflict consumes rate budget:** approved. It throttles a client that
+  retries a busy guest and fails towards fewer mutations (same as T-032 P-3).
+- **`Policy.call` runs hook releases in a `finally`:** approved. A release cannot be
+  skipped by cancellation and cannot replace the result. Rule for later hooks
+  (T-100): a hook must not suspend between taking something and returning its
+  `Release`, because only a returned release is run.
+- Mutations (no release, release only on success, node in the key, no cap, guard not
+  installed, release not idempotent): each fails `test_guards_dev.py`.
+
+### T-095 `8531be1` (T65-2, -4, -7, -10): APPROVED, merged `b5a5732`
+- `output_models.golden.json` sha256
+  `4b43ec1d3a88ebe4ef213fa42afddae6591f3ca365efb21c051f19afdd114189`:
+  **SIGNED OFF.** Checked by script: only 126 `maxLength`/`maxItems` keys were added.
+- The visible caps reject nothing: 1,639 hostile values, none refused, maxima equal
+  to the caps. Mutations of each of the four fixes fail the suite.
+- T65-2, T65-4, T65-7, T65-10 are **closed**.
+
+### T-080 `13bad73` (tracker, `pve_wait_for_task`, T65-3): APPROVED
+- **T65-3 closed.** Every row of the section 1 table was driven through all three
+  routes with the flag off and on; no raw text outside `untrusted_text`, none in
+  logs or audit. Wait bounds, allowlist refusals (zero requests) and cancellation
+  behave as required. 11 mutations of the implementation all fail the suite.
+- `mcp_surface.golden.json` sha256
+  `990f72e10b41ee1c78bf7ea9eb9bbbe700ccb5db5ba7d05cfac4210e5c4b9034`:
+  **SIGNED OFF** (adds `pve_wait_for_task`, read-only).
+- `output_models.golden.json` conflicts with T-095 (the only conflict). Resolve by
+  regenerating. The merged file must have sha256
+  `b65647252980081ee7b0ac0587fcd33555a305760d2a9ec19a4f1c68d5f134b1`:
+  **SIGNED OFF** (T-095's file plus the new tool and the two changed task tools, all
+  strings capped). `make check` on that merged tree: 6,371 passed.
+- **`policy._upid_of` reads `task.upid`:** accepted as an interim. It records the
+  UPID for success and for a failed wait, not for cancellation.
+- **(a) `wait=true` holds one of 4 guard slots for up to 300 s: ACCEPTED.** It is
+  bounded, refuses instead of queueing, affects only this server process, and
+  cancelling the call frees the slot. T-091 documents it and points to
+  `wait=false` plus `pve_wait_for_task`, which holds no slot.
+- **(b) Cancel during the wait audits `error` with `upid: null`: NOT ACCEPTED.**
+  Reproduced. A client time-out below the wait is ordinary, and the audit trail then
+  loses a change that happened (SR-31). Required before any mutating tool merges:
+  record the UPID on the audit call as soon as it is bound (for example `follow`
+  calls a `ToolEnv` callback before it waits), include it in every later outcome
+  record, and replace `_upid_of`. The outcome value `error` is fine.
+- Not blocking: with `timeout_s` of 2 or less the tool returns after one poll
+  without waiting. `task_tracker.py` and `guards.py` are not yet in
+  `scripts/coverage_gate.py` (T-085 and T-089 add them, D-03 F-05).
+
+## 5. SR-31 against the code (writer's findings)
+
+| # | Mismatch | Ruling | Blocks first mutating tool |
+|---|---|---|---|
+| 1 | Arguments rejected by the SDK are not audited | Accept (G-7). SR-31 amended; fix the `audit.py` docstring | no |
+| 2 | `audit.py` says an attempt with no outcome was not sent | Code is right (D-07); fix the docstring to "may have been sent". SR-31 amended | no |
+| 3 | `target` example `node1/qemu/100` | Fix the docstring to `node=pve1 vmid=100` | no |
+| 4 | `http_status` null on success | Fix the code, with the G-1 change; then update `AUDIT_LOG.md` | no on its own |
+| 5 | Only the file is written when `audit_log_path` is set | Accept: "and/or" allows it. SR-31 reworded | no |
