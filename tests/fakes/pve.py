@@ -409,6 +409,22 @@ class _Injection:
             return False
         return self.template is None or self.template.match(path) is not None
 
+    def shadows(self, later: _Injection) -> bool:
+        """True if ``later`` could never fire because this one answers all its requests.
+
+        An injection limited by ``times`` runs out and a ``Delay`` falls through, so
+        neither shadows. A literal template segment does not cover a placeholder.
+        """
+        if self.remaining is not None or isinstance(self.behaviour, Delay):
+            return False
+        if self.method is not None and self.method != later.method:
+            return False
+        if self.template is None:
+            return True
+        return (
+            later.template is not None and self.template.match(later.template.template) is not None
+        )
+
 
 # --------------------------------------------------------------------------- state
 
@@ -868,6 +884,7 @@ class FakePVE:
         method: str | None = None,
         path: str | None = None,
         times: int | None = None,
+        stack: bool = False,
     ) -> Behaviour:
         """Apply ``behaviour`` to matching requests before routing.
 
@@ -877,11 +894,22 @@ class FakePVE:
         checked in insertion order. A behaviour that returns ``None`` (``Delay``)
         falls through to the next one. Returns the behaviour so tests can read
         counters such as ``Stream.bytes_sent``.
+
+        An injection that an earlier one would always pre-empt raises
+        ``AssertionError``: a test that re-plants without ``clear_injections()``
+        would silently keep testing its first plant. ``stack=True`` allows it, for a
+        custom behaviour that returns ``None`` to fall through.
         """
         tpl = PathTemplate.parse(path) if path is not None else None
-        self._injections.append(
-            _Injection(behaviour, method.upper() if method else None, tpl, times)
-        )
+        new = _Injection(behaviour, method.upper() if method else None, tpl, times)
+        if not stack and any(earlier.shadows(new) for earlier in self._injections):
+            msg = (
+                f"fake PVE: injection for {new.method or '*'} {path or '*'} is shadowed by an"
+                " earlier one and would never fire; call clear_injections(), limit the earlier"
+                " one with times=, or pass stack=True"
+            )
+            raise AssertionError(msg)
+        self._injections.append(new)
         return behaviour
 
     def set_json(self, method: str, path: str, data: Any, **extra: Any) -> None:
