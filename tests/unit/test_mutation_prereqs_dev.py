@@ -168,15 +168,6 @@ async def test_failure_after_the_upid_is_known_records_it(rig: Rig) -> None:
     assert record["upid"] == upid_in(rig.fake)
 
 
-async def test_upid_for_another_guest_is_not_recorded(rig: Rig) -> None:
-    other = f"UPID:{NODE}:00005001:00ABCDEF:6757B041:vzdump:999:root@pam:"
-    rig.fake.inject(Json(other), method="POST")
-    error = error_of(await rig.run(start()))
-    assert (error["code"], error["outcome_unknown"]) == ("upstream_invalid_data", True)
-    assert rig.outcome()["upid"] is None
-    assert other not in rig.audit_path.read_text()
-
-
 # ---------------------------------------------------------------- G-4
 
 

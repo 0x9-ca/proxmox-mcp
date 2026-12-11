@@ -123,6 +123,10 @@ class Scenario:
     """The cap is ``max_list_items`` (else ``cap_args`` carries it)."""
     harness_kw: Callable[[Plant], dict[str, Any]] | None = None
     """Harness settings derived from the plant (for values that do not come from a route)."""
+    settings: dict[str, Any] = field(default_factory=dict)
+    """Harness settings the tool needs (its tier, for tools above ``read``)."""
+    task_post: str | None = None
+    """Mutating route answering with `UPID`; ``path`` is then the status read of that task."""
 
 
 def _vm_path(kind: str, tail: str) -> str:
@@ -368,7 +372,39 @@ SCENARIOS: dict[str, Scenario] = {
         cap_args={"limit": 5},
         cap_by_setting=False,
     ),
+    "pve_create_snapshot": Scenario(
+        {
+            "node": NODE,
+            "guest_type": "qemu",
+            "vmid": VMID,
+            "snapname": "snap1",
+            "wait": True,
+            "timeout_s": 1,
+        },
+        _task_path("status"),
+        _task_status,
+        has_free=True,
+        settings={"tier": "lifecycle", "mutations_per_minute": 600, "mutations_per_session": 1000},
+        task_post=f"/nodes/{NODE}/qemu/{VMID}/snapshot",
+    ),
 }
+
+
+def _power(kind: str, action: str) -> Scenario:
+    """A power tool that waits, so the task status record it returns gets the corpus."""
+    return Scenario(
+        {"node": NODE, "vmid": VMID, "wait": True, "timeout_s": 1},
+        _task_path("status"),
+        _task_status,
+        has_free=True,
+        settings=SCENARIOS["pve_create_snapshot"].settings,
+        task_post=_vm_path(kind, f"status/{action}"),
+    )
+
+
+for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
+    for _action in ("start", "shutdown", "stop", "reboot"):
+        SCENARIOS[f"pve_{_action}_{_suffix}"] = _power(_kind, _action)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -378,6 +414,8 @@ def _plant(fake: FakePVE, sc: Scenario, plants: Sequence[Plant]) -> None:
     fake.clear_injections()  # the first matching injection wins, so never stack them
     if sc.path is not None:
         fake.set_json("GET", sc.path, sc.build(plants))
+    if sc.task_post is not None:
+        fake.set_json("POST", sc.task_post, UPID)
 
 
 def _walk(obj: Any, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], str]]:
@@ -485,6 +523,7 @@ async def _run(
 ) -> list[tuple[Sequence[Plant], CallToolResult]]:
     """Call *tool* once per group of plants, over one MCP session (it is the slow part)."""
     sc = SCENARIOS[tool]
+    settings = {**sc.settings, **settings}
     out: list[tuple[Sequence[Plant], CallToolResult]] = []
     if sc.harness_kw is not None:  # the plant is a server setting: one server per plant
         for plants in groups:
@@ -513,10 +552,14 @@ def test_every_registered_tool_has_a_scenario() -> None:
     assert SCENARIOS.keys() - registered == set(), "scenario(s) for tools that no longer exist"
 
 
-async def test_every_scenario_tool_is_callable_at_the_default_tier(
+async def test_every_scenario_tool_is_callable_at_its_tier(
     harness: HarnessFactory,
 ) -> None:
-    assert set(SCENARIOS) <= await harness().tool_names()
+    default = await harness().tool_names()
+    assert {t for t, sc in SCENARIOS.items() if not sc.settings} <= default
+    for tool, sc in SCENARIOS.items():
+        if sc.settings:
+            assert tool in await harness(**sc.settings).tool_names()
 
 
 def test_corpus_is_what_the_suite_assumes() -> None:
@@ -713,6 +756,7 @@ async def test_invalid_upstream_identifier_fails_closed_without_follow_up(
             "pve_wait_for_task",
             "pve_get_container_status",
         }
+        or SCENARIOS[t].task_post is not None
     ),
 )
 async def test_identifiers_in_a_single_record_come_from_the_arguments(
@@ -729,4 +773,4 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)
-    assert set(fake_pve.request_paths) == {sc.path}
+    assert set(fake_pve.request_paths) == {sc.path, sc.task_post} - {None}

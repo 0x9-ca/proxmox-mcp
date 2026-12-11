@@ -1356,3 +1356,32 @@ the production registry, because it has no tool above tier read yet. Interim pro
 | File | Test | Category | Reason | Resolution |
 |---|---|---|---|---|
 | `tests/unit/test_task_tracker_dev.py` | `test_from_upstream_refuses_a_upid_that_output_would_clip` | duplicate | SR-06: subset of `test_task_tracker.py::test_from_upstream_length_limit_is_the_output_string_limit`, which tests the exact boundary | deleted (this branch) |
+
+### T-086 / T-087 / T-088 review (QA Lead; `m3-T-086-qa-lifecycle` at 7dccab9): ACCEPT
+
+* Mutations spot-checked, all caught: tier re-check removed; T-098 flag ignored; quota taken before the allowlists; 500
+  treated as certain and 404 as unknown; UPID not recorded before the wait; hooks run only for destructive tools;
+  `nodes_restricted` always false; description cut, logged or unsanitized; guard key per tool.
+* The two unknown-argument tests accepted any error; they now require `invalid_input` (and the power one covers
+  `vmstate`), so they replace the developer copies below.
+* `power_cases.py` asserts are not rewritten by pytest (not a `test_*.py` file): failures show less detail. Harmless.
+
+### M3 developer tests (D-15): task tracker, guards, mutation prerequisites, power, snapshot, unknown arguments
+
+No vacuous or irrelevant test found. Nine duplicates deleted (this branch); security behaviour stays covered by the test
+named.
+
+| File | Test | Category | Covered by |
+|---|---|---|---|
+| `tools/test_power_dev.py` | `test_unwanted_arguments_are_refused` | duplicate | `power_cases.py::test_unknown_argument_is_refused_with_no_request` (SR-09) |
+| `tools/test_power_dev.py` | `test_rate_limited_call_sends_nothing` | duplicate | `test_lifecycle_limits.py::test_one_budget_is_shared_by_all_lifecycle_tools`; audit record in `unit/test_ratelimit.py` (SR-17) |
+| `tools/test_snapshots_create_dev.py` | `test_unwanted_argument_is_refused` | duplicate | `test_snapshots_create.py::test_unknown_argument_is_refused_with_no_request` (SR-09) |
+| `tools/test_snapshots_create_dev.py` | `test_rate_limited_call_sends_nothing` | duplicate | as for power (SR-17) |
+| `tools/test_snapshots_create_dev.py` | `test_description_is_omitted_when_not_given` | duplicate | `test_snapshots_create.py::test_valid_boundary_name_is_sent_verbatim` (exact form) |
+| `tools/test_snapshots_create_dev.py` | `test_audit_write_failure` | duplicate, brittle | same policy path as `test_power_dev.py::test_audit_write_failure` (D-07); patched a private method |
+| `unit/test_task_tracker_dev.py` | `test_documented_reuse_pattern_is_audited_with_its_upid` | duplicate | `test_power_dev.py::test_one_exact_post_and_upid_in_result_and_audit` and `test_wait_returns_the_task_status`, on real tools |
+| `unit/test_task_tracker_dev.py` | `test_slow_clock_jump_stops_early` | duplicate, brittle | `test_task_tracker.py::test_time_spent_in_requests_counts_against_the_deadline`; pinned an exact grace-poll count |
+| `unit/test_mutation_prereqs_dev.py` | `test_upid_for_another_guest_is_not_recorded` | duplicate | `test_power_dev.py::test_a_task_of_another_guest_is_refused_and_not_recorded` (SR-06, SR-31) |
+
+Accepted as they are: `test_power_dev.py::test_audit_write_failure` and the `fake_time` fixture in `test_tasks_dev.py`
+patch private names, because there is no public seam; a rename makes them fail loudly, not pass.

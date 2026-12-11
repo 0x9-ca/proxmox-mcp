@@ -1,4 +1,4 @@
-"""Snapshot read tool (T-055; SR-07, SR-24, SR-25).
+"""Snapshot tools: list (T-055) and create (T-083); SR-07, SR-09, SR-24, SR-25.
 
 * ``pve_list_snapshots``: the snapshots of one guest (QEMU or LXC). The
   ``current`` pseudo-entry that Proxmox appends (the live state, not a
@@ -6,6 +6,9 @@
   real snapshot; two such entries are invalid upstream data. Snapshot
   descriptions are free text and appear only under ``untrusted_text`` when
   ``include_untrusted_text`` is enabled.
+
+* ``pve_create_snapshot`` (tier ``lifecycle``): starts one snapshot task. RAM state
+  (``vmstate``) is neither a parameter nor sent.
 
 Snapshot names are re-validated raw before they are returned, because a later
 tool call may reuse them (SR-06). Node and VMID are targets, so policy checks
@@ -16,7 +19,7 @@ from __future__ import annotations
 
 from typing import Annotated, Final
 
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
@@ -32,8 +35,16 @@ from proxmox_mcp.output import (
     UntrustedText,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
-from proxmox_mcp.tools._support import api_client, build_page, upstream_records
-from proxmox_mcp.validation import VMID, GuestType, NodeName, SnapshotName, revalidate_upstream
+from proxmox_mcp.task_tracker import DEFAULT_TIMEOUT_S, TaskRef, TaskStarted, WaitSeconds
+from proxmox_mcp.tools._support import api_client, build_page, tracker_for, upstream_records
+from proxmox_mcp.validation import (
+    VMID,
+    DescriptionText,
+    GuestType,
+    NodeName,
+    SnapshotName,
+    revalidate_upstream,
+)
 
 __all__ = ["SnapshotList", "SnapshotRecord"]
 
@@ -109,3 +120,41 @@ async def list_snapshots(
         rows.append(row)
     page = build_page(rows, SnapshotRecord, env.settings)
     return SnapshotList(snapshots=page.items, total=page.total, truncated=page.truncated)
+
+
+@REGISTRY.tool(
+    "pve_create_snapshot",
+    tier=Tier.LIFECYCLE,
+    description=(
+        "Start a task that creates a snapshot of one guest, without RAM state. Returns the "
+        "task ID. With wait, also returns the task status, waiting at most timeout_s seconds."
+    ),
+    read_only=False,
+    destructive=False,
+    idempotent=False,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def create_snapshot(
+    env: ToolEnv,
+    node: NodeName,
+    guest_type: GuestType,
+    vmid: VMID,
+    snapname: SnapshotName,
+    description: DescriptionText | None = None,
+    wait: StrictBool = False,
+    timeout_s: WaitSeconds = DEFAULT_TIMEOUT_S,
+) -> TaskStarted:
+    params: dict[str, str] = {"snapname": snapname}
+    if description is not None:
+        params["description"] = description
+    upid = await api_client(env).start_task(
+        EndpointId.SNAPSHOT_CREATE,
+        params=params,
+        correlation_id=env.correlation_id,
+        node=node,
+        type=guest_type,
+        vmid=vmid,
+    )
+    ref = TaskRef.from_upstream(upid, node=node, vmid=vmid)
+    return await tracker_for(env).follow(ref, wait=wait, timeout_s=timeout_s)
