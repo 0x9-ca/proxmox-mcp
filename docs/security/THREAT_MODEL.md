@@ -82,6 +82,32 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
   - Destructive tools require human confirmation via MCP elicitation when the client supports it; otherwise configurable fail-closed (SR-16).
   - Mutating-call rate limit and per-session budget (SR-17).
   - Least-privilege, per-tier, privilege-separated API tokens so the Proxmox ACL is the backstop if our checks fail (SR-35, SR-36).
+- **T-CD-4 (EoP, accepted residual, SR-16): the MCP client is trusted to ask the human.**
+  Elicitation protects against the model, **not** against the client or its host. The
+  client declares whether it can show a question, and it supplies the answer; the server
+  cannot tell a person from a program (T-113 pre-review 1.6, T-113 gate). What follows:
+  - A client may approve on its own (an "auto-approve" setting) or hand the question to a
+    model. A hostile or compromised client, or a process that can write to the server's
+    stdin, can declare the capability and send `accept` with `approve: true`. No decision
+    uses `clientInfo`, so a client name does not buy trust.
+  - `confirm_destructive = client` removes the question altogether and is warned at startup.
+    The default `require` refuses a client that cannot be asked.
+  - A client that stops waiting without cancelling can still have a later approval
+    executed: up to 120 s in the in-call era (one question per process), and for the
+    `requestState` of protocol 2026-07-28 until it expires (120 s, single use, at most 16
+    open, bound to the tool and all arguments).
+  - The `confirm` string is a guard against a wrong target and is not a security control (D-02).
+  - The preconditions (a stopped, unprotected guest) are read after the answer and are not
+    atomic with the change (P-4). Proxmox's own refusal of a delete of a running or
+    protected guest is the only guard against that race; T-135 checks it.
+  - The question is server-authored ASCII of at most 600 characters. How a client shows it
+    (whole, with its line breaks) is not under our control; T-131 or T-135 tries a real client.
+  - Controls that do not depend on the client: tier and allowlists (SR-10 to SR-14), the
+    rate limit and one-in-flight guard (SR-17, T-089), the Proxmox ACL of a per-tier token
+    (SR-35, SR-36) and the audit log (SR-31). An operator who cannot trust the client
+    should not enable the `destructive` tier, or should give that tier its own token so it
+    can be revoked. Documentation says all of this (`SECURITY.md`, `docs/TOOLS.md`;
+    T-138 repeats it in the hardening guide).
 - **T-CD-2 (EoP):** Bulk operations ("stop all VMs") turn one injected instruction into fleet-wide impact.
   - No bulk/wildcard tools in v1; one target per mutating call (SR-18).
 - **T-CD-3 (EoP):** Generic passthrough lets the LLM reach `/access`, `/nodes/*/execute`, `/nodes/*/termproxy`.
@@ -171,6 +197,7 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
 
 - Network transports (HTTP/SSE) and MCP-level authentication (stdio only).
 - Defending against a fully compromised MCP client host process or same-user malware with ptrace (can read memory). We reduce, not eliminate, exposure.
+- A malicious or compromised MCP client, or a client that approves its own questions. It can satisfy the destructive-tier confirmation by itself (T-CD-4, SR-16 residual). Only the tier, allowlists, rate limit, Proxmox ACL and audit log still bind it.
 - Proxmox server-side vulnerabilities.
 - Guest-agent exec, console, shell, generic API passthrough (excluded by charter).
 
