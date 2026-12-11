@@ -45,13 +45,13 @@ docstring says it implements.
 | `tools/lxc_read.py` | `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config` (config allowlist). | SR-06, SR-12, SR-13, SR-24, SR-25 |
 | `tools/storage.py` | `pve_list_storage`, `pve_list_storage_content`. | SR-07, SR-13, SR-24, SR-29 |
 | `tools/snapshots.py` | `pve_list_snapshots`. `current` pseudo-entry flagged, not returned as a snapshot. | SR-07, SR-24, SR-25 |
-| `tools/tasks.py` | `pve_list_tasks`, `pve_get_task_status`, `pve_get_task_log`. UPID checks before any request. | SR-06, SR-07, SR-13, SR-24, SR-29 |
+| `tools/tasks.py` | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`. UPID checks before any request. | SR-06, SR-07, SR-13, SR-24, SR-29 |
+| `task_tracker.py` | `TaskRef`, task status records, exit-text classification, bounded waiting and the result of task-starting tools. | SR-06, SR-24, SR-30 |
 | `tools/qemu_power.py`, `tools/lxc_power.py` | Stubs for the M3 lifecycle tools (`lifecycle` tier). No tools yet. | (M3) |
 | `tools/qemu_destroy.py`, `tools/lxc_destroy.py`, `tools/qemu_config.py`, `tools/lxc_config.py` | Stubs for the M4 destructive and config tools. No tools yet. | (M4) |
 
-Planned in `docs/PLAN.md` but not present yet: `task_tracker.py`,
-`confirm.py` (MCP elicitation), `target_guard.py`. Until `confirm.py` exists, the
-confirmation gate refuses destructive calls (see step 5 below).
+Planned in `docs/PLAN.md` but not present yet: `confirm.py` (MCP elicitation) and
+`target_guard.py`. Until `confirm.py` exists, the confirmation gate refuses destructive calls (see step 5 below).
 
 ## Startup sequence
 
