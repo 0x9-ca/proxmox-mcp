@@ -35,6 +35,7 @@ from proxmox_mcp.output import (
     FreeTextStr,
     NameStr,
     PveBool,
+    PveRatio,
     ShortStr,
     TagList,
     ToolOutput,
@@ -60,7 +61,7 @@ __all__ = [
 ]
 
 Count = Annotated[int, Field(ge=0)]
-Ratio = Annotated[float, Field(ge=0)]
+Ratio = PveRatio
 
 # ---------------------------------------------------------------- shared helpers
 
@@ -315,7 +316,7 @@ class VmConfig(UntrustedRecord):
     cpulimit: ShortStr | None = None
     cpuunits: Count | None = None
     numa: PveBool | None = None
-    memory: ShortStr | None = None
+    memory: Count | None = None
     balloon: Count | None = None
     scsihw: ShortStr | None = None
     vga: ShortStr | None = None
@@ -337,11 +338,11 @@ class VmConfigOutput(ToolOutput):
 
 _CONFIG_PLAIN: Final = (
     "name", "tags", "digest", "lock", "onboot", "protection", "template", "numa",
-    "cores", "sockets", "vcpus", "cpuunits", "balloon",
+    "cores", "sockets", "vcpus", "cpuunits", "balloon", "memory",
 )  # fmt: skip
 _CONFIG_TEXT: Final = (
     "agent", "ostype", "bios", "machine", "arch", "boot", "bootdisk", "startup", "cpu",
-    "cpulimit", "memory", "scsihw", "vga",
+    "cpulimit", "scsihw", "vga",
 )  # fmt: skip
 _DISK_RE: Final = re.compile(r"(?:ide|sata|scsi|virtio)[0-9]{1,2}|efidisk0|tpmstate0", re.ASCII)
 _NET_RE: Final = re.compile(r"net[0-9]{1,2}", re.ASCII)

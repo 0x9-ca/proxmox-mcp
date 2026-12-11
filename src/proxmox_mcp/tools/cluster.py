@@ -20,10 +20,12 @@ from pydantic import Field
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.errors import PermissionDenied
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     NameStr,
     PveBool,
+    PveRatio,
     ShortStr,
     ToolOutput,
     UntrustedRecord,
@@ -49,7 +51,7 @@ __all__ = [
 
 Count = Annotated[int, Field(ge=0)]
 """A non-negative whole number (bytes, counts, seconds)."""
-Ratio = Annotated[float, Field(ge=0)]
+Ratio = PveRatio
 """A non-negative fraction such as CPU utilisation (0.0 to 1.0, or above for load)."""
 
 
@@ -191,6 +193,19 @@ class ClusterStatus(ToolOutput):
     truncated: bool
 
 
+def _as_cluster_entries(data: object) -> list[dict[str, object]]:
+    """``GET /nodes`` rows in the shape of ``type = node`` entries of ``/cluster/status``."""
+    return [
+        {
+            "type": "node",
+            "name": row.get("node"),
+            "online": 1 if row.get("status") == "online" else 0,
+            "level": row.get("level"),
+        }
+        for row in upstream_records(data)
+    ]
+
+
 @REGISTRY.tool(
     "pve_get_cluster_status",
     tier=Tier.READ,
@@ -204,9 +219,16 @@ class ClusterStatus(ToolOutput):
     open_world=False,
 )
 async def get_cluster_status(env: ToolEnv) -> ClusterStatus:
-    data = await api_client(env).request(
-        EndpointId.CLUSTER_STATUS, correlation_id=env.correlation_id
-    )
+    try:
+        data = await api_client(env).request(
+            EndpointId.CLUSTER_STATUS, correlation_id=env.correlation_id
+        )
+    except PermissionDenied:
+        # Proxmox wants Sys.Audit on `/` for this endpoint, which the start-up check refuses
+        # (SR-37). Degrade to the node list (ACL-filtered, GET /nodes): no cluster name or
+        # quorum, `online` from the node status. A second refusal propagates.
+        data = await api_client(env).request(EndpointId.NODES, correlation_id=env.correlation_id)
+        data = _as_cluster_entries(data)
     entries = upstream_records(data)
     cluster = next((e for e in entries if e.get("type") == "cluster"), None)
     page = build_page(

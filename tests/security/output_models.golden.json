@@ -2776,8 +2776,8 @@
             "memory": {
               "anyOf": [
                 {
-                  "maxLength": 256,
-                  "type": "string"
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 {
                   "type": "null"

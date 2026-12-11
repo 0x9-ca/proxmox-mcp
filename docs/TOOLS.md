@@ -115,7 +115,7 @@ Summary by tool:
 | `pve_server_status` | none (no request) | n/a |
 | `pve_list_nodes` | authenticated; result is ACL-filtered | `/nodes/<node>` (`Sys.Audit`) decides which nodes appear |
 | `pve_get_node_status` | `Sys.Audit` | `/nodes/<node>` |
-| `pve_get_cluster_status` | `Sys.Audit` | `/nodes/<node>` |
+| `pve_get_cluster_status` | `Sys.Audit` on `/` for `/cluster/status` (see the tool); falls back to `pve_list_nodes` | `/` or `/nodes/<node>` |
 | `pve_list_vms`, `pve_list_containers` (with `node`) | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_vms`, `pve_list_containers` (no `node`) | none beyond ACL filtering; only guests the token has `VM.Audit` on appear | `/pool/<pool>` or `/vms/<id>` |
 | `pve_get_vm_status`, `pve_get_vm_config`, `pve_get_container_status`, `pve_get_container_config` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
@@ -205,8 +205,11 @@ Resource status of one node.
 Cluster name, quorum state and member nodes.
 
 - **Parameters:** none.
-- **Endpoint:** `GET /cluster/status`.
-- **Privilege:** `Sys.Audit` on `/nodes/<node>`.
+- **Endpoint:** `GET /cluster/status`; on a `403` (Proxmox 9.2 requires `Sys.Audit`
+  on `/` here, which this server's start-up check refuses) it uses `GET /nodes`.
+- **Privilege:** `Sys.Audit` on `/nodes/<node>` is enough for the fallback. With
+  it `cluster` is null, `nodeid`, `ip` and `local` are null, and `online` comes
+  from the node's status; quorum is not shown.
 - **Output:** `cluster` (`name`, `quorate`, `version`; null on a standalone
   node), `nodes` (list of `name`, `nodeid`, `ip`, `online`, `local`,
   `level`), `total`, `truncated`.
@@ -215,6 +218,17 @@ Cluster name, quorum state and member nodes.
 - **Allowlist:** member nodes are filtered by `allowed_nodes`. `total` is the
   number of allowlisted nodes, not the cluster-wide node count; the real node
   count is never returned.
+
+## Notes on Proxmox values
+
+- **`cpu`** is a fraction. Proxmox sometimes reports a small negative value just
+  after a guest starts (seen: -0.0104); it is returned as `0.0`. NaN, infinity
+  and non-numbers are still refused.
+- **`memory`** is an integer (MiB) in both VM and container configs, although
+  Proxmox sends a string for VMs. A value that is not a whole number (a property
+  string) makes the config call fail with `upstream_invalid_data`.
+- **A guest that no longer exists** gives `permission_denied` (403), not
+  `not_found`, because the token has no ACL on a path that is gone.
 
 ## QEMU virtual machines
 
@@ -361,7 +375,11 @@ Volumes in one storage.
 
 - **Endpoint:** `GET /nodes/{node}/storage/{storage}/content`, with optional
   `content` and `vmid` query parameters.
-- **Privilege:** `Datastore.Audit` on `/storage/<id>`.
+- **Privilege:** `Datastore.Audit` on `/storage/<id>`. Proxmox also filters the
+  list by what the token may see of each volume: on a live 9.2 node the documented
+  read, lifecycle and destructive roles got an empty list for a ZFS storage that
+  holds guest disks. The server sends the plain request and returns what Proxmox
+  answers, so an empty list does not prove that the storage is empty.
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.
