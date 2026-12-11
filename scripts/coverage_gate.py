@@ -43,6 +43,7 @@ GATES: dict[str, float] = {
     # tool modules (charter 90% rule); stub modules are gated so real code cannot land untested
     "tools/__init__.py": 90.0,
     "tools/_support.py": 90.0,
+    "tools/_destroy.py": 90.0,  # T-101 to T-103
     "tools/_power.py": 90.0,  # T-081
     "tools/cluster.py": 90.0,
     "tools/server_status.py": 90.0,

@@ -129,6 +129,9 @@ class Scenario:
     """Mutating route answering with `UPID`; ``path`` is then the status read of that task."""
     put: str | None = None
     """Synchronous mutating route, answered with what ``build`` returns."""
+    task_method: str = "POST"
+    pre_reads: dict[str, Callable[[Plant], Any]] = field(default_factory=dict)
+    """Guest state checked before the change: route to data. Planted too, never returned."""
 
 
 def _vm_path(kind: str, tail: str) -> str:
@@ -434,6 +437,67 @@ SCENARIOS["pve_update_vm_config"] = _config_update("qemu", "vm")
 SCENARIOS["pve_update_container_config"] = _config_update("lxc", "container")
 
 
+def _stopped(p: Plant) -> Any:
+    return _x({"status": "stopped", "name": p.short, "lock": p.short, "tags": p.short})
+
+
+def _unprotected(p: Plant) -> Any:
+    return _x({"name": p.short, "hostname": p.short, "description": p.free, "digest": p.short})
+
+
+def _destructive(
+    method: str,
+    tail: str,
+    kind: str,
+    args: dict[str, Any],
+    pre_reads: dict[str, Callable[[Plant], Any]],
+) -> Scenario:
+    """A destructive tool that waits. Confirmation is left to the client (no elicitation here)."""
+    settings = {**SCENARIOS["pve_create_snapshot"].settings, "tier": "destructive"}
+    return Scenario(
+        {"node": NODE, "vmid": VMID, "wait": True, "timeout_s": 1, **args},
+        _task_path("status"),
+        _task_status,
+        has_free=True,
+        settings={**settings, "confirm_destructive": "client"},
+        task_post=f"/nodes/{NODE}/{kind}/{VMID}{tail}",
+        task_method=method,
+        pre_reads={_vm_path(kind, read): build for read, build in pre_reads.items()},
+    )
+
+
+for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
+    SCENARIOS[f"pve_delete_{_suffix}"] = _destructive(
+        "DELETE",
+        "",
+        _kind,
+        {"confirm": f"delete {_suffix} {VMID} on {NODE}"},
+        {"status/current": _stopped, "config": _unprotected},
+    )
+SCENARIOS["pve_rollback_snapshot"] = _destructive(
+    "POST",
+    "/snapshot/snap1/rollback",
+    "qemu",
+    {
+        "guest_type": "qemu",
+        "snapname": "snap1",
+        "confirm": f"rollback qemu {VMID} on {NODE} to snap1",
+    },
+    {"config": _unprotected},
+)
+SCENARIOS["pve_delete_snapshot"] = _destructive(
+    "DELETE",
+    "/snapshot/snap1",
+    "qemu",
+    {
+        "guest_type": "qemu",
+        "snapname": "snap1",
+        "confirm": f"delete snapshot snap1 of qemu {VMID} on {NODE}",
+    },
+    {},
+)
+
+
 # --------------------------------------------------------------------------- helpers
 
 
@@ -441,8 +505,10 @@ def _plant(fake: FakePVE, sc: Scenario, plants: Sequence[Plant]) -> None:
     fake.clear_injections()  # the first matching injection wins, so never stack them
     if sc.path is not None:
         fake.set_json("GET", sc.path, sc.build(plants))
+    for path, build in sc.pre_reads.items():
+        fake.set_json("GET", path, build(plants[0]))
     if sc.task_post is not None:
-        fake.set_json("POST", sc.task_post, UPID)
+        fake.set_json(sc.task_method, sc.task_post, UPID)
     if sc.put is not None:
         fake.set_json("PUT", sc.put, sc.build(plants))
 
@@ -803,4 +869,4 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)
-    assert set(fake_pve.request_paths) == {sc.path, sc.task_post, sc.put} - {None}
+    assert set(fake_pve.request_paths) == {sc.path, sc.task_post, sc.put, *sc.pre_reads} - {None}
