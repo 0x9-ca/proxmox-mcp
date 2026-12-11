@@ -146,7 +146,7 @@ def lab(tmp_path: Path) -> Lab:
     bindir.mkdir()
     for t in TOOLS:
         w = bindir / t
-        w.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{FAKE}" "$(basename "$0")" "$@"\n')
+        w.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{FAKE}" "$(basename "$0")" "$@"\n')
         w.chmod(0o755)
     root = tmp_path / "lab"
     root.mkdir()
@@ -182,9 +182,38 @@ def lab(tmp_path: Path) -> Lab:
     return Lab(root, env)
 
 
+_BUILT: dict[tuple[str, ...], tuple[Result, str, str, Path]] = {}
+
+
 def setup_ok(lab: Lab, *extra: str) -> Result:
+    """Run ``setup --yes``. A second lab in the same pristine state replays the first run's
+    outcome (state, call log, secret files) instead of re-running ~100 stub processes; the
+    stubs and the script are deterministic, so this is the same result at a fraction of the
+    time. Anything not pristine (a test that pre-seeded state or ran something) runs for real.
+    """
+    pristine = not lab.log_file.exists() and not lab.secrets.exists()
+    key = (str(SCRIPT), lab.state_file.read_text(), *extra)
+    if pristine and key in _BUILT:
+        r0, state, log, snap = _BUILT[key]
+        old_root, new_root = str(snap.parent.parent / "lab"), str(lab.root)
+        lab.state_file.write_text(state.replace(old_root, new_root))
+        lab.log_file.write_text(log.replace(old_root, new_root))
+        shutil.copytree(snap, lab.secrets)
+        return Result(
+            r0.code, r0.out.replace(old_root, new_root), r0.err.replace(old_root, new_root)
+        )
     r = lab.run("setup", "--yes", *extra)
     assert r.code == 0, r.err + r.out
+    if pristine and lab.secrets.exists():
+        snap = lab.root.parent / f"snap{len(_BUILT)}" / "secrets"
+        snap.parent.mkdir()
+        shutil.copytree(lab.secrets, snap)
+        _BUILT[key] = (
+            r,
+            lab.state_file.read_text(),
+            lab.log_file.read_text() if lab.log_file.exists() else "",
+            snap,
+        )
     return r
 
 

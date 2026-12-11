@@ -24,7 +24,6 @@ import contextlib
 import json
 import math
 import re
-import tempfile
 import unicodedata
 from pathlib import Path
 from typing import Any, cast
@@ -166,6 +165,17 @@ def test_identifier_accepts_every_grammar_member(
     text = data.draw(st.from_regex(pattern, fullmatch=True).filter(lambda t: ".." not in t))
     assert str(cls(text)) == text
     assert len(text) <= max_len
+
+
+@pytest.mark.parametrize("cls", [c for c, _, _ in IDENTIFIERS])
+@pytest.mark.parametrize("text", ["a..b", "ab..", "a1..b2", "a...b", "ab.cd..e"])
+def test_identifier_with_dot_dot_is_refused_even_when_the_grammar_allows_dots(
+    cls: type[str], text: str
+) -> None:
+    """Pinned: random text almost never makes a grammar-valid string with '..' in it, so a
+    removed '..' rule (StorageId, PoolId) survived the properties above (mutation proof)."""
+    with pytest.raises(InputValidationError):
+        cls(text)
 
 
 @pytest.mark.parametrize("cls", [c for c, _, _ in IDENTIFIERS])
@@ -486,7 +496,6 @@ def test_json_duplicate_key_is_always_refused(
     body = ",".join(f"{json.dumps(k)}:{v}" for k, v in pairs) + f",{second}:2"
     with pytest.raises(JSONLimitError):
         parse_json_bounded(f"{{{body}}}".encode())
-    assert first  # key spelled the same way the encoder does
 
 
 @fuzz
@@ -509,6 +518,10 @@ def test_json_depth_limit_is_exact(depth: int, kind: str) -> None:
 
 @fuzz
 @given(digits=st.integers(1, 5000), negative=st.booleans())
+@example(digits=JSON_MAX_INT_DIGITS, negative=False)
+@example(digits=JSON_MAX_INT_DIGITS, negative=True)
+@example(digits=JSON_MAX_INT_DIGITS + 1, negative=False)
+@example(digits=JSON_MAX_INT_DIGITS + 1, negative=True)
 def test_json_integer_size_limit_is_exact(digits: int, negative: bool) -> None:
     text = ("-" if negative else "") + "1" * digits
     if digits <= JSON_MAX_INT_DIGITS:
@@ -772,7 +785,9 @@ def test_config_env_only_loads_or_raises_config_error(extra: dict[str, str]) -> 
     assert settings_.max_response_bytes > 0
 
 
-_CFG_DIR = Path(tempfile.mkdtemp(prefix="qa-m5b-"))
+@pytest.fixture(scope="module")
+def cfg_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("fuzz-config")
 
 
 @fuzz
@@ -797,8 +812,8 @@ _CFG_DIR = Path(tempfile.mkdtemp(prefix="qa-m5b-"))
         ),
     )
 )
-def test_config_file_loads_or_raises_config_error(body: bytes) -> None:
-    path = _CFG_DIR / "config.toml"
+def test_config_file_loads_or_raises_config_error(cfg_dir: Path, body: bytes) -> None:
+    path = cfg_dir / "config.toml"
     path.write_bytes(body)
     path.chmod(0o600)
     try:

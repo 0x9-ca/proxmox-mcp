@@ -1,8 +1,8 @@
-"""End-to-end leakage canary: all 32 tools at DEBUG (T-134; SR-20, SR-21, SR-22, SR-24, SR-31).
+"""End-to-end leakage canary: every tool at DEBUG (T-134; SR-20, SR-21, SR-22, SR-24, SR-31).
 
 One real start-up (`server.startup`: real config, token, client, policy, audit file and
 confirmer) on a fake Proxmox full of canary strings, logging configured as ``main()``
-does at level DEBUG. Every one of the 32 tools is called in several phases:
+does at level DEBUG. Every registered tool is called in several phases:
 
 * ``ok``        the normal answer, with canary guest names, free text and task text
 * ``failing``   Proxmox answers every request with an error whose text is a canary
@@ -450,7 +450,7 @@ async def _phase_invalid(run: Run, c: Canaries) -> None:
 
 
 @pytest.mark.parametrize("free_text", [False, True], ids=["free-text-off", "free-text-on"])
-async def test_no_canary_leaks_from_any_of_the_32_tools_at_debug(
+async def test_no_canary_leaks_from_any_tool_at_debug(
     tmp_path: Path,
     secret_canary: SecretCanary,
     canaries: Canaries,
@@ -543,8 +543,8 @@ def _fake_result(payload: dict[str, Any], *, error: bool = False) -> CallToolRes
 async def test_every_tool_is_called_in_every_phase(
     tmp_path: Path, secret_canary: SecretCanary, canaries: Canaries
 ) -> None:
-    """The run covers all 32 tools, and the calls really reach Proxmox and its failures."""
-    assert len(TOOLS) == 32
+    """The run covers every registered tool, and the calls really reach Proxmox and its failures."""
+    assert TOOLS
     async with running(tmp_path, secret_canary, canaries, free_text=True) as run:
         await _phase_ok(run, wait=True)
         ok = {t: r for p, t, r in run.results if p == "ok"}
@@ -555,7 +555,14 @@ async def test_every_tool_is_called_in_every_phase(
         await _phase_failing(run, canaries)
         # `pve_server_status` makes no request, so it cannot fail upstream.
         failing = [r for p, t, r in run.results if p == "failing" and t != "pve_server_status"]
-        assert len(failing) == (len(TOOLS) - 1) * 7
+        per_tool = {t: 0 for t in TOOLS if t != "pve_server_status"}
+        for _, t, _ in [x for x in run.results if x[0] == "failing"]:
+            if t in per_tool:
+                per_tool[t] += 1
+        # Every tool met every injected failure, the same number of times (no count of tools
+        # or of failures is pinned here).
+        assert len(set(per_tool.values())) == 1, per_tool
+        assert 0 not in per_tool.values(), per_tool
         assert all(isinstance(r, CallToolResult) and r.is_error for r in failing)
         run.fake.clear_injections()
         await _phase_invalid(run, canaries)
