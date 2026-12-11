@@ -387,21 +387,15 @@ async def test_empty_list(harness: HarnessFactory, fake_pve: FakePVE) -> None:
     assert (out["snapshots"], out["total"], out["truncated"]) == ([], 0, False)
 
 
-async def test_duplicate_current_entries_are_tolerated_and_flagged_by_exact_name(
+async def test_duplicate_current_beyond_the_list_cap_is_refused(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
+    """T65-2: the whole answer is checked, not only the rows that would be returned."""
     rows = [{"name": "current"}, {"name": "snap_a"}, {"name": "current"}]
     fake_pve.set_json("GET", _path("qemu", 100), rows)
-    hn = harness()
-    out = hn.ok(await hn.call("pve_list_snapshots", _args()))
-    # The product has no duplicate guard: it is tolerated, the rows are returned as sent and only
-    # the exact name "current" is flagged. (The old "s" row was an invalid name, so the previous
-    # version of this test passed on the wrong error.)
-    assert [(s["name"], s["is_current"]) for s in out["snapshots"]] == [
-        ("current", True),
-        ("snap_a", False),
-        ("current", True),
-    ]
+    hn = harness(max_list_items=1)
+    res = await hn.call("pve_list_snapshots", _args())
+    assert hn.error_code(res) == "upstream_invalid_data"
 
 
 # ---------------------------------------------------------------- cap, shapes, hostile data

@@ -7,6 +7,7 @@
           "description": "The ``type = cluster`` entry. Absent on a standalone node.",
           "properties": {
             "name": {
+              "maxLength": 128,
               "title": "Name",
               "type": "string"
             },
@@ -48,6 +49,7 @@
             "ip": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -60,6 +62,7 @@
             "level": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -82,6 +85,7 @@
               "title": "Local"
             },
             "name": {
+              "maxLength": 128,
               "title": "Name",
               "type": "string"
             },
@@ -169,6 +173,7 @@
             "arch": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -194,6 +199,7 @@
             "cpulimit": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -219,6 +225,7 @@
             "digest": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -239,6 +246,7 @@
             "features": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -251,6 +259,7 @@
             "hostname": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -263,6 +272,7 @@
             "lock": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -294,6 +304,7 @@
               "type": "array"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
@@ -312,6 +323,7 @@
             "ostype": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -336,6 +348,7 @@
             "startup": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -360,8 +373,10 @@
             },
             "tags": {
               "items": {
+                "maxLength": 128,
                 "type": "string"
               },
+              "maxItems": 64,
               "title": "Tags",
               "type": "array"
             },
@@ -417,6 +432,7 @@
             "description": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -433,10 +449,12 @@
         "DiskRecord": {
           "properties": {
             "slot": {
+              "maxLength": 128,
               "title": "Slot",
               "type": "string"
             },
             "spec": {
+              "maxLength": 256,
               "title": "Spec",
               "type": "string"
             }
@@ -454,6 +472,7 @@
             "bridge": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -478,6 +497,7 @@
             "gw": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -490,6 +510,7 @@
             "gw6": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -502,6 +523,7 @@
             "ip": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -514,6 +536,7 @@
             "ip6": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -538,6 +561,7 @@
             "mtu": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -550,6 +574,7 @@
             "name": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -562,6 +587,7 @@
             "rate": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -572,12 +598,14 @@
               "title": "Rate"
             },
             "slot": {
+              "maxLength": 128,
               "title": "Slot",
               "type": "string"
             },
             "tag": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -590,6 +618,7 @@
             "type": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -697,6 +726,7 @@
             "lock": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -761,6 +791,7 @@
             "name": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -797,12 +828,14 @@
               "title": "Netout"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -827,8 +860,10 @@
             },
             "tags": {
               "items": {
+                "maxLength": 128,
                 "type": "string"
               },
+              "maxItems": 64,
               "title": "Tags",
               "type": "array"
             },
@@ -921,6 +956,7 @@
             "mhz": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -933,6 +969,7 @@
             "model": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1079,6 +1116,7 @@
             "kversion": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1116,12 +1154,14 @@
               "default": null
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
             "pveversion": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1222,10 +1262,12 @@
         "TaskLogTask": {
           "properties": {
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
             "upid": {
+              "maxLength": 256,
               "title": "Upid",
               "type": "string"
             }
@@ -1240,6 +1282,7 @@
         "TaskLogText": {
           "properties": {
             "text": {
+              "maxLength": 2048,
               "title": "Text",
               "type": "string"
             }
@@ -1327,6 +1370,7 @@
             "exitstatus": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1339,6 +1383,7 @@
             "id": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1349,6 +1394,7 @@
               "title": "Id"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
@@ -1394,6 +1440,7 @@
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1406,6 +1453,7 @@
             "type": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1416,12 +1464,14 @@
               "title": "Type"
             },
             "upid": {
+              "maxLength": 256,
               "title": "Upid",
               "type": "string"
             },
             "user": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1463,10 +1513,12 @@
         "DiskRecord": {
           "properties": {
             "slot": {
+              "maxLength": 128,
               "title": "Slot",
               "type": "string"
             },
             "spec": {
+              "maxLength": 256,
               "title": "Spec",
               "type": "string"
             }
@@ -1483,6 +1535,7 @@
             "gw": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1495,6 +1548,7 @@
             "gw6": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1507,6 +1561,7 @@
             "ip": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1519,6 +1574,7 @@
             "ip6": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1529,6 +1585,7 @@
               "title": "Ip6"
             },
             "slot": {
+              "maxLength": 128,
               "title": "Slot",
               "type": "string"
             }
@@ -1545,6 +1602,7 @@
             "bridge": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1581,6 +1639,7 @@
             "model": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1593,6 +1652,7 @@
             "mtu": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1605,6 +1665,7 @@
             "rate": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1615,12 +1676,14 @@
               "title": "Rate"
             },
             "slot": {
+              "maxLength": 128,
               "title": "Slot",
               "type": "string"
             },
             "tag": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1642,6 +1705,7 @@
             "agent": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1654,6 +1718,7 @@
             "arch": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1679,6 +1744,7 @@
             "bios": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1691,6 +1757,7 @@
             "boot": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1703,6 +1770,7 @@
             "bootdisk": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1728,6 +1796,7 @@
             "cpu": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1740,6 +1809,7 @@
             "cpulimit": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1765,6 +1835,7 @@
             "digest": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1793,6 +1864,7 @@
             "lock": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1805,6 +1877,7 @@
             "machine": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1817,6 +1890,7 @@
             "memory": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1829,6 +1903,7 @@
             "name": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -1847,6 +1922,7 @@
               "type": "array"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
@@ -1877,6 +1953,7 @@
             "ostype": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1901,6 +1978,7 @@
             "scsihw": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1926,6 +2004,7 @@
             "startup": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -1937,8 +2016,10 @@
             },
             "tags": {
               "items": {
+                "maxLength": 128,
                 "type": "string"
               },
+              "maxItems": 64,
               "title": "Tags",
               "type": "array"
             },
@@ -1981,6 +2062,7 @@
             "vga": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2007,6 +2089,7 @@
             "description": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -2149,6 +2232,7 @@
             "lock": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2200,6 +2284,7 @@
             "name": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -2236,12 +2321,14 @@
               "title": "Netout"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
             "qmpstatus": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2254,6 +2341,7 @@
             "running_machine": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2266,6 +2354,7 @@
             "running_qemu": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2278,6 +2367,7 @@
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2289,8 +2379,10 @@
             },
             "tags": {
               "items": {
+                "maxLength": 128,
                 "type": "string"
               },
+              "maxItems": 64,
               "title": "Tags",
               "type": "array"
             },
@@ -2396,6 +2488,7 @@
             "lock": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2447,6 +2540,7 @@
             "name": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -2459,6 +2553,7 @@
             "node": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -2471,6 +2566,7 @@
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2482,8 +2578,10 @@
             },
             "tags": {
               "items": {
+                "maxLength": 128,
                 "type": "string"
               },
+              "maxItems": 64,
               "title": "Tags",
               "type": "array"
             },
@@ -2591,6 +2689,7 @@
             "level": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2653,12 +2752,14 @@
               "title": "Mem"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2732,12 +2833,14 @@
               "type": "boolean"
             },
             "name": {
+              "maxLength": 128,
               "title": "Name",
               "type": "string"
             },
             "parent": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -2807,6 +2910,7 @@
             "description": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -2886,6 +2990,7 @@
             "content": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2920,6 +3025,7 @@
               "title": "Shared"
             },
             "storage": {
+              "maxLength": 128,
               "title": "Storage",
               "type": "string"
             },
@@ -2939,6 +3045,7 @@
             "type": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -2997,6 +3104,7 @@
             "comment": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -3051,6 +3159,7 @@
             "notes": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -3069,6 +3178,7 @@
             "content": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3094,6 +3204,7 @@
             "format": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3166,6 +3277,7 @@
               "title": "Vmid"
             },
             "volid": {
+              "maxLength": 256,
               "title": "Volid",
               "type": "string"
             }
@@ -3231,6 +3343,7 @@
             "id": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3241,6 +3354,7 @@
               "title": "Id"
             },
             "node": {
+              "maxLength": 128,
               "title": "Node",
               "type": "string"
             },
@@ -3286,6 +3400,7 @@
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3298,6 +3413,7 @@
             "type": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3308,12 +3424,14 @@
               "title": "Type"
             },
             "upid": {
+              "maxLength": 256,
               "title": "Upid",
               "type": "string"
             },
             "user": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3411,6 +3529,7 @@
             "lock": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3462,6 +3581,7 @@
             "name": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -3474,6 +3594,7 @@
             "node": {
               "anyOf": [
                 {
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -3486,6 +3607,7 @@
             "status": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3497,8 +3619,10 @@
             },
             "tags": {
               "items": {
+                "maxLength": 128,
                 "type": "string"
               },
+              "maxItems": 64,
               "title": "Tags",
               "type": "array"
             },
@@ -3684,6 +3808,7 @@
             "pve_version": {
               "anyOf": [
                 {
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3694,6 +3819,7 @@
               "title": "Pve Version"
             },
             "version": {
+              "maxLength": 256,
               "title": "Version",
               "type": "string"
             }

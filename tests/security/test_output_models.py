@@ -18,10 +18,9 @@ The invariant tests below check the golden against rules written out in this fil
 independently of ``src/``, so a bad model cannot be approved by regenerating.
 Each checker has a self-test on synthetic schemas, so it is known to be able to fail.
 
-Open finding: the string caps live in ``BeforeValidator`` callables, which
-``model_json_schema()`` cannot express, so no string property carries ``maxLength``
-(SR-23/SR-25 want it visible in the snapshot). That test is a strict xfail until a
-cap is added to the schema (``Field(max_length=...)`` next to the validator).
+The caps are enforced by ``BeforeValidator`` callables, which ``model_json_schema()``
+cannot express, so each sanitizing type also declares ``Field(max_length=...)`` to make
+the cap visible in the snapshot (T65-10, SR-23/SR-25).
 """
 
 from __future__ import annotations
@@ -310,15 +309,6 @@ def test_no_open_objects() -> None:
     assert not problems, "\n".join(problems)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "T65-5 finding: string caps are BeforeValidator-only, so model_json_schema() has no "
-        "maxLength/maxItems on strings and tag lists; the cap is invisible to the snapshot. "
-        "Fix: add Field(max_length=...) to NameStr/ShortStr/FreeTextStr/TagList, then remove "
-        "this marker."
-    ),
-)
 def test_every_string_and_array_has_a_cap() -> None:
     """SR-23/SR-25: every string has maxLength and every array has maxItems."""
     problems = _run(check_string_caps)

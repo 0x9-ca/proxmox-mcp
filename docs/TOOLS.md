@@ -375,7 +375,8 @@ Snapshots of one guest, QEMU or LXC.
 - **Output:** `snapshots`, `total`, `truncated`. Each: `name`, `is_current`,
   `parent`, `snaptime`, `vmstate`, `running`. The entry Proxmox calls
   `current` is the live state, not a snapshot; it is returned with
-  `is_current: true`.
+  `is_current: true`. An answer with two such entries is refused as invalid
+  upstream data.
 - **Caps:** `max_list_items`.
 - **Free text:** `untrusted_text.description`, only when
   `include_untrusted_text` is on.

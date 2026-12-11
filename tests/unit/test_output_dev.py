@@ -781,3 +781,11 @@ def test_ob1_model_validator_rejected() -> None:
             @classmethod
             def _v(cls, data: Any) -> Any:
                 return data
+
+
+def test_ob1_tag_validator_needs_the_capped_item_type() -> None:
+    """T65-10: a tag list without the per-item cap would hide it from the schema."""
+    validator = get_args(TagList)[1]
+    uncapped = Annotated[list[str], validator]
+    with pytest.raises(TypeError, match="capped list"):
+        _model(UntrustedRecord, {"__annotations__": {"tags": uncapped}})
