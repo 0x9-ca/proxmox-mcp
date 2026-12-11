@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import os
-import pickle
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -30,7 +29,7 @@ from proxmox_mcp.auth import (
     load_api_token,
     read_secret_file,
 )
-from proxmox_mcp.errors import ConfigError, ProxmoxMCPError
+from proxmox_mcp.errors import ConfigError, ProxmoxMCPError, TokenRefused
 
 TOKEN_ID = "mcp@pve!qa-canary"  # noqa: S105 - token ID, not a secret
 
@@ -130,6 +129,8 @@ def test_allowed_modes(tmp_path: Path, secret_canary: SecretCanary, mode: int) -
         0o200,
         0o610,
         0o601,
+        0o620,
+        0o602,
         0o440,
         0o4600,
         0o2600,
@@ -518,7 +519,7 @@ def test_file_source_does_not_log_secret(
     ],
 )
 def test_root_at_pam_refused_in_any_case(token_id: str) -> None:
-    with pytest.raises(ConfigError, match="root@pam"):
+    with pytest.raises(TokenRefused):
         TokenId(token_id)
 
 
@@ -623,6 +624,24 @@ def test_api_token_never_shows_secret(secret_canary: SecretCanary) -> None:
     )
 
 
+def test_loaded_token_never_shows_secret(tmp_path: Path, secret_canary: SecretCanary) -> None:
+    """A token loaded from a secret file shows no secret via any view, SecretStr included."""
+    token = load_api_token(TOKEN_ID, secret_canary.write_secret_file(tmp_path), environ={})
+    assert_no_leak(
+        secret_canary,
+        token,
+        repr(token),
+        str(token),
+        f"{token}",
+        f"{token!r}",
+        token.model_dump(mode="json"),
+        token.model_dump_json(),
+        repr(token.secret),
+        str(token.secret),
+        f"{token.secret}",
+    )
+
+
 def test_api_token_is_frozen(secret_canary: SecretCanary) -> None:
     token = ApiToken(token_id=TokenId(TOKEN_ID), secret=SecretStr(secret_canary.secret))
     with pytest.raises(ValidationError):
@@ -650,10 +669,8 @@ def test_api_token_rejects_root_at_pam_via_model(secret_canary: SecretCanary) ->
         ApiToken.model_validate({"token_id": "ROOT@pam!mcp", "secret": secret_canary.secret})
 
 
-def test_pickle_is_the_only_way_out(secret_canary: SecretCanary) -> None:
-    """Documented residual: pickling holds the secret; nothing in src/ pickles."""
-    token = ApiToken(token_id=TokenId(TOKEN_ID), secret=SecretStr(secret_canary.secret))
-    assert secret_canary.secret.encode() in pickle.dumps(token)
+def test_nothing_in_src_pickles() -> None:
+    """Pickling would carry the secret out of the process; no module under src/ may use it."""
     src = Path(auth.__file__).resolve().parent
     hits = [p.name for p in src.rglob("*.py") if "pickle" in p.read_text(encoding="utf-8")]
     assert hits == []

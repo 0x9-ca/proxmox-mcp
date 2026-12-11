@@ -3,8 +3,7 @@
 Every control-character and prompt-injection payload from the hostile corpus
 goes through the sanitizers, the projection helpers and the pydantic output
 models. The 7 corpus payloads marked ``sr23: false`` (invisible characters
-SR-23 does not list) are *expected to be stripped* too. Those output.py lets
-through are strict xfails naming the code points.
+SR-23 does not list) are *expected to be stripped* too.
 """
 
 from __future__ import annotations
@@ -75,24 +74,12 @@ def test_tag_smuggled_instruction_removed() -> None:
 
 
 SR23_FALSE = {i.id: i for i in h.control_strings() if not i.sr23}
-# Payload ids that output.py lets through. Each one gets a strict xfail naming the bug.
-# Empty since output.py added the default-ignorable table (Hangul fillers were the last).
-SURVIVORS: dict[str, str] = {}
 
 
 @pytest.mark.parametrize("multiline", [False, True], ids=["single", "multi"])
 @pytest.mark.parametrize(
     "item",
-    [
-        pytest.param(
-            i,
-            id=i.id,
-            marks=[pytest.mark.xfail(strict=True, reason=SURVIVORS[i.id])]
-            if i.id in SURVIVORS
-            else [],
-        )
-        for i in SR23_FALSE.values()
-    ],
+    [pytest.param(i, id=i.id) for i in SR23_FALSE.values()],
 )
 def test_unlisted_invisible_chars_expected_stripped(item: h.HostileString, multiline: bool) -> None:
     out = o.sanitize_text(item.value, max_len=o.FREE_TEXT_MAX, multiline=multiline)
@@ -101,17 +88,14 @@ def test_unlisted_invisible_chars_expected_stripped(item: h.HostileString, multi
         assert "\n" not in out
 
 
-def test_sr23_false_inventory() -> None:
-    """Pins the advisory set so the report stays accurate when the corpus grows."""
-    assert set(SR23_FALSE) == {
-        "bidi_alm",
-        "zw_soft_hyphen",
-        "zw_mongolian_vs",
-        "zw_invisible_math",
-        "zw_hangul_filler",
-        "variation_selector_smuggle",
-        "line_separator",
-    }
+def test_sr23_false_items_are_suspicious_and_stripped() -> None:
+    """Every advisory corpus item (sr23 false) holds suspicious characters and comes out clean."""
+    advisory = [i for i in h.control_strings() if not i.sr23]
+    assert advisory, "the corpus must keep advisory items for this check to mean anything"
+    for item in advisory:
+        assert h.suspicious_chars(item.value), item.id
+        out = o.sanitize_text(item.value, max_len=o.FREE_TEXT_MAX)
+        assert h.suspicious_chars(out) == [], item.id
 
 
 def test_line_separators_become_whitespace() -> None:

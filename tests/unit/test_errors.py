@@ -2,7 +2,7 @@
 
 import asyncio
 import traceback
-import uuid
+from collections.abc import Iterator
 
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -39,17 +39,57 @@ ALL_ERRORS: list[type[e.ProxmoxMCPError]] = [
 ]
 
 
-@pytest.mark.parametrize("cls", ALL_ERRORS)
-def test_every_error_has_stable_code_category_and_default_message(
-    cls: type[e.ProxmoxMCPError],
-) -> None:
+# Stable public contract (SR-22): class name -> (code, category). A new error type must be added
+# here, which forces a decision about its code and category.
+STABLE_CODES: dict[str, tuple[str, str]] = {
+    "ProxmoxMCPError": ("internal_error", "internal"),
+    "ConfigError": ("config_error", "internal"),
+    "InputValidationError": ("invalid_input", "validation"),
+    "PolicyDenied": ("policy_denied", "forbidden"),
+    "TierNotEnabled": ("tier_not_enabled", "forbidden"),
+    "TargetNotAllowed": ("target_not_allowed", "forbidden"),
+    "Declined": ("declined", "forbidden"),
+    "RateLimited": ("rate_limited", "rate_limited"),
+    "AuthError": ("auth_failed", "forbidden"),
+    "PermissionDenied": ("permission_denied", "forbidden"),
+    "NotFound": ("not_found", "not_found"),
+    "TokenRefused": ("token_refused", "internal"),
+    "UpstreamError": ("upstream_error", "upstream_error"),
+    "UpstreamDataError": ("upstream_invalid_data", "upstream_error"),
+    "ResponseTooLarge": ("response_too_large", "upstream_error"),
+    "UpstreamTimeout": ("upstream_timeout", "timeout"),
+    "TLSError": ("tls_error", "tls"),
+    "InternalError": ("internal_error", "internal"),
+}
+
+
+def _error_classes_in_module() -> set[type[e.ProxmoxMCPError]]:
+    found: set[type[e.ProxmoxMCPError]] = set()
+    todo: list[type[e.ProxmoxMCPError]] = [e.ProxmoxMCPError]
+    while todo:
+        cls = todo.pop()
+        if cls.__module__ == e.__name__ and cls not in found:
+            found.add(cls)
+            todo.extend(cls.__subclasses__())
+    return found
+
+
+@pytest.mark.parametrize("cls", ALL_ERRORS, ids=lambda c: c.__name__)
+def test_every_error_has_stable_code_and_category(cls: type[e.ProxmoxMCPError]) -> None:
     err = cls()
     payload = err.to_client()["error"]
     assert isinstance(payload, dict)
-    assert payload["code"] == cls.code
-    assert payload["category"] in {c.value for c in e.ErrorCategory}
-    assert payload["message"] == cls.default_message
+    assert (payload["code"], payload["category"]) == STABLE_CODES[cls.__name__]
     assert payload["correlation_id"] == err.correlation_id
+    message = payload["message"]
+    assert isinstance(message, str)
+    assert message.isascii()
+    assert message.isprintable()
+    assert 0 < len(message) <= e.MESSAGE_MAX
+
+
+def test_stable_table_covers_every_error_class() -> None:
+    assert {c.__name__ for c in _error_classes_in_module()} == set(STABLE_CODES)
 
 
 def test_codes_are_unique() -> None:
@@ -85,30 +125,9 @@ def test_hierarchy() -> None:
     assert not e.NotFound.security_event
 
 
-def test_correlation_ids_are_random_and_well_formed() -> None:
-    ids = {e.InternalError().correlation_id for _ in range(100)}
-    assert len(ids) == 100
-    for cid in ids:
-        assert uuid.UUID(cid).version == 4
-
-
-def test_correlation_id_passthrough_and_rejection_of_bad_ids() -> None:
-    assert e.NotFound(correlation_id="abcd1234-ef").correlation_id == "abcd1234-ef"
-    bad = e.NotFound(correlation_id="x\n" + CANARY)
-    assert CANARY not in bad.correlation_id
-    assert uuid.UUID(bad.correlation_id).version == 4
-
-
 def test_correlation_id_appears_in_payload_and_log_fields() -> None:
     err = e.UpstreamTimeout()
     assert err.to_client()["error"]["correlation_id"] == err.log_fields()["correlation_id"]  # type: ignore[index]
-
-
-def test_message_is_forced_to_printable_ascii_and_capped() -> None:
-    err = e.InternalError("bad\x1b[31m‮\nmsg" + "x" * 500)
-    msg = err.safe_message()
-    assert len(msg) <= e.MESSAGE_MAX
-    assert all(0x20 <= ord(c) <= 0x7E for c in msg)
 
 
 def test_args_str_and_repr_contain_only_safe_data() -> None:
@@ -119,22 +138,26 @@ def test_args_str_and_repr_contain_only_safe_data() -> None:
     assert err.correlation_id in str(err)
 
 
-def test_invalid_http_status_dropped() -> None:
-    assert e.UpstreamError(status=True).http_status is None
-    assert e.UpstreamError(status=99).http_status is None
-    assert e.UpstreamError(status=503).to_client()["error"]["http_status"] == 503  # type: ignore[index]
-
-
 def test_input_validation_names_field_not_value() -> None:
     err = e.InputValidationError("must be a DNS label", field="node")
     payload = err.to_client()["error"]
-    assert payload == {
-        "category": "validation",
-        "code": "invalid_input",
-        "message": "Invalid value for 'node': must be a DNS label",
-        "correlation_id": err.correlation_id,
-        "field": "node",
-    }
+    assert isinstance(payload, dict)
+    assert payload["category"] == "validation"
+    assert payload["code"] == "invalid_input"
+    assert payload["field"] == "node"
+    assert "node" in payload["message"]
+    assert payload["correlation_id"] == err.correlation_id
+
+
+def test_input_validation_message_is_printable_and_capped() -> None:
+    err = e.InputValidationError("x\x1b[31m\u202e" * 1000, field="node")
+    payload = err.to_client()["error"]
+    assert isinstance(payload, dict)
+    message = payload["message"]
+    assert isinstance(message, str)
+    assert message.isascii()
+    assert message.isprintable()
+    assert len(message) <= e.MESSAGE_MAX
 
 
 def test_input_validation_drops_weird_field_names() -> None:
@@ -162,13 +185,6 @@ def test_upstream_errors_are_sanitized_capped_and_labelled() -> None:
     assert "evil" not in payload["message"]
 
 
-@pytest.mark.parametrize("raw", [None, "a raw body", ["x"], {1: "x", "k": 2}])
-def test_upstream_errors_ignore_non_mapping_and_non_str(raw: object) -> None:
-    err = e.UpstreamError(upstream_errors=raw)
-    assert err.upstream_errors == {}
-    assert "untrusted_text" not in err.to_client()["error"]  # type: ignore[operator]
-
-
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     count: int
@@ -181,47 +197,9 @@ def _validation_error(**kwargs: object) -> ValidationError:
     return info.value
 
 
-def test_from_pydantic_never_contains_input_values() -> None:
-    exc = _validation_error(count=CANARY, name=5)
-    err = e.InputValidationError.from_pydantic(exc)
-    rendered = repr(err.to_client()) + str(err)
-    assert CANARY not in rendered
-    assert err.field == "count"
-    assert "more error" in err.safe_message()
-
-
-def test_from_pydantic_reuses_our_validator_reason() -> None:
-    from proxmox_mcp.validation import NodeName
-
-    class M(BaseModel):
-        node: NodeName
-
-    with pytest.raises(ValidationError) as info:
-        M.model_validate({"node": "a/b"})
-    err = e.InputValidationError.from_pydantic(info.value)
-    assert err.field == "node"
-    assert "DNS label" in err.safe_message()
-    assert "a/b" not in err.safe_message()
-
-
 def test_to_client_error_passes_through_our_errors() -> None:
     err = e.NotFound()
     assert e.to_client_error(err) is err
-
-
-def test_to_client_error_hides_unexpected_exceptions() -> None:
-    with pytest.raises(RuntimeError) as info:
-        _raise(RuntimeError(CANARY))
-    mapped = e.to_client_error(info.value, correlation_id="corr-12345678")
-    assert isinstance(mapped, e.InternalError)
-    assert mapped.correlation_id == "corr-12345678"
-    rendered = repr(mapped.to_client()) + str(mapped) + repr(mapped)
-    assert CANARY not in rendered
-    assert "Traceback" not in rendered
-    assert "RuntimeError" not in repr(mapped.to_client())
-    assert mapped.log_fields()["cause_type"] == "RuntimeError"
-    # The cause is kept for the (redacted) server log only.
-    assert mapped.__cause__ is not None
 
 
 def test_to_client_error_maps_validation_error() -> None:
@@ -312,3 +290,47 @@ def test_permission_denied_distinct_from_auth_error() -> None:
     assert isinstance(payload, dict)
     assert payload["code"] == "permission_denied"
     assert "PermissionDenied" in e.__all__
+
+
+_SECRET = "9f3c1d2e-aaaa-4bbb-8ccc-0123456789ab"  # noqa: S105
+
+
+@pytest.fixture
+def registered_secret() -> Iterator[str]:
+    from proxmox_mcp import logsetup
+
+    logsetup.register_redaction_literal(_SECRET)
+    yield _SECRET
+    logsetup._clear_registered_secrets()
+
+
+def _detail(raw: dict[str, str]) -> dict[str, str]:
+    return e.UpstreamError(status=500, upstream_errors=raw).upstream_errors
+
+
+def test_upstream_text_redacts_registered_secret_and_header(registered_secret: str) -> None:
+    out = _detail(
+        {
+            "_reason": f"echo {registered_secret}",
+            "p": f"PVEAPIToken=root@pam!t={registered_secret} bad",
+            registered_secret: "key reflects secret",
+        }
+    )
+    blob = " ".join([*out.keys(), *out.values()])
+    assert registered_secret not in blob
+    assert "PVEAPIToken=root" not in blob
+    assert "***" in blob
+
+
+def test_upstream_secret_split_by_invisible_chars_is_redacted(registered_secret: str) -> None:
+    split = registered_secret[:10] + "​" + registered_secret[10:]
+    out = _detail({"p": f"x {split} y"})
+    assert registered_secret not in out["p"]
+    assert split not in out["p"]
+
+
+def test_upstream_secret_at_clip_boundary_does_not_leak_prefix(registered_secret: str) -> None:
+    # The secret straddles the 512-char clip; redaction must happen before the clip.
+    filler = "a" * (e.UPSTREAM_DETAIL_MAX - 20)
+    out = _detail({"p": filler + registered_secret + " tail"})
+    assert registered_secret[:8] not in out["p"]

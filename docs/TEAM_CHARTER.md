@@ -11,12 +11,17 @@ MCP servers are thin, permissive wrappers; this one must not be.
 - **Security Engineer**: owns `docs/security/` (threat model, security
   requirements `SR-xx`), reviews all code, has veto on merges.
 - **Developers**: implement tasks from `docs/TASKS.md`.
+- **QA Lead**: keeps the QA team in line. Audits every test for being vacuous,
+  brittle or irrelevant, records each finding and its reason in
+  `docs/qa/TEST_AUDIT.md`, deletes tests that cannot be rewritten, assigns the
+  rest to QA workers (via the manager), and re-reviews rewrites until each
+  finding is closed. Reviews new QA branches before merge.
 - **QA**: owns `tests/`, writes unit/integration/negative/security tests.
 - **Technical Writer**: owns `README.md`, `docs/` user docs, `SECURITY.md`.
 
 ## Baseline technical decisions (manager-set; change only via manager)
 - Python 3.12+, managed with `uv`; deps pinned via `uv.lock`.
-- Official `mcp` Python SDK, `httpx` (async) for HTTP, `pydantic` v2 for
+- Official `mcp` Python SDK, `httpx2` (async) for HTTP (D-03), `pydantic` v2 for
   validation/config. Minimal dependency footprint — every new dependency
   needs a justification in `docs/DEPENDENCIES.md`.
 - Layout: `src/proxmox_mcp/`, `tests/`, `docs/`.
@@ -47,7 +52,7 @@ MCP servers are thin, permissive wrappers; this one must not be.
 
 ## Working rules
 - Read this charter, `docs/TASKS.md`, and `docs/security/` before working.
-- Update the task status in `docs/TASKS.md` when you start/finish a task.
+- Report task status to the manager; only the PM edits `docs/TASKS.md` (D-02).
 - Do not commit; the manager commits after review.
 
 ## Decision log
@@ -117,3 +122,18 @@ MCP servers are thin, permissive wrappers; this one must not be.
 - Grep gates G-1..G-6 fixed; structurally, `httpx2` may be imported only in `client.py`. Client re-checks `type(req) is PreparedRequest` and `is_registered` at send time.
 
 **D-12 (2026-12-10) — M1 closed.** Security gate T-030 PASS, T-031/T-032 PASS-WITH-FINDINGS with blockers CL-1 and PC-1 fixed and verified by `make check` (3761 passed). Carried to M2: P-1 (pre_mutation hooks must append, before T-084/T-093/T-100), duplicate startup warnings, earlier env-secret scrub, `wakeonlan` denylist entry. Carried to T-135: PVE 9 `PVEAuditor` + `VM.GuestAgent.Audit`, unusual ACL paths, LXC rollback `start=0`.
+
+**D-13 (2026-12-10) — git workflow (user direction):**
+- `main` only receives milestone merges after the Security gate passes and `make check` is green.
+- Each milestone has an integration branch (`m2`, `m3`, ...) cut from `main`.
+- **Each agent works in its own git worktree on its own branch**, named `<milestone>-T-xxx-short-desc` (e.g. `m2-T-053-storage-tools`; a `m2/...` name is impossible while the `m2` branch exists), cut from the current integration branch. No more shared working tree.
+- Agents **commit** their own work: small, logical commits; imperative subject ≤ 72 chars referencing the task ID (`T-053: add pve_list_storage`); body says what/why and lists SRs touched; end with the `Co-Authored-By:` attribution trailer the agent's harness specifies (plain `Co-Authored-By: Claude <noreply@anthropic.com>` if it specifies none); the manager does not rewrite commits to change trailers. Never commit secrets, `.coverage`, caches or scratch files. Never `git push`, never force-push, never rewrite shared history, never edit git config.
+- Before reporting done: rebase on the latest integration branch, run `make check` in the worktree, and report the branch name and head commit.
+- The manager reviews and merges task branches into the integration branch (`--no-ff`), resolving conflicts, and is the only one who pushes. The integration branch is pushed to GitHub after each merge (user direction).
+- Security reviews happen on the task branch (or integration branch for milestone gates).
+
+**D-14 (2026-12-10) — optional node targets:** policy must support optional targets (`NodeName | None`): when the argument is given, the allowlist check runs in policy before the handler; when absent, list results are filtered by `filter_by_allowlist`. Handler-local `node_allowed` checks in `qemu_read`/`lxc_read` are replaced once policy supports this (follow-up task, before T-065). MAC addresses are never returned by v1 read tools.
+
+**D-15 (2026-12-10) — QA Lead and test audit (user direction):** a QA Lead role audits the whole suite. A test is *vacuous* if it cannot fail for a real defect (asserts nothing meaningful, asserts on its own mocks, always-true conditions, tautological parametrization); *brittle* if it fails on harmless change (exact message/ordering/count/timing coupling, private internals, hard-coded registry sizes); *irrelevant* if it tests nothing in this project's contract or duplicates another test exactly. Every finding is recorded in `docs/qa/TEST_AUDIT.md` with file, test, category, reason and resolution (deleted / rewritten in commit X). Deletion is allowed only when the test cannot be rewritten into a useful one and the behaviour is covered elsewhere or worthless; security-relevant tests (SR-xx, hostile corpus, canary, egress) are rewritten, never just deleted, and per-module coverage gates must still pass. Task branches: `m2-T-079-qa-audit-*`.
+
+**D-16 (2026-12-11) — M2 closed:** the read-only tier passed the M2 security gate (T-065, `docs/security/reviews/T-065.md`: PASS after T65-1/T65-5/T65-6 were fixed). The test audit T-079 (D-15) is complete (`docs/qa/TEST_AUDIT.md`). Carried into M3: Security follow-ups T65-2 (duplicate `current` snapshot), T65-3 (task `exitstatus` text, before `pve_wait_for_task`), T65-4 (duplicate JSON keys), T65-7 (`locate_guest` ambiguity, before the first mutating tool), T65-8, T65-9, T65-10 (schema-visible caps, before M3 mutation outputs); QA's 7-item M3 re-check list in TEST_AUDIT.md; test-infra WP-INF-1 (shared `harness` fixture) and WP-INF-2 (FakePVE shadowed-injection guard).

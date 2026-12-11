@@ -84,7 +84,7 @@ Grant on the narrowest path that works (SR-35):
 | `/vms/<vmid>` | a single guest | Fine for a handful of guests; one ACL line per guest. |
 | `/nodes/<node>` | node status, the node's task list | Needed for `Sys.Audit` (node status, other users' tasks). One line per node. |
 | `/storage/<storeid>` | one storage | `Datastore.Audit` to list storage and content. One line per storage. |
-| `/vms`, `/storage`, `/` | everything | Avoid. `Sys.Audit` on `/` exposes cluster and access configuration. |
+| `/vms`, `/storage`, `/` | everything | Avoid. `Sys.Audit` on `/` exposes cluster and access configuration, and the server refuses to start with it (section 12). |
 
 A pool is easiest to maintain: adding a guest to the pool brings it into
 scope, and removing it takes it out. Only an account with `Pool.Allocate`
@@ -293,11 +293,11 @@ the pool's members. `Sys.Audit` should appear only on `/nodes/<node>`.
 Nothing should appear on `/`, `/vms`, `/storage` or `/access`.
 
 The server runs the same check at startup (`GET /access/permissions`,
-SR-37). It warns about privileges above the configured tier, privileges on the
-[never list](#12-what-never-to-grant), `Sys.Audit` on any `/vms` or
-`/pool` path, and privilege names it doesn't recognise. It refuses to start if the token
-holds `Permissions.Modify`, `User.Modify`, `Realm.*`, `Sys.Modify` or
-`Sys.Console`, or belongs to `root@pam`.
+SR-37). The outcomes are listed in [section 12](#12-what-never-to-grant):
+it refuses to start for over-privileged tokens (including `Sys.Audit` on
+`/`, `/vms` or `/pool`) unless `allow_overprivileged_token = true`, always
+refuses a `root@pam` token or a malformed response, and only warns for the
+minor findings.
 
 ## 8. Accepted risk: `VM.Snapshot` allows rollback and delete
 
@@ -520,8 +520,10 @@ already started (a running shutdown, a snapshot) are not cancelled.
 
 ## 12. What never to grant
 
-None of the v1 tools need these. Granting any of them makes the server
-warn at startup, and some make it refuse to start (SR-37):
+None of the v1 tools need these. At startup the server **refuses to
+start** if the token holds any of them (SR-35, SR-37), unless
+`allow_overprivileged_token = true` turns the refusal into a warning. See
+[CONFIGURATION.md](CONFIGURATION.md#allow_overprivileged_token--true).
 
 - Access and users: `Permissions.Modify`, `User.Modify`,
   `Group.Allocate`, `Realm.Allocate`, `Realm.AllocateUser`
@@ -534,8 +536,27 @@ warn at startup, and some make it refuse to start (SR-37):
 - SDN and mappings: `SDN.Allocate`, `Mapping.Modify`, `Mapping.Use`
 - Built-in roles: `Administrator`, `PVEAdmin`, `PVEVMAdmin`
 
-Also never grant `Sys.Audit` on `/`, `/vms`, `/vms/<vmid>` or
-`/pool/<pool>` (see [section 4](#4-create-the-roles)).
+Also never grant `Sys.Audit` on `/`, `/vms`, `/vms/<vmid>`, `/pool` or
+`/pool/<pool>` (see [section 4](#4-create-the-roles)). **The server
+refuses to start when `Sys.Audit` is on `/`** (PC-1), as it does for the
+other guest paths: an ACL on `/` is usually propagated, so every guest
+inherits it, and on PVE 9 it gives access to the QEMU monitor. The same
+override flag applies.
+
+What the startup check does with other findings:
+
+| Finding | Outcome |
+|---|---|
+| Never-list privilege, privilege above the configured tier, known privilege no tool needs, `Sys.Audit` on `/`, `/vms` or `/pool` | Refuse; warning only with `allow_overprivileged_token = true` |
+| `SDN.Audit`, `Mapping.Audit` (the built-in `PVEAuditor` role carries them) | Warning |
+| Tier privilege granted on the wrong path | Warning |
+| Privilege name the server doesn't recognise | Warning |
+| `Pool.Audit` | Allowed silently |
+| Token of `root@pam`, or a malformed permissions response | Refuse, no override |
+
+Use the custom roles from [section 4](#4-create-the-roles) rather than
+`PVEAuditor`, which would add `SDN.Audit` and `Mapping.Audit` and warn on
+every start.
 
 PVE 8 and 9 differ here. `VM.Monitor` exists only up to PVE 8; PVE 9.0
 removed it and checks QEMU monitor access against `Sys.Audit` instead,

@@ -2,6 +2,7 @@
 name = "proxmox-mcp"
 version = "0.1.0"
 description = "A secure-by-default Model Context Protocol (MCP) server for the Proxmox VE API"
+readme = "README.md"
 authors = [
     { name = "mrdelayer", email = "proxmox-mcp@0x9.ca" }
 ]
@@ -28,6 +29,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
 ]
 
@@ -37,7 +39,7 @@ target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
 # Docs contain illustrative (sometimes deliberately unsafe) snippets; do not lint/format them.
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", ".claude"]
 
 [tool.ruff.lint]
 select = [

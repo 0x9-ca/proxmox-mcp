@@ -99,6 +99,7 @@ _ANY_METHOD_PATTERNS: Final = (
     r"/execute(?:/|$)",
     r"/termproxy(?:/|$)",
     r"/vncproxy(?:/|$)",
+    r"/wakeonlan(?:/|$)",  # T-071: node power-on via Wake-on-LAN (D-12)
     r"/spiceproxy(?:/|$)",
     r"/vncwebsocket(?:/|$)",
     r"/mtunnel",  # migration tunnels, incl. mtunnelwebsocket

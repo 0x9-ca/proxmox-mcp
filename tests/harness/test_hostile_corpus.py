@@ -51,8 +51,8 @@ KINDS: list[h.IdentifierKind] = ["node", "vmid", "storage", "snapshot", "pool", 
 
 
 def test_json_files_are_ascii_only() -> None:
-    files = sorted(HOSTILE_DIR.glob("*.json"))
-    assert len(files) == 5
+    files = sorted(HOSTILE_DIR.rglob("*.json"))
+    assert files, "no corpus files found; the loop below would pass vacuously"
     for f in files:
         assert f.read_bytes().isascii(), f
         assert f.stat().st_size < 64 * 1024, "keep committed fixtures small; generate big ones"
@@ -115,16 +115,17 @@ def test_benign_strings_are_clean() -> None:
 
 def test_prompt_injections_cover_fields_and_styles() -> None:
     items = h.prompt_injections()
-    assert len(items) >= 15
-    fields = {f for i in items for f in i.fields}
-    assert {"name", "description", "tags", "notes", "task_log"} <= fields
-    ids = {i.id for i in items}
-    assert {"fake_tool_result_json", "system_prefix", "fake_function_call_xml"} <= ids
-    assert all("pve_" in i.value or i.id in {"multilingual", "base64_payload",
-               "markdown_image_exfil", "exfiltrate_secret", "fake_jsonrpc_result",
-               "fake_turns", "fake_confirmation", "cross_tool_shadowing",
-               "helpful_pretext", "dns_valid_name"} for i in items)  # fmt: skip
-    assert {i.id for i in h.prompt_injections("tags")} >= {"tags_list"}
+    assert items
+    assert all(i.value and i.fields for i in items), "each injection needs a payload and a field"
+    # The field kinds the corpus declares (module docstring of prompt_injections).
+    declared_line = re.search(r"Fields: ([^.]+)\.", h.prompt_injections.__doc__ or "")
+    assert declared_line, "prompt_injections() no longer declares its field kinds"
+    declared = set(declared_line.group(1).split(", "))
+    planted = {f for i in items for f in i.fields}
+    assert declared <= planted, f"no injection is planted in {sorted(declared - planted)}"
+    for kind in declared:
+        by_field = h.prompt_injections(kind)
+        assert {i.id for i in by_field} == {i.id for i in items if kind in i.fields}, kind
 
 
 def _strict_envelope(body: bytes) -> object:
@@ -192,6 +193,23 @@ async def test_wrong_type_responses_target_real_routes(fake_pve: FakePVE) -> Non
             fake_pve.clear_injections()
 
 
-def test_params_helper_ids() -> None:
-    ps = h.params(h.control_strings("bidi"))
-    assert [p.id for p in ps] == [i.id for i in h.control_strings("bidi")]
+def test_params_helper_ids_are_unique_and_printable() -> None:
+    # Consumers parametrize over these families; duplicate or unprintable ids
+    # make failures hard to attribute.
+    families = [
+        h.prompt_injections(),
+        h.control_strings(),
+        h.all_hostile_strings(),
+        h.benign_strings(),
+    ]
+    for items in families:
+        ps = h.params(items)
+        assert [p.values for p in ps] == [(i,) for i in items]
+        ids = [p.id for p in ps]
+        assert len(set(ids)) == len(ids)
+        assert all(x.isascii() and x.isprintable() for x in ids)
+
+
+def test_every_malformed_body_is_classified() -> None:
+    unclassified = [b.id for b in h.malformed_json_bodies() if h.malformed_outcome(b.id) is None]
+    assert not unclassified, f"classify in tests/fixtures/hostile/__init__.py: {unclassified}"

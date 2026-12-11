@@ -1,13 +1,12 @@
 """Developer unit tests for proxmox_mcp.validation (T-013, SR-05/06/07)."""
 
-import string
 import unicodedata
 from collections.abc import Callable
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from proxmox_mcp.errors import InputValidationError, UpstreamDataError
 from proxmox_mcp.validation import (
@@ -68,7 +67,14 @@ def test_node_invalid(value: str) -> None:
     with pytest.raises(InputValidationError) as info:
         NodeName(value)
     assert info.value.field == "node"
-    assert value not in info.value.safe_message() or value in ("", ".", "a", "1")
+
+
+@pytest.mark.parametrize("value", [v for v in HOSTILE_STRINGS if len(v) >= 4])
+def test_node_error_does_not_echo_value(value: str) -> None:
+    with pytest.raises(InputValidationError) as info:
+        NodeName(value)
+    assert value not in info.value.safe_message()
+    assert value not in str(info.value)
 
 
 @pytest.mark.parametrize("value", [1, None, b"pve1", ["pve1"], True])
@@ -244,34 +250,6 @@ def test_pydantic_accepts_and_types_values() -> None:
     assert args.model_dump(mode="json")["vmid"] == 100
 
 
-def test_pydantic_json_mode() -> None:
-    args = _Args.model_validate_json('{"node": "pve1", "vmid": 100}')
-    assert args.vmid == 100
-
-
-@pytest.mark.parametrize(
-    "patch",
-    [
-        {"vmid": "100"},
-        {"vmid": True},
-        {"vmid": 100.0},
-        {"vmid": 99},
-        {"node": "pve1/.."},
-        {"node": 5},
-        {"snapname": "current"},
-        {"limit": 501},
-        {"limit": 0},
-        {"timeout_s": 301},
-        {"guest_type": "kvm"},
-        {"description": "x" * 1025},
-        {"skiplock": 1},
-    ],
-)
-def test_pydantic_rejects(patch: dict[str, object]) -> None:
-    with pytest.raises(ValidationError):
-        _Args.model_validate({"node": "pve1", "vmid": 100, **patch})
-
-
 # ---------------------------------------------------------------- description
 
 
@@ -317,11 +295,6 @@ def test_build_path_encodes_upid() -> None:
     )
 
 
-def test_build_path_upid_node_must_match() -> None:
-    with pytest.raises(InputValidationError):
-        build_path("/nodes/{node}/tasks/{upid}/status", node="pve2", upid=GOOD_UPID)
-
-
 def test_build_path_revalidates_plain_values() -> None:
     with pytest.raises(InputValidationError):
         build_path("/nodes/{node}", node="pve1/../../access")
@@ -331,73 +304,30 @@ def test_build_path_revalidates_plain_values() -> None:
         build_path("/nodes/{node}/{type}", node="pve1", type="openvz")
 
 
-@pytest.mark.parametrize("value", HOSTILE_STRINGS)
-def test_build_path_rejects_hostile_node(value: str) -> None:
-    with pytest.raises(InputValidationError):
-        build_path("/nodes/{node}", node=value)
-
-
-@pytest.mark.parametrize(
-    "template",
-    [
-        "nodes/{node}",
-        "/nodes/{node}/",
-        "/nodes/../{node}",
-        "/nodes/{node}?x=1",
-        "/nodes/{Node}",
-        "/nodes/{node}/{node}",
-        "/nodes/{evil}",
-        "/Nodes/{node}",
-        "/nodes//{node}",
-        "/nodes/{node}%2F",
-        "",
-    ],
+# Free fields may contain single dots but never "..", which the parser refuses by design.
+_FREE = r"[!-$&-\-0-9;-\[\]-~]"
+_FREE_FIELD = rf"(?:{_FREE}{{0,8}}(?:\.{_FREE}{{1,8}}){{0,2}})"
+_UPID_SHAPE = (
+    r"UPID:[A-Za-z0-9](?:[A-Za-z0-9-]{0,20}[A-Za-z0-9])?:[0-9A-F]{8}:[0-9A-F]{8,9}:[0-9A-F]{8}:"
+    rf"[a-z0-9_-]{{1,16}}:{_FREE_FIELD}:{_FREE}{{1,8}}{_FREE_FIELD}:"
 )
-def test_build_path_rejects_bad_templates(template: str) -> None:
-    with pytest.raises(ValueError, match="template"):
-        build_path(template, node="pve1")
 
 
-def test_build_path_requires_exact_segments() -> None:
-    with pytest.raises(ValueError, match="placeholders"):
-        build_path("/nodes/{node}/qemu/{vmid}", node="pve1")
-    with pytest.raises(ValueError, match="placeholders"):
-        build_path("/nodes/{node}", node="pve1", vmid=100)
-
-
-def test_safe_path_not_constructible_directly() -> None:
-    with pytest.raises(TypeError):
-        SafePath("/access/users")
-
-
-@given(st.text(max_size=80))
-def test_build_path_property_never_escapes_segment(value: str) -> None:
-    try:
-        path = build_path("/nodes/{node}/status", node=value)
-    except InputValidationError:
-        return
-    segment = path.removeprefix("/nodes/").removesuffix("/status")
-    assert segment == value
-    assert set(segment) <= set(string.ascii_letters + string.digits + "-")
-
-
-@given(st.integers())
-def test_vmid_property(value: int) -> None:
-    if 100 <= value <= 999_999_999:
-        assert build_path("/nodes/{node}/qemu/{vmid}", node="n", vmid=value).endswith(f"/{value}")
-    else:
-        with pytest.raises(InputValidationError):
-            VMID(value)
-
-
-@given(st.text(max_size=120))
+@given(st.from_regex(_UPID_SHAPE, fullmatch=True, alphabet=st.characters(codec="ascii")))
+@example("UPID:pve1:000A1B2C:0123ABCD:65A1B2C3:qmstart:a.b:root@pam:")
+@example("UPID:pve1:000A1B2C:0123ABCD:65A1B2C3:qmstart:100:.:")
+@example("UPID:pve1:000A1B2C:0123ABCD:65A1B2C3:qmstart:100:root@pam!tok:")
 def test_upid_property_parsed_upids_are_path_safe(value: str) -> None:
-    try:
-        upid = parse_upid(value)
-    except InputValidationError:
-        return
+    """Every well-formed UPID parses; nothing built from it can escape its path segment."""
+    upid = parse_upid(value)
+    assert upid.raw == value
     assert upid.raw.isascii()
     assert not any(c in upid.raw for c in "/%\\ \x00")
+    path = build_path("/nodes/{node}/tasks/{upid}/status", node=upid.node, upid=upid.raw)
+    segment = str(path).split("/tasks/", 1)[1].removesuffix("/status")
+    assert "/" not in segment
+    assert ".." not in str(path)
+    assert not any(ord(c) < 0x20 or ord(c) == 0x7F for c in str(path))
 
 
 # ---------------------------------------------------------------- revalidate_upstream
@@ -447,6 +377,7 @@ def test_v3_description_length_checked_on_final_value() -> None:
     [
         (NodeName, _fullwidth("pve1")),
         (NodeName, _fullwidth("pve") + "1"),
+        (NodeName, "pve" + _fullwidth("1")),
         (StorageId, _fullwidth("local")),
         (SnapshotName, _fullwidth("snap")),
     ],

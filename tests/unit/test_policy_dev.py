@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import httpx2
 import pytest
@@ -13,11 +13,12 @@ from mcp.client.client import Client
 from mcp.client.session import ClientRequestContext
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ElicitRequestParams, ElicitResult
+from pydantic import Field
 from tests.fakes.pve import FakePVE, Raise
 
 from proxmox_mcp.audit import AuditEvent, AuditLogger
 from proxmox_mcp.config import Settings, Tier
-from proxmox_mcp.errors import InternalError, NotFound, RateLimited
+from proxmox_mcp.errors import ConfigError, InternalError, NotFound, RateLimited
 from proxmox_mcp.policy import (
     KNOWN_TOOL_NAMES,
     MutationRateLimiter,
@@ -256,7 +257,7 @@ async def test_fixed_surface_no_list_changed(h: Harness) -> None:
 
 
 async def test_default_server_with_subscriptions_refused(h: Harness) -> None:
-    with pytest.raises(Exception, match="subscriptions=False"):
+    with pytest.raises(ConfigError):
         register_enabled(
             MCPServer("x"),
             make_settings(),
@@ -273,7 +274,7 @@ async def test_server_with_prompt_refused(h: Harness) -> None:
     def p() -> str:
         return "x"
 
-    with pytest.raises(Exception, match="resources or prompts"):
+    with pytest.raises(ConfigError):
         register_enabled(
             server,
             make_settings(),
@@ -454,6 +455,54 @@ async def test_custom_pre_mutation_hook_can_refuse(h: Harness) -> None:
     assert error_code(result) == "rate_limited"
     assert seen[0].args == {"node": "pve1", "vmid": 100}
     assert seen[0].target == "node=pve1 vmid=100"
+    h.fake.assert_no_requests()
+
+
+async def test_pre_mutation_kwarg_appends_after_rate_limiter(h: Harness) -> None:
+    """P-1: ``pre_mutation=`` must not replace the built-in rate limiter, which runs first."""
+    order: list[str] = []
+
+    async def hook(req: MutationRequest) -> None:
+        order.append("extra")
+
+    server, policy = h.build(settings=make_settings(tier="lifecycle"), pre_mutation=[hook])
+    assert policy.pre_mutation[0] is policy.rate_limiter
+    assert policy.pre_mutation[1:] == [hook]
+    async with Client(server) as c:
+        result = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+    assert not result.is_error
+    assert order == ["extra"]
+    assert policy.rate_limiter.used == 1
+
+
+async def test_pre_mutation_kwarg_does_not_bypass_rate_limit(h: Harness) -> None:
+    called: list[str] = []
+
+    async def hook(req: MutationRequest) -> None:
+        called.append("extra")
+
+    server, _ = h.build(
+        settings=make_settings(tier="lifecycle", mutations_per_minute=1), pre_mutation=[hook]
+    )
+    async with Client(server) as c:
+        first = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+        second = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+    assert not first.is_error
+    assert error_code(second) == "rate_limited"
+    assert called == ["extra"]  # the refused call never reached the extra hook
+    assert len(h.target_calls()) == 1
+
+
+async def test_pre_mutation_kwarg_cannot_disable_mutation_limits(h: Harness) -> None:
+    async def hook(req: MutationRequest) -> None:
+        return None
+
+    server, _ = h.build(
+        settings=make_settings(tier="lifecycle", mutations_per_minute=0), pre_mutation=[hook]
+    )
+    async with Client(server) as c:
+        result = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
+    assert error_code(result) == "rate_limited"
     h.fake.assert_no_requests()
 
 
@@ -688,3 +737,319 @@ def test_declaration_duplicate_and_valid() -> None:
 def test_known_names_have_prefix() -> None:
     assert all(n.startswith("pve_") for n in KNOWN_TOOL_NAMES)
     assert READ_TOOLS | LIFECYCLE_TOOLS | DESTRUCTIVE_TOOLS <= KNOWN_TOOL_NAMES
+
+
+# ---------------------------------------------------------------- optional targets (D-14, T-077)
+
+
+_PVE1 = NodeName("pve1")
+
+
+async def _opt_node(env: ToolEnv, node: NodeName | None = None) -> dict[str, object]:
+    return {}
+
+
+async def _opt_node_annotated(
+    env: ToolEnv, node: Annotated[NodeName | None, Field(description="Node.")] = None
+) -> dict[str, object]:
+    return {}
+
+
+async def _node_and_opt_vmid(
+    env: ToolEnv, node: NodeName, vmid: VMID | None = None
+) -> dict[str, object]:
+    return {}
+
+
+async def _opt_no_default(env: ToolEnv, node: NodeName | None) -> dict[str, object]:
+    return {}
+
+
+async def _opt_wrong_default(env: ToolEnv, node: NodeName | None = _PVE1) -> dict[str, object]:
+    return {}
+
+
+async def _opt_list(env: ToolEnv, vmid: list[VMID] | None = None) -> dict[str, object]:
+    return {}
+
+
+async def _opt_str(env: ToolEnv, node: str | None = None) -> dict[str, object]:
+    return {}
+
+
+async def _opt_three_way(env: ToolEnv, node: NodeName | int | None = None) -> dict[str, object]:
+    return {}
+
+
+async def _mut_opt_only(env: ToolEnv, vmid: VMID | None = None) -> dict[str, object]:
+    return {}
+
+
+async def _mut_required_plus_opt(
+    env: ToolEnv, node: NodeName, vmid: VMID | None = None
+) -> dict[str, object]:
+    return {}
+
+
+_READ_KW: dict[str, Any] = {
+    "tier": Tier.READ,
+    "read_only": True,
+    "description": "List virtual machines.",
+}
+
+
+@pytest.mark.parametrize(
+    ("kw", "handler", "match"),
+    [
+        # Optional targets are read-tier only; mutating tools take required targets (SR-18).
+        ({"targets": {"vmid": "vmid"}}, _mut_opt_only, "required targets only"),
+        ({}, _mut_required_plus_opt, "required targets only"),
+        # An optional target must default to None and still be exactly one NodeName/VMID.
+        ({**_READ_KW, "targets": {"node": "node"}}, _opt_no_default, "default to None"),
+        ({**_READ_KW, "targets": {"node": "node"}}, _opt_wrong_default, "default to None"),
+        ({**_READ_KW, "targets": {"vmid": "vmid"}}, _opt_list, "single value"),
+        ({**_READ_KW, "targets": {"node": "node"}}, _opt_str, "typed NodeName"),
+        ({**_READ_KW, "targets": {"node": "node"}}, _opt_three_way, "typed NodeName"),
+        # A NodeName/VMID parameter left out of `targets` would bypass policy: refuse.
+        ({**_READ_KW, "targets": {}}, _opt_node, "declared in targets"),
+    ],
+)
+def test_optional_target_declaration_rules(
+    kw: dict[str, Any], handler: Callable[..., Any], match: str
+) -> None:
+    reg = ToolRegistry()
+    name = "pve_list_vms" if kw.get("tier") is Tier.READ else "pve_start_vm"
+    with pytest.raises(ToolDeclarationError, match=match):
+        _declare(reg, name, **kw)(handler)
+    assert reg.specs == ()
+
+
+def test_optional_target_declaration_valid() -> None:
+    reg = ToolRegistry()
+    _declare(reg, "pve_list_vms", **_READ_KW, targets={"node": "node"})(_opt_node)
+    _declare(reg, "pve_list_containers", **_READ_KW, targets={"node": "node"})(_opt_node_annotated)
+    _declare(reg, "pve_list_tasks", **_READ_KW, targets={"node": "node", "vmid": "vmid"})(
+        _node_and_opt_vmid
+    )
+    _declare(reg, "pve_start_vm")(_ok)  # required targets: nothing optional
+    by_name = {s.name: s for s in reg.specs}
+    assert by_name["pve_list_vms"].optional_targets == {"node"}
+    assert by_name["pve_list_containers"].optional_targets == {"node"}
+    assert by_name["pve_list_tasks"].optional_targets == {"vmid"}
+    assert by_name["pve_list_tasks"].audit_params == ("node", "vmid")
+    assert by_name["pve_start_vm"].optional_targets == frozenset()
+
+
+def _optional_registry() -> ToolRegistry:
+    reg = ToolRegistry()
+
+    @reg.tool(
+        "pve_list_vms",
+        tier=Tier.READ,
+        description="List virtual machines, on one node or across the cluster.",
+        read_only=True,
+        destructive=False,
+        idempotent=True,
+        open_world=False,
+        targets={"node": "node"},
+    )
+    async def list_vms(env: ToolEnv, node: NodeName | None = None) -> dict[str, object]:
+        if node is not None:
+            path = build_path("/nodes/{node}/qemu", node=node)
+            return {"vmids": sorted(d["vmid"] for d in await _client(env).call("GET", path))}
+        data = await _client(env).call("GET", "/cluster/resources")
+        kept = filter_by_allowlist(
+            [d for d in data if d.get("type") == "qemu"],
+            env.settings,
+            node_of=lambda d: d.get("node"),
+            vmid_of=lambda d: d.get("vmid"),
+        )
+        return {"vmids": sorted(d["vmid"] for d in kept)}
+
+    @reg.tool(
+        "pve_list_tasks",
+        tier=Tier.READ,
+        description="List tasks on a node, optionally those of one guest.",
+        read_only=True,
+        destructive=False,
+        idempotent=True,
+        open_world=False,
+        targets={"node": "node", "vmid": "vmid"},
+    )
+    async def list_tasks(
+        env: ToolEnv, node: NodeName, vmid: VMID | None = None
+    ) -> dict[str, object]:
+        path = build_path("/nodes/{node}/tasks", node=node)
+        await _client(env).call("GET", path)
+        return {"vmid": vmid}
+
+    return reg
+
+
+@pytest.mark.parametrize(
+    ("overrides", "args"),
+    [
+        ({"allowed_nodes": ["pve2"]}, {"node": "pve1"}),
+        ({"allowed_nodes": ["pve1"]}, {"node": "pve2"}),
+    ],
+)
+async def test_optional_node_given_denied_before_request(
+    h: Harness, overrides: dict[str, object], args: dict[str, object]
+) -> None:
+    h.registry = _optional_registry()
+    server, _ = h.build(settings=make_settings(**overrides))
+    async with Client(server) as c:
+        result = await c.call_tool("pve_list_vms", args)
+    assert error_code(result) == "target_not_allowed"
+    h.fake.assert_no_requests()
+    assert h.records() == []  # reads are not audited
+
+
+async def test_optional_node_given_allowed_runs_handler(h: Harness) -> None:
+    h.registry = _optional_registry()
+    server, _ = h.build(settings=make_settings(allowed_nodes=["pve1"]))
+    async with Client(server) as c:
+        result = await c.call_tool("pve_list_vms", {"node": "pve1"})
+    assert not result.is_error, result.structured_content
+    assert h.target_calls() == ["GET /nodes/pve1/qemu"]
+
+
+async def test_optional_node_absent_is_not_checked_but_output_filtered(h: Harness) -> None:
+    h.registry = _optional_registry()
+    server, _ = h.build(settings=make_settings(allowed_nodes=["pve1"]))
+    async with Client(server) as c:
+        result = await c.call_tool("pve_list_vms", {})
+    assert not result.is_error, result.structured_content
+    assert result.structured_content is not None
+    vmids = cast(list[int], result.structured_content["vmids"])
+    assert 102 not in vmids  # guest 102 lives on pve2, outside the allowlist
+    assert vmids  # and the allowed guests are still listed
+    assert h.target_calls() == []  # only the cluster/resources read
+
+
+async def test_optional_vmid_given_denied_before_request(h: Harness) -> None:
+    h.registry = _optional_registry()
+    server, _ = h.build(settings=make_settings(allowed_vmids=["100-101"]))
+    async with Client(server) as c:
+        denied = await c.call_tool("pve_list_tasks", {"node": "pve1", "vmid": 102})
+    assert error_code(denied) == "target_not_allowed"
+    h.fake.assert_no_requests()
+    assert h.records() == []
+
+
+async def test_optional_vmid_given_allowed_and_absent(h: Harness) -> None:
+    h.registry = _optional_registry()
+    server, _ = h.build(settings=make_settings(allowed_vmids=["100-101"]))
+    async with Client(server) as c:
+        given = await c.call_tool("pve_list_tasks", {"node": "pve1", "vmid": 100})
+        absent = await c.call_tool("pve_list_tasks", {"node": "pve1"})
+    assert not given.is_error, given.structured_content
+    assert not absent.is_error, absent.structured_content
+    assert h.target_calls() == ["GET /nodes/pve1/tasks"] * 2
+
+
+async def test_required_node_still_checked_with_optional_vmid(h: Harness) -> None:
+    h.registry = _optional_registry()
+    server, _ = h.build(settings=make_settings(allowed_nodes=["pve2"]))
+    async with Client(server) as c:
+        result = await c.call_tool("pve_list_tasks", {"node": "pve1"})
+    assert error_code(result) == "target_not_allowed"
+    h.fake.assert_no_requests()
+
+
+async def test_optional_vmid_without_node_target_resolves_node(h: Harness) -> None:
+    """An optional vmid given on a tool with no node target is located like a required one."""
+    reg = ToolRegistry()
+
+    @reg.tool(
+        "pve_list_tasks",
+        tier=Tier.READ,
+        description="List tasks, optionally those of one guest.",
+        read_only=True,
+        destructive=False,
+        idempotent=True,
+        open_world=False,
+        targets={"vmid": "vmid"},
+    )
+    async def list_tasks(env: ToolEnv, vmid: VMID | None = None) -> dict[str, object]:
+        return {"vmid": vmid}
+
+    h.registry = reg
+    server, _ = h.build(settings=make_settings(allowed_nodes=["pve1"]))
+    async with Client(server) as c:
+        denied = await c.call_tool("pve_list_tasks", {"vmid": 102})  # lives on pve2
+        absent = await c.call_tool("pve_list_tasks", {})
+        allowed = await c.call_tool("pve_list_tasks", {"vmid": 101})
+    assert error_code(denied) == "target_not_allowed"
+    assert not absent.is_error
+    assert not allowed.is_error
+    assert h.target_calls() == []  # only cluster/resources lookups, never the target
+    assert [r.path for r in h.fake.requests] == ["/cluster/resources"] * 2
+
+
+# ---------------------------------------------------------------- derived guest IDs (vmid_from)
+
+
+async def _task_handler(env: ToolEnv, node: NodeName, upid: str) -> dict[str, object]:
+    return {}
+
+
+def _guest_of(value: object) -> int | None:
+    return None if value == "node-task" else VMID(int(str(value)))
+
+
+@pytest.mark.parametrize(
+    "vmid_from",
+    [{"nope": _guest_of}, {"node": _guest_of}, {"upid": "not callable"}],
+)
+def test_vmid_from_declaration_rules(vmid_from: dict[str, Any]) -> None:
+    reg = ToolRegistry()
+    with pytest.raises(ToolDeclarationError, match="vmid_from"):
+        _declare(
+            reg,
+            "pve_get_task_status",
+            **_READ_KW,
+            targets={"node": "node"},
+            vmid_from=vmid_from,
+        )(_task_handler)
+    assert reg.specs == ()
+
+
+async def test_vmid_from_checked_by_policy(h: Harness) -> None:
+    reg = ToolRegistry()
+    _declare(
+        reg,
+        "pve_get_task_status",
+        **_READ_KW,
+        targets={"node": "node"},
+        vmid_from={"upid": _guest_of},
+    )(_task_handler)
+    h.registry = reg
+    server, _ = h.build(settings=make_settings(allowed_vmids=[100]))
+    async with Client(server) as c:
+        ok = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "100"})
+        node_level = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "node-task"})
+        other = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "101"})
+        broken = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "x"})
+    assert not ok.is_error
+    # extractor returned None while a VMID allowlist is set: refused (T65-1)
+    assert error_code(node_level) == "target_not_allowed"
+    assert error_code(other) == "target_not_allowed"
+    assert error_code(broken) == "target_not_allowed"  # extractor raised: fail closed
+    h.fake.assert_no_requests()
+
+
+async def test_vmid_from_none_allowed_without_vmid_allowlist(h: Harness) -> None:
+    reg = ToolRegistry()
+    _declare(
+        reg,
+        "pve_get_task_status",
+        **_READ_KW,
+        targets={"node": "node"},
+        vmid_from={"upid": _guest_of},
+    )(_task_handler)
+    h.registry = reg
+    server, _ = h.build(settings=make_settings(allowed_nodes=["pve1"]))
+    async with Client(server) as c:
+        node_level = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "node-task"})
+    assert not node_level.is_error

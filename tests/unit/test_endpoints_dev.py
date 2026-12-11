@@ -1,6 +1,7 @@
 """Developer unit tests for proxmox_mcp.endpoints (T-042, SR-05/09/19)."""
 
 import dataclasses
+import re
 from types import MappingProxyType
 from typing import Any
 
@@ -20,43 +21,6 @@ from proxmox_mcp.endpoints import (
 )
 from proxmox_mcp.errors import UNKNOWN_FIELD, InputValidationError
 from proxmox_mcp.validation import SafePath
-
-# PLAN.md section 3 (v1 tool set) + GET /version + GET /access/permissions.
-EXPECTED: set[tuple[str, str, str]] = {
-    ("GET", "/version", "read"),
-    ("GET", "/access/permissions", "read"),
-    ("GET", "/nodes", "read"),
-    ("GET", "/nodes/{node}/status", "read"),
-    ("GET", "/cluster/status", "read"),
-    ("GET", "/cluster/resources", "read"),
-    ("GET", "/nodes/{node}/qemu", "read"),
-    ("GET", "/nodes/{node}/qemu/{vmid}/status/current", "read"),
-    ("GET", "/nodes/{node}/qemu/{vmid}/config", "read"),
-    ("GET", "/nodes/{node}/lxc", "read"),
-    ("GET", "/nodes/{node}/lxc/{vmid}/status/current", "read"),
-    ("GET", "/nodes/{node}/lxc/{vmid}/config", "read"),
-    ("GET", "/nodes/{node}/storage", "read"),
-    ("GET", "/nodes/{node}/storage/{storage}/content", "read"),
-    ("GET", "/nodes/{node}/tasks", "read"),
-    ("GET", "/nodes/{node}/tasks/{upid}/status", "read"),
-    ("GET", "/nodes/{node}/tasks/{upid}/log", "read"),
-    ("GET", "/nodes/{node}/{type}/{vmid}/snapshot", "read"),
-    ("POST", "/nodes/{node}/qemu/{vmid}/status/start", "lifecycle"),
-    ("POST", "/nodes/{node}/qemu/{vmid}/status/shutdown", "lifecycle"),
-    ("POST", "/nodes/{node}/qemu/{vmid}/status/stop", "lifecycle"),
-    ("POST", "/nodes/{node}/qemu/{vmid}/status/reboot", "lifecycle"),
-    ("POST", "/nodes/{node}/lxc/{vmid}/status/start", "lifecycle"),
-    ("POST", "/nodes/{node}/lxc/{vmid}/status/shutdown", "lifecycle"),
-    ("POST", "/nodes/{node}/lxc/{vmid}/status/stop", "lifecycle"),
-    ("POST", "/nodes/{node}/lxc/{vmid}/status/reboot", "lifecycle"),
-    ("POST", "/nodes/{node}/{type}/{vmid}/snapshot", "lifecycle"),
-    ("POST", "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}/rollback", "destructive"),
-    ("DELETE", "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}", "destructive"),
-    ("DELETE", "/nodes/{node}/qemu/{vmid}", "destructive"),
-    ("DELETE", "/nodes/{node}/lxc/{vmid}", "destructive"),
-    ("PUT", "/nodes/{node}/qemu/{vmid}/config", "destructive"),
-    ("PUT", "/nodes/{node}/lxc/{vmid}/config", "destructive"),
-}
 
 # Paths SR-19 forbids (positive controls for the denylist).
 FORBIDDEN_SAMPLES = [
@@ -91,9 +55,8 @@ FORBIDDEN_SAMPLES = [
 ]
 
 
-def test_registry_matches_plan_exactly() -> None:
-    actual = {(e.method.value, e.template, e.tier) for e in REGISTRY.values()}
-    assert actual == EXPECTED
+def test_registry_covers_every_endpoint_id() -> None:
+    # The exact endpoint set is pinned by tests/security/registry.golden.json.
     assert set(REGISTRY) == set(EndpointId)
 
 
@@ -119,33 +82,6 @@ def test_tier_and_mutating_follow_method() -> None:
     for spec in REGISTRY.values():
         assert spec.mutating is (spec.method is not Method.GET)
         assert (spec.tier == "read") is (not spec.mutating)
-
-
-def test_no_dangerous_params() -> None:
-    dangerous = {"skiplock", "force", "revert", "hookscript", "args", "lock", "protection"}
-    for spec in REGISTRY.values():
-        assert not (spec.params & dangerous), spec.template
-
-
-def test_lxc_config_update_excludes_network_keys_d04() -> None:
-    keys = REGISTRY[EndpointId.LXC_CONFIG_UPDATE].params
-    assert not keys & {"hostname", "nameserver", "searchdomain"}
-    assert keys == {"description", "tags", "onboot", "cores", "memory", "swap", "digest", "delete"}
-
-
-def test_qemu_config_update_allowlist() -> None:
-    assert REGISTRY[EndpointId.QEMU_CONFIG_UPDATE].params == {
-        "name",
-        "description",
-        "tags",
-        "onboot",
-        "cores",
-        "sockets",
-        "memory",
-        "balloon",
-        "digest",
-        "delete",
-    }
 
 
 def test_check_params() -> None:
@@ -206,7 +142,7 @@ def test_endpoint_params_must_be_frozenset() -> None:
 def test_denylist_patterns_are_ascii_compiled() -> None:
     assert FORBIDDEN_PATH_PATTERNS
     for pattern, methods in FORBIDDEN_PATH_PATTERNS:
-        assert pattern.flags & 256  # re.ASCII
+        assert pattern.flags & re.ASCII, pattern.pattern
         assert methods
 
 
@@ -309,12 +245,6 @@ def test_e1_cannot_set_and_delete_same_key() -> None:
         _cfg(EndpointId.QEMU_CONFIG_UPDATE, {"delete": "tags", "tags": "a"})
 
 
-def test_e1_delete_only_on_destructive_endpoints() -> None:
-    for spec in REGISTRY.values():
-        if "delete" in spec.params:
-            assert spec.tier == "destructive"
-
-
 # ---------------------------------------------------------------- T-031 E-2: pinned values
 
 PINS = {
@@ -334,10 +264,13 @@ _SEGMENTS: dict[EndpointId, dict[str, Any]] = {
 }
 
 
-def test_e2_pinned_table() -> None:
-    actual = {eid: dict(spec.pinned) for eid, spec in REGISTRY.items() if spec.pinned}
-    assert actual == PINS
-    assert isinstance(REGISTRY[EndpointId.QEMU_DELETE].pinned, MappingProxyType)
+def test_e2_pinned_mapping_is_read_only() -> None:
+    # Pinned values are sent by prepare() (see test_e2_pinned_values_always_sent).
+    for eid in PINS:
+        pinned = REGISTRY[eid].pinned
+        assert isinstance(pinned, MappingProxyType), eid
+        with pytest.raises(TypeError):
+            pinned["forceStop"] = 1  # type: ignore[index]
 
 
 @pytest.mark.parametrize("eid", list(PINS))

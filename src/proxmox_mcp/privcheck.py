@@ -23,9 +23,9 @@ critical privilege (SR-37 list)    refuse; warning with the override
 never-list privilege (SR-35)       refuse; warning with the override
 privilege of a higher tier         refuse; warning with the override
 known privilege no tier needs      refuse; warning with the override
-``Sys.Audit`` on /vms or /pool     refuse; warning with the override (D-11)
+``Sys.Audit`` on /, /vms, /pool    refuse; warning with the override (D-11, PC-1)
 ``SDN.Audit``, ``Mapping.Audit``   warning (D-11)
-tier privilege on another path     warning (e.g. ``Sys.Audit`` on ``/``)
+tier privilege on another path     warning (e.g. ``Datastore.Audit`` on ``/nodes``)
 unknown privilege name             warning
 malformed response                 `UpstreamDataError` (the server refuses)
 =================================  =========================================

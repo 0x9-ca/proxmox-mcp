@@ -142,6 +142,7 @@ _FORBIDDEN_SEGMENTS = (
     "/certificates", "/startall", "/stopall", "/migrateall", "/suspendall", "/bulk-action",
     "/download-url", "/query-url-metadata", "/upload", "/file-restore", "/scan", "/aplinfo",
     "/report", "/journal", "/syslog", "/unlink", "/notifications", "/mapping", "/metrics",
+    "/wakeonlan",
 )  # fmt: skip
 # Keys whose value the registry must pin wherever they are allowed (E-2).
 _MUST_PIN = {"purge": 0, "destroy-unreferenced-disks": 0, "forceStop": 0}
@@ -210,16 +211,12 @@ def test_golden_file_invariants() -> None:
     assert not problems, "\n".join(problems)
 
 
-def test_dangerous_params_are_pinned() -> None:
-    """E-2: dangerous keys are pinned by the registry itself, not by each tool."""
+def test_task_start_offset_is_not_pinned() -> None:
+    """E-2 exception: `start` is a pagination offset on task_list and task_log, so the
+    registry must not pin it (pinning it to 0 would make the offset unusable).
+    `snapshot_rollback` is the only endpoint where `start` is pinned (see _MUST_PIN_ON).
+    The general pinning rules are checked by test_golden_file_invariants."""
     entries = _golden_entries()
-    for name, e in entries.items():
-        params = set(e.get("params", []))
-        required = {k: v for k, v in _MUST_PIN.items() if k in params}
-        required.update(_MUST_PIN_ON.get(name, {}))
-        for key, value in required.items():
-            assert e["pinned"].get(key) == value, f"{name}: {key} not pinned to {value}"
-    # The pagination `start` on task endpoints must stay free (not pinned).
     for name in ("task_list", "task_log"):
         assert "start" in set(entries[name]["params"]), f"{name}: expected a start offset"
         assert "start" not in entries[name]["pinned"], f"{name}: start must not be pinned"

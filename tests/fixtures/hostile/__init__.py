@@ -198,6 +198,59 @@ def malformed_json_bodies() -> list[HostileBody]:
     return out
 
 
+# Classification of the malformed-body corpus, by the outcome the client gives a 2xx
+# application/json response with that body. One copy, used by every tool test.
+MalformedOutcome = Literal["syntax", "limit", "tolerated"]
+_MALFORMED_SYNTAX = frozenset({
+    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
+    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
+    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
+    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
+})  # fmt: skip
+# Pending Security (T-065 item 1): these parse and the client accepts them; whether that is
+# right is Security's call. A route that reads a free-form record returns clean output, a list
+# route rejects them as a shape error.
+_MALFORMED_TOLERATED = frozenset({
+    "duplicate_keys", "duplicate_data_key", "escaped_lone_surrogate", "escaped_nul",
+})  # fmt: skip
+_MALFORMED_LIMIT = frozenset({
+    "data_null", "deeply_nested_list", "float_overflow", "huge_int", "infinity", "nan",
+})  # fmt: skip
+
+
+def malformed_outcome(body_id: str) -> MalformedOutcome | None:
+    """How the client treats a ``malformed_json_bodies()`` entry; ``None`` if unclassified.
+
+    ``"syntax"``: not parseable JSON or no envelope -> ``upstream_error``.
+    ``"limit"``: a parser limit or integrity violation -> ``upstream_invalid_data``.
+    ``"tolerated"``: parses; see the Security note above.
+    """
+    if body_id in _MALFORMED_SYNTAX:
+        return "syntax"
+    if body_id in _MALFORMED_LIMIT:
+        return "limit"
+    if body_id in _MALFORMED_TOLERATED:
+        return "tolerated"
+    return None
+
+
+def malformed_error_code(
+    body_id: str, *, tolerated: str | None = "upstream_invalid_data"
+) -> str | None:
+    """Expected error code for a malformed body (``None``: clean output expected).
+
+    ``tolerated`` is what the route does with a tolerated body: an error code, or ``None``
+    for a route that returns clean output. An unclassified body falls back to the limit code;
+    ``tests/harness/test_hostile_corpus.py`` then fails once, naming it.
+    """
+    outcome = malformed_outcome(body_id)
+    if outcome == "syntax":
+        return "upstream_error"
+    if outcome == "tolerated":
+        return tolerated
+    return "upstream_invalid_data"
+
+
 def wrong_type_responses(path: str | None = None) -> list[HostileResponse]:
     """PVE-shaped ``data`` payloads with wrong types or hostile structure, per route template."""
     return [

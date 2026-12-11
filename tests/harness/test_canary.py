@@ -54,6 +54,7 @@ class _Result(BaseModel):
     "where",
     ["stdout", "stderr", "log_msg", "log_args", "log_exc", "log_extra", "result", "model", "exc"],
 )
+@pytest.mark.allow_secret_output  # plants the canary in logs on purpose
 def test_leaks_are_detected(
     leak_check: LeakChecker, secret_canary: SecretCanary, where: str
 ) -> None:

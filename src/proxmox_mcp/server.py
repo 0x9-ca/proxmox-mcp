@@ -9,13 +9,16 @@ Start-up sequence (`main`):
 4. Every `Settings.startup_summary` line and every
    `Settings.security_warnings` entry is written **directly to stderr**,
    independent of the log level (D-08, review T-030 C-3).
-5. `auth.load_api_token` (scrubs ``$PROXMOX_MCP_TOKEN_SECRET``).
+5. `auth.load_api_token` (``$PROXMOX_MCP_TOKEN_SECRET`` was already removed at the
+   very start of `main`/`startup`, T-070; the call scrubs it again).
 6. `client.ProxmoxClient`, then ``GET /version``: fail fast.
 7. ``GET /access/permissions`` -> `privcheck.check_privileges`; its lines go to
    stderr; `PrivilegeReport.enforce` refuses per D-10/D-11.
-8. `policy.create_server` + `policy.register_enabled`; the registration
-   summary goes to stderr. `logsetup.ensure_redaction` re-checks the logging
-   set-up after every import (L-3).
+8. `policy.create_server` + `policy.register_enabled` with `tools.REGISTRY`
+   (importing `proxmox_mcp.tools` declares every tool; only those at or below
+   the tier are registered, SR-10); the registration summary goes to stderr.
+   `logsetup.ensure_redaction` re-checks the logging set-up after every import
+   (L-3).
 9. stdio transport only (no network listener). The client is closed on exit.
 
 Failures never print a traceback. Each failure class has its own exit code
@@ -45,7 +48,7 @@ from typing import Any, Final, NoReturn, TextIO, cast
 
 from proxmox_mcp import __version__, logsetup
 from proxmox_mcp.audit import AuditLogger
-from proxmox_mcp.auth import ApiToken, load_api_token
+from proxmox_mcp.auth import SECRET_ENV_VAR, ApiToken, load_api_token
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX, Settings, load_settings
 from proxmox_mcp.endpoints import EndpointId
@@ -62,6 +65,7 @@ from proxmox_mcp.errors import (
 )
 from proxmox_mcp.policy import Policy, create_server, register_enabled
 from proxmox_mcp.privcheck import check_privileges
+from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
 from proxmox_mcp.validation import VMID, NodeName, revalidate_upstream
 
 __all__ = [
@@ -131,10 +135,15 @@ def _say(stream: TextIO | None, text: str) -> None:
 
 
 class ServerClient:
-    """Implements `policy.PolicyClient` on top of `ProxmoxClient`; handlers use ``.api``."""
+    """Implements `policy.PolicyClient` on top of `ProxmoxClient`; handlers use ``.api``.
 
-    def __init__(self, api: ProxmoxClient) -> None:
+    ``pve_version`` is the Proxmox version string seen at startup (untrusted
+    text, sanitized again on output); ``pve_server_status`` reports it without a request.
+    """
+
+    def __init__(self, api: ProxmoxClient, *, pve_version: str | None = None) -> None:
         self.api = api
+        self.pve_version = pve_version
 
     async def locate_guest(self, vmid: VMID) -> NodeName:
         """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06)."""
@@ -199,14 +208,21 @@ async def startup(
     environ: MutableMapping[str, str] | None = None,
     transport: object = None,
     stderr: TextIO | None = None,
+    env_secret: str | None = None,
 ) -> Started:
     """Run start-up steps 3-8. Raises `StartupError`; never touches stdio.
 
     *environ* defaults to `os.environ` (the secret variable is removed from
     it). *transport* is an opaque test hook (an ``httpx2`` transport) passed
     straight to `ProxmoxClient`; server.py does not import ``httpx2`` (D-03/D-11).
+    *env_secret* is a secret value `main` already took out of the environment.
+    The secret variable is removed from *environ* before settings load (T-070),
+    so it is gone even when config loading fails.
     """
     env = os.environ if environ is None else environ
+    popped = env.pop(SECRET_ENV_VAR, None)
+    if env_secret is None:
+        env_secret = popped
     err_stream = sys.stderr if stderr is None else stderr
 
     # 3. settings
@@ -225,7 +241,9 @@ async def startup(
 
     # 5. token
     try:
-        token = load_api_token(settings.token_id, settings.token_secret_file, environ=env)
+        token = load_api_token(
+            settings.token_id, settings.token_secret_file, environ=env, env_secret=env_secret
+        )
     except TokenRefused as exc:
         _fail(ExitCode.TOKEN_REFUSED, "token", exc)
     except ProxmoxMCPError as exc:
@@ -277,7 +295,13 @@ async def startup(
                 to_stderr=settings.audit_log_path is None,
             )
             server = create_server(version=__version__)
-            policy = register_enabled(server, settings, client=ServerClient(client), audit=audit)
+            policy = register_enabled(
+                server,
+                settings,
+                client=ServerClient(client, pve_version=report.pve_version),
+                audit=audit,
+                registry=TOOL_REGISTRY,
+            )
         except ProxmoxMCPError as exc:
             _fail(ExitCode.CONFIG, "register", exc)
         tools = tuple(sorted(t.name for t in await server.list_tools()))
@@ -349,19 +373,28 @@ async def _serve(started: Started) -> None:
         await started.aclose()
 
 
-async def _amain(config_path: Path | None) -> ExitCode:
-    started = await startup(config_path=config_path)
+async def _amain(config_path: Path | None, env_secret: str | None = None) -> ExitCode:
+    started = await startup(config_path=config_path, env_secret=env_secret)
     await _serve(started)
     return ExitCode.OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Console entry point. Returns the process exit status (`ExitCode`)."""
+    """Console entry point. Returns the process exit status (`ExitCode`).
+
+    The token secret variable is removed from ``os.environ`` first of all
+    (T-070) and kept only in memory.
+    """
+    env_secret = os.environ.pop(SECRET_ENV_VAR, None)
     try:
         args = _parse_args(argv)
     except SystemExit as exc:  # argparse: usage error, --help or --version
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.USAGE
-    if args.config is None and not any(k.startswith(ENV_PREFIX) for k in os.environ):
+    if (
+        args.config is None
+        and env_secret is None
+        and not any(k.startswith(ENV_PREFIX) for k in os.environ)
+    ):
         # Nothing configured at all: show usage instead of a config error. Inert:
         # no logging set-up, no environment change, no network.
         _StderrArgumentParser(prog="proxmox-mcp").print_usage()
@@ -377,7 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _say(sys.stderr, "startup failed (rlimit): cannot disable core dumps")
         return ExitCode.INTERNAL
     try:
-        return asyncio.run(_amain(args.config))
+        return asyncio.run(_amain(args.config, env_secret))
     except StartupError as exc:
         err = exc.error
         _log.error("startup failed", extra={"phase": exc.phase, **err.log_fields()})
