@@ -5,7 +5,7 @@ SHELL := bash
 UV ?= uv
 RUN := $(UV) run --frozen
 
-.PHONY: check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc
+.PHONY: fuzz check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc
 
 check: lockcheck depsdoc grep-gates lint format-check typecheck test bandit audit
 
@@ -51,3 +51,9 @@ bandit:
 audit:
 	$(UV) export --frozen --all-groups --no-emit-project --format requirements-txt --quiet \
 		| $(RUN) pip-audit --strict --disable-pip --require-hashes -r /dev/stdin
+
+# Opt-in long-run property fuzzing (T-132). Not part of `check`. FUZZ_EXAMPLES sets
+# examples per test (default 20000). Failing inputs are saved in .hypothesis/; pin each
+# one as an @example in tests/fuzz/test_fuzz.py.
+fuzz:
+	$(RUN) pytest tests/fuzz --hypothesis-profile=fuzz --no-cov -p no:randomly -n logical

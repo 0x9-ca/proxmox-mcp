@@ -32,6 +32,7 @@ to opt out (only the opt-in live suite, T-063, should need that).
 from __future__ import annotations
 
 import logging
+import os
 import socket
 import sys
 import threading
@@ -290,3 +291,18 @@ async def harness(
     yield build
     for api in clients:
         await api.aclose()
+
+
+def _register_hypothesis_profiles() -> None:
+    """``make fuzz`` selects the ``fuzz`` profile (T-132); ``make check`` keeps the default."""
+    from hypothesis import HealthCheck, settings
+
+    settings.register_profile(
+        "fuzz",
+        max_examples=int(os.environ.get("FUZZ_EXAMPLES", "20000")),
+        deadline=None,
+        suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
+    )
+
+
+_register_hypothesis_profiles()
