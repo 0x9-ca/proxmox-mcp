@@ -97,7 +97,8 @@ residual risks. The threat model and requirements are in [docs/security/](docs/s
 
 The server exits before connecting on any configuration error; the MCP client's
 server log shows the message (never the secret). Exit codes: 2 usage, 3 config,
-4 secret, 5 TLS, 6 Proxmox unreachable, 7 authentication.
+4 secret, 5 TLS, 6 Proxmox unreachable, 7 authentication failed, 8 token refused
+by the privilege check.
 
 - **Config error naming a key:** unknown keys and unknown `PROXMOX_MCP_*`
   variables are fatal. `token_secret` is not a key; use `token_secret_file`.
@@ -111,10 +112,10 @@ server log shows the message (never the secret). Exit codes: 2 usage, 3 config,
   [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md). `root@pam` tokens are always refused.
 - **`permission_denied` from Proxmox:** the token lacks the ACL for that node,
   guest or storage. A deleted guest also reports `permission_denied`.
-- **`pve_get_cluster_status` denied, or `pve_list_storage_content` empty:**
-  known issues seen on PVE 9.2 with the documented read role.
-- **`upstream_invalid_data` just after a start:** Proxmox briefly reports a
-  negative `cpu`; retry in a few seconds.
+- **`pve_list_storage_content` returns an empty list on ZFS storage:** known
+  issue seen on PVE 9.2 (F-2), cause unexplained; `pve_list_storage` works.
+- **Matching a failure to the log:** the error and the stderr log lines carry
+  the same `correlation_id` as the audit record.
 - **Destructive tool refused:** the client does not support form elicitation.
   Use a client that does, or read the risks of `confirm_destructive = "client"`
   in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
