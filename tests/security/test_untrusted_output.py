@@ -127,6 +127,8 @@ class Scenario:
     """Harness settings the tool needs (its tier, for tools above ``read``)."""
     task_post: str | None = None
     """Mutating route answering with `UPID`; ``path`` is then the status read of that task."""
+    put: str | None = None
+    """Synchronous mutating route, answered with what ``build`` returns."""
 
 
 def _vm_path(kind: str, tail: str) -> str:
@@ -407,6 +409,31 @@ for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
         SCENARIOS[f"pve_{_action}_{_suffix}"] = _power(_kind, _action)
 
 
+def _config_update(kind: str, noun: str) -> Scenario:
+    """A synchronous change: whatever Proxmox answers, none of it may be returned."""
+    return Scenario(
+        {
+            "node": NODE,
+            "vmid": VMID,
+            "confirm": f"update {noun} {VMID} on {NODE}",
+            "cores": 2,
+        },
+        None,
+        _vm_status,
+        settings={
+            "tier": "destructive",
+            "confirm_destructive": "client",  # the harness client cannot show a question
+            "mutations_per_minute": 600,
+            "mutations_per_session": 1000,
+        },
+        put=_vm_path(kind, "config"),
+    )
+
+
+SCENARIOS["pve_update_vm_config"] = _config_update("qemu", "vm")
+SCENARIOS["pve_update_container_config"] = _config_update("lxc", "container")
+
+
 # --------------------------------------------------------------------------- helpers
 
 
@@ -416,6 +443,8 @@ def _plant(fake: FakePVE, sc: Scenario, plants: Sequence[Plant]) -> None:
         fake.set_json("GET", sc.path, sc.build(plants))
     if sc.task_post is not None:
         fake.set_json("POST", sc.task_post, UPID)
+    if sc.put is not None:
+        fake.set_json("PUT", sc.put, sc.build(plants))
 
 
 def _walk(obj: Any, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], str]]:
@@ -757,6 +786,7 @@ async def test_invalid_upstream_identifier_fails_closed_without_follow_up(
             "pve_get_container_status",
         }
         or SCENARIOS[t].task_post is not None
+        or SCENARIOS[t].put is not None
     ),
 )
 async def test_identifiers_in_a_single_record_come_from_the_arguments(
@@ -773,4 +803,4 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)
-    assert set(fake_pve.request_paths) == {sc.path, sc.task_post} - {None}
+    assert set(fake_pve.request_paths) == {sc.path, sc.task_post, sc.put} - {None}
