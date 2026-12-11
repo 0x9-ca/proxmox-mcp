@@ -97,6 +97,7 @@ TOOL_TIER: dict[str, str] = {
     "pve_list_tasks": "read",
     "pve_get_task_status": "read",
     "pve_get_task_log": "read",
+    "pve_wait_for_task": "read",
 }
 # Tools above tier read, by literal name: must never be listed at tier read (SR-10).
 ABOVE_READ_TOOLS = frozenset(

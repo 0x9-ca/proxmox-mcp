@@ -529,6 +529,43 @@
         "type": "object"
       },
       "name": "pve_server_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Wait until one task has stopped, for at most timeout_s seconds (default 60, maximum 300), and return its status as pve_get_task_status does. A task still running at the end is returned with status running and timed_out true. The task ID must belong to the given node.",
+      "inputSchema": {
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "upid": {
+            "maxLength": 512,
+            "title": "Upid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "upid"
+        ],
+        "title": "wait_for_taskArguments",
+        "type": "object"
+      },
+      "name": "pve_wait_for_task"
     }
   ]
 }

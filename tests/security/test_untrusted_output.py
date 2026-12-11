@@ -279,7 +279,7 @@ def _tasks(ps: Sequence[Plant]) -> Any:
                 "type": p.short,
                 "id": str(VMID),  # must equal the UPID task id (T65-1 follow-up)
                 "user": p.short,
-                "status": p.short,
+                "status": p.free,  # exit text of a finished task (T65-3)
                 "pid": 1,
             }
         )
@@ -294,8 +294,8 @@ def _task_status(ps: Sequence[Plant]) -> Any:
             "type": p.short,
             "id": p.short,
             "user": p.short,
-            "status": p.short,
-            "exitstatus": p.short,
+            "status": "stopped",  # anything else is refused (T65-3)
+            "exitstatus": p.free,
             "upid": f"UPID:{ECHO}/../x",
             "node": f"{ECHO}/../node",
         }
@@ -350,9 +350,14 @@ SCENARIOS: dict[str, Scenario] = {
         out_key="volumes",
         has_free=True,
     ),
-    "pve_list_tasks": Scenario({"node": NODE}, f"/nodes/{NODE}/tasks", _tasks, out_key="tasks"),
+    "pve_list_tasks": Scenario(
+        {"node": NODE}, f"/nodes/{NODE}/tasks", _tasks, out_key="tasks", has_free=True
+    ),
     "pve_get_task_status": Scenario(
-        {"node": NODE, "upid": UPID}, _task_path("status"), _task_status
+        {"node": NODE, "upid": UPID}, _task_path("status"), _task_status, has_free=True
+    ),
+    "pve_wait_for_task": Scenario(
+        {"node": NODE, "upid": UPID}, _task_path("status"), _task_status, has_free=True
     ),
     "pve_get_task_log": Scenario(
         {"node": NODE, "upid": UPID, "start": 0, "limit": 200},
@@ -705,6 +710,7 @@ async def test_invalid_upstream_identifier_fails_closed_without_follow_up(
             "pve_get_node_status",
             "pve_get_vm_status",
             "pve_get_task_status",
+            "pve_wait_for_task",
             "pve_get_container_status",
         }
     ),

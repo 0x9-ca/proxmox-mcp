@@ -28,9 +28,11 @@ LOG_KEYS = {
 }  # fmt: skip
 STATUS_FIELDS = {
     "upid", "node", "pid", "pstart", "starttime", "type", "id", "user", "status", "exitstatus",
+    "untrusted_text",
 }  # fmt: skip
 LIST_FIELDS = {
     "upid", "node", "pid", "pstart", "starttime", "endtime", "type", "id", "user", "status",
+    "untrusted_text",
 }  # fmt: skip
 LOG_PAYLOADS = h.params(h.prompt_injections("task_log") + h.all_hostile_strings())
 BAD_UPIDS = h.params([v for v in h.invalid_identifiers("upid") if isinstance(v.value, str)])
@@ -260,14 +262,9 @@ async def test_malformed_bodies_fail_safe(
             path=_p("log", task.upid),
         )
         res = await _log(hn, task.upid)
-    # Status returns clean output for the "tolerated" bodies; the list and log routes reject them.
-    expected = h.malformed_error_code(
-        body.id, tolerated=None if path == "status" else "upstream_invalid_data"
-    )
-    if expected is None:
-        hn.ok(res)
-    else:
-        assert hn.error_code(res) == expected, body.intent
+    # All three routes reject the "tolerated" bodies: none has the required shape (for the
+    # status route, a `status` of running or stopped, T65-3).
+    assert hn.error_code(res) == h.malformed_error_code(body.id), body.intent
     assert len(fake_pve.requests) == 1
 
 
@@ -509,17 +506,23 @@ async def test_log_task_identity_comes_from_request_not_upstream(
 async def test_exitstatus_is_sanitized_and_capped(
     harness: HarnessFactory, fake_pve: FakePVE, payload: h.HostileString
 ) -> None:
+    """T65-3: hostile exit text is shown as ``error``; the raw text is opt-in only."""
     task = fake_pve.add_task(NODE, "qmstart", "100", exitstatus=payload.value)
-    hn = harness()  # not opt-in: exitstatus is not free text
-    res = await hn.call("pve_get_task_status", {"node": NODE, "upid": task.upid})
-    out = hn.ok(res)
-    t = out["task"]
-    assert set(t) <= STATUS_FIELDS
-    assert (t["upid"], t["node"]) == (task.upid, NODE)
-    if t["exitstatus"] is not None:
-        assert not h.forbidden_chars(t["exitstatus"]), payload.id
-        assert len(t["exitstatus"]) <= SHORT_TEXT_MAX, payload.id
-    assert out["_notice"] == UNTRUSTED_NOTICE
+    args = {"node": NODE, "upid": task.upid}
+    for include in (False, True):
+        hn = harness(include_untrusted_text=include)
+        out = hn.ok(await hn.call("pve_get_task_status", args))
+        t = out["task"]
+        assert set(t) <= STATUS_FIELDS
+        assert (t["upid"], t["node"]) == (task.upid, NODE)
+        assert t["exitstatus"] == "error", payload.id
+        assert out["_notice"] == UNTRUSTED_NOTICE
+        if not include:
+            assert t["untrusted_text"] is None, payload.id
+            continue
+        text = t["untrusted_text"]["exitstatus"]
+        assert not h.forbidden_chars(text), payload.id
+        assert len(text) <= SHORT_TEXT_MAX, payload.id
 
 
 @pytest.mark.parametrize("payload", h.params(h.all_hostile_strings()))
@@ -530,7 +533,7 @@ async def test_status_and_list_text_fields_clean_for_every_payload(
         "GET",
         _p("status", GOOD_UPID),
         {"type": payload.value, "id": payload.value, "user": payload.value,
-         "status": payload.value, "exitstatus": payload.value},
+         "status": "stopped", "exitstatus": payload.value},
     )  # fmt: skip
     fake_pve.set_json(
         "GET",
