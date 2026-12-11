@@ -231,7 +231,7 @@ Also:
 | T-112 | Abuse-case suite | qa | P0 | T-101–T-105, T-018 | todo | `tests/security/test_abuse_cases.py`, using threat-model scenarios: injected instruction in a description followed by a destructive call → elicitation decline blocks it; out-of-allowlist target; wrong tier; traversal IDs; rapid mutations → rate limited; second-order node injection. All blocked and audited. | SR-06, SR-11, SR-12, SR-16, SR-17 |
 | T-113 | Security review: M4 | sec | P0 | T-100–T-112, T-116, T-117 | todo | `reviews/T-113.md`: elicitation flow, hard-coded flags, config key allowlists, delete pre-checks, endpoint registry vs SR-19. **Closes M4.** | SR-09, SR-16, SR-18, SR-19 |
 | T-114 | TOOLS.md — destructive tier | docs | P1 | T-101–T-105 | todo | Warnings; elicitation behaviour and `confirm_destructive`; echo string described as a wrong-target guard **only** (D-02); allowlisted config keys. Also (T-090 D-2): `docs/AUDIT_LOG.md` says the refusal of a call the argument check did not see is logged, not audited. | SR-16 |
-| T-115 | SECURITY.md | docs | P1 | T-100 | in-progress | Vulnerability reporting, supported versions, security model (tiers, allowlists, elicitation, untrusted output off by default, audit, privilege check), non-goals, residual risks (D-01.3, env-var secret). | SR-16, SR-24, SR-35, SR-36 |
+| T-115 | SECURITY.md | docs | P1 | T-100 | done | Vulnerability reporting, supported versions, security model (tiers, allowlists, elicitation, untrusted output off by default, audit, privilege check), non-goals, residual risks (D-01.3, env-var secret). | SR-16, SR-24, SR-35, SR-36 |
 | T-120 | PM backlog: M3 close, M4 open, wave table | pm | P0 | T-090 | in-progress | Reconcile `docs/TASKS.md` with D-18, D-19 and the git log; D-18 follow-ups; M4 wave table. | — |
 
 ### M5 — Hardening & release
@@ -291,7 +291,7 @@ Integration branch: `m4`. M5 does not start without user direction (D-19).
 
 | Wave | Tasks (role, files owned) | Starts when / notes |
 |------|---------------------------|---------------------|
-| **Wave 1** | T-100 dev [`confirm.py`] · T-116 dev [`target_guard.py`] · T-115 docs [`SECURITY.md`] · security pre-review (sec, writes only `docs/security/reviews/`) | in progress |
+| **Wave 1** | T-100 dev [`confirm.py`] · T-116 dev [`target_guard.py`] · T-115 docs [`SECURITY.md`] · security pre-review (sec, writes only `docs/security/reviews/`) | in progress; T-115 merged (8830764) |
 | **Wave 2** | T-101 dev [`tools/snapshots.py`] · T-102 dev [`tools/qemu_destroy.py`] · T-103 dev [`tools/lxc_destroy.py`] · T-104 dev [`tools/qemu_config.py`] · T-105 dev [`tools/lxc_config.py`] · T-106 qa [`tests/unit/test_confirm.py`] · T-117 qa [`tests/unit/test_target_guard.py`] | Wave 1 landed. At most 3–4 agents at a time |
 | **Wave 3** | T-107 qa [`tests/tools/test_snapshots_destructive.py`] · T-108 qa [`tests/tools/test_destroy.py`] · T-109 qa [`tests/tools/test_qemu_config.py`] · T-110 qa [`tests/tools/test_lxc_config.py`] · T-114 docs [`docs/TOOLS.md`, `docs/AUDIT_LOG.md`] · T65-9 qa [`tests/security/test_endpoints.py`] | Wave 2 dev tasks landed |
 | **Wave 4** | T-111 qa [`tests/security/test_tier_matrix.py`, fixtures] · T-112 qa [`tests/security/test_abuse_cases.py`] · QA Lead audit of the M4 tests (D-15) · then **T-113 (M4 gate)** | Wave 3 landed |
