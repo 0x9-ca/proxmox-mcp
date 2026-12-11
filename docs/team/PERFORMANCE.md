@@ -40,5 +40,5 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-f1 | Sonnet / low | T-121 | A | Narrow fix, verification left to the gate. |
 | 2026-12-11 | dev-destroy | Sonnet / high | T-101..T-103 | A | 46 of 47 security mutations killed; raised the RAM-snapshot restart risk, confirmed by Security. |
 | 2026-12-11 | dev-config | Sonnet / medium | T-104, T-105 | A | Approved; shared parameter types, clean merge notes. |
-| 2026-12-11 | qa-m4b | Sonnet / medium | T-107, T-108 | A | Found a real bug (unconfirmable snapshot targets) that developer and Security both missed. Reward: gets the abuse-case suite T-112. |
+| 2026-12-11 | qa-m4b | Sonnet / medium | T-107, T-108 | A | Found a real bug (unconfirmable snapshot targets) that developer and Security both missed. Commended. |
 | 2026-12-11 | sec-m4-tools | Sonnet / high | destructive tools review | A | Checked the RAM-snapshot claim against Proxmox source; owned the 128-cap error. |
