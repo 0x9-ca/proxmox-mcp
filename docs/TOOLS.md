@@ -1,7 +1,7 @@
-# Tools reference: read tier
+# Tools reference
 
-This page documents every tool registered at the `read` tier, generated from
-the code in `src/proxmox_mcp/tools/` and the endpoint registry in
+This page documents every registered tool (`read` and `lifecycle` tiers), written
+from the code in `src/proxmox_mcp/tools/` and the endpoint registry in
 `src/proxmox_mcp/endpoints.py`. If this page and the code disagree, the code
 is right; please file an issue.
 
@@ -16,17 +16,19 @@ Contents:
 - [Storage](#storage): `pve_list_storage`, `pve_list_storage_content`
 - [Snapshots](#snapshots): `pve_list_snapshots`
 - [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
+- [Lifecycle tools](#lifecycle-tools): eight power tools, `pve_create_snapshot`
 - [What is never returned](#what-is-never-returned)
 - [Planned tools](#planned-tools)
 
 ## Conventions
 
-**Tier.** All tools below have tier `read`. They are registered at every
+**Tier.** All tools below have tier `read`, except those under
+[Lifecycle tools](#lifecycle-tools). Read tools are registered at every
 configured tier (`read`, `lifecycle`, `destructive`). Tools above the
 configured tier are not registered at all: they are absent from `tools/list`
 and calling one is an "unknown tool" error with no request to Proxmox.
 
-**Annotations.** Every tool below declares `readOnlyHint: true`,
+**Annotations.** Every read tool declares `readOnlyHint: true`,
 `destructiveHint: false`, `idempotentHint: true` and `openWorldHint: false`.
 Each makes only `GET` requests, except `pve_server_status`, which makes no
 request.
@@ -45,7 +47,8 @@ supply a path or query string.
 | `upid` | Proxmox task ID (`UPID:node:...`), at most 512 characters. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
 
 Integers are strict (no strings or floats). Values are validated before any
-request is made, so an invalid value never reaches Proxmox.
+request is made, so an invalid value never reaches Proxmox. An argument the
+tool does not declare is rejected, not ignored.
 
 **Allowlists.** `allowed_nodes` and `allowed_vmids` (see
 [CONFIGURATION.md](CONFIGURATION.md)) apply as follows:
@@ -98,6 +101,7 @@ Privileges are granted by ACL path, using the path-split roles from
 | `MCPNodeAudit` | `Sys.Audit` | `/nodes/<node>` only |
 | `MCPStorageAudit` | `Datastore.Audit` | `/storage/<id>` only |
 | `MCPGuestRead` | `VM.Audit` | `/pool/<pool>` (or `/vms/<id>`) |
+| `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same; `lifecycle` tier only |
 
 `Sys.Audit` is never granted on `/vms`, `/vms/<id>`, `/pool/<pool>` or `/`.
 The privilege is needed on the node path only. Grant the role to both the
@@ -117,6 +121,8 @@ Summary by tool:
 | `pve_list_snapshots` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_storage`, `pve_list_storage_content` | `Datastore.Audit` | `/storage/<id>` |
 | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log` | the token sees its own tasks; `Sys.Audit` is needed to see all tasks | `/nodes/<node>` |
+| the eight power tools | `VM.PowerMgmt` | `/pool/<pool>` or `/vms/<id>` |
+| `pve_create_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
 
 At startup the server reads the token's own permissions (`GET
 /access/permissions`) and refuses to start if they exceed these roles (SR-37).
@@ -499,6 +505,77 @@ A window of one task's log.
   refused before any request. Without `allowed_vmids`, node-level tasks are
   allowed.
 
+## Lifecycle tools
+
+Registered only when `tier` is `lifecycle` or `destructive`. Each call starts one
+Proxmox task with a single `POST` that is never retried. These tools change
+guest state and are [audited](AUDIT_LOG.md). The server asks for **no
+confirmation** at this tier; approval is up to the MCP client.
+
+> **Warning: hard stop.** `pve_stop_vm` and `pve_stop_container` cut power
+> immediately, without a guest shutdown. Unsaved data can be lost and
+> filesystems or databases can be damaged. Prefer the `shutdown` tools. Stop is
+> in the `lifecycle` tier and carries `destructiveHint: true`.
+
+### Common behaviour
+
+- **Parameters:** `node`, `vmid` (required); `wait` (boolean, default `false`);
+  `timeout_s` (integer, 1-300, default 60; used only with `wait`).
+- **Output:** `task` (`upid`, `node`), `task_status` (as
+  [`pve_get_task_status`](#pve_get_task_status); `null` unless the tool waited
+  and could read it), `timed_out`, `status_unavailable`.
+- **A result is not task success.** It means Proxmox accepted the task, and the
+  audit outcome `success` means only that. Check that `status` is `stopped` and
+  `exitstatus` is `OK` (or `WARNINGS: <n>`). A task that failed is still a
+  normal result.
+- **Waiting:** `timed_out: true` means the task was still running.
+  `status_unavailable: true` means the task started but its status could not be
+  read. In both cases do not repeat the call; use `pve_wait_for_task` with the
+  returned `upid`.
+- **Limits:** the mutation rate limits apply. At most 4 mutating calls run at
+  once, and one per guest; others are refused (`policy_denied`), not queued.
+- **Prefer `wait: false`,** then `pve_wait_for_task`. With `wait: true` the call
+  holds one of the 4 slots, and the lock on its guest, for up to 300 s: until
+  then even a hard stop of that guest is refused. `pve_wait_for_task` holds
+  neither. With `wait: false` the lock ends when the call returns, while the
+  Proxmox task may still be running.
+- **`outcome_unknown`:** an error with `outcome_unknown: true` means the change
+  may have been made (for example, a timeout after the request was sent). Do not
+  retry blindly; check the guest and the task list first.
+- **Allowlists:** `node` and `vmid` are checked before any request.
+
+### Power tools
+
+| VM tool | Container tool | Effect | `destructiveHint` | `idempotentHint` |
+|---|---|---|---|---|
+| `pve_start_vm` | `pve_start_container` | Start | false | true |
+| `pve_shutdown_vm` | `pve_shutdown_container` | Graceful shutdown, 180 s allowed; never falls back to a hard stop | false | true |
+| `pve_stop_vm` | `pve_stop_container` | **Hard stop** | **true** | true |
+| `pve_reboot_vm` | `pve_reboot_container` | Reboot, 180 s allowed for the shutdown | false | false |
+
+- **Endpoints:** `POST /nodes/{node}/qemu/{vmid}/status/{action}`, or `lxc` in
+  place of `qemu` for containers. The shutdown and reboot timeouts are fixed.
+- **Privilege:** `VM.PowerMgmt`.
+
+### `pve_create_snapshot`
+
+Snapshot of one guest, without RAM state.
+
+- **Parameters:** `node`, `guest_type` (`qemu` or `lxc`), `vmid`, `snapname`
+  (2-40 ASCII letters, digits, `_`, `-`; starts with a letter; not `current`)
+  required; `description` (optional, at most 1024 characters, invisible
+  characters removed); `wait`, `timeout_s` as above.
+- **Endpoint:** `POST /nodes/{node}/{type}/{vmid}/snapshot`.
+- **Hints:** `destructiveHint: false`, `idempotentHint: false`.
+- **Privilege:** `VM.Snapshot`.
+- **Privilege caveat (D-01.3):** in Proxmox, `VM.Snapshot` also allows rolling
+  back and deleting snapshots. Only this server keeps those out of the
+  `lifecycle` tier; anyone holding the token can do them through the API. Use a
+  separate token per tier, or leave `VM.Snapshot` out and give up snapshot
+  creation. See
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md#8-accepted-risk-vmsnapshot-allows-rollback-and-delete).
+- **Audit:** the snapshot name is recorded; the description is not.
+
 ## What is never returned
 
 By design, no read tool returns:
@@ -518,16 +595,11 @@ By design, no read tool returns:
 
 ## Planned tools
 
-These names are reserved in the code but are not registered yet.
+These names are reserved in the code but are not registered yet. All are
+`destructive` tier (M4).
 
-| Tool | Tier | Status |
-|---|---|---|
-| `pve_start_vm`, `pve_stop_vm`, `pve_shutdown_vm`, `pve_reboot_vm` | lifecycle | planned (M3/M4) |
-| `pve_start_container`, `pve_stop_container`, `pve_shutdown_container`, `pve_reboot_container` | lifecycle | planned (M3/M4) |
-| `pve_create_snapshot` | lifecycle | planned (M3/M4) |
-| `pve_rollback_snapshot`, `pve_delete_snapshot` | destructive | planned (M3/M4) |
-| `pve_update_vm_config`, `pve_update_container_config` | destructive | planned (M3/M4) |
-| `pve_delete_vm`, `pve_delete_container` | destructive | planned (M3/M4) |
+- `pve_rollback_snapshot`, `pve_delete_snapshot`
+- `pve_update_vm_config`, `pve_update_container_config`
+- `pve_delete_vm`, `pve_delete_container`
 
-Destructive-action confirmation is not implemented yet, which is one reason
-no tool above the `read` tier is available.
+Destructive-action confirmation is not implemented yet.
