@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx2
 import pytest
+from mcp_types import CallToolResult
 from tests.fakes.harness import HarnessFactory, ToolHarness
 from tests.fakes.pve import FakePVE, Json, Raise, Status, make_upid
 from tests.fixtures import hostile
@@ -82,6 +83,7 @@ async def test_direct_call_at_tier_read_is_denied(
     spec = REGISTRY.get(power.tool)
     assert spec is not None
     result = await h.policy.call(spec, {"node": NodeName("pve1"), "vmid": VMID(power.vmid)}, None)
+    assert isinstance(result, CallToolResult)
     assert h.error_code(result) == "tier_not_enabled"
     fake_pve.assert_no_requests()
     assert h.policy.rate_limiter.used == 0

@@ -20,20 +20,28 @@ handler runs, then an `outcome` record with the same `correlation_id`. A call
 refused by policy writes a single `outcome` record. Every key is always present,
 `null` when unknown.
 
+With MCP protocol 2026-07-28 or later, confirming a destructive call takes two
+calls. The first puts the question to the client and writes one
+`confirmation_requested` record (`outcome` is `null`); nothing is sent to
+Proxmox. If that record cannot be written, no question is put. The client's
+answer is a second call with its own `correlation_id` and records. A question
+that is never answered leaves only the `confirmation_requested` record.
+
 | Key | Value |
 |---|---|
 | `ts` | UTC, ISO 8601, milliseconds, `Z` |
-| `event` | `attempt` or `outcome` |
+| `event` | `attempt`, `outcome` or `confirmation_requested` |
 | `correlation_id` | Also in the client error and the stderr log |
 | `tool`, `tier` | Tool name; `lifecycle` or `destructive` |
 | `target` | For example `node=pve1 vmid=100` |
-| `args` | Validated identifier arguments only: node, VMID, snapshot, storage, pool, guest type, task ID |
+| `args` | Validated identifier arguments only: node, VMID, snapshot, storage, pool, guest type, task ID. For a configuration update also `changed`: the names of the keys, never their values |
 | `token_id` | API token ID (`user@realm!name`), never the secret |
 | `outcome` | `null` on `attempt`; otherwise see below |
 | `error_code` | Error code of a failed or refused call |
 | `upid` | Proxmox task ID, once Proxmox has returned a valid one for this target. On every later `outcome`, including `error` and cancellation |
 | `http_status` | HTTP status of the Proxmox change request, if it was answered, on success too. If no change request was answered, the status of the failed request, if any |
 | `duration_ms` | Attempt to outcome; `null` on `attempt` and on single refusal records |
+| `confirmation` | On the `attempt` and `outcome` of a destructive call that went ahead: `elicitation` (approved through the server's question) or `client` (`confirm_destructive = client` and a client that cannot be asked). Otherwise `null` |
 | `tls_verify` | `false` when `tls_insecure_skip_verify` is set |
 
 ## Outcomes
@@ -42,13 +50,16 @@ refused by policy writes a single `outcome` record. Every key is always present,
 |---|---|---|
 | `success` | The handler returned a result. For a task-starting tool this means Proxmox **accepted** the task, not that the task succeeded; check the `upid`. | none |
 | `error` | Anything else that failed: Proxmox error, timeout, cancellation (no code), internal error. This does **not** say that nothing changed; see below. | `upstream_timeout`, `upstream_error` |
-| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, an unknown argument to a mutating tool (its name and value are not recorded), or the [concurrency guard](ARCHITECTURE.md#mutation-guards). | `tier_not_enabled`, `target_not_allowed`, `policy_denied` |
-| `declined` | A destructive call was not confirmed, including when the client cannot be asked and `confirm_destructive = require`. | `declined` |
+| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, an unknown argument to a mutating tool (its name and value are not recorded), a `confirm` string that does not match the target (not recorded either), a configuration update with nothing to change, the [concurrency guard](ARCHITECTURE.md#mutation-guards), or too many confirmations pending. | `tier_not_enabled`, `target_not_allowed`, `policy_denied`, `invalid_input` |
+| `declined` | A destructive call was not confirmed: declined, cancelled, not approved, no answer within 120 seconds, an unusable answer, or a client that cannot be asked while `confirm_destructive = require`. | `declined` |
 | `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
 
 Calls rejected by argument validation (wrong type or format) are rejected before
-policy runs and are **not** audited. The rate limit is charged before the guard
-and the confirmation step, so `declined` and guard `denied` calls use up quota.
+policy runs and are **not** audited. Neither is an answer whose `requestState`
+the MCP SDK rejects (changed arguments, another server process, or older than ten
+minutes). The rate limit is charged before the guard and the confirmation step,
+so `declined` and guard `denied` calls use up quota, and with the two-call
+confirmation one action uses two units.
 
 When a change request may have reached Proxmox and the call still fails, the
 client error says `outcome_unknown: true`. The record shows `error`, with the

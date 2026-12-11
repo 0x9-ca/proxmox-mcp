@@ -30,6 +30,7 @@ from proxmox_mcp.policy import (
     ToolRegistry,
 )
 from proxmox_mcp.server import startup
+from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
 
@@ -76,7 +77,9 @@ class Rig:
             return await body(node, int(vmid))
 
         @declare("pve_delete_vm", Tier.DESTRUCTIVE, targets={"node": "node", "vmid": "vmid"})
-        async def delete(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
+        async def delete(
+            env: ToolEnv, node: NodeName, vmid: VMID, confirm: ConfirmEcho
+        ) -> dict[str, object]:
             return await body(node, int(vmid))
 
         @declare("pve_start_vm", Tier.LIFECYCLE, targets={"node": "node"})
@@ -106,6 +109,8 @@ class Rig:
         kwargs: dict[str, object] = {"node": NodeName(node)}
         if "vmid" in spec.targets:
             kwargs["vmid"] = VMID(vmid)
+        if "confirm" in spec.signature.parameters:
+            kwargs["confirm"] = f"delete vm {vmid} on {node}"
         return self.policy.call(spec, kwargs, None)
 
     async def start(self, vmid: int, **kw: Any) -> asyncio.Task[CallToolResult]:

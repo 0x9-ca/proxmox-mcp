@@ -103,7 +103,7 @@ is active.
 | `allowed_nodes` | list of node names | unset (all nodes the token can see) | Non-empty if set; at most 1024 entries; each a valid node name. | yes | no |
 | `allowed_vmids` | list of VMIDs and `"N-M"` ranges | unset (all guests the token can see) | Non-empty if set; at most 1024 entries. VMIDs 100–999999999; ranges inclusive, start ≤ end. In TOML, single VMIDs may be integers; ranges are strings: `[100, "200-209"]`. | yes | no |
 | `include_untrusted_text` | bool | `false` | Return Proxmox free text (descriptions, notes, snapshot descriptions, comments, task logs, task error text) under `untrusted_text` (SR-24). | yes | **yes** |
-| `confirm_destructive` | `require` \| `client` | `require` | What destructive tools do when the MCP client doesn't support elicitation. `require` refuses them; `client` relies on the client's own approval prompt (SR-16). | yes | **yes** (`client`) |
+| `confirm_destructive` | `require` \| `client` | `require` | What destructive tools do when the MCP client doesn't support form elicitation. `require` refuses them; `client` relies on the client's own approval prompt (SR-16). | yes | **yes** (`client`) |
 | `allow_overprivileged_token` | bool | `false` | Start even if the token is over-privileged (SR-37); refusals become warnings. A `root@pam` token or a malformed permissions response is refused regardless. See [the startup privilege check](#allow_overprivileged_token--true). | yes | **yes** |
 
 The allowlists are a second layer on top of the Proxmox ACLs. They don't
@@ -263,7 +263,11 @@ proxy operator can read and replay the API token.
 ### `confirm_destructive = "client"`
 
 By default (`require`), a destructive tool asks the human through MCP
-elicitation, and is refused if the client doesn't support elicitation.
+elicitation, and is refused if the client doesn't support form elicitation.
+A client that supports it is asked in both settings, and has 120 seconds to
+answer. With MCP protocol 2026-07-28 or later the question and the answer are two
+tool calls, so one destructive action uses two units of the mutation limits; with
+`mutations_per_minute = 1` such a client cannot confirm.
 With `client`, destructive tools run in clients without elicitation, and
 the only check is the client's own tool-approval prompt. Many clients let
 users auto-approve tools, so this can mean no human check at all. The
