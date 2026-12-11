@@ -6,12 +6,12 @@ hypervisor is a bounded risk rather than an open door.
 
 ## Status
 
-Pre-release (version 0.1.0). Milestone M4 is in progress: the **read tools** and
-the **lifecycle tools** (start, shutdown, stop, reboot, create snapshot) are
-implemented. Destructive tools (rollback, delete, config update) are planned for
-M4 and are not registered; **destructive-action confirmation is not built yet**.
-Lifecycle tools, including hard stop, run without a server-side confirmation.
-The tools are listed in [docs/TOOLS.md](docs/TOOLS.md).
+Pre-release (version 0.1.0). Milestone M4 is in progress. The **read**,
+**lifecycle** (start, shutdown, stop, reboot, create snapshot) and
+**destructive** (rollback, delete snapshot, delete guest, config update) tools
+are implemented. Destructive tools ask for confirmation through MCP elicitation;
+lifecycle tools, including hard stop, do not. Verification is only against a fake
+Proxmox server. The tools are listed in [docs/TOOLS.md](docs/TOOLS.md).
 
 ## Security posture
 
@@ -82,7 +82,7 @@ server. The threat model and requirements are in [docs/security/](docs/security/
 
 ## Documentation
 
-- [docs/TOOLS.md](docs/TOOLS.md): tool reference (read and lifecycle tiers)
+- [docs/TOOLS.md](docs/TOOLS.md): tool reference (all tiers)
 - [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md): Proxmox users, roles, tokens, ACLs
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): settings reference
 - [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md): audit records, file permissions, retention

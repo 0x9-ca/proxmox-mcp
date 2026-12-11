@@ -270,7 +270,9 @@ tool calls, so one destructive action uses two units of the mutation limits; wit
 `mutations_per_minute = 1` such a client cannot confirm.
 With `client`, destructive tools run in clients without elicitation, and
 the only check is the client's own tool-approval prompt. Many clients let
-users auto-approve tools, so this can mean no human check at all. The
+users auto-approve tools, so this can mean no human check at all. Even with
+`require`, elicitation does not protect against the client itself, which may
+answer without showing a human ([SECURITY.md](../SECURITY.md)). The
 `confirm` echo argument the tools take is a guard against the model
 picking the wrong guest; it is **not** a security control (D-02).
 
