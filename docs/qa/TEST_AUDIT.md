@@ -1342,3 +1342,17 @@ the production registry, because it has no tool above tier read yet. Interim pro
 | `tests/unit/test_policy_dev.py` | `test_mutations_disabled_by_zero` | duplicate | SR-17: subset of `test_ratelimit.py::test_zero_limit_disables_mutations_but_not_reads[mutations_per_minute]` | deleted (this branch) |
 
 `test_rate_limiter_budget_and_zero` stays: it alone checks that negative limits are rejected.
+
+### T-085 / T-089 / T65-8 review (QA Lead; `m3-T-085-qa-tracker-guards` at 9281409): ACCEPT
+
+* No vacuous or irrelevant test found. The source gate also fails on the word "sampling" in a comment or docstring;
+  accepted, because T65-8 asks that `src/` not name it.
+* Mutations spot-checked, all caught: deadline break removed; one poll too few; caller's timeout dropped; `follow` or the
+  poll loop swallowing `CancelledError`; `follow` catching only `UpstreamDataError`; UPID length and VMID binding; lock
+  not taken; no cap; lock taken before the cap check; release no-op or early; node in the lock key; hooks run for reads;
+  a `create_message` line in `src/`. (Widening `follow` to `except BaseException` is an equivalent mutant:
+  `to_client_error` re-raises.)
+
+| File | Test | Category | Reason | Resolution |
+|---|---|---|---|---|
+| `tests/unit/test_task_tracker_dev.py` | `test_from_upstream_refuses_a_upid_that_output_would_clip` | duplicate | SR-06: subset of `test_task_tracker.py::test_from_upstream_length_limit_is_the_output_string_limit`, which tests the exact boundary | deleted (this branch) |
