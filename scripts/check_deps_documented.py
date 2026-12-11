@@ -63,13 +63,28 @@ def missing(pyproject_path: Path, deps_doc_path: Path) -> list[tuple[str, str]]:
     )
 
 
+def unbounded_runtime(pyproject: dict[str, object]) -> list[str]:
+    """Runtime dependencies whose version range has no upper bound (``<`` or ``==``)."""
+    project = pyproject.get("project", {})
+    if not isinstance(project, dict):
+        raise TypeError("unexpected pyproject.toml shape")  # noqa: TRY003
+    return sorted(
+        requirement_name(req)
+        for req in project.get("dependencies", [])
+        if not re.search(r"<|==|~=", req)
+    )
+
+
 def main(argv: list[str]) -> int:
     pyproject_path = Path(argv[1]) if len(argv) > 1 else ROOT / "pyproject.toml"
     deps_doc_path = Path(argv[2]) if len(argv) > 2 else ROOT / "docs" / "DEPENDENCIES.md"
     gaps = missing(pyproject_path, deps_doc_path)
     for name, where in gaps:
         sys.stderr.write(f"undocumented dependency: {name} ({where}) not in {deps_doc_path}\n")
-    if gaps:
+    unbounded = unbounded_runtime(tomllib.loads(pyproject_path.read_text(encoding="utf-8")))
+    for name in unbounded:
+        sys.stderr.write(f"runtime dependency without an upper bound: {name}\n")
+    if gaps or unbounded:
         return 1
     sys.stderr.write("dependency documentation: OK\n")
     return 0

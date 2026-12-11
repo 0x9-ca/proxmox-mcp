@@ -26,7 +26,7 @@ cdd = _load()
 PYPROJECT = """
 [project]
 name = "x"
-dependencies = ["mcp>=2.3.0,<3", "Pydantic_Core[extra]>=2; python_version>'3'"]
+dependencies = ["mcp>=2.3.0,<3", "Pydantic_Core[extra]>=2,<3; python_version>'3'"]
 [dependency-groups]
 dev = ["pytest>=9", {include-group = "lint"}]
 lint = ["ruff"]
