@@ -37,6 +37,7 @@ GATES: dict[str, float] = {
     "privcheck.py": 90.0,  # D-03 F-05
     "server.py": 90.0,  # D-03 F-05
     "task_tracker.py": 90.0,  # T-085
+    "guards.py": 90.0,  # T-089
     # tool modules (charter 90% rule); stub modules are gated so real code cannot land untested
     "tools/__init__.py": 90.0,
     "tools/_support.py": 90.0,
