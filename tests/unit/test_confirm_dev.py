@@ -272,6 +272,45 @@ async def test_client_without_elicitation(tmp_path: Path, mode: str, confirm_mod
         assert rig.events() == [("attempt", None, "client"), ("outcome", "success", "client")]
 
 
+@pytest.mark.parametrize("confirm_mode", ["require", "client"])
+@pytest.mark.parametrize("carried", ["state-and-decline", "state-only", "responses-only"])
+async def test_answer_from_a_call_without_the_capability_is_declined(
+    tmp_path: Path, confirm_mode: str, carried: str
+) -> None:
+    rig = Rig(tmp_path, confirm_destructive=confirm_mode)
+    state = None
+    if carried != "responses-only":
+        async with Client(rig.server, elicitation_callback=rig.approving()) as capable:
+            state = await ask(capable)
+    no: InputResponses = {RESPONSE_KEY: ElicitResult(action="decline")}
+    async with Client(rig.server) as c:
+        result = await c.session.call_tool(
+            TOOL,
+            delete_args(),
+            request_state=state,
+            input_responses=None if carried == "state-only" else no,
+            allow_input_required=True,
+        )
+    assert isinstance(result, CallToolResult)
+    assert error_code(result) == "declined"
+    assert rig.sent == []
+    assert rig.events()[-1] == DECLINED
+
+
+async def test_over_long_confirm_is_refused_by_its_type(tmp_path: Path) -> None:
+    """The published cap; a longer value never reaches policy (no audit record, no quota)."""
+    rig = Rig(tmp_path)
+    async with Client(rig.server, elicitation_callback=rig.approving()) as c:
+        tools = {tool.name: tool for tool in (await c.list_tools()).tools}
+        assert tools[TOOL].input_schema["properties"]["confirm"]["maxLength"] == 128
+        result = await c.call_tool(TOOL, delete_args() | {"confirm": "x" * 129})
+    assert result.is_error
+    assert rig.records() == []
+    assert rig.asked == []
+    assert rig.sent == []
+    assert rig.policy.rate_limiter.used == 0
+
+
 @MODES
 async def test_client_mode_still_asks_a_capable_client(tmp_path: Path, mode: str) -> None:
     rig = Rig(tmp_path, confirm_destructive="client")

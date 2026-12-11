@@ -107,7 +107,11 @@ the reference implementations.
      with their `validation` types: the question shows exactly these.
    * for the two configuration tools, every parameter other than ``node``,
      ``vmid``, ``confirm`` and ``digest`` is one config key, named as the key,
-     with default ``None``. Policy refuses a call with none given, audits the
+     with default ``None``. Declare each optional parameter (``digest`` too) with
+     a non-Optional type, for example
+     ``description: DescriptionText = None  # type: ignore[assignment]``: the SDK
+     turns the text ``null`` (or JSON text) into a value for an Optional one, so
+     a change is silently dropped (rule U-4). Policy refuses a call with none given, audits the
      names in ``args.changed`` and lists them in the question (values for ``int``
      and ``bool`` only); do not repeat any of that in the handler.
    * every value check belongs in the parameter types, which run before the
