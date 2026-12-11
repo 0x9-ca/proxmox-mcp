@@ -68,8 +68,10 @@ Responses (SR-29, SR-22)
   only finite numbers (no ``NaN``/``Infinity``, and no ``1e999``, CL-2).
   Parsing is ``json.loads`` alone, which is linear-time. ``RecursionError``
   and ``MemoryError`` from it are caught, and depth is checked afterwards by
-  an iterative walk (CL-1; there is no regex pre-pass). A limit violation is
-  `UpstreamDataError` (a security event); malformed JSON is `UpstreamError`.
+  an iterative walk (CL-1; there is no regex pre-pass). A repeated object key is
+  refused, so a document has one meaning (T65-4). A limit violation or a
+  repeated key is `UpstreamDataError` (a security event); malformed JSON is
+  `UpstreamError`. The same parser reads error bodies.
 * Status mapping. Upstream text (the reason phrase and PVE's ``errors``
   map) is passed only to `UpstreamError`, which sanitizes it and puts it
   under ``untrusted_text``. It never becomes part of a message.
@@ -165,7 +167,9 @@ _JSON_CT_RE: Final = re.compile(r"application/json\s*(;.*)?", re.IGNORECASE | re
 
 
 class JSONLimitError(ValueError):
-    """The JSON document breaks a resource limit (depth, integer size, non-finite number)."""
+    """The JSON document breaks a parser limit (depth, integer size, non-finite number)
+    or repeats an object key.
+    """
 
 
 def _parse_int(text: str) -> int:
@@ -183,6 +187,13 @@ def _parse_float(text: str) -> float:
 
 def _parse_constant(_text: str) -> object:
     raise JSONLimitError  # NaN, Infinity, -Infinity
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):  # T65-4: no "last one wins"
+        raise JSONLimitError
+    return obj
 
 
 def _depth_exceeds(value: object, max_depth: int) -> bool:
@@ -203,7 +214,7 @@ def _depth_exceeds(value: object, max_depth: int) -> bool:
 
 
 def parse_json_bounded(raw: bytes) -> object:
-    """Parse UTF-8 JSON with depth, integer-size and finite-number limits.
+    """Parse UTF-8 JSON with depth, integer-size, finite-number and unique-key checks.
 
     ``json.loads`` runs in linear time; nesting deeper than the interpreter's
     recursion limit raises `RecursionError` inside it, which is caught (CL-1).
@@ -211,7 +222,7 @@ def parse_json_bounded(raw: bytes) -> object:
 
     Raises:
         JSONLimitError: a limit is exceeded, including `RecursionError` and
-            `MemoryError` while parsing.
+            `MemoryError` while parsing, or an object repeats a key.
         ValueError: malformed JSON or invalid UTF-8.
     """
     text = raw.decode("utf-8")  # strict; raises UnicodeDecodeError (a ValueError)
@@ -221,6 +232,7 @@ def parse_json_bounded(raw: bytes) -> object:
             parse_int=_parse_int,
             parse_float=_parse_float,
             parse_constant=_parse_constant,
+            object_pairs_hook=_unique_object,
         )
     except (RecursionError, MemoryError):
         raise JSONLimitError from None
@@ -565,7 +577,7 @@ class ProxmoxClient:
             parsed = parse_json_bounded(body)
         except JSONLimitError:
             return UpstreamDataError(
-                "Proxmox returned a JSON document that exceeds the parser limits.",
+                "Proxmox returned a JSON document that the parser refuses.",
                 status=status,
                 correlation_id=correlation_id,
             )
