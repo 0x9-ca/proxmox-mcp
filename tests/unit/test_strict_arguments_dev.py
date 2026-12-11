@@ -7,12 +7,16 @@ middleware, or changes the ``tools/list`` wire shape, fails here.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from mcp.client.client import Client
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from tests.fakes.harness import HarnessFactory, ToolHarness
 from tests.fakes.pve import FakePVE, make_upid
 
@@ -110,3 +114,38 @@ async def test_a_refusal_uses_no_quota_and_does_not_stick(
         refused = await client.call_tool("pve_stop_vm", {**args, "force": True})
         assert h.error_code(refused) == "invalid_input"
         h.ok(await client.call_tool("pve_stop_vm", args))
+
+
+async def _fresh_context(ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+
+    async def run() -> HandlerResult:
+        return await call_next(ctx)
+
+    return await asyncio.create_task(run(), context=contextvars.Context())
+
+
+@pytest.mark.parametrize("change", ["middleware not called", "context dropped"])
+async def test_an_unchecked_call_is_refused(
+    harness: HarnessFactory, fake_pve: FakePVE, change: str
+) -> None:
+    """T-090 F-1: an SDK change that loses the check must send nothing."""
+    h = _harness(harness)
+    if change == "middleware not called":
+        h.server.middleware.pop()
+    else:
+        h.server.middleware.append(_fresh_context)
+    guest = fake_pve.guest(100)
+    result = await h.call("pve_stop_vm", {"node": guest.node, "vmid": guest.vmid, "force": True})
+    assert h.error_code(result) == "policy_denied"
+    fake_pve.assert_no_requests()
+
+
+async def test_an_unexpected_tools_list_result_raises(harness: HarnessFactory) -> None:
+    """T-090 I-2: the schemas are never passed through unclosed."""
+    middleware = _harness(harness).server.middleware[-1]
+
+    async def call_next(ctx: Any) -> HandlerResult:
+        return None
+
+    with pytest.raises(TypeError, match="tools/list"):
+        await middleware(SimpleNamespace(method="tools/list"), call_next)  # type: ignore[arg-type]

@@ -532,10 +532,11 @@ confirmation** at this tier; approval is up to the MCP client.
   `status_unavailable: true` means the task started but its status could not be
   read. In both cases do not repeat the call; use `pve_wait_for_task` with the
   returned `upid`.
-- **Limits:** the mutation rate limits apply. At most 4 mutating calls run at
-  once, and one per guest; others are refused (`policy_denied`), not queued.
+- **Limits:** the mutation rate limits apply. Mutating calls in flight are capped
+  at one less than `max_concurrent_requests`, at least 1 and at most 4 (3 by
+  default), and at one per guest; others are refused (`policy_denied`), not queued.
 - **Prefer `wait: false`,** then `pve_wait_for_task`. With `wait: true` the call
-  holds one of the 4 slots, and the lock on its guest, for up to 300 s: until
+  holds one of those slots, and the lock on its guest, for up to 300 s: until
   then even a hard stop of that guest is refused. `pve_wait_for_task` holds
   neither. With `wait: false` the lock ends when the call returns, while the
   Proxmox task may still be running.

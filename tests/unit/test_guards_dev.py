@@ -9,7 +9,8 @@ import io
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from mcp_types import CallToolResult
@@ -18,8 +19,8 @@ from tests.fakes.pve import FakePVE
 
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.config import Settings, Tier
-from proxmox_mcp.errors import UpstreamTimeout
-from proxmox_mcp.guards import DEFAULT_MAX_CONCURRENT, MutationGuard
+from proxmox_mcp.errors import PolicyDenied, UpstreamTimeout
+from proxmox_mcp.guards import DEFAULT_MAX_CONCURRENT, MutationGuard, mutation_cap
 from proxmox_mcp.policy import (
     MutationRequest,
     Policy,
@@ -29,6 +30,7 @@ from proxmox_mcp.policy import (
     ToolRegistry,
 )
 from proxmox_mcp.server import startup
+from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
 
 TOKEN = "mcp@pve!qa"  # noqa: S105 - token ID, not a secret
@@ -286,6 +288,35 @@ async def test_failing_release_keeps_result_and_runs_the_others(tmp_path: Path) 
 def test_cap_must_be_positive() -> None:
     with pytest.raises(ValueError, match=">= 1"):
         MutationGuard(0)
+
+
+@pytest.mark.parametrize(("requests", "cap"), [(1, 1), (2, 1), (4, 3), (5, 4), (16, 4)])
+async def test_server_cap_leaves_a_connection_for_reads(
+    fake_pve: FakePVE, secret_canary: SecretCanary, requests: int, cap: int
+) -> None:
+    assert mutation_cap(requests) == cap
+    env = {
+        "PROXMOX_MCP_BASE_URL": "https://pve.test:8006",
+        "PROXMOX_MCP_TOKEN_ID": "mcp@pve!read",
+        "PROXMOX_MCP_TOKEN_SECRET": secret_canary.secret,
+        "PROXMOX_MCP_MAX_CONCURRENT_REQUESTS": str(requests),
+    }
+    started = await startup(environ=env, transport=fake_pve.transport, stderr=io.StringIO())
+    try:
+        guard = started.policy.pre_mutation[1]
+        spec = next(s for s in REGISTRY.specs if s.name == "pve_start_vm")
+
+        def request(vmid: int) -> MutationRequest:
+            return cast(
+                MutationRequest, SimpleNamespace(spec=spec, args={"node": "n", "vmid": vmid})
+            )
+
+        for i in range(cap):
+            await guard(request(100 + i))
+        with pytest.raises(PolicyDenied, match="Too many"):
+            await guard(request(200))
+    finally:
+        await started.aclose()
 
 
 async def test_server_installs_guard_after_rate_limiter(

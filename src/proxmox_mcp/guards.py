@@ -5,7 +5,8 @@
 request, when:
 
 * another mutating call in flight targets the same guest, or
-* `DEFAULT_MAX_CONCURRENT` mutating calls are already in flight.
+* the cap on mutating calls in flight is reached. The server sets it with
+  `mutation_cap`, so that one upstream connection stays free for reads.
 
 It never queues: a waiting call would run later against a guest whose state has
 changed. On success the hook returns a release function, which `Policy.call`
@@ -42,9 +43,17 @@ from typing import Final
 from proxmox_mcp.errors import PolicyDenied
 from proxmox_mcp.policy import MutationRequest, Release
 
-__all__ = ["DEFAULT_MAX_CONCURRENT", "MutationGuard"]
+__all__ = ["DEFAULT_MAX_CONCURRENT", "MutationGuard", "mutation_cap"]
 
 DEFAULT_MAX_CONCURRENT: Final = 4
+
+
+def mutation_cap(max_concurrent_requests: int) -> int:
+    """The mutation cap for a client limited to *max_concurrent_requests* (T-090 F-2).
+
+    One below the request limit, at least 1 and at most `DEFAULT_MAX_CONCURRENT`.
+    """
+    return max(1, min(DEFAULT_MAX_CONCURRENT, max_concurrent_requests - 1))
 
 
 def _lock_keys(request: MutationRequest) -> frozenset[str]:

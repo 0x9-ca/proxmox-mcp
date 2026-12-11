@@ -63,7 +63,7 @@ from proxmox_mcp.errors import (
     UpstreamTimeout,
     to_client_error,
 )
-from proxmox_mcp.guards import MutationGuard
+from proxmox_mcp.guards import MutationGuard, mutation_cap
 from proxmox_mcp.policy import Policy, create_server, register_enabled
 from proxmox_mcp.privcheck import check_privileges
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
@@ -311,7 +311,8 @@ async def startup(
                 client=ServerClient(client, pve_version=report.pve_version),
                 audit=audit,
                 registry=TOOL_REGISTRY,
-                pre_mutation=[MutationGuard()],  # T-084: after the rate limiter (P-1)
+                # T-084: after the rate limiter (P-1)
+                pre_mutation=[MutationGuard(mutation_cap(settings.max_concurrent_requests))],
             )
         except ProxmoxMCPError as exc:
             _fail(ExitCode.CONFIG, "register", exc)

@@ -280,6 +280,8 @@ retrieval (if offered) caps lines (≤ 200) and requires `start`/`limit` bounds.
 ### SR-30 Timeouts and bounded task waiting
 All requests: connect 5 s, read 30 s, write 10 s, pool 5 s (configurable,
 with upper bounds). Max concurrent upstream requests bounded (default 4).
+Mutating calls in flight are capped at one below that limit (at least 1, at most
+4), so with a limit of 2 or more they cannot take every connection.
 Any "wait for task" logic: max wall time (default 60 s, hard cap 300 s; charter D-02), fixed
 interval ≥ 1 s, returns current status on timeout instead of looping. No tool
 loops unboundedly on Proxmox data (e.g. pagination following).
@@ -298,8 +300,10 @@ snapshot), `token_id`, `upid`, `http_status`, `duration_ms`, `tls_verify`.
 returned them, including on cancellation. Calls refused by policy (tier,
 allowlist, guard, rate limit, confirmation, unknown argument name) are also
 audited; argument values rejected by the MCP SDK's argument model never reach
-policy and are not (accepted, T-090-prereview G-7). An `attempt` with no `outcome` means the request may have
-been sent. Destination: stderr, or the file named by `audit_log_path` when set
+policy and are not (accepted, T-090-prereview G-7). A call refused because its
+argument names were never checked (SDK fault, SR-09) is logged as a security
+event, not audited (review T-090). An `attempt` with no `outcome` means the
+request may have been sent. Destination: stderr, or the file named by `audit_log_path` when set
 (both is allowed), file created `0o600` with `O_APPEND`. No secrets, no Proxmox
 free text.
 - Rationale: T-REP-1, T-PI-3, T-LOC-1.
