@@ -13,6 +13,8 @@ Environment:
     FAKE_BAD     "sysaudit-pool" makes token permissions report Sys.Audit on the pool
     FAKE_HOOK    JSON {"on": call prefix, "set_tags": {vmid: tags}}: retag guests when that call
                  happens (simulates the world changing between plan and action)
+    FAKE_DPKG_ARCH  what ``dpkg --print-architecture`` prints (default amd64)
+    FAKE_CT_ARCH    force the ``arch`` of every container ``pct create`` makes
     FAKE_FAIL_ON a tab-joined call prefix that fails with exit 1 (after it is logged)
 """
 
@@ -89,6 +91,10 @@ def guest_cmd(tool: str, args: list[str]) -> None:
             fail(f"pool '{opts['pool']}' does not exist")
         name = opts.get("name") or opts.get("hostname", "")
         conf = {k: v for k, v in opts.items() if k not in {"pool"}}
+        if kind == "lxc":
+            # Like pct: the container's arch comes from the template, whatever the host is.
+            tpl = pos[1]
+            conf["arch"] = os.environ.get("FAKE_CT_ARCH") or tpl.rsplit("_", 1)[-1].split(".")[0]
         state["guests"][vmid] = {
             "type": kind,
             "node": state["node"],
@@ -373,6 +379,10 @@ def main() -> None:
         pveam(args)
     elif tool == "pveum":
         pveum(args)
+    elif tool == "dpkg":
+        if args != ["--print-architecture"]:
+            fail("dpkg: only --print-architecture is supported", 2)
+        sys.stdout.write(os.environ.get("FAKE_DPKG_ARCH", "amd64") + "\n")
     else:
         fail(f"unknown tool {tool}", 2)
 
