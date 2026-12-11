@@ -6,6 +6,8 @@ Fixtures:
     secret_canary   SecretCanary: a unique token secret for this test.
     leak_check      LeakChecker: ``leak_check.check(*results, files=[...])`` asserts the
                     canary is absent from stdout, stderr, logs, results and files.
+    harness         factory for a `ToolHarness` (production tools on ``fake_pve``);
+                    see ``tests/fakes/harness.py``.
 
 Suite-wide safety nets (T-047), both autouse:
     _egress_net     every request recorded by any FakePVE created during the test must
@@ -35,14 +37,24 @@ import sys
 import threading
 import warnings
 from collections.abc import AsyncIterator, Generator, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx2
 import pluggy
 import pytest
+from pydantic import SecretStr
 
 from proxmox_mcp import logsetup
+from proxmox_mcp.audit import AuditLogger
+from proxmox_mcp.auth import ApiToken, TokenId
+from proxmox_mcp.client import ProxmoxClient
+from proxmox_mcp.config import Settings
+from proxmox_mcp.policy import create_server, register_enabled
+from proxmox_mcp.server import ServerClient
+from proxmox_mcp.tools import REGISTRY
 from tests.fakes.canary import AUTH_MARKER, LeakChecker, SecretCanary, find_leaks
+from tests.fakes.harness import HarnessFactory, ToolHarness
 from tests.fakes.pve import FakePVE
 
 
@@ -243,3 +255,38 @@ def leak_check(
     caplog: pytest.LogCaptureFixture,
 ) -> LeakChecker:
     return LeakChecker(secret_canary, capfd, caplog)
+
+
+@pytest.fixture
+async def harness(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> AsyncIterator[HarnessFactory]:
+    clients: list[ProxmoxClient] = []
+
+    def build(*, pve_version: str | None = None, **overrides: Any) -> ToolHarness:
+        settings = Settings.model_validate(
+            {"base_url": "https://pve.test:8006", "token_id": secret_canary.token_id, **overrides}
+        )
+        token = ApiToken(
+            token_id=TokenId(secret_canary.token_id), secret=SecretStr(secret_canary.secret)
+        )
+        api = ProxmoxClient(settings, token, transport=fake_pve.transport)
+        clients.append(api)
+        server = create_server()
+        policy = register_enabled(
+            server,
+            settings,
+            client=ServerClient(api, pve_version=pve_version),
+            audit=AuditLogger(
+                tls_verify=settings.tls_verify,
+                token_id=secret_canary.token_id,
+                path=tmp_path / "audit.jsonl",
+                to_stderr=False,
+            ),
+            registry=REGISTRY,
+        )
+        return ToolHarness(fake_pve, settings, server, policy)
+
+    yield build
+    for api in clients:
+        await api.aclose()

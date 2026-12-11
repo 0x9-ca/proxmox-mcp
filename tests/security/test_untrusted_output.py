@@ -41,10 +41,9 @@ from urllib.parse import quote
 import pytest
 from mcp.client.client import Client
 from mcp_types import CallToolResult
+from tests.fakes.harness import HarnessFactory
 from tests.fakes.pve import FakePVE, make_upid
 from tests.fixtures import hostile as h
-from tests.tools import conftest as tools_conftest
-from tests.tools.conftest import HarnessFactory
 
 from proxmox_mcp.output import (
     FREE_TEXT_MAX,
@@ -97,9 +96,6 @@ def _plants() -> list[Plant]:
 
 
 PLANTS = _plants()
-
-harness = tools_conftest.harness
-"""The tool-test harness fixture (defined in tests/tools/conftest.py), reused here."""
 
 
 def _x(record: dict[str, Any]) -> dict[str, Any]:
