@@ -240,20 +240,34 @@ async def test_malformed_bodies_fail_safe(
     task = fake_pve.add_task(NODE, "qmstart", "100")
     hn = harness(include_untrusted_text=True)
     if path == "tasks":
-        fake_pve.inject(RawBody(body.body), method="GET", path=f"/nodes/{NODE}/tasks")
+        fake_pve.inject(
+            RawBody(body.body, content_type="application/json"),
+            method="GET",
+            path=f"/nodes/{NODE}/tasks",
+        )
         res = await hn.call("pve_list_tasks", {"node": NODE})
     elif path == "status":
-        fake_pve.inject(RawBody(body.body), method="GET", path=_p("status", task.upid))
+        fake_pve.inject(
+            RawBody(body.body, content_type="application/json"),
+            method="GET",
+            path=_p("status", task.upid),
+        )
         res = await hn.call("pve_get_task_status", {"node": NODE, "upid": task.upid})
     else:
-        fake_pve.inject(RawBody(body.body), method="GET", path=_p("log", task.upid))
+        fake_pve.inject(
+            RawBody(body.body, content_type="application/json"),
+            method="GET",
+            path=_p("log", task.upid),
+        )
         res = await _log(hn, task.upid)
-    if res.is_error:
-        assert hn.error_code(res) in {
-            "upstream_invalid_data",
-            "upstream_error",
-            "response_too_large",
-        }, body.intent
+    # Status returns clean output for the "tolerated" bodies; the list and log routes reject them.
+    expected = h.malformed_error_code(
+        body.id, tolerated=None if path == "status" else "upstream_invalid_data"
+    )
+    if expected is None:
+        hn.ok(res)
+    else:
+        assert hn.error_code(res) == expected, body.intent
     assert len(fake_pve.requests) == 1
 
 
@@ -321,10 +335,9 @@ async def test_log_response_with_oversized_lines_is_bounded(
     task = fake_pve.add_task(NODE, "qmstart", "100", log=["A" * 1_000_000] * 200)
     hn = harness(include_untrusted_text=True)
     res = await _log(hn, task.upid)
-    if res.is_error:
-        assert hn.error_code(res) in {"response_too_large", "upstream_invalid_data"}
-    else:
-        assert all(len(s) <= 2048 + 16 for s in _walk(res.structured_content["lines"]))
+    # The oversized body exceeds the response cap: one error code, no partial lines.
+    assert hn.error_code(res) == "response_too_large"
+    assert "lines" not in (res.structured_content or {})
 
 
 async def test_log_line_numbers_must_be_plain_ints(
@@ -576,9 +589,8 @@ async def test_list_tasks_vmid_allowlist_hides_other_and_nodelevel_tasks(
     hn = harness(allowed_vmids=[100, "200-299"])
     res = await hn.call("pve_list_tasks", {"node": NODE})
     out = hn.ok(res)
-    assert {t["id"] for t in out["tasks"]} == {"100", "200", "0100"} or {
-        t["id"] for t in out["tasks"]
-    } == {"100", "200"}
+    # "0100" is a numeric guest id that parses to 100 (allowed), so it is kept.
+    assert {t["id"] for t in out["tasks"]} == {"100", "200", "0100"}
     assert (out["total"], out["truncated"]) == (len(out["tasks"]), False)
     text = _everywhere(res)
     for hidden in (rows[1]["upid"], rows[2]["upid"], rows[3]["upid"], rows[6]["upid"]):
@@ -712,7 +724,7 @@ async def test_upid_for_other_guest_refused_zero_requests(
     if tool == "pve_get_task_log":
         args |= {"start": 0, "limit": 10}
     res = await hn.call(tool, args)
-    assert res.is_error
+    assert hn.error_code(res) == "target_not_allowed"
     fake_pve.assert_no_requests()
 
 

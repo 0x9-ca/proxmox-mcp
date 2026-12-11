@@ -208,3 +208,8 @@ def test_params_helper_ids_are_unique_and_printable() -> None:
         ids = [p.id for p in ps]
         assert len(set(ids)) == len(ids)
         assert all(x.isascii() and x.isprintable() for x in ids)
+
+
+def test_every_malformed_body_is_classified() -> None:
+    unclassified = [b.id for b in h.malformed_json_bodies() if h.malformed_outcome(b.id) is None]
+    assert not unclassified, f"classify in tests/fixtures/hostile/__init__.py: {unclassified}"

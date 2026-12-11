@@ -280,21 +280,6 @@ async def test_upstream_errors_are_safe(
     assert set(fake_pve.request_paths) <= {path}
 
 
-# Bodies that are not parseable JSON or lack the envelope: the client raises a plain upstream_error.
-# Every other malformed body (non-finite numbers, duplicate keys, NUL, depth and size bombs) is a
-# limit or integrity violation: upstream_invalid_data.
-SYNTAX_ERROR_BODIES = {
-    "truncated", "trailing_comma", "single_quotes", "bom_prefix", "trailing_garbage",
-    "trailing_text", "html_error_page", "empty", "whitespace", "literal_null",
-    "top_level_array", "top_level_string", "no_data_key", "comments", "raw_control_char",
-    "unquoted_keys", "invalid_utf8", "utf16_body", "overlong_utf8",
-}  # fmt: skip
-# A node-status object tolerates these (the status record is a free-form dict, sanitised on output).
-TOLERATED_BY_NODE_STATUS = {
-    "duplicate_keys", "duplicate_data_key", "escaped_lone_surrogate", "escaped_nul",
-}  # fmt: skip
-
-
 @pytest.mark.parametrize(("tool", "args", "path"), TOOL_PARAMS)
 @pytest.mark.parametrize("body", h.params(h.malformed_json_bodies()))
 async def test_malformed_bodies_are_safe(
@@ -309,11 +294,13 @@ async def test_malformed_bodies_are_safe(
     fake_pve.inject(RawBody(body.body, content_type="application/json"), path=path)
     hn = harness()
     res = await hn.call(tool, args)
-    if tool == "pve_get_node_status" and body.id in TOLERATED_BY_NODE_STATUS:
-        # Tolerated-but-odd body: success, with clean output.
+    # A node-status object is a free-form dict, so it tolerates the "tolerated" bodies.
+    expected = h.malformed_error_code(
+        body.id, tolerated=None if tool == "pve_get_node_status" else "upstream_invalid_data"
+    )
+    if expected is None:
         _assert_clean(hn.ok(res))
     else:
-        expected = "upstream_error" if body.id in SYNTAX_ERROR_BODIES else "upstream_invalid_data"
         assert hn.error_code(res) == expected
         assert_no_leak(secret_canary, res.structured_content, str(res.content))
     assert set(fake_pve.request_paths) <= {path}
