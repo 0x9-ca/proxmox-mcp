@@ -6,7 +6,7 @@ hypervisor is a bounded risk rather than an open door.
 
 ## Status
 
-Version 1.0.0, release candidate. Licence: Apache-2.0. The **read**,
+Version 1.0.0. Licence: Apache-2.0. The **read**,
 **lifecycle** (start, shutdown, stop, reboot, create snapshot) and
 **destructive** (rollback, delete snapshot, delete guest, config update) tools
 are implemented. Destructive tools ask for confirmation through MCP elicitation;

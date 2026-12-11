@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (release candidate)
+## 1.0.0
 
 First release. Licence: Apache-2.0.
 

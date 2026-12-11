@@ -3,7 +3,7 @@
 A checklist for running proxmox-mcp in a way that keeps the damage from a wrong
 or manipulated model small. Key names are those of
 [CONFIGURATION.md](CONFIGURATION.md); the Proxmox side is in
-[PROXMOX_SETUP.md](PROXMOX_SETUP.md). Release 1.0.0 is a release candidate.
+[PROXMOX_SETUP.md](PROXMOX_SETUP.md).
 
 ## Tested Proxmox version
 
@@ -132,7 +132,7 @@ default). Know the limits:
 - Other MCP servers in the same client can influence the model. Do not combine
   this server with untrusted ones.
 
-## 9. Known issues in the release candidate
+## 9. Known issues in 1.0.0
 
 From the live run on PVE 9.2 ([TEST_REPORT.md](TEST_REPORT.md)); none weakens a
 security control. F-1, F-3 and F-4 are fixed.

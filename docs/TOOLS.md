@@ -676,8 +676,8 @@ mismatch is refused (`invalid_input`) before the human is asked.
 
 > **Warning:** disk data and configuration changes made since the snapshot are
 > lost, and a running guest may be stopped. No start is requested (`start=0`),
-> but **rolling back a VM to a snapshot with RAM state starts it** (per the
-> Proxmox source; not verified against a real system).
+> but **rolling back a VM to a snapshot with RAM state starts it** (confirmed
+> on Proxmox VE 9.2).
 
 - **Parameters:** also `guest_type`, `snapname`.
 - **Pre-check:** the guest must not have `protection` set.

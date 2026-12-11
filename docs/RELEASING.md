@@ -3,18 +3,22 @@
 Owner: dev (T-136). Nothing publishes unless a version tag is pushed **and** a
 person approves the protected `pypi` environment.
 
-## One-time setup (repository owner, outside git)
+## Before the first release: manual steps (repository owner, outside git)
 
-1. PyPI: add a Trusted Publisher for project `proxmox-mcp`: owner `0x9-ca`,
+Do these once, before pushing a `v*` tag. Nothing publishes without them.
+
+1. GitHub, Settings, Environments: create the protected `pypi` environment with
+   **required reviewers** and a deployment rule limiting it to tags matching `v*`.
+2. PyPI: add a Trusted Publisher for project `proxmox-mcp`: owner `0x9-ca`,
    repository `proxmox-mcp`, workflow `release.yml`, environment `pypi`. No API
    token is created or stored anywhere.
-2. GitHub, Settings, Environments: create `pypi` with **required reviewers**
-   and a deployment rule limiting it to tags matching `v*`.
 3. GitHub, Settings, Tags: protect `v*` so only maintainers can create them.
-4. Resolve every `UNRESOLVED-SHA-...` placeholder in
-   `.github/workflows/release.yml` to a verified full commit SHA (`make wflint`
-   lists them and fails until they are gone).
-5. Decide the project licence and add `LICENSE` plus a `license` field.
+4. GitHub, Settings, Branches: protect `main` (the release workflow requires the
+   tagged commit to be on `main`).
+
+Already done in the repository: workflow action SHAs are resolved
+(`make wflint`), `LICENSE` (Apache-2.0) and the `license` field exist, and the
+package ships `py.typed`.
 
 ## Cutting a release
 
