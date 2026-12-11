@@ -191,8 +191,8 @@ Also:
 | T-082 | LXC power tools | dev | P0 | T-080, T-052 | todo | `tools/lxc_power.py`: `pve_start_container`, `pve_shutdown_container`, `pve_stop_container` (`destructiveHint=true`), `pve_reboot_container`. As T-081. | SR-09, SR-11, SR-12, SR-15, SR-18, SR-31 |
 | T-083 | `pve_create_snapshot` | dev | P0 | T-080, T-055 | todo | In `tools/snapshots.py`: `(node, guest_type, vmid, snapname, description?)`; `vmstate` not offered; description ≤ 1024 chars, controls stripped; `lifecycle` tier (D-01.3). | SR-07, SR-09, SR-18, SR-31 |
 | T-094 | Tests: rate limit | qa | P0 | T-018 | done | Independent QA tests of `MutationRateLimiter` in `policy.py` (T-018; dev tests exist in `test_policy_dev.py`), `tests/unit/test_ratelimit.py`: limit 3/min with fake clock → 4th rejected with zero requests; allowed after advance; session budget; `0` blocks all; audit outcome `rate_limited`. | SR-17 |
-| T-089 | Tests: guards | qa | P1 | T-084 | todo | `tests/unit/test_guards.py`: concurrent same-guest → one denied; cap; release on error. | SR-30 |
-| T-085 | Tests: task tracker | qa | P0 | T-080 | todo | `tests/unit/test_task_tracker.py`: never-completing task with fake clock returns `running` after max time with ≤ max/interval polls; failure `exitstatus`; cap enforced; bad UPID from upstream rejected. | SR-06, SR-30 |
+| T-089 | Tests: guards | qa | P1 | T-084 | done | `tests/unit/test_guards.py`: concurrent same-guest → one denied; cap; release on error. | SR-30 |
+| T-085 | Tests: task tracker | qa | P0 | T-080 | done | `tests/unit/test_task_tracker.py`: never-completing task with fake clock returns `running` after max time with ≤ max/interval polls; failure `exitstatus`; cap enforced; bad UPID from upstream rejected. | SR-06, SR-30 |
 | T-086 | Tests: QEMU power | qa | P0 | T-081 | todo | `tests/tools/test_qemu_power.py`: absent at `read`; SR-11 direct-call denial; allowlist; extra arg `skiplock` → validation error with no request; exact body key set; annotations; audit attempt + outcome with UPID. | SR-09, SR-10, SR-11, SR-12, SR-15, SR-18, SR-31 |
 | T-087 | Tests: LXC power | qa | P0 | T-082 | todo | `tests/tools/test_lxc_power.py`: as T-086. | SR-09, SR-10, SR-11, SR-12, SR-15, SR-18, SR-31 |
 | T-088 | Tests: create snapshot | qa | P0 | T-083 | todo | `tests/tools/test_snapshots_create.py`: name corpus incl. `current`; no `vmstate` in body; description cap; tier gating; audit. | SR-07, SR-09, SR-31 |
@@ -201,7 +201,7 @@ Also:
 | T-092 | AUDIT_LOG.md | docs | P1 | T-015, T-018 | done | Record schema, examples, outcomes incl. `declined`/`rate_limited`, file perms, retention, never-logged list. | SR-31 |
 | T-095 | Security follow-ups from the M2 review (T65-2, -4, -7, -10) | dev | P1 | T-065 | done | T65-2: duplicate `current` snapshot entries fail closed. T65-4: duplicate JSON object keys rejected in the client; remove its strict xfail. T65-7: `locate_guest` raises on more than one matching row; **must land before T-081**. T65-10: schema-visible caps on M3 mutation outputs. Review: `docs/security/reviews/T-065.md`. | SR-05, SR-06, SR-12, SR-23, SR-25 |
 | T-096 | PM backlog: M2 close, M3 open, wave table | pm | P0 | T-065 | done | Reconcile `docs/TASKS.md` with D-16, D-17 and the git log; M3 wave table; follow-up rows. Owned by the PM only. | — |
-| T65-8 | Grep gate or source test: `src/` never mentions `create_message`, `*_list_changed` or sampling (backs the T-068 session test) | qa | P2 | T-068 | todo | Tied to T-111. Review: `docs/security/reviews/T-065.md`. | SR-33 |
+| T65-8 | Grep gate or source test: `src/` never mentions `create_message`, `*_list_changed` or sampling (backs the T-068 session test) | qa | P2 | T-068 | done | Tied to T-111. Review: `docs/security/reviews/T-065.md`. | SR-33 |
 | T65-9 | T-043 unit test: `forbidden_matches("/nodes/{node}/wakeonlan", m)` is non-empty for every method | qa | P2 | T-043 | todo | Review: `docs/security/reviews/T-065.md`. | SR-19 |
 
 ### M4 — Destructive tools
