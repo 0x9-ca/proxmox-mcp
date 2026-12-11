@@ -142,7 +142,7 @@ def error(result: CallToolResult) -> dict[str, Any]:
     return dict(result.structured_content["error"])
 
 
-# ---------------------------------------------------------------- surface (A-1, A-4)
+# ---------------------------------------------------------------- what is registered and accepted
 
 
 @pytest.mark.parametrize("tier", ["read", "lifecycle"])

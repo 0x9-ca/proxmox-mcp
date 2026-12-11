@@ -15,9 +15,6 @@ running and protected guests; the per-guest lock covers this process only.
 Callers await nothing between the last check and the mutating request.
 """
 
-# PolicyDenied messages are server-authored literals (errors.py design).
-# ruff: noqa: TRY003
-
 from __future__ import annotations
 
 from typing import Final
