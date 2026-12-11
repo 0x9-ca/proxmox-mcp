@@ -106,6 +106,7 @@ CLUSTERED=0
 FAILS=0
 GUARD_REASON=""
 TEMPLATE_VOLID=""
+HOST_ARCH=""
 DISK_OPTS=""
 
 declare -A G_TYPE=() G_NODE=() G_STATUS=() G_NAME=() G_POOL=()
@@ -555,6 +556,18 @@ create_ct() {
         --description "$MARK" --onboot 0
 }
 
+# check_ct_arch ID: the container's architecture (pct config) must be the host's.
+check_ct_arch() {
+    local id=$1 arch
+    arch=$(pct config "$id" 2>/dev/null | sed -n 's/^arch:[[:space:]]*//p' | head -n 1) || arch=""
+    # Proxmox treats a missing arch line as the default, amd64.
+    if [[ -z $arch && $HOST_ARCH == amd64 ]]; then arch=amd64; fi
+    arch=${arch//[^A-Za-z0-9_-]/?}
+    if [[ $arch != "$HOST_ARCH" ]]; then
+        die "container ${id} has architecture '${arch:-unknown}' but this host is ${HOST_ARCH}; it cannot start. Nothing was started. Run teardown, then use a template for ${HOST_ARCH} (--template VOLID)"
+    fi
+}
+
 ensure_guest() {
     local spec=$1 off kind name power prot snaps id gtype cmd existing=0 st snap sname ram
     local -a snap_list=()
@@ -574,6 +587,10 @@ ensure_guest() {
     else
         if [[ $kind == vm ]]; then create_vm "$id" "$name"; else create_ct "$id" "$name"; fi
     fi
+
+    # A container of the wrong architecture is created fine and then fails to
+    # start; stop here, before anything is started.
+    if [[ $kind == ct ]] && ((existing || !DRY_RUN)); then check_ct_arch "$id"; fi
 
     # Current power state (a guest created just now is stopped).
     st=""
@@ -621,17 +638,48 @@ ensure_guest() {
 }
 
 # ------------------------------------------------------------- LXC template
+# detect_arch: the host's Debian architecture, which is also the architecture
+# suffix of the matching LXC template ("..._amd64.tar.xz"). pveam lists
+# templates of several architectures; a container made from the wrong one is
+# created without complaint and then cannot start.
+detect_arch() {
+    local a
+    [[ -z $HOST_ARCH ]] || return 0
+    command -v dpkg >/dev/null 2>&1 || die "dpkg not found; cannot determine the host architecture"
+    a=$(dpkg --print-architecture) || die "dpkg --print-architecture failed"
+    case $a in
+    amd64 | arm64 | riscv64) HOST_ARCH=$a ;;
+    *) die "unsupported host architecture '${a//[^A-Za-z0-9_-]/?}' (expected amd64, arm64 or riscv64); use --no-lxc" ;;
+    esac
+}
+
+# template_arch NAME: the architecture suffix of a template file or volume name.
+template_arch() {
+    local n=${1##*/}
+    if [[ $n =~ _([a-z0-9]+)\.tar\.(xz|gz|zst)$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
 find_template() {
     local out
     out=$(pveam list "$TPL_STORAGE" 2>/dev/null) || return 0
+    # Only templates built for this host; the newest of those.
     printf '%s\n' "$out" | awk '{print $1}' |
-        grep -E "^${TPL_STORAGE}:vztmpl/alpine-[A-Za-z0-9_.+-]+$" | sort -V | tail -n 1 || true
+        grep -E "^${TPL_STORAGE}:vztmpl/alpine-[A-Za-z0-9_.+-]+_${HOST_ARCH}\.tar\.(xz|gz|zst)$" |
+        sort -V | tail -n 1 || true
 }
 
 resolve_template() {
     local name="" ans="" out=""
     if ((NO_LXC)); then return 0; fi
+    detect_arch
     if [[ -n $TEMPLATE ]]; then
+        local tarch
+        tarch=$(template_arch "$TEMPLATE")
+        [[ -n $tarch ]] || die "cannot tell the architecture of template ${TEMPLATE} (expected a name ending in _${HOST_ARCH}.tar.xz)"
+        [[ $tarch == "$HOST_ARCH" ]] ||
+            die "template ${TEMPLATE} is for ${tarch} but this host is ${HOST_ARCH}; containers made from it cannot start"
         out=$(pveam list "${TEMPLATE%%:*}" 2>/dev/null | awk '{print $1}') || out=""
         has_line "$out" "$TEMPLATE" ||
             die "template ${TEMPLATE} not found (pveam list ${TEMPLATE%%:*})"
@@ -640,7 +688,7 @@ resolve_template() {
     fi
     TEMPLATE_VOLID=$(find_template)
     [[ -z $TEMPLATE_VOLID ]] || return 0
-    log "No Alpine LXC template found on storage ${TPL_STORAGE}."
+    log "No Alpine LXC template for ${HOST_ARCH} found on storage ${TPL_STORAGE}."
     if ((!DOWNLOAD_TEMPLATE)); then
         if ((DRY_RUN)); then
             log "[dry-run] would need --download-template (or a prompt answer) to run: pveam update; pveam download ${TPL_STORAGE} <latest alpine>"
@@ -661,8 +709,9 @@ resolve_template() {
         return 0
     fi
     name=$(pveam available --section system | awk '{print $2}' |
-        grep -E '^alpine-[0-9][A-Za-z0-9_.+-]*$' | sort -V | tail -n 1 || true)
-    [[ -n $name ]] || die "pveam lists no Alpine template"
+        grep -E "^alpine-[0-9][A-Za-z0-9_.+-]*_${HOST_ARCH}\.tar\.(xz|gz|zst)$" |
+        sort -V | tail -n 1 || true)
+    [[ -n $name ]] || die "pveam lists no Alpine template for ${HOST_ARCH}"
     run pveam download "$TPL_STORAGE" "$name"
     TEMPLATE_VOLID="${TPL_STORAGE}:vztmpl/${name}"
 }
@@ -950,7 +999,7 @@ cmd_setup() {
     resolve_template
 
     log "Lab plan: node ${NODE}, pool ${POOL}, VMIDs ${RANGE}, storage ${STORAGE}"
-    local spec off kind name
+    local spec off kind name gk
     for spec in "${GUESTS[@]}"; do
         IFS='|' read -r off kind name _ <<<"$spec"
         [[ $kind == ct && $NO_LXC -eq 1 ]] && continue
@@ -967,8 +1016,13 @@ cmd_setup() {
     prepare_secrets_dir
     setup_roles
     setup_user_and_pool
-    for spec in "${GUESTS[@]}"; do
-        ensure_guest "$spec"
+    # Containers first: their architecture is checked right after creation, so a
+    # wrong-architecture template stops the setup before any guest is started.
+    for kind in ct vm; do
+        for spec in "${GUESTS[@]}"; do
+            IFS='|' read -r _ gk _ <<<"$spec"
+            if [[ $gk == "$kind" ]]; then ensure_guest "$spec"; fi
+        done
     done
     setup_tokens
     setup_acls

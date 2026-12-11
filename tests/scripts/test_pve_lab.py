@@ -30,10 +30,12 @@ SCRIPT = Path(os.environ.get("PVE_LAB_SCRIPT", str(REPO / "scripts" / "lab" / "p
 FAKE = Path(__file__).resolve().parent / "fake_pve_cli.py"
 SECRET = "deadbeef-1234-5678-9abc-0123456789ab"  # noqa: S105  (a stub secret)
 MARK = "proxmox-mcp test lab (pve-lab.sh) disposable"
-TOOLS = ("qm", "pct", "pveum", "pvesh", "pveam")
+TOOLS = ("qm", "pct", "pveum", "pvesh", "pveam", "dpkg")
 TIERS = ("read", "lifecycle", "destructive")
 LONG_SNAP = "longsnap-0123456789abcdefghijklmnopqrstu"
 TEMPLATE = "local:vztmpl/alpine-3.20-default_20240908_amd64.tar.xz"
+# A newer template for another architecture: sorting by version alone would pick it.
+TEMPLATE_ARM = "local:vztmpl/alpine-3.24-default_20261105_arm64.tar.xz"
 
 Call = tuple[str, ...]
 
@@ -125,7 +127,7 @@ class Lab:
 
 def is_mutating(c: Call) -> bool:
     tool, rest = c[0], c[1:]
-    if tool == "pvesh":
+    if tool in {"pvesh", "dpkg"}:
         return False
     if tool == "pveam":
         return rest[0] in {"update", "download"}
@@ -157,10 +159,12 @@ def lab(tmp_path: Path) -> Lab:
         "users": {},
         "roles": {},
         "acls": [],
-        "templates": [TEMPLATE],
+        "templates": [TEMPLATE, TEMPLATE_ARM],
         "available": [
             "alpine-3.19-default_20240207_amd64.tar.xz",
             "alpine-3.20-default_20240908_amd64.tar.xz",
+            "alpine-3.24-default_20261105_arm64.tar.xz",
+            "alpine-3.20-default_20240908_arm64.tar.xz",
         ],
         "storages": {"local-lvm": "images,rootdir", "local": "iso,vztmpl,backup"},
         "isos": ["local:iso/alpine-virt-3.20.iso"],
@@ -1063,3 +1067,106 @@ def test_destroy_never_purges_or_removes_unreferenced_disks(lab: Lab) -> None:
     assert len(destroys) == 11
     for c in destroys:
         assert len(c) == 3, c
+
+
+# ------------------------------------------------------------------ template architecture (T-141)
+def ct_creates(lab: Lab) -> list[Call]:
+    return [c for c in lab.mutating() if c[:2] == ("pct", "create")]
+
+
+def test_cached_templates_of_several_architectures_pick_the_host_one(lab: Lab) -> None:
+    setup_ok(lab)
+    creates = ct_creates(lab)
+    assert len(creates) == 5
+    assert {c[3] for c in creates} == {TEMPLATE}
+    assert {g["config"]["arch"] for g in lab.state()["guests"].values() if g["type"] == "lxc"} == {
+        "amd64"
+    }
+    assert [c for c in lab.calls() if c[:2] == ("pveam", "download")] == []
+
+
+def test_host_arch_arm64_picks_the_arm64_template(lab: Lab) -> None:
+    setup_ok_env = lab.run("setup", "--yes", env={"FAKE_DPKG_ARCH": "arm64"})
+    assert setup_ok_env.code == 0, setup_ok_env.err
+    assert {c[3] for c in ct_creates(lab)} == {TEMPLATE_ARM}
+
+
+def test_only_foreign_arch_cached_does_not_use_it(lab: Lab) -> None:
+    lab.update(templates=[TEMPLATE_ARM])
+    r = lab.run("setup", "--yes")
+    assert_refused_untouched(lab, r, "--download-template")
+    assert "for amd64" in r.out
+
+
+def test_download_selects_the_host_arch_not_the_newest_name(lab: Lab) -> None:
+    lab.update(templates=[TEMPLATE_ARM])
+    setup_ok(lab, "--download-template")
+    downloads = [c for c in lab.mutating() if c[:2] == ("pveam", "download")]
+    assert downloads == [
+        ("pveam", "download", "local", "alpine-3.20-default_20240908_amd64.tar.xz")
+    ]
+    assert {c[3] for c in ct_creates(lab)} == {TEMPLATE}
+
+
+def test_download_refuses_when_no_template_for_the_host_arch_exists(lab: Lab) -> None:
+    lab.update(templates=[], available=["alpine-3.24-default_20261105_arm64.tar.xz"])
+    r = lab.run("setup", "--yes", "--download-template")
+    assert r.code != 0
+    assert "no Alpine template for amd64" in r.err
+    assert [
+        c for c in lab.mutating() if c[0] in {"qm", "pct", "pveam"} and c[1] == "download"
+    ] == []
+    assert [c for c in lab.mutating() if c[0] in {"qm", "pct"}] == []
+
+
+def test_explicit_template_of_another_arch_is_refused(lab: Lab) -> None:
+    r = lab.run("setup", "--yes", "--template", TEMPLATE_ARM)
+    assert_refused_untouched(lab, r, "arm64", "amd64", "cannot start")
+
+
+def test_explicit_template_without_an_arch_suffix_is_refused(lab: Lab) -> None:
+    odd = "local:vztmpl/alpine-3.20-default.tar.xz"
+    lab.update(templates=[odd])
+    assert_refused_untouched(
+        lab, lab.run("setup", "--yes", "--template", odd), "cannot tell the architecture"
+    )
+
+
+def test_unknown_host_arch_is_refused_with_a_clear_message(lab: Lab) -> None:
+    r = lab.run("setup", "--yes", env={"FAKE_DPKG_ARCH": "mips64el"})
+    assert_refused_untouched(lab, r, "unsupported host architecture", "mips64el")
+    # without containers the architecture does not matter
+    r = lab.run("setup", "--yes", "--no-lxc", env={"FAKE_DPKG_ARCH": "mips64el"})
+    assert r.code == 0, r.err
+
+
+def test_hostile_dpkg_output_is_not_echoed_raw(lab: Lab) -> None:
+    r = lab.run("setup", "--yes", env={"FAKE_DPKG_ARCH": "x$(touch pwned)`id`"})
+    assert r.code != 0
+    assert "$(" not in r.err
+    assert "`" not in r.err
+    assert not (lab.root / "pwned").exists()
+
+
+def test_wrong_arch_container_stops_setup_before_anything_is_started(lab: Lab) -> None:
+    """Defence in depth: even if a template slipped through, pct config tells the truth."""
+    r = lab.run("setup", "--yes", env={"FAKE_CT_ARCH": "arm64"})
+    assert r.code != 0
+    assert "has architecture 'arm64' but this host is amd64" in r.err
+    assert "Nothing was started" in r.err
+    assert [c for c in lab.mutating() if c[1] == "start"] == []
+    assert [c for c in lab.mutating() if c[:2] == ("pct", "create")] != []
+    assert [c for c in lab.mutating() if c[:2] == ("qm", "create")] == []
+    assert not lab.secrets.exists() or not list(lab.secrets.glob("*.secret"))
+
+
+def test_existing_wrong_arch_container_is_caught_on_rerun(lab: Lab) -> None:
+    setup_ok(lab)
+    s = lab.state()
+    s["guests"]["9111"]["config"]["arch"] = "arm64"
+    lab.state_file.write_text(json.dumps(s))
+    lab.reset_log()
+    r = lab.run("setup", "--yes")
+    assert r.code != 0
+    assert "container 9111 has architecture 'arm64'" in r.err
+    assert [c for c in lab.mutating() if c[1] == "start"] == []

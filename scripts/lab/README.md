@@ -42,8 +42,8 @@ No `jq`, no `curl`, nothing is installed.
 | `--storage` (`PVE_LAB_STORAGE`) | `local-lvm` | Storage for disks and root filesystems. Must allow snapshots (LVM-thin, ZFS, Ceph; or use `--disk-format qcow2` on a directory storage for the VMs). |
 | `--disk-format` (`PVE_LAB_DISK_FORMAT`) | unset | `raw`, `qcow2` or `vmdk`, appended to the VM disks. |
 | `--template-storage` | `local` | Where the Alpine LXC template lives. |
-| `--template VOLID` | newest Alpine found | Use this template volume. |
-| `--download-template` | off | Allow `pveam update` and `pveam download` of the newest Alpine template. This is the only download the script does. `--yes` does **not** imply it. Without the flag an interactive run asks; a non-interactive run stops. |
+| `--template VOLID` | newest Alpine for this host found | Use this template volume. Refused if its name ends in another architecture than the host's (`dpkg --print-architecture`) or has no architecture suffix. |
+| `--download-template` | off | Allow `pveam update` and `pveam download` of the newest Alpine template **for this host's architecture**. This is the only download the script does. `--yes` does **not** imply it. Without the flag an interactive run asks; a non-interactive run stops. |
 | `--no-lxc` | off | Create no containers (no template needed). |
 | `--iso VOLID` | unset | Attach an ISO you already have to the running VM (see below). Never downloaded. |
 | `--user` (`PVE_LAB_USER`) | `mcp-lab@pve` | Service account (pve realm only). |
@@ -120,6 +120,18 @@ Be careful when testing `pve_shutdown_*`:
   script does not download an ISO.
 - **The Alpine containers run a real init.** `pct shutdown` is expected to
   work on them, but that is not verified on a real node either.
+- **Template architecture.** `pveam available` lists templates for several
+  architectures, and `pct create` accepts a wrong-architecture template
+  without complaint (it only says "Detected container architecture: arm64");
+  the container then fails to start with "sync_wait ... expected sequence
+  number". The script therefore takes the host architecture from `dpkg
+  --print-architecture` (`amd64`, `arm64` and `riscv64` are known; anything
+  else is refused, use `--no-lxc`), picks only templates whose name ends in
+  `_<arch>.tar.*` (cached or downloaded), refuses `--template` of another
+  architecture, and after each `pct create` compares `arch` in `pct config`
+  with the host and stops with a message. Containers are created before VMs,
+  so that stop happens before anything is started. (T-141; found on the first
+  real run.)
 
 ## Safety rules the script enforces
 
