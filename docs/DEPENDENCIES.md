@@ -157,9 +157,8 @@ Read from the installed package metadata of the locked environment
   `license-expression`, `cyclonedx-python-lib`, `pip-audit`, `bandit`,
   `pytest-asyncio`, `coverage` and `requests` (Apache-2.0), the rest MIT or
   BSD. No restriction on our use.
-- **This project's own licence is not yet chosen.** `pyproject.toml` has no
-  `license` field and the repository has no `LICENSE` file; the owner must
-  decide before the first release (open item, T-136).
+- **This project's own licence is Apache-2.0.** `LICENSE` is in the repository
+  and `pyproject.toml` sets `license = "Apache-2.0"`.
 
 ## SBOM
 

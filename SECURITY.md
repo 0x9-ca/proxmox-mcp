@@ -14,7 +14,7 @@ Proxmox first.
 
 ## Supported versions
 
-Version 1.0.0 is a release candidate. Only the latest release is supported;
+Version 1.0.0 is the current release. Only the latest release is supported;
 there are no backports.
 
 ## Security model
