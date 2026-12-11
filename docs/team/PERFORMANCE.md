@@ -61,3 +61,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | writer-m5 | Sonnet / low | T-138, T-137 docs | B | First pass skipped the verification I asked for; the second pass did it properly and fixed an exit-code error. Verify before reporting. |
 | 2026-12-11 | qa-live | Sonnet / high | T-063, T-135 live run | A | Ran the real lab safely (lab VMIDs only, secrets by path), found five real defects, reported one deleted-guest incident immediately. Reward: owns live verification for the release. |
 | 2026-12-11 | qa-lead-m5 | Sonnet / medium | M5 audit | A | Found two real fuzz holes and cut test runtime by about a quarter without deleting coverage. |
+| 2026-12-11 | sec-release | Sonnet / high | T-139 release sign-off | A | PASS; verified every pinned SHA, inspected the built artifacts, added a test for the one gap found. |
