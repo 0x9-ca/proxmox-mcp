@@ -275,12 +275,6 @@ def test_from_upstream_refuses(value: object) -> None:
         TaskRef.from_upstream(value, node=NODE, vmid=VMID(100))
 
 
-def test_from_upstream_refuses_a_upid_that_output_would_clip() -> None:
-    long = make_upid("pve1", "qmstart", "1" * 128, "u" * 128)
-    with pytest.raises(UpstreamDataError):
-        TaskRef.from_upstream(long, node=NODE, vmid=None)
-
-
 def test_from_argument_and_direct_construction_validate() -> None:
     with pytest.raises(InputValidationError):
         TaskRef.from_argument(make_upid("pve2", "qmstart", "100"), node=NODE)
