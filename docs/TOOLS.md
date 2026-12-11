@@ -599,7 +599,9 @@ The server asks the human through MCP form elicitation. The only yes is
 client error, no answer within 120 seconds) sends no change and is audited
 `declined`. The question names the tool, target and consequence. For a config
 update it lists the changed keys, with values for numbers and booleans only: the
-human does not see a new name, description or tags.
+human does not see a new name, description or tags, and so approves which keys
+change, not the new text. A description or tags that will be sent empty shows as
+`(cleared)`.
 
 | Client | `confirm_destructive = require` (default) | `= client` |
 |---|---|---|
@@ -655,8 +657,8 @@ mismatch is refused (`invalid_input`) before the human is asked.
 
 > **Warning:** disk data and configuration changes made since the snapshot are
 > lost, and a running guest may be stopped. No start is requested (`start=0`),
-> but **rolling back to a snapshot with RAM state may resume the guest** (not
-> verified against real Proxmox).
+> but **rolling back a VM to a snapshot with RAM state starts it** (per the
+> Proxmox source; not verified against a real system).
 
 - **Parameters:** also `guest_type`, `snapname`.
 - **Pre-check:** the guest must not have `protection` set.
@@ -667,7 +669,8 @@ mismatch is refused (`invalid_input`) before the human is asked.
 > **Warning:** the snapshot is permanently deleted. The guest is not.
 
 - **Parameters:** also `guest_type`, `snapname`.
-- **Pre-check:** none; guest `protection` is not checked. `force` is never sent.
+- **Pre-check:** none; `protection` does not stop snapshot deletion. `force` is
+  never sent.
 - **Endpoint:** `DELETE /nodes/{node}/{type}/{vmid}/snapshot/{snapname}`.
 
 ### `pve_delete_vm`, `pve_delete_container`
