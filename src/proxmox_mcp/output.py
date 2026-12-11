@@ -76,6 +76,7 @@ __all__ = [
     "FreeTextStr",
     "NameStr",
     "PveBool",
+    "PveRatio",
     "ShortStr",
     "TagList",
     "ToolOutput",
@@ -524,11 +525,24 @@ def _model_bool(value: object) -> bool:
     return bool(shaped[0])
 
 
+def _model_ratio(value: object) -> object:
+    """A negative utilisation is clamped to 0.0 (Proxmox reports e.g. -0.01 just after a start)."""
+    if (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value < 0
+    ):
+        return 0.0
+    return value
+
+
 _NAME_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=NAME_MAX))
 _SHORT_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=SHORT_TEXT_MAX))
 _FREE_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=FREE_TEXT_MAX, multiline=True))
 _TAGS_V: Final = BeforeValidator(_model_tags)
 _BOOL_V: Final = BeforeValidator(_model_bool)
+_RATIO_V: Final = BeforeValidator(_model_ratio)
 
 # The `Field(max_length=...)` beside each validator puts the cap in the JSON schema, so
 # the output-model golden shows it (T65-10). The validator has already clipped, so the
@@ -544,6 +558,8 @@ TagList = Annotated[list[_TagItem], _TAGS_V, Field(max_length=TAGS_MAX)]
 """Proxmox ``tags`` string as a sanitized, capped list."""
 PveBool = Annotated[bool, _BOOL_V]
 """Proxmox boolean (``0``/``1``/``true``/``false``)."""
+PveRatio = Annotated[float, Field(ge=0), _RATIO_V]
+"""Utilisation fraction; a negative value from Proxmox is clamped to 0.0."""
 
 
 # ---------------------------------------------------------------- model field policy (O-1)
@@ -562,7 +578,7 @@ class _FieldScan:
     """A sanitized string or tag list occurs in the field."""
 
 
-_APPROVED_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V, _TAGS_V, _BOOL_V)
+_APPROVED_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V, _TAGS_V, _BOOL_V, _RATIO_V)
 
 
 def _flatten_meta(meta: Sequence[object], where: str) -> list[object]:
@@ -647,7 +663,8 @@ def _scan_type(tp: object, meta: Sequence[object], scan: _FieldScan, where: str)
         _require_validators(meta, (_BOOL_V,), where, required=False)
         return
     if tp in _PLAIN_SCALARS:
-        _require_validators(meta, (), where, required=False)
+        allowed = (_RATIO_V,) if tp is float else ()
+        _require_validators(meta, allowed, where, required=False)
         return
     if isinstance(tp, type) and issubclass(tp, Enum):
         _require_validators(meta, (), where, required=False)
