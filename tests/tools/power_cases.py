@@ -3,7 +3,7 @@
 Not collected by itself. Each test module defines the ``power`` fixture (its four
 tools) and imports the ``test_*`` functions below. The developer suite
 (``test_power_dev.py``) covers the happy path, annotations, the wire body, the
-allowlists, a read timeout and the audit-write failures; none of that is repeated.
+audit of an allowlist refusal, a read timeout and the audit-write failures.
 """
 
 from __future__ import annotations
@@ -93,7 +93,14 @@ async def test_direct_call_at_tier_read_is_denied(
 
 @pytest.mark.parametrize(
     "extra",
-    [{"skiplock": True}, {"forceStop": 1}, {"timeout": 1}, {"force": 1}, {"VMID": 999}],
+    [
+        {"skiplock": True},
+        {"forceStop": 1},
+        {"timeout": 1},
+        {"force": 1},
+        {"vmstate": 1},
+        {"VMID": 999},
+    ],
     ids=lambda e: next(iter(e)),
 )
 async def test_unknown_argument_is_refused_with_no_request(
@@ -101,7 +108,7 @@ async def test_unknown_argument_is_refused_with_no_request(
 ) -> None:
     prepare(fake_pve, power)
     h = lifecycle(harness)
-    assert (await h.call(power.tool, {**power.args, **extra})).is_error
+    assert h.error_code(await h.call(power.tool, {**power.args, **extra})) == "invalid_input"
     fake_pve.assert_no_requests()
     assert h.policy.rate_limiter.used == 0
     h.ok(await h.call(power.tool, power.args))  # the extra argument was the only fault

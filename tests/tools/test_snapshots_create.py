@@ -1,7 +1,7 @@
 """QA tests for ``pve_create_snapshot`` (T-088; SR-07, SR-09, SR-18, SR-31).
 
 The developer suite (``test_snapshots_create_dev.py``) covers the happy path, tier
-gating, allowlists, rate limit, audit-write failures and a read timeout.
+gating, allowlists and a read timeout.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ async def test_unknown_argument_is_refused_with_no_request(
     harness: HarnessFactory, fake_pve: FakePVE, extra: dict[str, Any]
 ) -> None:
     h = lifecycle(harness)
-    assert (await h.call(TOOL, {**ARGS, **extra})).is_error
+    assert h.error_code(await h.call(TOOL, {**ARGS, **extra})) == "invalid_input"
     fake_pve.assert_no_requests()
     assert h.policy.rate_limiter.used == 0
     h.ok(await h.call(TOOL, ARGS))  # the extra argument was the only fault

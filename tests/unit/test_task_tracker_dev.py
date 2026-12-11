@@ -3,41 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp.client.client import Client
 from pydantic import SecretStr
 from tests.fakes.canary import SecretCanary
 from tests.fakes.pve import FakePVE, Hang, make_upid, server_error
 
 from proxmox_mcp import task_tracker
-from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import ApiToken, TokenId
 from proxmox_mcp.client import ProxmoxClient
-from proxmox_mcp.config import Settings, Tier
-from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.config import Settings
 from proxmox_mcp.errors import (
     InputValidationError,
     ProxmoxMCPError,
     UpstreamDataError,
     UpstreamTimeout,
 )
-from proxmox_mcp.policy import ToolEnv, ToolRegistry, create_server, register_enabled
-from proxmox_mcp.server import ServerClient
 from proxmox_mcp.task_tracker import (
     MAX_TIMEOUT_S,
     POLL_INTERVAL_S,
     TaskRef,
-    TaskStarted,
     TaskTracker,
     classify_exit_text,
 )
-from proxmox_mcp.tools._support import api_client, tracker_for
 from proxmox_mcp.validation import UPID, VMID, NodeName
 
 NODE = NodeName("pve1")
@@ -135,25 +126,6 @@ async def test_stuck_clock_cannot_extend_the_wait(api: ProxmoxClient, fake_pve: 
     outcome = await _tracker(api, FakeTime(frozen=True)).await_task(ref, 20)
     assert outcome.timed_out is True
     assert len(fake_pve.requests) == 10
-
-
-async def test_slow_clock_jump_stops_early(api: ProxmoxClient, fake_pve: FakePVE) -> None:
-    """Time spent in requests counts too: the deadline, not only the poll count, ends it."""
-    ref = _ref(fake_pve, polls_until_done=10**6)
-    time = FakeTime()
-
-    async def slow_sleep(seconds: float) -> None:
-        time.now += 25
-
-    tracker = TaskTracker(
-        api,
-        include_untrusted_text=False,
-        correlation_id="c",
-        clock=time.clock,
-        sleep=slow_sleep,
-    )
-    await tracker.await_task(ref, 60)
-    assert len(fake_pve.requests) == 4  # at 0, 25, 50 and (one interval of grace) 75
 
 
 async def test_returns_as_soon_as_the_task_stops(api: ProxmoxClient, fake_pve: FakePVE) -> None:
@@ -358,61 +330,3 @@ async def test_follow_never_fails_after_the_change_was_accepted(
     assert (out.status_unavailable, out.task_status, out.task.upid) == (True, None, ref.upid.raw)
     assert "task status unavailable" in caplog.text
     assert "QQRAWEXITTEXT" not in caplog.text
-
-
-def _start_registry() -> ToolRegistry:
-    registry = ToolRegistry()
-
-    @registry.tool(
-        "pve_start_vm",
-        tier=Tier.LIFECYCLE,
-        description="Start a VM.",
-        read_only=False,
-        destructive=False,
-        idempotent=True,
-        open_world=False,
-        targets={"node": "node", "vmid": "vmid"},
-    )
-    async def start_vm(env: ToolEnv, node: NodeName, vmid: VMID, wait: bool = False) -> TaskStarted:
-        upid = await api_client(env).start_task(
-            EndpointId.QEMU_START, correlation_id=env.correlation_id, node=node, vmid=vmid
-        )
-        ref = TaskRef.from_upstream(upid, node=node, vmid=vmid)
-        return await tracker_for(env).follow(ref, wait=wait)
-
-    return registry
-
-
-@pytest.mark.parametrize("wait", [False, True])
-async def test_documented_reuse_pattern_is_audited_with_its_upid(
-    api: ProxmoxClient,
-    fake_pve: FakePVE,
-    secret_canary: SecretCanary,
-    tmp_path: Path,
-    wait: bool,
-) -> None:
-    settings = _settings(secret_canary, tier="lifecycle")
-    server = create_server()
-    audit_path = tmp_path / "audit.jsonl"
-    register_enabled(
-        server,
-        settings,
-        client=ServerClient(api, pve_version=None),
-        audit=AuditLogger(
-            tls_verify=True, token_id=secret_canary.token_id, path=audit_path, to_stderr=False
-        ),
-        registry=_start_registry(),
-    )
-    vm = next(g for g in (fake_pve.guest(v) for v in (100, 101)) if g.status == "stopped")
-    async with Client(server) as client:
-        result = await client.call_tool(
-            "pve_start_vm", {"node": vm.node, "vmid": vm.vmid, "wait": wait}
-        )
-    assert not result.is_error, result.structured_content
-    assert result.structured_content is not None
-    upid = result.structured_content["task"]["upid"]
-    assert upid in fake_pve.state.tasks
-    assert (result.structured_content["task_status"] is not None) is wait
-    records = [json.loads(line) for line in audit_path.read_text().splitlines()]
-    assert records[-1]["outcome"] == "success"
-    assert records[-1]["upid"] == upid

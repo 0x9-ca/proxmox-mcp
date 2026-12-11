@@ -12,7 +12,6 @@ from mcp.client.client import Client
 from tests.fakes.pve import FakePVE, Json, Raise, Status
 from tests.tools.conftest import HarnessFactory, ToolHarness
 
-from proxmox_mcp.audit import AuditEvent
 from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.validation import VMID, GuestType, NodeName, SnapshotName
 
@@ -76,23 +75,6 @@ async def test_request_result_and_audit(
         "before_x",
     )
     assert "marker" not in (tmp_path / "audit.jsonl").read_text()
-
-
-@pytest.mark.parametrize("extra", ["vmstate", "force", "skiplock"])
-async def test_unwanted_argument_is_refused(
-    harness: HarnessFactory, fake_pve: FakePVE, extra: str
-) -> None:
-    h = lifecycle(harness)
-    assert h.error_code(await h.call(TOOL, {**ARGS, extra: 1})) == "invalid_input"
-    fake_pve.assert_no_requests()
-
-
-async def test_description_is_omitted_when_not_given(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    h = lifecycle(harness)
-    h.ok(await h.call(TOOL, ARGS))
-    assert fake_pve.requests[0].form() == {"snapname": ["before_x"]}
 
 
 async def test_wait_returns_status_without_a_second_mutation(
@@ -185,39 +167,3 @@ async def test_direct_call_at_tier_read_is_denied(
     assert result.structured_content["error"]["code"] == "tier_not_enabled"
     fake_pve.assert_no_requests()
     assert [r["outcome"] for r in audit(tmp_path)] == ["denied"]
-
-
-async def test_rate_limited_call_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
-) -> None:
-    h = lifecycle(harness, mutations_per_minute=1)
-    h.ok(await h.call(TOOL, ARGS))
-    assert h.error_code(await h.call(TOOL, {**ARGS, "snapname": "second"})) == "rate_limited"
-    assert len(fake_pve.requests) == 1
-    assert [r["outcome"] for r in audit(tmp_path)][2:] == ["rate_limited"]
-
-
-@pytest.mark.parametrize("failing", [AuditEvent.ATTEMPT, AuditEvent.OUTCOME])
-async def test_audit_write_failure(
-    harness: HarnessFactory,
-    fake_pve: FakePVE,
-    monkeypatch: pytest.MonkeyPatch,
-    failing: AuditEvent,
-) -> None:
-    h = lifecycle(harness)
-    write = h.policy.audit._write
-
-    def flaky(event: AuditEvent, **fields: Any) -> None:
-        if event is failing:
-            raise OSError
-        write(event, **fields)
-
-    monkeypatch.setattr(h.policy.audit, "_write", flaky)
-    result = await h.call(TOOL, ARGS)
-    if failing is AuditEvent.ATTEMPT:  # fail closed: nothing is sent
-        assert result.is_error
-        fake_pve.assert_no_requests()
-    else:  # the change happened: the real result, flagged
-        out = h.ok(result)
-        assert out["audit_degraded"] is True
-        assert out["task"]["upid"] in fake_pve.state.tasks

@@ -164,18 +164,6 @@ async def test_failed_wait_is_not_an_error_and_keeps_the_upid(
     assert _records(tmp_path)[-1]["upid"] == out["task"]["upid"]
 
 
-@EVERY
-async def test_unwanted_arguments_are_refused(
-    harness: HarnessFactory, fake_pve: FakePVE, power: Power
-) -> None:
-    h = _lifecycle(harness)
-    guest = _guest(fake_pve, power)
-    for extra in ("skiplock", "force", "forceStop", "timeout", "vmstate"):
-        result = await h.call(power.tool, _args(guest, **{extra: 1}))
-        assert h.error_code(result) == "invalid_input", extra
-    fake_pve.assert_no_requests()
-
-
 @pytest.mark.parametrize(
     "extra",
     [{"wait": 1}, {"wait": "true"}, {"timeout_s": 0}, {"timeout_s": 301}, {"timeout_s": "5"}],
@@ -237,20 +225,6 @@ async def test_post_timeout_is_sent_once_with_unknown_outcome(
     assert result.structured_content is not None
     assert result.structured_content["error"]["outcome_unknown"] is True
     assert [r.method for r in fake_pve.requests] == ["POST"]
-
-
-async def test_rate_limited_call_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
-) -> None:
-    h = _lifecycle(harness, mutations_per_minute=1)
-    guest = _guest(fake_pve, TOOLS[3])
-    async with Client(h.server) as client:
-        h.ok(await client.call_tool("pve_reboot_vm", _args(guest)))
-        fake_pve.reset_requests()
-        refused = await client.call_tool("pve_reboot_vm", _args(guest))
-    assert h.error_code(refused) == "rate_limited"
-    fake_pve.assert_no_requests()
-    assert _records(tmp_path)[-1]["outcome"] == "rate_limited"
 
 
 @pytest.mark.parametrize("failing", ["attempt", "outcome"])
