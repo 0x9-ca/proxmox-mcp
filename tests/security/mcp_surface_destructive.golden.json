@@ -104,7 +104,7 @@
         "properties": {
           "confirm": {
             "description": "The target repeated in the form given in the tool description. A check against acting on the wrong target.",
-            "maxLength": 128,
+            "maxLength": 192,
             "title": "Confirm",
             "type": "string"
           },
@@ -166,7 +166,7 @@
         "properties": {
           "confirm": {
             "description": "The target repeated in the form given in the tool description. A check against acting on the wrong target.",
-            "maxLength": 128,
+            "maxLength": 192,
             "title": "Confirm",
             "type": "string"
           },
@@ -227,7 +227,7 @@
         "properties": {
           "confirm": {
             "description": "The target repeated in the form given in the tool description. A check against acting on the wrong target.",
-            "maxLength": 128,
+            "maxLength": 192,
             "title": "Confirm",
             "type": "string"
           },
@@ -894,7 +894,7 @@
         "properties": {
           "confirm": {
             "description": "The target repeated in the form given in the tool description. A check against acting on the wrong target.",
-            "maxLength": 128,
+            "maxLength": 192,
             "title": "Confirm",
             "type": "string"
           },
@@ -1235,7 +1235,7 @@
         "properties": {
           "confirm": {
             "description": "The target repeated in the form given in the tool description. A check against acting on the wrong target.",
-            "maxLength": 128,
+            "maxLength": 192,
             "title": "Confirm",
             "type": "string"
           },
@@ -1326,7 +1326,7 @@
           },
           "confirm": {
             "description": "The target repeated in the form given in the tool description. A check against acting on the wrong target.",
-            "maxLength": 128,
+            "maxLength": 192,
             "title": "Confirm",
             "type": "string"
           },

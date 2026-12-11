@@ -226,10 +226,6 @@ async def test_wrong_guest_type_touches_no_snapshot(
 # ---------------------------------------------------------------- longest valid identifiers
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="product bug: ConfirmEcho max_length=128 is shorter than the longest canonical string",
-)
 @cases(BOTH_TOOLS)
 async def test_longest_valid_target_can_be_confirmed(
     harness: HarnessFactory, fake_pve: FakePVE, case: Case

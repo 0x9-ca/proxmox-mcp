@@ -9,11 +9,17 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import TypeAdapter
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.errors import InputValidationError
 from proxmox_mcp.policy import ToolDeclarationError, ToolEnv, ToolRegistry
-from proxmox_mcp.target_guard import ConfirmEcho, check_confirm, expected_confirm
+from proxmox_mcp.target_guard import (
+    CONFIRM_FORMATS,
+    ConfirmEcho,
+    check_confirm,
+    expected_confirm,
+)
 from proxmox_mcp.validation import VMID, GuestType, NodeName, SnapshotName
 
 ARGS: dict[str, object] = {
@@ -123,3 +129,26 @@ def test_a_destructive_tool_with_the_echo_declares() -> None:
 def test_declaration_rules(handler: Any, name: str, tier: Tier, match: str) -> None:
     with pytest.raises(ToolDeclarationError, match=match):
         _declare(handler, name, tier)
+
+
+def _longest(kind: type[NodeName] | type[SnapshotName]) -> str:
+    """The longest value the validator accepts."""
+    accepted = []
+    for length in range(1, 1024):
+        try:
+            accepted.append(kind("a" * length))
+        except InputValidationError:
+            continue
+    return str(max(accepted, key=len))
+
+
+@pytest.mark.parametrize("tool", sorted(CONFIRM_FORMATS))
+def test_the_longest_canonical_string_fits(tool: str) -> None:
+    longest: dict[str, object] = {
+        "node": _longest(NodeName),
+        "snapname": _longest(SnapshotName),
+        "vmid": VMID(VMID.MAX),
+        "guest_type": max(GuestType, key=lambda g: len(g.value)),
+    }
+    expected = expected_confirm(tool, longest)
+    assert TypeAdapter(ConfirmEcho).validate_python(expected) == expected

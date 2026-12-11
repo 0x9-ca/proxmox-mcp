@@ -302,8 +302,8 @@ async def test_over_long_confirm_is_refused_by_its_type(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     async with Client(rig.server, elicitation_callback=rig.approving()) as c:
         tools = {tool.name: tool for tool in (await c.list_tools()).tools}
-        assert tools[TOOL].input_schema["properties"]["confirm"]["maxLength"] == 128
-        result = await c.call_tool(TOOL, delete_args() | {"confirm": "x" * 129})
+        assert tools[TOOL].input_schema["properties"]["confirm"]["maxLength"] == 192
+        result = await c.call_tool(TOOL, delete_args() | {"confirm": "x" * 193})
     assert result.is_error
     assert rig.records() == []
     assert rig.asked == []

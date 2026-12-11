@@ -46,7 +46,8 @@ __all__ = [
 ]
 
 CONFIRM_PARAM: Final = "confirm"
-CONFIRM_MAX: Final = 128
+CONFIRM_MAX: Final = 192
+"""Above the longest canonical string of any format (141: snapshot deletion)."""
 
 ConfirmEcho = Annotated[
     str,
