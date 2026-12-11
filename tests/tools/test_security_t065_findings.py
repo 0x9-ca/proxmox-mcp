@@ -34,9 +34,6 @@ async def test_t65_1_task_without_guest_id_refused_under_vmid_allowlist(
     fake_pve.assert_no_requests()
 
 
-@pytest.mark.xfail(
-    strict=True, reason="T65-2: two 'current' snapshot entries are returned instead of refused"
-)
 async def test_t65_2_duplicate_current_snapshot_is_invalid_data(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
