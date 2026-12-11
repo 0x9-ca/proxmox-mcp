@@ -261,6 +261,7 @@ async def test_a_registered_tool_above_the_tier_is_still_refused(
             assert _code(result) == "tier_not_enabled", tool
     fake_pve.assert_no_requests()
     assert human.asked == []
+    assert h.policy.rate_limiter.used == 0
     records = _records(tmp_path / "audit.jsonl")
     assert [(r["tool"], r["outcome"]) for r in records] == [(tool, "denied") for tool in above]
 

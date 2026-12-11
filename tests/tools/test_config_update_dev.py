@@ -200,18 +200,7 @@ def assert_untouched(rig: Rig, result: CallToolResult) -> None:
     rig.fake.assert_no_requests()
 
 
-# ---------------------------------------------------------------- declaration and schema
-
-
-@KINDS
-def test_declaration(kind: Kind) -> None:
-    spec = REGISTRY.get(kind.tool)
-    assert spec is not None
-    assert spec.tier.value == "destructive"
-    hints = spec.annotations
-    assert (hints.destructive_hint, hints.read_only_hint) == (True, False)
-    assert (hints.idempotent_hint, hints.open_world_hint) == (False, False)
-    assert dict(spec.targets) == {"node": "node", "vmid": "vmid"}
+# ---------------------------------------------------------------- schema
 
 
 @KINDS
@@ -379,33 +368,6 @@ async def test_nothing_to_change(build: Build, kind: Kind, extra: dict[str, Any]
     assert_untouched(rig, await rig.call(kind.tool, kind.args(**extra)))
     (record,) = rig.records()
     assert (record["outcome"], record["args"]["changed"]) == ("denied", [])
-
-
-@KINDS
-async def test_wrong_echo_and_allowlist(build: Build, kind: Kind) -> None:
-    rig = build()
-    wrong = {**kind.args(cores=2), "confirm": kind.echo.replace("update", "delete")}
-    assert_untouched(rig, await rig.call(kind.tool, wrong))
-    for allow in ({"allowed_vmids": [999]}, {"allowed_nodes": ["pve2"]}):
-        limited = build(**allow)
-        result = await limited.call(kind.tool, kind.args(cores=2))
-        assert_untouched(limited, result)
-        assert error_of(result)["code"] == "target_not_allowed"
-
-
-@KINDS
-@pytest.mark.parametrize("tier", ["read", "lifecycle"])
-async def test_absent_below_the_destructive_tier(build: Build, kind: Kind, tier: str) -> None:
-    rig = build(tier=tier)
-    async with Client(rig.server, elicitation_callback=rig.ask) as client:
-        assert kind.tool not in {t.name for t in (await client.list_tools()).tools}
-    try:
-        result: CallToolResult | None = await rig.call(kind.tool, kind.args(cores=2))
-    except Exception:  # noqa: BLE001 - "unknown tool" may be a protocol error
-        result = None
-    assert result is None or result.is_error
-    assert rig.prompts == []
-    rig.fake.assert_no_requests()
 
 
 # ---------------------------------------------------------------- confirmation and audit

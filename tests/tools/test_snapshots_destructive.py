@@ -1,8 +1,9 @@
 """QA tests for ``pve_rollback_snapshot`` and ``pve_delete_snapshot`` (T-107; SR-07, SR-09, SR-16).
 
 ``test_destroy_dev.py`` covers the approved and declined calls, the exact request
-(``start=0``, no ``force``), closed parameters, annotations, the protection
-pre-check and upstream failures of the change. Not repeated here.
+(``start=0``, no ``force``), closed parameters, the protection pre-check and
+upstream failures of the change; ``tests/security`` covers the tier and
+annotations. Not repeated here.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ from typing import Any
 
 import pytest
 from mcp.client.client import Client
-from mcp_types import CallToolResult, InputRequiredResult
 from tests.fakes.harness import HarnessFactory
 from tests.fakes.pve import FakePVE
 from tests.fixtures import hostile
@@ -32,50 +32,12 @@ from tests.tools.test_destroy_dev import (
     sent,
 )
 
-from proxmox_mcp.policy import MutationRequest
-from proxmox_mcp.tools import REGISTRY
-from proxmox_mcp.validation import VMID, GuestType, NodeName, SnapshotName
-
 SNAPSHOT_CASES = [ROLLBACK_VM, ROLLBACK_CT, DELSNAP_VM, DELSNAP_CT]
 BOTH_TOOLS = [ROLLBACK_VM, DELSNAP_VM]
 
 
 def names(fake: FakePVE, vmid: int) -> list[str]:
     return [s["name"] for s in fake.guest(vmid).snapshots]
-
-
-# ---------------------------------------------------------------- tier: (SR-11)
-
-
-@cases(BOTH_TOOLS)
-async def test_direct_call_at_tier_lifecycle_asks_and_sends_nothing(
-    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, case: Case
-) -> None:
-    """Registration is not the only gate: policy re-checks the tier on every call."""
-    h = destructive(harness, tier="lifecycle", confirm_destructive="client")
-    asked: list[str] = []
-
-    async def approving(request: MutationRequest) -> bool | InputRequiredResult:
-        asked.append(request.spec.name)
-        return True
-
-    h.policy.confirmer = approving
-    spec = REGISTRY.get(case.tool)
-    assert spec is not None
-    kwargs: dict[str, Any] = {
-        "node": NodeName(case.args["node"]),
-        "guest_type": GuestType(case.args["guest_type"]),
-        "vmid": VMID(case.args["vmid"]),
-        "snapname": SnapshotName(case.args["snapname"]),
-        "confirm": case.args["confirm"],
-    }
-    result = await h.policy.call(spec, kwargs, None)
-    assert isinstance(result, CallToolResult)
-    assert h.error_code(result) == "tier_not_enabled"
-    assert asked == []
-    assert h.policy.rate_limiter.used == 0
-    fake_pve.assert_no_requests()
-    assert [r["outcome"] for r in audit(tmp_path)] == ["denied"]
 
 
 # ---------------------------------------------------------------- confirmation: (SR-16)
