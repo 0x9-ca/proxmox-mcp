@@ -724,7 +724,13 @@ def _success_payload(result: object) -> dict[str, object]:
 
 
 def _upid_of(payload: Mapping[str, object]) -> str | None:
-    value = payload.get("upid")
+    """The task a mutation started, for the audit record: ``upid`` or ``task.upid``.
+
+    `ToolOutput` allows no top-level strings, so typed results (``TaskStarted``) carry
+    the UPID in their ``task`` record.
+    """
+    task = payload.get("task")
+    value = task.get("upid") if isinstance(task, Mapping) else payload.get("upid")
     return value if isinstance(value, str) else None
 
 
