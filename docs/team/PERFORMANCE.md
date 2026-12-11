@@ -34,3 +34,4 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | dev-closer | Sonnet / low | T-099 | A | Three findings closed in one pass, approved. |
 | 2026-12-11 | sec-gate | Sonnet / high | M3 gate | A | Gate PASS with 15 further mutations; survived a usage-limit interruption. |
 | 2026-12-11 | writer-m4 | Sonnet / low | T-115 SECURITY.md | A | Concise; flagged the repository setting the report link depends on. |
+| 2026-12-11 | pm-m4 | Sonnet / low | T-120 M4 backlog | A | Stayed within tools; verified against git rather than the brief. |
