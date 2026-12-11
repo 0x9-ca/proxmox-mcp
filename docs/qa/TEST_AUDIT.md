@@ -1489,7 +1489,7 @@ quarter of all test CPU: each case runs the bash script, which starts a Python s
 `setup_ok` now replays the result of an identical pristine setup (state, call log, secret files, output) inside a
 process; anything pre-seeded or run before runs for real, and the cache is keyed on the script, so mutated copies
 (`PVE_LAB_SCRIPT`) are unaffected (checked with two mutations). The stub no longer imports `pathlib` and `typing` at run
-time. Together with the Cn test: pytest 3:48 to 3:30 (228 s to 210 s), `make check` about 4 min; the rest is 8 000
+time. Together with the Cn test: pytest 3:48 to 2:51 (228 s to 171 s), `make check` 2:58 end to end (8 380 passed); the rest is 8 000
 small tests (`tools/` about 40 %). Not done: a persistent stub server would save more but changes what the script
 runs against.
 
