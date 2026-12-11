@@ -90,3 +90,7 @@ server. The threat model and requirements are in [docs/security/](docs/security/
 - [SECURITY.md](SECURITY.md): reporting, security model, residual risks
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup and quality gates
 - [docs/security/](docs/security/): security requirements, threat model, reviews
+
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE). The software is provided "as is", without warranty of any kind; it can stop and delete guests, so try it on non-critical guests first.

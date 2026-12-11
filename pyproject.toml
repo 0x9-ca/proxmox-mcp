@@ -3,6 +3,8 @@ name = "proxmox-mcp"
 version = "1.0.0"
 description = "A secure-by-default Model Context Protocol (MCP) server for the Proxmox VE API"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "mrdelayer", email = "proxmox-mcp@0x9.ca" }
 ]
