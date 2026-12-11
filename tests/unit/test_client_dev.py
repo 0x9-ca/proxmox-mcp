@@ -941,3 +941,28 @@ def test_parse_json_bounded_refuses_duplicate_keys(body: bytes) -> None:
 
 def test_parse_json_bounded_same_key_in_sibling_objects_is_fine() -> None:
     assert parse_json_bounded(b'[{"k": 1}, {"k": {"k": 2}}]') == [{"k": 1}, {"k": {"k": 2}}]
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+async def test_redirect_with_json_data_body_is_still_an_error(
+    client: ProxmoxClient, fake: FakePVE, status: int
+) -> None:
+    """SR-08 (T130-2): the 3xx guard itself, not the content-type check, refuses a redirect.
+
+    A 3xx that looks like a perfect success (JSON content type, a ``data`` body)
+    must be an error, and must not be followed.
+    """
+    fake.inject(
+        RawBody(
+            content=json.dumps({"data": [{"node": "pve1"}]}),
+            content_type="application/json",
+            status=status,
+            headers={"Location": "https://evil.example/api2/json/nodes"},
+        ),
+        path="/nodes",
+    )
+    err = await _fail(client.request(EndpointId.NODES, correlation_id=CID))
+    assert isinstance(err, UpstreamError)
+    assert err.http_status == status
+    assert len(fake.requests) == 1
+    fake.assert_same_origin()

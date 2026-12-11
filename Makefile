@@ -5,10 +5,10 @@ SHELL := bash
 UV ?= uv
 RUN := $(UV) run --frozen
 
-.PHONY: fuzz check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc \
+.PHONY: fuzz traceability check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc \
 	wflint build repro sbom audit-canary
 
-check: lockcheck depsdoc wflint grep-gates lint format-check typecheck test bandit audit
+check: lockcheck depsdoc traceability wflint grep-gates lint format-check typecheck test bandit audit
 
 sync:
 	$(UV) sync --locked
@@ -20,6 +20,10 @@ lockcheck:
 # Every direct dependency must be documented in docs/DEPENDENCIES.md (SR-38).
 depsdoc:
 	$(RUN) python scripts/check_deps_documented.py
+
+# Every reference in docs/security/TRACEABILITY.md exists (T-130, T-142).
+traceability:
+	$(RUN) python scripts/check_traceability.py
 
 # Static grep gates: SR-03, SR-05, SR-20 (D-05), SR-26, SR-34, D-03.
 grep-gates:
