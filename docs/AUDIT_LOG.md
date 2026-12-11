@@ -42,7 +42,7 @@ refused by policy writes a single `outcome` record. Every key is always present,
 |---|---|---|
 | `success` | The handler returned a result. For a task-starting tool this means Proxmox **accepted** the task, not that the task succeeded; check the `upid`. | none |
 | `error` | Anything else that failed: Proxmox error, timeout, cancellation (no code), internal error. This does **not** say that nothing changed; see below. | `upstream_timeout`, `upstream_error` |
-| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, or the [concurrency guard](ARCHITECTURE.md#mutation-guards). | `tier_not_enabled`, `target_not_allowed`, `policy_denied` |
+| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, an unknown argument to a mutating tool (its name and value are not recorded), or the [concurrency guard](ARCHITECTURE.md#mutation-guards). | `tier_not_enabled`, `target_not_allowed`, `policy_denied` |
 | `declined` | A destructive call was not confirmed, including when the client cannot be asked and `confirm_destructive = require`. | `declined` |
 | `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
 

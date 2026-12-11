@@ -136,8 +136,9 @@ Notes:
 
 `server.startup` passes a `guards.MutationGuard` to `register_enabled` as a `pre_mutation`
 hook. It refuses (`policy_denied`, audited as `denied`, no request) a mutating call when
-another one in flight targets the same guest, or when 4 are already in flight
-(`DEFAULT_MAX_CONCURRENT`; not a setting). It never queues.
+another one in flight targets the same guest, or when the cap of
+mutations is already in flight: `max(1, min(4, max_concurrent_requests - 1))`, 3 by
+default, so reads keep a free connection. It never queues.
 
 - The lock key is the VMID alone, so naming another node does not avoid it. A tool with
   no VMID target locks its node.

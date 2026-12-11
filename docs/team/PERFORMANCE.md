@@ -31,3 +31,5 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | qa-m3c | Sonnet / medium | T-086..T-088 | B | QA Lead: strong coverage, but repeated dev unknown-argument tests and asserted only is_error. Assert the exact error category next time. |
 | 2026-12-11 | qa-lead | Sonnet / medium | M3 audit | A | 9 duplicates removed, 12 mutations spot-checked. |
 | 2026-12-11 | sec-gate | Sonnet / high | lifecycle review | A | 20 own mutations, found the fail-open path in the argument check (F-1). |
+| 2026-12-11 | dev-closer | Sonnet / low | T-099 | A | Three findings closed in one pass, approved. |
+| 2026-12-11 | sec-gate | Sonnet / high | M3 gate | A | Gate PASS with 15 further mutations; survived a usage-limit interruption. |
