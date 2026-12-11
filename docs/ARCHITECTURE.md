@@ -32,7 +32,7 @@ docstring says it implements.
 | `endpoints.py` | The Proxmox endpoint registry (`EndpointId`, `Endpoint`, `prepare`), parameter rules, forbidden-path denylist, `PreparedRequest`. | SR-05, SR-09, SR-19, SR-35 |
 | `tls.py` | The only `ssl.SSLContext` builder: CA bundle, TLS 1.2 minimum, explicit insecure mode. | SR-26, SR-27 |
 | `client.py` | `ProxmoxClient`, the only `httpx2` user: send-time re-checks (including the calling tool's tier), bounded JSON, size and timeout caps, status mapping, GET-only retries. | SR-04, SR-05, SR-06, SR-08, SR-22, SR-26, SR-29, SR-30 |
-| `audit.py` | JSON-lines audit of mutating calls (`attempt`/`outcome`), file mode and `O_APPEND` rules, fail-closed rules. | SR-27, SR-31, SR-34 |
+| `audit.py` | JSON-lines audit of mutating calls (`attempt`/`outcome`/`confirmation_requested`), file mode and `O_APPEND` rules, fail-closed rules. | SR-27, SR-31, SR-34 |
 | `output.py` | Output sanitizer, field allowlists (`UntrustedRecord`, `ToolOutput`), free-text gating, list caps, `_notice` envelope. | SR-23, SR-24, SR-25, SR-29 |
 | `policy.py` | Tool declaration (`ToolRegistry.tool`), tier registration, the per-call policy steps, `MutationRateLimiter`, the destructive confirmation gate, `filter_by_allowlist`. | SR-10, SR-11, SR-12, SR-13, SR-15, SR-16, SR-17, SR-18, SR-22, SR-31, SR-32, SR-33 |
 | `guards.py` | `MutationGuard`, the per-guest lock and global cap for mutating calls. | SR-18, SR-30 |
@@ -50,9 +50,8 @@ docstring says it implements.
 | `tools/_power.py` | Shared body of the guest power tools. Not a tool module. | SR-09, SR-18, SR-31 |
 | `tools/qemu_power.py`, `tools/lxc_power.py` | Start, shutdown, stop and reboot for VMs and containers (`lifecycle` tier). | SR-09, SR-15, SR-18 |
 | `tools/qemu_destroy.py`, `tools/lxc_destroy.py`, `tools/qemu_config.py`, `tools/lxc_config.py` | Stubs for the M4 destructive and config tools. No tools yet. | (M4) |
-
-Planned in `docs/PLAN.md` but not present yet: `confirm.py` (MCP elicitation) and
-`target_guard.py`. Until `confirm.py` exists, the confirmation gate refuses destructive calls (see step 5 below).
+| `confirm.py` | Human confirmation of destructive calls through MCP elicitation, for both protocol eras. | SR-16, SR-33 |
+| `target_guard.py` | The `confirm` echo string of destructive tools: a wrong-target guard, not a security control. | (D-02) |
 
 ## Startup sequence
 
@@ -91,6 +90,7 @@ MCP request
 Policy.call (policy.py)
   │ 1. tier re-check (check_tier)                                    → TierNotEnabled
   │ 2. allowlists (check_targets): node, VMID; locate_guest if needed → TargetNotAllowed
+  │    [destructive] confirm echo matches the target (target_guard)     → InputValidationError
   │ 3. [mutating] pre_mutation hooks, rate limiter always first (SR-17) → RateLimited
   │    then MutationGuard: per-guest lock and concurrency cap           → PolicyDenied
   │ 4. [destructive] confirm_destructive_gate (elicitation, SR-16)    → Declined
