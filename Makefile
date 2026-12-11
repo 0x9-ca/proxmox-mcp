@@ -5,9 +5,10 @@ SHELL := bash
 UV ?= uv
 RUN := $(UV) run --frozen
 
-.PHONY: check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc
+.PHONY: check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc \
+	wflint build repro sbom audit-canary
 
-check: lockcheck depsdoc grep-gates lint format-check typecheck test bandit audit
+check: lockcheck depsdoc wflint grep-gates lint format-check typecheck test bandit audit
 
 sync:
 	$(UV) sync --locked
@@ -51,3 +52,26 @@ bandit:
 audit:
 	$(UV) export --frozen --all-groups --no-emit-project --format requirements-txt --quiet \
 		| $(RUN) pip-audit --strict --disable-pip --require-hashes -r /dev/stdin
+
+# Offline workflow lint: SHA pins, permissions, persist-credentials, triggers (SR-40, D-03 F-06).
+wflint:
+	$(RUN) python scripts/lint_workflows.py
+
+# Build sdist + wheel into dist/ (T-136).
+build:
+	SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct)} \
+		$(UV) build --no-sources --clear --out-dir dist
+
+# Build twice in clean directories and compare hashes (T-136, SR-40). KEEP_DIST=1 keeps dist/.
+repro:
+	scripts/check_reproducible.sh
+
+# CycloneDX SBOM of the locked runtime dependencies (T-133, SR-38). Needs no network.
+sbom:
+	mkdir -p sbom
+	$(UV) export --frozen --no-dev --no-emit-project --format cyclonedx1.5 \
+		--preview-features sbom-export --quiet --output-file sbom/sbom.cdx.json
+
+# Prove the audit gate fails on a known-vulnerable pin (SR-39). Needs network.
+audit-canary:
+	scripts/audit_canary.sh

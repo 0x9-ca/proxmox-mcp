@@ -36,3 +36,34 @@ jobs:
 
       - name: Run quality gates
         run: make check
+
+  package:
+    name: build, reproducibility, SBOM, audit canary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          enable-cache: false
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Sync dependencies (locked)
+        run: uv sync --locked
+
+      - name: Reproducible build check
+        run: make repro
+
+      - name: SBOM
+        run: make sbom
+
+      - name: Known-vulnerable pin canary
+        run: make audit-canary
