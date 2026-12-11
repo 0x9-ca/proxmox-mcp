@@ -52,3 +52,5 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | sec-lab | Sonnet / high | T-140 review | A | Reproduced the secret leak, fixed six defects with tests. |
 | 2026-12-11 | dev-lab | Sonnet / high | T-141 template arch | B | Real-world failure fixed with a post-create check and 7 mutation proofs. Second review in a row where Security found a residual defect (empty pct config accepted). |
 | 2026-12-11 | sec-lab | Sonnet / high | T-141 review | A | Tested the exact half-built lab state from the owner's failed run. |
+| 2026-12-11 | dev-m5b | Sonnet / medium | T-136 packaging | A | Refused to guess action SHAs and left a failing lint instead; Manager resolved them. Raised licence, environment and PyPI decisions. |
+| 2026-12-11 | qa-m5a | Sonnet / medium | T-131 coverage | A | Found the real weakness (combined figure hid branch gaps), added no padding tests. |
