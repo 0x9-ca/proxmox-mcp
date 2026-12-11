@@ -1,4 +1,4 @@
-"""MCP surface tests at tiers ``read`` and ``lifecycle`` (T-068; SR-10, SR-15, SR-32, SR-33).
+"""MCP surface tests at all three tiers (T-068; SR-10, SR-15, SR-32, SR-33).
 
 OWNER: Security Engineer (golden file) / QA Engineer (tests). Updating
 ``mcp_surface.golden.json`` needs Security sign-off.
@@ -7,9 +7,10 @@ What an MCP client can see of this server is fixed and reviewed:
 
 * **Golden ``tools/list``** (SR-32): names, descriptions, input schemas, output
   schemas and annotations of every tool, plus the server capabilities, are
-  compared with ``mcp_surface.golden.json`` (tier ``read``) and
-  ``mcp_surface_lifecycle.golden.json`` (tier ``lifecycle``). Any change fails until the golden
-  is regenerated, which is a *security change*:
+  compared with ``mcp_surface.golden.json`` (tier ``read``),
+  ``mcp_surface_lifecycle.golden.json`` (tier ``lifecycle``) and
+  ``mcp_surface_destructive.golden.json`` (tier ``destructive``). Any change fails until the
+  golden is regenerated, which is a *security change*:
 
   1. ``PROXMOX_MCP_UPDATE_GOLDEN=1 uv run pytest tests/security/test_mcp_surface.py``
      writes the file and then fails on purpose, so regeneration can never pass silently.
@@ -28,8 +29,6 @@ What an MCP client can see of this server is fixed and reviewed:
 * **Fixed surface** (SR-33): capabilities advertise no ``listChanged``, no
   subscriptions and no sampling; resources, templates and prompts are empty.
   Server-to-client traffic is NOT observed (see the test's docstring).
-
-T-111 extends this for the destructive tier: add rows to ``TOOL_TIER`` and a golden.
 """
 
 from __future__ import annotations
@@ -52,7 +51,12 @@ from proxmox_mcp.server import Started, startup
 
 GOLDEN_PATH = Path(__file__).with_name("mcp_surface.golden.json")
 LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_lifecycle.golden.json")
-GOLDENS = {"read": GOLDEN_PATH, "lifecycle": LIFECYCLE_GOLDEN_PATH}
+DESTRUCTIVE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_destructive.golden.json")
+GOLDENS = {
+    "read": GOLDEN_PATH,
+    "lifecycle": LIFECYCLE_GOLDEN_PATH,
+    "destructive": DESTRUCTIVE_GOLDEN_PATH,
+}
 UPDATE_ENV = "PROXMOX_MCP_UPDATE_GOLDEN"
 FORMAT_VERSION = 1
 TOKEN_ID = "mcp@pve!surface"  # noqa: S105 - token ID, not a secret
@@ -62,6 +66,19 @@ PERMISSIONS = {
     "/vms": {"VM.Audit": 1},
     "/storage": {"Datastore.Audit": 1},
     "/nodes/pve1": {"Sys.Audit": 1},
+}
+_LIFECYCLE_PRIVILEGES = ("VM.PowerMgmt", "VM.Snapshot")
+VM_PRIVILEGES = {  # on /vms, besides VM.Audit
+    "read": (),
+    "lifecycle": _LIFECYCLE_PRIVILEGES,
+    "destructive": (
+        *_LIFECYCLE_PRIVILEGES,
+        "VM.Snapshot.Rollback",
+        "VM.Allocate",
+        "VM.Config.Options",
+        "VM.Config.CPU",
+        "VM.Config.Memory",
+    ),
 }
 
 # ------------------------------------------------------------ annotation expectation table
@@ -81,6 +98,12 @@ HINTS_BY_TIER: dict[str, dict[str, bool]] = {
         "readOnlyHint": False,
         "destructiveHint": False,
         "idempotentHint": True,
+        "openWorldHint": False,
+    },
+    "destructive": {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
         "openWorldHint": False,
     },
 }
@@ -125,6 +148,12 @@ TOOL_TIER: dict[str, str] = {
     "pve_stop_container": "lifecycle",
     "pve_reboot_container": "lifecycle",
     "pve_create_snapshot": "lifecycle",
+    "pve_rollback_snapshot": "destructive",
+    "pve_delete_snapshot": "destructive",
+    "pve_delete_vm": "destructive",
+    "pve_delete_container": "destructive",
+    "pve_update_vm_config": "destructive",
+    "pve_update_container_config": "destructive",
 }
 # Tools above tier read, by literal name: must never be listed at tier read (SR-10).
 ABOVE_READ_TOOLS = frozenset(
@@ -160,11 +189,10 @@ async def _running(
 ) -> AsyncIterator[Started]:
     """The real start-up path (`server.startup`) on the fake PVE's transport."""
     fake = FakePVE(base_url=f"{base_url}/api2/json")
-    fake.state.permissions = (
-        PERMISSIONS
-        if tier == "read"
-        else {**PERMISSIONS, "/vms": {"VM.Audit": 1, "VM.PowerMgmt": 1, "VM.Snapshot": 1}}
-    )
+    fake.state.permissions = {
+        **PERMISSIONS,
+        "/vms": {"VM.Audit": 1, **dict.fromkeys(VM_PRIVILEGES[tier], 1)},
+    }
     started = await startup(
         config_path=config_path,
         environ={**_env(canary, tier, **extra), "PROXMOX_MCP_BASE_URL": base_url},
@@ -308,6 +336,36 @@ def test_lifecycle_golden_is_the_read_tools_plus_the_lifecycle_tools() -> None:
     extra = set(both) - set(read)
     assert extra
     assert {TOOL_TIER.get(n) for n in extra} == {"lifecycle"}, sorted(extra)
+
+
+def test_destructive_golden_is_the_lifecycle_tools_plus_the_six_destructive_tools() -> None:
+    """SR-10: the lower tiers are unchanged and exactly the planned tools are added."""
+    lower = {t["name"]: t for t in _golden("lifecycle")["tools"]}
+    full = {t["name"]: t for t in _golden("destructive")["tools"]}
+    assert {n: full.get(n) for n in lower} == lower
+    assert set(full) - set(lower) == {
+        "pve_rollback_snapshot",
+        "pve_delete_snapshot",
+        "pve_delete_vm",
+        "pve_delete_container",
+        "pve_update_vm_config",
+        "pve_update_container_config",
+    }
+
+
+def test_destructive_golden_inputs_need_confirm_and_offer_no_dangerous_flag() -> None:
+    """SR-09 and T-113 A-4, on the golden: regenerating cannot add one of these."""
+    never = {
+        "force", "purge", "destroy-unreferenced-disks", "start", "skiplock",
+        "vmstate", "delete", "revert", "protection",
+    }  # fmt: skip
+    for tool in _golden("destructive")["tools"]:
+        if TOOL_TIER[tool["name"]] != "destructive":
+            continue
+        schema = tool["inputSchema"]
+        assert {"node", "vmid", "confirm"} <= set(schema["required"]), tool["name"]
+        assert not never & set(schema["properties"]), tool["name"]
+        assert schema["additionalProperties"] is False, tool["name"]
 
 
 @pytest.mark.parametrize("tier", sorted(GOLDENS))

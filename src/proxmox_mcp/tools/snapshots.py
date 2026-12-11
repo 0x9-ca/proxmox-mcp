@@ -1,4 +1,6 @@
-"""Snapshot tools: list (T-055) and create (T-083); SR-07, SR-09, SR-24, SR-25.
+"""Snapshot tools: list (T-055), create (T-083), rollback and delete (T-101).
+
+SR-07, SR-09, SR-16, SR-24, SR-25.
 
 * ``pve_list_snapshots``: the snapshots of one guest (QEMU or LXC). The
   ``current`` pseudo-entry that Proxmox appends (the live state, not a
@@ -9,6 +11,12 @@
 
 * ``pve_create_snapshot`` (tier ``lifecycle``): starts one snapshot task. RAM state
   (``vmstate``) is neither a parameter nor sent.
+
+* ``pve_rollback_snapshot`` and ``pve_delete_snapshot`` (tier ``destructive``): one
+  task each, after policy's confirmation. Rollback refuses a protected guest (read
+  after the confirmation, `_destroy.require_unprotected`): it discards the current
+  disks, and the restored configuration may not carry ``protection``, so a delete
+  could follow. Proxmox is sent ``start=0``; delete never sends ``force``.
 
 Snapshot names are re-validated raw before they are returned, because a later
 tool call may reuse them (SR-06). Node and VMID are targets, so policy checks
@@ -35,7 +43,9 @@ from proxmox_mcp.output import (
     UntrustedText,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.task_tracker import DEFAULT_TIMEOUT_S, TaskRef, TaskStarted, WaitSeconds
+from proxmox_mcp.tools._destroy import require_unprotected
 from proxmox_mcp.tools._support import api_client, build_page, tracker_for, upstream_records
 from proxmox_mcp.validation import (
     VMID,
@@ -51,6 +61,10 @@ __all__ = ["SnapshotList", "SnapshotRecord"]
 Count = Annotated[int, Field(ge=0)]
 
 _CURRENT: Final = "current"
+_CONFIG_ENDPOINTS: Final = {
+    GuestType.QEMU: EndpointId.QEMU_CONFIG,
+    GuestType.LXC: EndpointId.LXC_CONFIG,
+}
 
 
 class SnapshotText(UntrustedText):
@@ -155,6 +169,87 @@ async def create_snapshot(
         node=node,
         type=guest_type,
         vmid=vmid,
+    )
+    ref = TaskRef.from_upstream(upid, node=node, vmid=vmid)
+    return await tracker_for(env).follow(ref, wait=wait, timeout_s=timeout_s)
+
+
+@REGISTRY.tool(
+    "pve_rollback_snapshot",
+    tier=Tier.DESTRUCTIVE,
+    description=(
+        "Roll one guest back to a snapshot. Disk data and configuration changes made since "
+        "the snapshot are lost, and a running guest may be stopped. No start is requested "
+        "afterwards, though a snapshot with RAM state may resume the guest. A guest with "
+        "protection set is refused. The call needs confirmation as the server is configured. "
+        "confirm repeats the target as: rollback GUEST_TYPE VMID on NODE to SNAPNAME, where "
+        "GUEST_TYPE is qemu or lxc. Returns the task ID. With wait true, also waits up to "
+        "timeout_s seconds for the task to stop and returns its status."
+    ),
+    read_only=False,
+    destructive=True,
+    idempotent=False,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def rollback_snapshot(
+    env: ToolEnv,
+    node: NodeName,
+    guest_type: GuestType,
+    vmid: VMID,
+    snapname: SnapshotName,
+    confirm: ConfirmEcho,
+    wait: StrictBool = False,
+    timeout_s: WaitSeconds = DEFAULT_TIMEOUT_S,
+) -> TaskStarted:
+    del confirm  # compared by policy (target_guard)
+    await require_unprotected(env, _CONFIG_ENDPOINTS[guest_type], node=node, vmid=vmid)
+    upid = await api_client(env).start_task(
+        EndpointId.SNAPSHOT_ROLLBACK,
+        correlation_id=env.correlation_id,
+        node=node,
+        type=guest_type,
+        vmid=vmid,
+        snapname=snapname,
+    )
+    ref = TaskRef.from_upstream(upid, node=node, vmid=vmid)
+    return await tracker_for(env).follow(ref, wait=wait, timeout_s=timeout_s)
+
+
+@REGISTRY.tool(
+    "pve_delete_snapshot",
+    tier=Tier.DESTRUCTIVE,
+    description=(
+        "Permanently delete one snapshot of a guest. The guest itself is not deleted. The "
+        "call needs confirmation as the server is configured. confirm repeats the target as: "
+        "delete snapshot SNAPNAME of GUEST_TYPE VMID on NODE, where GUEST_TYPE is qemu or "
+        "lxc. Returns the task ID. With wait true, also waits up to timeout_s seconds for the "
+        "task to stop and returns its status."
+    ),
+    read_only=False,
+    destructive=True,
+    idempotent=False,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def delete_snapshot(
+    env: ToolEnv,
+    node: NodeName,
+    guest_type: GuestType,
+    vmid: VMID,
+    snapname: SnapshotName,
+    confirm: ConfirmEcho,
+    wait: StrictBool = False,
+    timeout_s: WaitSeconds = DEFAULT_TIMEOUT_S,
+) -> TaskStarted:
+    del confirm  # compared by policy (target_guard)
+    upid = await api_client(env).start_task(
+        EndpointId.SNAPSHOT_DELETE,
+        correlation_id=env.correlation_id,
+        node=node,
+        type=guest_type,
+        vmid=vmid,
+        snapname=snapname,
     )
     ref = TaskRef.from_upstream(upid, node=node, vmid=vmid)
     return await tracker_for(env).follow(ref, wait=wait, timeout_s=timeout_s)
