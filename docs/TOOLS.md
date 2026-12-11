@@ -1,6 +1,6 @@
 # Tools reference
 
-This page documents every registered tool (`read` and `lifecycle` tiers), written
+This page documents every registered tool (`read`, `lifecycle` and `destructive` tiers), written
 from the code in `src/proxmox_mcp/tools/` and the endpoint registry in
 `src/proxmox_mcp/endpoints.py`. If this page and the code disagree, the code
 is right; please file an issue.
@@ -17,13 +17,13 @@ Contents:
 - [Snapshots](#snapshots): `pve_list_snapshots`
 - [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
 - [Lifecycle tools](#lifecycle-tools): eight power tools, `pve_create_snapshot`
+- [Destructive tools](#destructive-tools): rollback and delete snapshot, delete VM and container, update VM and container config
 - [What is never returned](#what-is-never-returned)
-- [Planned tools](#planned-tools)
 
 ## Conventions
 
 **Tier.** All tools below have tier `read`, except those under
-[Lifecycle tools](#lifecycle-tools). Read tools are registered at every
+[Lifecycle tools](#lifecycle-tools) and [Destructive tools](#destructive-tools). Read tools are registered at every
 configured tier (`read`, `lifecycle`, `destructive`). Tools above the
 configured tier are not registered at all: they are absent from `tools/list`
 and calling one is an "unknown tool" error with no request to Proxmox.
@@ -102,6 +102,7 @@ Privileges are granted by ACL path, using the path-split roles from
 | `MCPStorageAudit` | `Datastore.Audit` | `/storage/<id>` only |
 | `MCPGuestRead` | `VM.Audit` | `/pool/<pool>` (or `/vms/<id>`) |
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same; `lifecycle` tier only |
+| `MCPGuestDestructive` | the lifecycle three, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same; `destructive` tier only |
 
 `Sys.Audit` is never granted on `/vms`, `/vms/<id>`, `/pool/<pool>` or `/`.
 The privilege is needed on the node path only. Grant the role to both the
@@ -123,6 +124,10 @@ Summary by tool:
 | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log` | the token sees its own tasks; `Sys.Audit` is needed to see all tasks | `/nodes/<node>` |
 | the eight power tools | `VM.PowerMgmt` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_create_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
+| `pve_rollback_snapshot` | `VM.Snapshot.Rollback`; `VM.Audit` for the protection check | `/pool/<pool>` or `/vms/<id>` |
+| `pve_delete_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
+| `pve_delete_vm`, `pve_delete_container` | `VM.Allocate`; `VM.Audit` for the pre-checks | `/pool/<pool>` or `/vms/<id>` |
+| `pve_update_vm_config`, `pve_update_container_config` | `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Options`, as the keys require | `/pool/<pool>` or `/vms/<id>` |
 
 At startup the server reads the token's own permissions (`GET
 /access/permissions`) and refuses to start if they exceed these roles (SR-37).
@@ -510,7 +515,7 @@ A window of one task's log.
 Registered only when `tier` is `lifecycle` or `destructive`. Each call starts one
 Proxmox task with a single `POST` that is never retried. These tools change
 guest state and are [audited](AUDIT_LOG.md). The server asks for **no
-confirmation** at this tier; approval is up to the MCP client.
+confirmation** for these tools; approval is up to the MCP client.
 
 > **Warning: hard stop.** `pve_stop_vm` and `pve_stop_container` cut power
 > immediately, without a guest shutdown. Unsaved data can be lost and
@@ -577,6 +582,136 @@ Snapshot of one guest, without RAM state.
   [PROXMOX_SETUP.md](PROXMOX_SETUP.md#8-accepted-risk-vmsnapshot-allows-rollback-and-delete).
 - **Audit:** the snapshot name is recorded; the description is not.
 
+## Destructive tools
+
+Registered only when `tier` is `destructive`. All six are
+[audited](AUDIT_LOG.md), carry `destructiveHint: true` and
+`idempotentHint: false`, and take a required `confirm` string.
+
+> **Warning: these can lose data permanently.** There is no undo, and this
+> server makes no backup or snapshot first. Behaviour has been verified only
+> against a fake Proxmox server. Use a small `allowed_vmids` list.
+
+### Confirmation
+
+The server asks the human through MCP form elicitation. The only yes is
+`accept` with `approve` set to boolean `true`; anything else (decline, cancel,
+client error, no answer within 120 seconds) sends no change and is audited
+`declined`. The question names the tool, target and consequence. For a config
+update it lists the changed keys, with values for numbers and booleans only: the
+human does not see a new name, description or tags.
+
+| Client | `confirm_destructive = require` (default) | `= client` |
+|---|---|---|
+| supports form elicitation | asked | asked |
+| does not | refused (`declined`) | runs; only the client's own tool approval, if any |
+
+**Elicitation does not protect against the client.** Both the capability and the
+answer are the client's claims: it may approve automatically or let a model
+answer. It guards against a mistaken model only when the client really shows the
+question to a person. A client that stops waiting without cancelling can still
+have a later approval executed (within the 120 seconds).
+
+The flow depends on the MCP protocol version:
+
+| Protocol | Flow | Rate limit |
+|---|---|---|
+| up to 2025-11-25 | The server asks inside the call. While waiting it holds the guest's lock and one mutation slot. One question may be open at a time; another destructive call is refused (`policy_denied`). | 1 unit |
+| 2026-07-28 or later | The call returns `input_required` with the question and a `requestState`, holding nothing. The client calls again with the answer, and every policy check runs again. The state is single-use, tied to the same tool and arguments, and expires after 120 seconds; at most 16 are open. | **2 units per action** |
+
+With `mutations_per_minute = 1` or `mutations_per_session = 1`, a 2026-07-28
+client cannot confirm. Declined and refused attempts also use quota.
+
+### The `confirm` argument
+
+`confirm` repeats the target in the exact form below (case and spacing matter).
+It is **only a guard against acting on the wrong target**, not a security
+control or a confirmation: whoever writes the arguments can write the string. A
+mismatch is refused (`invalid_input`) before the human is asked.
+
+| Tool | `confirm` |
+|---|---|
+| `pve_rollback_snapshot` | `rollback {guest_type} {vmid} on {node} to {snapname}` |
+| `pve_delete_snapshot` | `delete snapshot {snapname} of {guest_type} {vmid} on {node}` |
+| `pve_delete_vm` | `delete vm {vmid} on {node}` |
+| `pve_delete_container` | `delete container {vmid} on {node}` |
+| `pve_update_vm_config` | `update vm {vmid} on {node}` |
+| `pve_update_container_config` | `update container {vmid} on {node}` |
+
+`{guest_type}` is `qemu` or `lxc`.
+
+### Common behaviour
+
+- **Parameters:** `node`, `vmid`, `confirm` (required). `node` and `vmid` must
+  pass the allowlists, checked before any request or question.
+- **Rollback and delete tools** also take `wait` and `timeout_s`, start one
+  task, and behave as described for [lifecycle tools](#common-behaviour) (a
+  result is not task success; mind `outcome_unknown`).
+- **Pre-checks** run after the confirmation and are not atomic with the change:
+  another actor can start, protect, move or replace the guest in between. A
+  failed check changes nothing (`policy_denied`).
+
+### `pve_rollback_snapshot`
+
+> **Warning:** disk data and configuration changes made since the snapshot are
+> lost, and a running guest may be stopped. No start is requested (`start=0`),
+> but **rolling back to a snapshot with RAM state may resume the guest** (not
+> verified against real Proxmox).
+
+- **Parameters:** also `guest_type`, `snapname`.
+- **Pre-check:** the guest must not have `protection` set.
+- **Endpoint:** `POST /nodes/{node}/{type}/{vmid}/snapshot/{snapname}/rollback`.
+
+### `pve_delete_snapshot`
+
+> **Warning:** the snapshot is permanently deleted. The guest is not.
+
+- **Parameters:** also `guest_type`, `snapname`.
+- **Pre-check:** none; guest `protection` is not checked. `force` is never sent.
+- **Endpoint:** `DELETE /nodes/{node}/{type}/{vmid}/snapshot/{snapname}`.
+
+### `pve_delete_vm`, `pve_delete_container`
+
+> **Warning:** the guest and the disks or volumes in its configuration are
+> permanently deleted.
+
+- **Pre-checks:** status must be exactly `stopped`, and `protection` must be
+  absent or `0`. Neither tool stops a guest or clears protection.
+- **Endpoint:** `DELETE /nodes/{node}/qemu/{vmid}` or `.../lxc/{vmid}`, with
+  `purge=0` and `destroy-unreferenced-disks=0` fixed. Unreferenced disks are
+  kept, and backup job, replication and HA entries are not removed.
+
+### `pve_update_vm_config`, `pve_update_container_config`
+
+> **Warning:** the given values replace the current ones; `tags` replaces all
+> tags. Bad CPU or memory values can stop a guest from starting.
+
+Only these keys exist; no other Proxmox option (including `protection`,
+`delete`, `revert`, disks, network or container `hostname`) can be sent.
+
+| Key | VM | Container | Value |
+|---|---|---|---|
+| `name` | yes | no | DNS name, at most 128 characters |
+| `description` | yes | yes | at most 1024 characters; `""` clears |
+| `tags` | yes | yes | at most 32, separated by `;`; `""` clears |
+| `onboot` | yes | yes | boolean |
+| `cores` | yes | yes | 1-1024 |
+| `sockets` | yes | no | 1-64 |
+| `memory` | yes | yes | MiB, 16-8388608 |
+| `balloon` | yes | no | MiB, 0-8388608; `0` disables ballooning |
+| `swap` | no | yes | MiB, 0-8388608 |
+
+- At least one key is required; omit a key to leave it (`null` is refused).
+- `digest` (optional, from the config read tool): Proxmox refuses the change if
+  the configuration was modified since.
+- **Endpoint:** one `PUT /nodes/{node}/{qemu|lxc}/{vmid}/config`. No task and no
+  `wait`. A change may take effect only at the next start.
+- **Output:** `guest` (`node`, `vmid`) and `changed` (key names only).
+- **Pre-check:** none; `protection` does not block config changes in this
+  server.
+- **Tags:** Proxmox may refuse tags depending on datacenter tag settings; see
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md).
+
 ## What is never returned
 
 By design, no read tool returns:
@@ -593,14 +728,3 @@ By design, no read tool returns:
   explicit set of fields; new fields from Proxmox are dropped until added by
   a code change.
 - **Free text** unless `include_untrusted_text = true`.
-
-## Planned tools
-
-These names are reserved in the code but are not registered yet. All are
-`destructive` tier (M4).
-
-- `pve_rollback_snapshot`, `pve_delete_snapshot`
-- `pve_update_vm_config`, `pve_update_container_config`
-- `pve_delete_vm`, `pve_delete_container`
-
-Destructive-action confirmation is not implemented yet.

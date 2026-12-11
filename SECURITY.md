@@ -49,15 +49,14 @@ that does not depend on this code is the Proxmox ACL on your API token.
   always refuses `root@pam` tokens, and refuses dangerous or above-tier
   privileges unless `allow_overprivileged_token` is set.
 
-### Planned, not yet available
+### Destructive actions
 
-No destructive tool (delete, rollback, config change) exists yet. Human
-confirmation of destructive calls through MCP elicitation is also **planned**:
-the policy gate exists and refuses by default (`confirm_destructive =
-"require"`), but no confirmation prompt is implemented. Setting
-`confirm_destructive = "client"` will leave approval to the MCP client when it
-lacks elicitation support. Lifecycle tools, including hard stop, have no
-server-side confirmation.
+Rollback, snapshot delete, guest delete and config update exist only at the
+`destructive` tier. The server asks the human through MCP elicitation; a client
+without it is refused unless `confirm_destructive = "client"`, which leaves
+approval to the client. The `confirm` argument only guards against a wrong
+target. Lifecycle tools, including hard stop, have no server-side confirmation.
+See [docs/TOOLS.md](docs/TOOLS.md#destructive-tools).
 
 Use a dedicated, privilege-separated, expiring token for each tier, with the
 roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
@@ -77,6 +76,12 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
   fake server and mock transports. API behaviour, per-tier privileges and cases
   such as HA-managed guests are unconfirmed. Try it on non-critical guests
   first.
+- **Elicitation does not protect against the client.** It guards against the
+  model, not the MCP client or its host: a client may approve automatically or
+  let a model answer, and the server cannot tell. A client that abandons a call
+  without cancelling it can still have a later approval executed (within 120 s).
+- **Checks are not atomic.** The stopped and protection checks can be overtaken
+  by another actor before the change is sent.
 - **Prompt injection is not solved.** Guest names and other short values still
   reach the model with free text off. A manipulated model can use any enabled
   tool on any allowed target.

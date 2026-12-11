@@ -2,7 +2,8 @@
 
 The server writes one JSON object per line for every call to a **mutating** tool
 (`lifecycle` or `destructive` tier). Read calls are not audited. The mutating tools
-are listed under [Lifecycle tools](TOOLS.md#lifecycle-tools).
+are listed under [Lifecycle tools](TOOLS.md#lifecycle-tools) and
+[Destructive tools](TOOLS.md#destructive-tools).
 
 ## Destination
 
@@ -50,12 +51,13 @@ that is never answered leaves only the `confirmation_requested` record.
 |---|---|---|
 | `success` | The handler returned a result. For a task-starting tool this means Proxmox **accepted** the task, not that the task succeeded; check the `upid`. | none |
 | `error` | Anything else that failed: Proxmox error, timeout, cancellation (no code), internal error. This does **not** say that nothing changed; see below. | `upstream_timeout`, `upstream_error` |
-| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, an unknown argument to a mutating tool (its name and value are not recorded), a `confirm` string that does not match the target (not recorded either), a configuration update with nothing to change, the [concurrency guard](ARCHITECTURE.md#mutation-guards), or too many confirmations pending. | `tier_not_enabled`, `target_not_allowed`, `policy_denied`, `invalid_input` |
+| `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, an unknown argument to a mutating tool (its name and value are not recorded), a `confirm` string that does not match the target (not recorded either), a configuration update with nothing to change, the [concurrency guard](ARCHITECTURE.md#mutation-guards), or too many confirmations pending. A failed stopped or protection pre-check is also `denied`, after an `attempt` record. | `tier_not_enabled`, `target_not_allowed`, `policy_denied`, `invalid_input` |
 | `declined` | A destructive call was not confirmed: declined, cancelled, not approved, no answer within 120 seconds, an unusable answer, or a client that cannot be asked while `confirm_destructive = require`. | `declined` |
 | `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
 
 Calls rejected by argument validation (wrong type or format) are rejected before
-policy runs and are **not** audited. Neither is an answer whose `requestState`
+policy runs and are **not** audited. A call refused because the unknown-argument
+check did not run on it is logged to stderr, not audited. Neither is an answer whose `requestState`
 the MCP SDK rejects (changed arguments, another server process, or older than ten
 minutes). The rate limit is charged before the guard and the confirmation step,
 so `declined` and guard `denied` calls use up quota, and with the two-call
@@ -73,22 +75,22 @@ Generated with the real policy and audit code and stand-in tool handlers.
 A successful call:
 
 ```json
-{"ts":"2026-12-11T04:49:08.411Z","event":"attempt","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":null,"error_code":null,"upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
-{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"success","error_code":null,"upid":"UPID:pve1:0000C530:001C6B2A:66F0A1B2:qmstart:100:mcp@pve!ops:","http_status":200,"duration_ms":0,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.411Z","event":"attempt","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":null,"error_code":null,"upid":null,"http_status":null,"duration_ms":null,"confirmation":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"2213c8cd-50fa-450a-bfa8-c5c59fce9fa8","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"success","error_code":null,"upid":"UPID:pve1:0000C530:001C6B2A:66F0A1B2:qmstart:100:mcp@pve!ops:","http_status":200,"duration_ms":0,"confirmation":null,"tls_verify":true}
 ```
 
 A timeout (the `outcome` line; its `attempt` line precedes it):
 
 ```json
-{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"dcaceeca-a8b1-48bc-8b70-a1da734a281f","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=101","args":{"node":"pve1","vmid":101},"token_id":"mcp@pve!ops","outcome":"error","error_code":"upstream_timeout","upid":null,"http_status":null,"duration_ms":0,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.412Z","event":"outcome","correlation_id":"dcaceeca-a8b1-48bc-8b70-a1da734a281f","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=101","args":{"node":"pve1","vmid":101},"token_id":"mcp@pve!ops","outcome":"error","error_code":"upstream_timeout","upid":null,"http_status":null,"duration_ms":0,"confirmation":null,"tls_verify":true}
 ```
 
 Refusals (no `attempt` line, no request to the target):
 
 ```json
-{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"50c34515-fd2b-4585-9196-9d7d9a80deda","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=999","args":{"node":"pve1","vmid":999},"token_id":"mcp@pve!ops","outcome":"denied","error_code":"target_not_allowed","upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
-{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"39e9ade4-d2f5-402a-a9a1-7d54b519f1cc","tool":"pve_delete_vm","tier":"destructive","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"declined","error_code":"declined","upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
-{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"fe24623e-81e9-4da8-8289-de66edeb0771","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"rate_limited","error_code":"rate_limited","upid":null,"http_status":null,"duration_ms":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"50c34515-fd2b-4585-9196-9d7d9a80deda","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=999","args":{"node":"pve1","vmid":999},"token_id":"mcp@pve!ops","outcome":"denied","error_code":"target_not_allowed","upid":null,"http_status":null,"duration_ms":null,"confirmation":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"39e9ade4-d2f5-402a-a9a1-7d54b519f1cc","tool":"pve_delete_vm","tier":"destructive","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"declined","error_code":"declined","upid":null,"http_status":null,"duration_ms":null,"confirmation":null,"tls_verify":true}
+{"ts":"2026-12-11T04:49:08.413Z","event":"outcome","correlation_id":"fe24623e-81e9-4da8-8289-de66edeb0771","tool":"pve_start_vm","tier":"lifecycle","target":"node=pve1 vmid=100","args":{"node":"pve1","vmid":100},"token_id":"mcp@pve!ops","outcome":"rate_limited","error_code":"rate_limited","upid":null,"http_status":null,"duration_ms":null,"confirmation":null,"tls_verify":true}
 ```
 
 ## Write failures and `audit_degraded`
