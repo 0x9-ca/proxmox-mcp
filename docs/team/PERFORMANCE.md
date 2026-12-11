@@ -43,3 +43,7 @@ pick of the next task. Two C ratings in a row means replacement.
 | 2026-12-11 | qa-m4b | Sonnet / medium | T-107, T-108 | A | Found a real bug (unconfirmable snapshot targets) that developer and Security both missed. Commended. |
 | 2026-12-11 | sec-m4-tools | Sonnet / high | destructive tools review | A | Checked the RAM-snapshot claim against Proxmox source; owned the 128-cap error. |
 | 2026-12-11 | dev-f1 | Sonnet / low | T-122, T-123 | A | Third quick, clean delivery in a row. Reward: raised to the default fixer for gate findings. |
+| 2026-12-11 | qa-m4a | Sonnet / medium | T-106, T-117 | B | QA Lead: good proofs, but a stand-in tool and duplicates; branch lagged a cap change. |
+| 2026-12-11 | qa-m4c | Sonnet / medium | T-109, T-110 | A | Systematic bounds tests, almost no overlap. |
+| 2026-12-11 | qa-m4d | Sonnet / medium | T-111, T-112 | A | Whole-surface sweeps made weaker per-tool tests redundant. |
+| 2026-12-11 | qa-lead-m4 | Sonnet / medium | M4 audit | A | Removed 70 duplicate or stale cases, each traced to a covering test. |
