@@ -23,6 +23,8 @@ Reuse by mutating tools (``wait`` optional)
 
 with ``wait: bool = False`` and ``timeout_s: WaitSeconds = DEFAULT_TIMEOUT_S`` as tool
 parameters and `TaskStarted` as the return type (`tracker_for` is in ``tools._support``).
+`TaskTracker.follow` first hands the UPID to ``on_started`` (`tracker_for` passes
+``env.record_upid``), so the audit record has it however the wait ends.
 Once Proxmox has accepted the change, `TaskTracker.follow` does not raise: if the status
 cannot be read it sets ``status_unavailable``, so that a completed mutation is not
 reported as failed and repeated.
@@ -264,12 +266,14 @@ class TaskTracker:
         correlation_id: str,
         clock: Callable[[], float] | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        on_started: Callable[[str], None] | None = None,
     ) -> None:
         self._api = api
         self._include_untrusted_text = include_untrusted_text
         self._correlation_id = correlation_id
         self._clock = clock if clock is not None else _monotonic
         self._sleep = sleep if sleep is not None else _sleep
+        self._on_started = on_started
 
     async def status(self, ref: TaskRef) -> TaskStatusRecord:
         """One status request."""
@@ -317,6 +321,8 @@ class TaskTracker:
         The change is already accepted when this runs, so a failed wait is reported as
         ``status_unavailable`` rather than as an error (see D-07).
         """
+        if self._on_started is not None:
+            self._on_started(ref.upid.raw)  # before any await (G-1)
         task = TaskHandle(upid=ref.upid.raw, node=str(ref.node))
         if not wait:
             return TaskStarted(task=task)

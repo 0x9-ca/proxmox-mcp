@@ -78,7 +78,8 @@ async def api(fake_pve: FakePVE, secret_canary: SecretCanary) -> AsyncIterator[P
     token = ApiToken(
         token_id=TokenId(secret_canary.token_id), secret=SecretStr(secret_canary.secret)
     )
-    client = ProxmoxClient(_settings(secret_canary), token, transport=fake_pve.transport)
+    settings = _settings(secret_canary, tier="lifecycle")  # some tests start tasks
+    client = ProxmoxClient(settings, token, transport=fake_pve.transport)
     yield client
     await client.aclose()
 

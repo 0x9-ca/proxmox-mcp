@@ -112,7 +112,9 @@ def make_registry() -> ToolRegistry:
     )
     async def reboot_vm(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
         path = build_path("/nodes/{node}/qemu/{vmid}/status/reboot", node=node, vmid=vmid)
-        return {"upid": await _client(env).call("POST", path)}
+        upid = await _client(env).call("POST", path)
+        env.record_upid(upid)
+        return {"upid": upid}
 
     @reg.tool(
         "pve_delete_vm",
