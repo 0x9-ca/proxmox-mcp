@@ -77,6 +77,7 @@ __all__ = [
     "parse_upid",
     "revalidate_upstream",
     "sanitize_description",
+    "task_guest_vmid",
     "template_placeholders",
     "upid_guest_vmid",
 ]
@@ -297,19 +298,33 @@ def parse_upid(value: object, *, expected_node: object = None) -> UPID:
 
 
 _GUEST_TASK_ID: Final = re.compile(r"[0-9]+", re.ASCII)
+"""The one definition of "a task ID that names a single guest": ASCII digits only.
+
+Everything that maps a task to a guest goes through `task_guest_vmid`, so the task
+list filter and the by-ID task tools cannot disagree about which tasks are guest tasks.
+"""
+
+
+def task_guest_vmid(task_id: object) -> VMID | None:
+    """The guest a task ID (the ``id`` field of a task or UPID) names, else ``None``.
+
+    ``None`` means the task is not tied to exactly one guest: a node-level task
+    (empty or non-numeric ID such as ``pveproxy``), a multi-guest task (``200,100``)
+    or a non-string value. A purely numeric ID must be a valid `VMID`; one outside
+    100..999999999 raises `ValueError` (fail closed, SR-12).
+    """
+    if not isinstance(task_id, str) or _GUEST_TASK_ID.fullmatch(task_id) is None:
+        return None
+    return VMID(int(task_id))
 
 
 def upid_guest_vmid(value: object) -> VMID | None:
-    """The guest a task belongs to, from its UPID: ``None`` for a task with no numeric ID.
+    """The guest a task belongs to, from its UPID: ``None`` for a task with no single guest.
 
-    A purely numeric task ID names a guest and must be a valid `VMID`; a numeric
-    ID outside 100..999999999 (or an invalid UPID) raises `ValueError`, so policy
+    See `task_guest_vmid`. An invalid UPID raises `ValueError` too, so policy
     refuses it rather than treating it as a node-level task (fail closed, SR-12).
     """
-    task_id = parse_upid(value).task_id
-    if _GUEST_TASK_ID.fullmatch(task_id) is None:
-        return None
-    return VMID(int(task_id))
+    return task_guest_vmid(parse_upid(value).task_id)
 
 
 # ---------------------------------------------------------------- bounded ints and text

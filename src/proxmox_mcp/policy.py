@@ -16,9 +16,11 @@ Derived guest IDs
 A handler parameter that *names* a guest without being a VMID, such as a task
 ID (UPID), is declared with ``vmid_from={"upid": upid_guest_vmid}``. The
 extractor returns the guest's `VMID` (or ``None`` when the value does not refer
-to a guest, such as a node-level task); policy runs that VMID through the same
-allowlist check as a ``vmid`` target. An extractor that raises (malformed or
-out-of-range ID) refuses the call, fail closed: `TargetNotAllowed`, no request.
+to exactly one guest, such as a node-level task); policy runs that VMID through the
+same allowlist check as a ``vmid`` target. When a VMID allowlist is set, ``None``
+refuses the call (the item cannot be shown to be an allowed guest's); without one
+it is allowed. An extractor that raises (malformed or out-of-range ID) refuses the
+call, fail closed: `TargetNotAllowed`, no request.
 
 Declaring tools
 ---------------
@@ -776,6 +778,10 @@ class Policy:
                 raise TargetNotAllowed() from exc
             if derived is not None:
                 vmids.append(derived)
+            elif self.settings.allowed_vmids is not None:
+                # Not tied to exactly one guest (node-level or multi-guest task): with a
+                # VMID allowlist it could reveal other guests, so refuse (T65-1, SR-12/13).
+                raise TargetNotAllowed()
         for node in nodes:
             if not isinstance(node, str) or not self.settings.node_allowed(node):
                 raise TargetNotAllowed()

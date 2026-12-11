@@ -1032,7 +1032,24 @@ async def test_vmid_from_checked_by_policy(h: Harness) -> None:
         other = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "101"})
         broken = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "x"})
     assert not ok.is_error
-    assert not node_level.is_error
+    # extractor returned None while a VMID allowlist is set: refused (T65-1)
+    assert error_code(node_level) == "target_not_allowed"
     assert error_code(other) == "target_not_allowed"
     assert error_code(broken) == "target_not_allowed"  # extractor raised: fail closed
     h.fake.assert_no_requests()
+
+
+async def test_vmid_from_none_allowed_without_vmid_allowlist(h: Harness) -> None:
+    reg = ToolRegistry()
+    _declare(
+        reg,
+        "pve_get_task_status",
+        **_READ_KW,
+        targets={"node": "node"},
+        vmid_from={"upid": _guest_of},
+    )(_task_handler)
+    h.registry = reg
+    server, _ = h.build(settings=make_settings(allowed_nodes=["pve1"]))
+    async with Client(server) as c:
+        node_level = await c.call_tool("pve_get_task_status", {"node": "pve1", "upid": "node-task"})
+    assert not node_level.is_error

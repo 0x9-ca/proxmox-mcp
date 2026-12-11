@@ -18,7 +18,6 @@ foreign-node UPID is refused before any request is sent.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Annotated, Final, Literal
 
@@ -49,6 +48,7 @@ from proxmox_mcp.validation import (
     NodeName,
     parse_upid,
     revalidate_upstream,
+    task_guest_vmid,
     upid_guest_vmid,
 )
 
@@ -65,8 +65,6 @@ Count = Annotated[int, Field(ge=0)]
 
 LOG_DISABLED_NOTICE: Final = "Task log text is disabled by server configuration."
 LogDisabled = Literal["Task log text is disabled by server configuration."]
-
-_GUEST_TASK_ID: Final = re.compile(r"[0-9]{1,9}", re.ASCII)
 
 
 def _checked_upid(value: object, node: NodeName) -> str:
@@ -106,11 +104,21 @@ class TaskList(ToolOutput):
 
 
 def _task_vmid(record: Mapping[str, object]) -> object:
-    """The guest a task belongs to: its numeric ``id``, else invalid (fail closed)."""
-    ident = record.get("id")
-    if isinstance(ident, str) and _GUEST_TASK_ID.fullmatch(ident):
-        return int(ident)
-    return None
+    """The guest a task belongs to (`task_guest_vmid`, the same rule as the by-ID tools).
+
+    ``None`` (no single guest) and an out-of-range numeric ID (``ValueError``) are both
+    invalid for `filter_by_allowlist`, so such tasks are dropped while a VMID allowlist is set.
+    """
+    return task_guest_vmid(record.get("id"))
+
+
+def _guest_id_valid(record: Mapping[str, object]) -> bool:
+    """False for a task whose numeric ``id`` is no valid VMID: the by-ID tools refuse it."""
+    try:
+        task_guest_vmid(record.get("id"))
+    except ValueError:
+        return False
+    return True
 
 
 @REGISTRY.tool(
@@ -149,6 +157,9 @@ async def list_tasks(
         node_of=lambda r: r.get("node"),
         vmid_of=_task_vmid,
     )
+    # A task the by-ID tools would refuse is not listed either, with or without an
+    # allowlist: whatever the list shows can be fetched (T65-1).
+    kept = [r for r in kept if _guest_id_valid(r)]
     capped = cap_list(kept, env.settings.max_list_items)
     rows: list[dict[str, object]] = []
     for record in capped["items"]:
