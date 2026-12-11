@@ -15,7 +15,7 @@ Contents:
 - [LXC containers](#lxc-containers): `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config`
 - [Storage](#storage): `pve_list_storage`, `pve_list_storage_content`
 - [Snapshots](#snapshots): `pve_list_snapshots`
-- [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_get_task_log`
+- [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
 - [What is never returned](#what-is-never-returned)
 - [Planned tools](#planned-tools)
 
@@ -78,8 +78,8 @@ Proxmox, including names and tags, are untrusted; they are sanitized and
 capped but not otherwise trusted.
 
 **Free text and `untrusted_text`.** Free-form text written by guest owners or
-administrators (descriptions, comments, notes, task log lines) is omitted by
-default. It appears only when `include_untrusted_text = true`, and only inside
+administrators (descriptions, comments, notes, task log lines, task error
+text) is omitted by default. It appears only when `include_untrusted_text = true`, and only inside
 an `untrusted_text` object on the record it belongs to. It never appears in
 any other field. The affected fields are listed per tool below. Each tool
 section says "None" where it has no free-text field.
@@ -116,7 +116,7 @@ Summary by tool:
 | `pve_get_vm_status`, `pve_get_vm_config`, `pve_get_container_status`, `pve_get_container_config` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_snapshots` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_storage`, `pve_list_storage_content` | `Datastore.Audit` | `/storage/<id>` |
-| `pve_list_tasks`, `pve_get_task_status`, `pve_get_task_log` | the token sees its own tasks; `Sys.Audit` is needed to see all tasks | `/nodes/<node>` |
+| `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log` | the token sees its own tasks; `Sys.Audit` is needed to see all tasks | `/nodes/<node>` |
 
 At startup the server reads the token's own permissions (`GET
 /access/permissions`) and refuses to start if they exceed these roles (SR-37).
@@ -406,10 +406,13 @@ Recent tasks on one node, newest first.
   is needed to see all tasks.
 - **Output:** `tasks`, `total`, `truncated`. Each: `upid`, `node`, `pid`,
   `pstart`, `starttime`, `endtime`, `type`, `id`, `user`, `status`.
+  `status` is the exit text of a finished task, reduced as described under
+  [exit text](#task-exit-text); it is absent (`null`) if Proxmox sends none.
 - **Caps:** `limit` (at most 500) is sent to Proxmox; the result is then
   also cut to `max_list_items`, so the effective maximum is the smaller of
   the two.
-- **Free text:** none. `status` is a short sanitized string.
+- **Free text:** `untrusted_text.status` (the raw exit text of a failed
+  task), only when `include_untrusted_text` is on.
 - **Allowlist:** `node` and a given `vmid` must be allowed; checked before
   the request. Tasks of guests outside `allowed_vmids` are dropped before the
   cap. While a VMID allowlist is set, tasks not tied to exactly one guest
@@ -428,10 +431,12 @@ Status of one task.
 - **Endpoint:** `GET /nodes/{node}/tasks/{upid}/status`.
 - **Privilege:** as `pve_list_tasks`.
 - **Output:** `task` with `upid`, `node`, `pid`, `pstart`, `starttime`,
-  `type`, `id`, `user`, `status` (`running` or `stopped`), `exitstatus`.
-  `exitstatus` is sanitized and capped, and is not treated as free text.
+  `type`, `id`, `user`, `status` (`running` or `stopped`; anything else from
+  Proxmox fails the call), `exitstatus` ([exit text](#task-exit-text)):
+  `null` while running, never `null` once stopped.
 - **Caps:** per-string caps only.
-- **Free text:** none.
+- **Free text:** `untrusted_text.exitstatus` (the raw exit text of a failed
+  task), only when `include_untrusted_text` is on.
 - **Allowlist:** `node` must be allowed. The UPID is parsed before any
   request and must belong to `node`. A task ID of digits only names a guest
   and is checked against `allowed_vmids` (outside 100..999999999 it is
@@ -439,6 +444,34 @@ Status of one task.
   allowed guest (node-level, `pveproxy`, multi-guest such as `200,100`) is
   refused before any request. Without `allowed_vmids`, node-level tasks are
   allowed.
+
+### Task exit text
+
+Proxmox's exit text is free-form and can contain guest-supplied strings, so it
+is never returned as it is. `OK` and `WARNINGS: <n>` are shown unchanged; any
+other value is shown as `error`. With `include_untrusted_text` on, the
+original text of an `error` is also returned under `untrusted_text` (one line,
+at most 256 characters).
+
+### `pve_wait_for_task`
+
+Wait for one task to stop, then return its status.
+
+- **Parameters:** `node`, `upid` (required); `timeout_s` (integer, 1-300,
+  default 60).
+- **Endpoint:** `GET /nodes/{node}/tasks/{upid}/status`, repeated every 2
+  seconds.
+- **Privilege:** as `pve_list_tasks`.
+- **Output:** `task` (as `pve_get_task_status`) and `timed_out`. A task still
+  running when the time is up is a normal result: `status` `running`,
+  `exitstatus` `null`, `timed_out` `true`. A task that finished with an error
+  is also a normal result.
+- **Caps:** at most `timeout_s / 2` status requests (rounded up). The call
+  returns no more than one polling interval after `timeout_s`.
+- **Errors:** a failed status request ends the wait with that error. If no
+  status arrives in time at all, the error is `upstream_timeout`.
+- **Free text:** as `pve_get_task_status`.
+- **Allowlist:** as `pve_get_task_status`, checked before the first request.
 
 ### `pve_get_task_log`
 
@@ -489,7 +522,6 @@ These names are reserved in the code but are not registered yet.
 
 | Tool | Tier | Status |
 |---|---|---|
-| `pve_wait_for_task` | read | planned (T-080; code reserves the name only) |
 | `pve_start_vm`, `pve_stop_vm`, `pve_shutdown_vm`, `pve_reboot_vm` | lifecycle | planned (M3/M4) |
 | `pve_start_container`, `pve_stop_container`, `pve_shutdown_container`, `pve_reboot_container` | lifecycle | planned (M3/M4) |
 | `pve_create_snapshot` | lifecycle | planned (M3/M4) |

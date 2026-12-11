@@ -1,16 +1,21 @@
-"""Task read tools (T-054; SR-06, SR-07, SR-13, SR-24, SR-29).
+"""Task read tools (T-054, T-080; SR-06, SR-07, SR-13, SR-24, SR-29, SR-30).
 
 * ``pve_list_tasks``: recent tasks on one node (``limit`` at most 500). Tasks of
   guests outside the VMID allowlist are dropped before the cap; node-level
   tasks (no guest ID) are dropped too while a VMID allowlist is set. Every UPID
   Proxmox returns is re-validated raw, and its node must be the requested node.
 * ``pve_get_task_status``: one task's status. The UPID is parsed before any
-  request and its node must equal ``node``. ``exitstatus`` is sanitized and
-  capped, not free text.
+  request and its node must equal ``node``.
+* ``pve_wait_for_task``: the same status, after waiting (bounded, see
+  `task_tracker`) for the task to stop.
 * ``pve_get_task_log``: a window of the task log (``limit`` at most 200 lines).
   Log lines are free text and are returned only under ``untrusted_text`` when
   ``include_untrusted_text`` is enabled; otherwise the tool returns the line
   count and a fixed notice that the text is disabled.
+
+Exit text (``exitstatus``, and ``status`` on list rows) is classified by
+`task_tracker.classify_exit_text` (T65-3): raw Proxmox text appears only under
+``untrusted_text``.
 
 Task and log tools never put Proxmox text in an error message. A malformed or
 foreign-node UPID is refused before any request is sent.
@@ -28,7 +33,6 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
-    SHORT_TEXT_MAX,
     FreeTextStr,
     NameStr,
     ShortStr,
@@ -38,7 +42,14 @@ from proxmox_mcp.output import (
     cap_list,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
-from proxmox_mcp.tools._support import api_client, build_page, upstream_mapping, upstream_records
+from proxmox_mcp.task_tracker import (
+    DEFAULT_TIMEOUT_S,
+    TaskRef,
+    TaskStatusRecord,
+    WaitSeconds,
+    classify_exit_text,
+)
+from proxmox_mcp.tools._support import api_client, build_page, tracker_for, upstream_records
 from proxmox_mcp.validation import (
     UPID,
     VMID,
@@ -58,6 +69,7 @@ __all__ = [
     "TaskStatus",
     "TaskStatusRecord",
     "TaskSummary",
+    "TaskWaitResult",
 ]
 
 Count = Annotated[int, Field(ge=0)]
@@ -66,19 +78,11 @@ LOG_DISABLED_NOTICE: Final = "Task log text is disabled by server configuration.
 LogDisabled = Literal["Task log text is disabled by server configuration."]
 
 
-def _checked_upid(value: object, node: NodeName) -> str:
-    """The raw UPID from Proxmox, re-validated against the requested node (SR-06).
-
-    The result must also fit `ShortStr`, so a UPID is never returned clipped
-    (a clipped UPID would name a different task).
-    """
-    upid = revalidate_upstream(lambda v: parse_upid(v, expected_node=node), value)
-    if len(upid.raw) > SHORT_TEXT_MAX:
-        raise UpstreamDataError()
-    return upid.raw
-
-
 # ---------------------------------------------------------------- pve_list_tasks
+
+
+class TaskSummaryText(UntrustedText):
+    status: ShortStr | None = None
 
 
 class TaskSummary(UntrustedRecord):
@@ -94,6 +98,7 @@ class TaskSummary(UntrustedRecord):
     id: ShortStr | None = None
     user: ShortStr | None = None
     status: ShortStr | None = None
+    untrusted_text: TaskSummaryText | None = None
 
 
 class TaskList(ToolOutput):
@@ -130,7 +135,7 @@ def _check_id_matches_upid(record: Mapping[str, object]) -> None:
 def _guest_id_valid(record: Mapping[str, object]) -> bool:
     """False for a task whose numeric ID is no valid VMID: the by-ID tools refuse it.
 
-    An unparseable UPID is not judged here; it fails the call in `_checked_upid`.
+    An unparseable UPID is not judged here; it fails the call in `TaskRef.from_upstream`.
     """
     try:
         upid_guest_vmid(record.get("upid"))
@@ -191,7 +196,17 @@ async def list_tasks(
         revalidate_upstream(NodeName, record.get("node"))
         if str(record.get("node")) != str(node):
             raise UpstreamDataError()
-        rows.append({**record, "upid": _checked_upid(record.get("upid"), node)})
+        ref = TaskRef.from_upstream(record.get("upid"), node=node, vmid=None)
+        exit_text = classify_exit_text(record.get("status"))
+        rows.append(
+            {
+                **record,
+                "upid": ref.upid.raw,
+                "status": exit_text.shown,
+                # Always replaces any upstream key of this name (T65-3).
+                "untrusted_text": None if exit_text.raw is None else {"status": exit_text.raw},
+            }
+        )
     page = build_page(rows, TaskSummary, env.settings)
     return TaskList(tasks=page.items, total=capped["total"], truncated=capped["truncated"])
 
@@ -199,28 +214,8 @@ async def list_tasks(
 # ---------------------------------------------------------------- pve_get_task_status
 
 
-class TaskStatusRecord(UntrustedRecord):
-    """``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments."""
-
-    upid: ShortStr
-    node: NameStr
-    pid: Count | None = None
-    pstart: Count | None = None
-    starttime: Count | None = None
-    type: ShortStr | None = None
-    id: ShortStr | None = None
-    user: ShortStr | None = None
-    status: ShortStr | None = None
-    exitstatus: ShortStr | None = None
-
-
 class TaskStatus(ToolOutput):
     task: TaskStatusRecord
-
-
-def _parse_task_args(upid: UPID, node: NodeName) -> UPID:
-    """Parse *upid* and require its node to be *node*, before any request."""
-    return parse_upid(upid, expected_node=node)
 
 
 @REGISTRY.tool(
@@ -238,15 +233,41 @@ def _parse_task_args(upid: UPID, node: NodeName) -> UPID:
     vmid_from={"upid": upid_guest_vmid},  # a task on a disallowed guest is refused (SR-12)
 )
 async def get_task_status(env: ToolEnv, node: NodeName, upid: UPID) -> TaskStatus:
-    parsed = _parse_task_args(upid, node)
-    data = await api_client(env).request(
-        EndpointId.TASK_STATUS, correlation_id=env.correlation_id, node=node, upid=parsed
-    )
-    record = TaskStatusRecord.from_upstream(
-        {**upstream_mapping(data), "upid": parsed.raw, "node": str(node)},
-        include_untrusted_text=env.settings.include_untrusted_text,
-    )
-    return TaskStatus(task=record)
+    ref = TaskRef.from_argument(upid, node=node)
+    return TaskStatus(task=await tracker_for(env).status(ref))
+
+
+# ---------------------------------------------------------------- pve_wait_for_task
+
+
+class TaskWaitResult(ToolOutput):
+    task: TaskStatusRecord
+    timed_out: bool
+    """The task was still running when the wait ended."""
+
+
+@REGISTRY.tool(
+    "pve_wait_for_task",
+    tier=Tier.READ,
+    description=(
+        "Wait until one task has stopped, for at most timeout_s seconds (default 60, maximum "
+        "300), and return its status as pve_get_task_status does. A task still running at the "
+        "end is returned with status running and timed_out true. The task ID must belong to "
+        "the given node."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},  # same allowlist rule as pve_get_task_status
+)
+async def wait_for_task(
+    env: ToolEnv, node: NodeName, upid: UPID, timeout_s: WaitSeconds = DEFAULT_TIMEOUT_S
+) -> TaskWaitResult:
+    ref = TaskRef.from_argument(upid, node=node)
+    outcome = await tracker_for(env).await_task(ref, timeout_s)
+    return TaskWaitResult(task=outcome.record, timed_out=outcome.timed_out)
 
 
 # ---------------------------------------------------------------- pve_get_task_log
@@ -297,7 +318,7 @@ class TaskLog(ToolOutput):
 async def get_task_log(
     env: ToolEnv, node: NodeName, upid: UPID, start: LogStart, limit: LogLimit
 ) -> TaskLog:
-    parsed = _parse_task_args(upid, node)
+    parsed = TaskRef.from_argument(upid, node=node).upid
     data = await api_client(env).request(
         EndpointId.TASK_LOG,
         params={"start": start, "limit": limit},
