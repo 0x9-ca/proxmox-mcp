@@ -95,6 +95,11 @@ IDs are `T130-n`. No P0 or P1 finding is open.
 | T130-7 | Low | SR-35, SR-36 | The role table in `docs/PROXMOX_SETUP.md` section 6 and the lab script are not compared to `privcheck.TIER_PRIVILEGES`. I compared them by hand on this branch and they match. | A test that parses the guide's tier table and the lab script's `role_privs` and compares them with `TIER_PRIVILEGES`. T-135 gives the live proof. | qa (T-135) |
 | T130-8 | Info | SR-38 | Nothing checks that runtime dependency ranges have an upper bound. The dev group has lower bounds only by manager ruling (`docs/DEPENDENCIES.md`), which is accepted. T-133 also plans a tighter bound than `mcp<3`. | Extend `check_deps_documented.py` to fail on a runtime range without `<`. | sec (T-133) |
 
+**Closure (T-139, 2026-12-11).** T130-1 to T130-8 are closed by T-131 and T-142 (`0bc5e39`). I re-ran
+the mutations on `m5`: `setrlimit` removed, `MIN_LINE` 90 to 50, `Cf` dropped from the removed
+categories, the 3xx guard off, `<3` dropped from `mcp`, `max_list_items` 500 to 5000: each now fails a
+named test. No finding from this audit is open.
+
 Not new, already tracked: a `zizmor` or `actionlint` run and the repository settings for the release environment (T-133, T-136); real-Proxmox checks (T-135);
 README still says M4 is in progress (T-113 writer item); `SECURITY.md` and `docs/TOOLS.md` already carry
 the SR-16 client residual, which `THREAT_MODEL.md` now has as T-CD-4 (T-113 follow-up, closed here).
@@ -389,7 +394,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/privcheck.py::TIER_PRIVILEGES`, `src/proxmox_mcp/privcheck.py::NEVER_PRIVILEGES`, `src/proxmox_mcp/privcheck.py::_classify`, `docs/PROXMOX_SETUP.md::MCPGuestDestructive`, `scripts/lab/pve-lab.sh::role_privs`
 - Tests: `tests/unit/test_privcheck_dev.py::test_minimal_read_token_no_findings`, `tests/unit/test_privcheck_dev.py::test_minimal_higher_tier_tokens`, `tests/unit/test_privcheck_dev.py::test_refused_unless_overridden`, `tests/unit/test_privcheck_dev.py::test_never_privilege_at_destructive_tier_still_refused`, `tests/unit/test_privcheck_dev.py::test_destructive_privilege_at_lifecycle_tier`, `tests/unit/test_privcheck_dev.py::test_pc1_sys_audit_on_root_refused_then_warned_under_override`, `tests/unit/test_privcheck_dev.py::test_tier_privilege_on_wrong_path_warns`
 - Mutation: Removing `VM.Console` from the never list: killed (`test_never_privilege_at_destructive_tier_still_refused`). `VM.Snapshot` out of the lifecycle table: killed (`test_minimal_higher_tier_tokens`).
-- Proof: adequate. I read `docs/PROXMOX_SETUP.md` section 6 against the SR-35 table: they match. No test compares the guide to `privcheck.py` (T130-7). Real Proxmox behaviour: T-135.
+- Proof: adequate. I read `docs/PROXMOX_SETUP.md` section 6 against the SR-35 table: they match. `tests/scripts/test_gate_floor.py` now compares the guide and the lab script with `privcheck.py` (T130-7, T-142). Real Proxmox behaviour: T-135 on PVE 9.2 (read, lifecycle and destructive tokens, 403 at the next tier; PVE 8 not run).
+- T-139 addendum (F-1): `pve_get_cluster_status` needs `Sys.Audit` on `/` on PVE 9.2, which SR-35 and SR-37 refuse, so on a 403 it falls back to `GET /nodes` (SR-35 text updated). Code: `src/proxmox_mcp/tools/cluster.py::get_cluster_status`. Tests: `tests/tools/test_live_shapes.py::test_cluster_status_degrades_to_the_node_list_on_403`, `tests/tools/test_live_shapes.py::test_cluster_status_refused_twice_is_a_permission_error`, `tests/tools/test_cluster_fallback_signoff.py::test_fallback_reports_an_offline_node_as_offline`, `tests/tools/test_cluster_fallback_signoff.py::test_fallback_applies_the_node_allowlist`. Mutation: no fallback: killed; `online` always 1: **SURVIVED** the T-143 tests, killed by the sign-off test.
 
 ### SR-36 Privilege-separated, dedicated, expiring tokens
 
