@@ -15,3 +15,4 @@ pick of the next task. Two C ratings in a row means replacement.
 ## M3
 | Date | Agent | Model / effort | Task | Rating | Notes and action |
 |------|-------|----------------|------|--------|------------------|
+| 2026-12-11 | pm-m3 | Haiku / medium | T-096 backlog | C | Backlog accurate and honest about unverified rows. Reprimand: tried a remote-session send_message despite "shell and file tools only" (denied by the permission classifier, nothing sent). Next PM work goes to Sonnet. |

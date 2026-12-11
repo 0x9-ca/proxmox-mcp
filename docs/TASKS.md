@@ -200,7 +200,7 @@ Also:
 | T-091 | TOOLS.md — lifecycle tier | docs | P1 | T-081, T-082, T-083 | todo | Lifecycle section; hard-stop warning; snapshot privilege caveat (D-01.3). | SR-15, SR-35 |
 | T-092 | AUDIT_LOG.md | docs | P1 | T-015, T-018 | todo | Record schema, examples, outcomes incl. `declined`/`rate_limited`, file perms, retention, never-logged list. | SR-31 |
 | T-095 | Security follow-ups from the M2 review (T65-2, -4, -7, -10) | dev | P1 | T-065 | in-progress | T65-2: duplicate `current` snapshot entries fail closed. T65-4: duplicate JSON object keys rejected in the client; remove its strict xfail. T65-7: `locate_guest` raises on more than one matching row; **must land before T-081**. T65-10: schema-visible caps on M3 mutation outputs. Review: `docs/security/reviews/T-065.md`. | SR-05, SR-06, SR-12, SR-23, SR-25 |
-| T-096 | PM backlog: M2 close, M3 open, wave table | pm | P0 | T-065 | in-progress | Reconcile `docs/TASKS.md` with D-16, D-17 and the git log; M3 wave table; follow-up rows. Owned by the PM only. | — |
+| T-096 | PM backlog: M2 close, M3 open, wave table | pm | P0 | T-065 | done | Reconcile `docs/TASKS.md` with D-16, D-17 and the git log; M3 wave table; follow-up rows. Owned by the PM only. | — |
 | T65-8 | Grep gate or source test: `src/` never mentions `create_message`, `*_list_changed` or sampling (backs the T-068 session test) | qa | P2 | T-068 | todo | Tied to T-111. Review: `docs/security/reviews/T-065.md`. | SR-33 |
 | T65-9 | T-043 unit test: `forbidden_matches("/nodes/{node}/wakeonlan", m)` is non-empty for every method | qa | P2 | T-043 | todo | Review: `docs/security/reviews/T-065.md`. | SR-19 |
 
@@ -276,7 +276,7 @@ Completed: M0 and M1 (waves B0–B7 of the earlier plan).
 | **Wave 3** | T-086 qa [`tests/tools/test_qemu_power.py`] · T-087 qa [`tests/tools/test_lxc_power.py`] · T-088 qa [`tests/tools/test_snapshots_create.py`] · T-091 docs [`docs/TOOLS.md`] | Wave 2 dev tasks landed |
 | **Then** | QA Lead audit of the M3 tests (D-15, `docs/qa/TEST_AUDIT.md`), then **T-090 (M3 gate)** | T-090 needs T-080–T-089 and T-094 |
 
-Open decision: T65-3 (task `exitstatus`/`status` text outside `untrusted_text`) is not assigned to a task. The PM decides before T-090.
+T65-3 was ruled on by Security on 2026-12-11 and is implemented as part of T-080.
 
 Later milestones (M4 onward):
 
