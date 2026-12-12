@@ -4,7 +4,7 @@ Date: 2026-12-12 | PO: manager | SM: scrum | Source: `docs/BACKLOG_V1X.md` Sprin
 Integration branch: `m6`.
 
 **Sprint goal (PO, D-23):** pool-scoped delegation plus suspend/resume, task stop and
-five read tools, no v1 non-goal crossed. Result: 8 new tools, 40 total (22 / 33 / 40).
+five read tools, no v1 non-goal crossed. Result: 8 new tools, 40 total (22 / 34 / 40).
 
 ## Committed stories (13 stories, 44 points)
 
@@ -12,14 +12,14 @@ five read tools, no v1 non-goal crossed. Result: 8 new tools, 40 total (22 / 33 
 |-------|-----|-----|------|------|---------------------|
 | T-152 Security pre-review | 3 | P0 | sec | - | Ready |
 | T-153 [G] Registry and surface, golden-first | 3 | P0 | dev + sec | T-152 | Ready (not split, PO answer 3) |
-| T-154 Pool-scoped allowlists | 5 | P0 | dev | T-153 | Conditional: SR-A unassigned until T-152 |
+| T-154 Pool-scoped allowlists | 5 | P0 | dev | T-153 | Ready: SR-41 assigned (T-152 done); V-1 open (IMP-001) |
 | T-155 Suspend/resume VM | 3 | P1 | dev | T-153 | Ready |
-| T-156 [G] Stop a task | 5 | P1 | dev | T-153, T-154 | Not Ready until T-152: SR-B unassigned, task-type list only "proposed" |
+| T-156 [G] Stop a task | 5 | P1 | dev | T-153, T-154 | Ready on SR-42 and the pre-review list; est. 8 for the record (F-1); V-3 open (IMP-002) |
 | T-157 [G] VM/CT metrics | 3 | P1 | dev | T-153 | Ready |
 | T-158 [G] Pending config | 3 | P1 | dev | T-153 | Ready |
 | T-159 [G] Cluster resources | 3 | P1 | dev | T-153, T-154 | Ready (SR-12 added) |
-| T-160 QA pools and read tools | 5 | P0 | qa | T-154, 157, 158, 159 | Conditional: SR-A |
-| T-161 QA lifecycle additions | 3 | P0 | qa | T-155, T-156 | Conditional: SR-B |
+| T-160 QA pools and read tools | 5 | P0 | qa | T-154, 157, 158, 159 | Ready: SR-41; waits for tools to merge |
+| T-161 QA lifecycle additions | 3 | P0 | qa | T-155, T-156 | Ready: SR-42; waits for tools to merge |
 | T-162 Live lab check | 2 | P1 | qa | T-160, T-161 | Ready after PO answers: AC drafted (refinement.md, BACKLOG_V1X.md) |
 | T-163 Docs | 3 | P1 | docs | T-154 to T-159 | Ready after PO answers: AC drafted (refinement.md, BACKLOG_V1X.md) |
 | T-164 M6 security gate | 3 | P0 | sec | T-160 to T-163 | Ready (AC thin but standard) |
@@ -49,7 +49,7 @@ are not named anywhere and QA must name them in the commit bodies (RA-06).
   T-156 after QA has signed it.
 - **T-163 fails:** no acceptance criteria at all. Needs: which files, an explicit
   "verified against code" check per tool (RA-02), the LXC suspend limit worded, CHANGELOG
-  entry, tool counts 40 / 22 / 33 / 40 in every doc.
+  entry, tool counts 40 / 22 / 34 / 40 in every doc.
 
 ## Dependency order and waves (capacity: at most 5 agents at once)
 
@@ -102,3 +102,12 @@ Open impediments carried in: none.
   192.168.17.1, tokens in `/home/matt/mcp-lab-secrets`, guests 9100-9199.
 - The sprint review records the actual points as the first velocity data point and names
   under-estimated stories.
+
+## Update after wave 1 (daily-01)
+
+- T-152 done. SR-41 (pools) and SR-42 (stop-task) assigned; the "NEW SR-A/B" references
+  above mean these.
+- T-156 re-estimated 8 for the record (F-1); commitment stays 44. T-152 and T-153 scope
+  grew (stubs, invariant exemption).
+- Open lab-only impediments IMP-001 (T-154) and IMP-002 (T-156), owner qa-live at T-162.
+- Totals corrected to 22 / 34 / 40.

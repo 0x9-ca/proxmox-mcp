@@ -87,6 +87,6 @@ T-154, T-156, T-160, T-161. Not Ready: T-162, T-163.
 - Content: `allowed_pools` semantics; the eight tools; LXC suspend limit and `todisk` = 0;
   stoppable task types and node-level refusal; permission changes or "none"; CHANGELOG
   1.1.0.
-- Pass: totals 40 / 22 / 33 / 40 everywhere; every stated name, argument and limit checked
+- Pass: totals 40 / 22 / 34 / 40 everywhere; every stated name, argument and limit checked
   against code and surface golden, with the checks listed in the report (RA-02); no
   secrets or lab addresses; `make check` green.

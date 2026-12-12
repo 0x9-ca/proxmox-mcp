@@ -60,7 +60,7 @@ stories would conflict. Rule for each sprint:
 abort a stuck guest task, and see guest metrics, pending config changes and a filtered
 cluster inventory, all inside the existing allowlist model.
 
-**Tools added: 8** (read +5, lifecycle +3). New totals: **40 tools** (22 / 33 / 40 at read /
+**Tools added: 8** (read +5, lifecycle +3). New totals: **40 tools** (22 / 34 / 40 at read /
 lifecycle / destructive).
 
 New tools: `pve_get_vm_metrics`, `pve_get_container_metrics`, `pve_get_vm_pending`,
@@ -191,7 +191,7 @@ AC (compact; QA expands each into tests):
   every call, refused when unresolvable); the eight new tools with tier, arguments and
   limits; the LXC suspend limit and `todisk` pinned 0 stated in `TOOLS.md`; the stoppable
   task-type list and the refusal of node-level tasks; any new permission noted in
-  `PROXMOX_SETUP.md` (or "none"); CHANGELOG 1.1.0 entry. Pass: totals read 40 / 22 / 33 / 40
+  `PROXMOX_SETUP.md` (or "none"); CHANGELOG 1.1.0 entry. Pass: totals read 40 / 22 / 34 / 40
   everywhere; every tool name, argument and limit stated in the docs is checked against the
   code and the surface golden and the check is listed in the report (RA-02); no secret or
   lab address in the docs; `make check` green (docs lint and links).
@@ -226,7 +226,7 @@ restore a backup into a new VMID, with every new VMID and storage target inside 
 allowlist and no existing guest ever overwritten.
 
 **Tools added: 6** (read +1, lifecycle +3, destructive +2). New totals: **46 tools**
-(23 / 36 / 46 at read / lifecycle / destructive).
+(23 / 38 / 46 at read / lifecycle / destructive).
 
 New tools: `pve_list_backups` (read); `pve_clone_vm`, `pve_clone_container`,
 `pve_create_backup` (lifecycle); `pve_restore_vm`, `pve_restore_container` (destructive).

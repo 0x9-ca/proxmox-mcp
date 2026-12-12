@@ -12,7 +12,7 @@ Status: planning done, committed 44 points (see planning.md).
 
 - [x] planning.md
 - [x] refinement.md
-- [ ] daily-NN.md (one per round)
+- [x] daily-01.md (more per round)
 - [ ] review.md
 - [ ] retro.md
 
