@@ -204,15 +204,17 @@ src/proxmox_mcp/
 - **No caching or background polling.**
 - **No MCP resources, prompts or sampling,** and no `list_changed` (SR-33).
 
-## 6. Post-v1 backlog (not scheduled)
+## 6. Post-v1 backlog
+
+Items marked "Scheduled" are planned in [`docs/BACKLOG_V1X.md`](BACKLOG_V1X.md) (M6 to M8, D-22). The rest is not scheduled.
 
 | Item | Notes |
 |------|-------|
-| TLS certificate fingerprint pinning | Deferred by D-01.2. If built, it must verify the pin on the connection **before** any credential is sent (SR-28). A post-response check is insufficient. Planned design: a custom transport/SSL hook. Needs its own threat review |
-| Guest suspend/resume | Lifecycle candidates |
-| Stop a running task (`DELETE /nodes/{node}/tasks/{upid}`) | |
+| TLS certificate fingerprint pinning | Deferred by D-01.2. If built, it must verify the pin on the connection **before** any credential is sent (SR-28). A post-response check is insufficient. Planned design: a custom transport/SSL hook. Needs its own threat review. **Scheduled: M8 (T-179 to T-182)** |
+| Guest suspend/resume | Lifecycle candidates. **Scheduled: M6 (T-155), VMs only; LXC has no supported suspend** |
+| Stop a running task (`DELETE /nodes/{node}/tasks/{upid}`) | **Scheduled: M6 (T-156)** |
 | `vmstate` (RAM) snapshots | Needs `Datastore.AllocateSpace` (SR-35) |
-| Pool-scoped allowlists | Validator already defined (SR-07) |
+| Pool-scoped allowlists | Validator already defined (SR-07). **Scheduled: M6 (T-154)** |
 
 ## 7. Decisions applied and open deviations
 
