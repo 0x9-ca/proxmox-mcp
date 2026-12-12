@@ -117,7 +117,7 @@ _ANY_METHOD_PATTERNS: Final = (
     # M6 (T-153, C-1): suspend and resume stay denied except the two exact QEMU
     # templates, which `_QEMU_PAUSE_PATTERNS` then allows for POST only. LXC (CRIU)
     # suspend and resume, and every near miss, stay refused for every method.
-    r"^(?!/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)$).*/(?:suspend|resume)(?:/|$)",
+    r"^(?!/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)\Z).*/(?:suspend|resume)(?:/|$)",
     r"\{(?!(?:node|vmid|storage|snapname|upid|type)\})",  # unexpected placeholders
     # T-031 E-3: bulk actions
     r"/(?:startall|stopall|migrateall|suspendall)(?:/|$)",
@@ -142,7 +142,7 @@ _WRITE_PATTERNS: Final = (
 )
 
 # M6 (C-1): the two QEMU pause templates are allowed for POST and nothing else.
-_QEMU_PAUSE_PATTERNS: Final = (r"^/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)$",)
+_QEMU_PAUSE_PATTERNS: Final = (r"^/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)\Z",)
 _NOT_POST: Final = frozenset({Method.GET, Method.PUT, Method.DELETE})
 
 FORBIDDEN_PATH_PATTERNS: Final[tuple[tuple[re.Pattern[str], frozenset[Method]], ...]] = (

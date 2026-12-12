@@ -60,6 +60,8 @@ FORBIDDEN_SAMPLES = [
     "/nodes/{node}/qemu/{vmid}/status/resume/x",
     "/nodes/{node}/qemu/{vmid}/suspend",
     "/nodes/{node}/qemu/{vmid}/resume",
+    "/nodes/{node}/qemu/{vmid}/status/suspend\n",
+    "/nodes/{node}/qemu/{vmid}/status/resume\n",
     "/nodes/{node}/suspendall",
     "/pools/{poolid}",
 ]
