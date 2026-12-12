@@ -6,6 +6,9 @@
   re-validated raw.
 * ``pve_get_vm_status``: current runtime status of one VM.
 * ``pve_get_vm_config``: an explicit allowlist of configuration fields.
+* ``pve_get_vm_metrics`` (T-157): the numeric rrddata series of one VM, newest 500 points.
+* ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
+  restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
 
 Config shaping (SR-25): only the keys named in ``_CONFIG_*`` below are read from
 the upstream object; everything else is dropped, including ``cipassword``,
@@ -21,13 +24,14 @@ are small helpers shared with ``lxc_read``.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Annotated, Final, Literal, NoReturn
 
 from pydantic import Field
 
-from proxmox_mcp.config import Tier
+from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
@@ -53,6 +57,10 @@ from proxmox_mcp.tools._support import (
 from proxmox_mcp.validation import VMID, NodeName
 
 __all__ = [
+    "METRICS_MAX_POINTS",
+    "MetricPoint",
+    "MetricsOutput",
+    "MetricsTarget",
     "VmConfig",
     "VmConfigOutput",
     "VmList",
@@ -441,12 +449,87 @@ async def get_vm_config(env: ToolEnv, node: NodeName, vmid: VMID) -> VmConfigOut
     )
 
 
-# ---------------------------------------------------------------- M6 stubs (T-153)
-# `pve_get_vm_metrics` (T-157) and `pve_get_vm_pending` (T-158) are declared with
-# their final signature, tier, hints and description (T-152 section 5.4) and nothing else: the
-# bodies raise before any request. The story that owns each tool writes its body and its
-# output model; it must not change the declaration.
-# ---------------------------------------------------------------- M6 stub (T-153): metrics
+# ---------------------------------------------------------------- metrics, T-157
+
+METRICS_MAX_POINTS: Final = 500
+"""At most this many points are returned, the newest ones (T-152 R-2, SR-29)."""
+_SERIES: Final = (
+    "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "diskread", "diskwrite", "netin", "netout",
+)  # fmt: skip
+
+
+class MetricPoint(UntrustedRecord):
+    """One rrddata point: numbers only, no text field (T-152 R-2)."""
+
+    time: Count
+    cpu: Ratio | None = None
+    maxcpu: Ratio | None = None
+    mem: Ratio | None = None
+    maxmem: Ratio | None = None
+    disk: Ratio | None = None
+    maxdisk: Ratio | None = None
+    diskread: Ratio | None = None
+    diskwrite: Ratio | None = None
+    netin: Ratio | None = None
+    netout: Ratio | None = None
+
+
+class MetricsTarget(UntrustedRecord):
+    """The validated arguments, echoed from the call and never from Proxmox."""
+
+    node: NameStr
+    vmid: int
+
+
+class MetricsOutput(ToolOutput):
+    target: MetricsTarget
+    timeframe: Literal["hour", "day", "week", "month", "year"]
+    cf: Literal["AVERAGE", "MAX"]
+    points: Annotated[list[MetricPoint], Field(max_length=METRICS_MAX_POINTS)]
+    total: int
+    truncated: bool
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def metrics_output(
+    data: object,
+    *,
+    node: NodeName,
+    vmid: VMID,
+    timeframe: Literal["hour", "day", "week", "month", "year"],
+    cf: Literal["AVERAGE", "MAX"],
+    settings: Settings,
+) -> MetricsOutput:
+    """Shape an rrddata answer: allowlisted numeric series, oldest first, newest 500 kept."""
+    records = upstream_records(data)
+    rows: list[dict[str, object]] = []
+    for record in records:
+        when = record.get("time")
+        if not isinstance(when, int) or isinstance(when, bool):
+            raise UpstreamDataError
+        row: dict[str, object] = {"time": when}
+        for name in _SERIES:
+            value = record.get(name)
+            if value is None:
+                continue
+            if not _number(value):
+                raise UpstreamDataError
+            row[name] = value
+        rows.append(row)
+    rows.sort(key=lambda r: int(str(r["time"])))
+    limit = min(METRICS_MAX_POINTS, settings.max_list_items)
+    kept = rows[-limit:] if limit else []
+    return MetricsOutput(
+        target=MetricsTarget(node=str(node), vmid=int(vmid)),
+        timeframe=timeframe,
+        cf=cf,
+        points=[MetricPoint.from_upstream(r) for r in kept],
+        total=len(rows),
+        truncated=len(rows) > len(kept),
+    )
 
 
 @REGISTRY.tool(
@@ -469,12 +552,21 @@ async def get_vm_metrics(
     vmid: VMID,
     timeframe: Literal["hour", "day", "week", "month", "year"] = "hour",
     cf: Literal["AVERAGE", "MAX"] = "AVERAGE",
-) -> NoReturn:
-    raise not_implemented("pve_get_vm_metrics")
+) -> MetricsOutput:
+    data = await api_client(env).request(
+        EndpointId.QEMU_RRDDATA,
+        params={"timeframe": timeframe, "cf": cf},
+        correlation_id=env.correlation_id,
+        node=node,
+        vmid=vmid,
+    )
+    return metrics_output(
+        data, node=node, vmid=vmid, timeframe=timeframe, cf=cf, settings=env.settings
+    )
 
 
 # ---------------------------------------------------------------- M6 stub (T-153): pending
-# `pve_get_vm_pending`, T-158 (see the metrics stub above).
+# `pve_get_vm_pending`, T-158 (declaration unchanged until that story).
 
 
 @REGISTRY.tool(

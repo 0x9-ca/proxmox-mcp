@@ -224,6 +224,25 @@ def _vm_config(ps: Sequence[Plant]) -> Any:
     )
 
 
+def _metrics(ps: Sequence[Plant]) -> Any:
+    """One point per plant: hostile text only in keys the model does not know (T-157)."""
+    return [
+        _x(
+            {
+                "time": 1_700_000_000 + p.index,
+                "cpu": 0.5,
+                "mem": 10,
+                "name": p.short,
+                "status": p.short,
+                "node": f"{ECHO}/../node",
+                "vmid": f"../../{ECHO}",
+                "timeframe": p.short,
+            }
+        )
+        for p in ps
+    ]
+
+
 def _ct_status(ps: Sequence[Plant]) -> Any:
     p = ps[0]
     return _x({"name": p.short, "status": p.short, "tags": p.short, "lock": p.short, "cpus": 1})
@@ -333,6 +352,12 @@ SCENARIOS: dict[str, Scenario] = {
     ),
     "pve_get_vm_config": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("qemu", "config"), _vm_config, has_free=True
+    ),
+    "pve_get_vm_metrics": Scenario(
+        {"node": NODE, "vmid": VMID}, _vm_path("qemu", "rrddata"), _metrics, out_key="points"
+    ),
+    "pve_get_container_metrics": Scenario(
+        {"node": NODE, "vmid": VMID}, _vm_path("lxc", "rrddata"), _metrics, out_key="points"
     ),
     "pve_list_containers": Scenario(
         {}, "/cluster/resources", _guest_rows("lxc"), out_key="containers"

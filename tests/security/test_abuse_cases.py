@@ -111,8 +111,6 @@ M6_STUBS = frozenset(
         "pve_suspend_vm",
         "pve_resume_vm",
         "pve_stop_task",
-        "pve_get_vm_metrics",
-        "pve_get_container_metrics",
         "pve_get_vm_pending",
         "pve_get_container_pending",
         "pve_list_cluster_resources",

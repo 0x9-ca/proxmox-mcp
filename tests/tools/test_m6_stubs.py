@@ -49,10 +49,6 @@ STUBS = (
     Stub("pve_stop_task", Tier.LIFECYCLE, (False, True, True),
          {"node": "pve1", "upid": make_upid("pve1", "qmstart", "100", _TOKEN_ID)},
          ("node", "upid")),
-    Stub("pve_get_vm_metrics", Tier.READ, (True, False, True), _VM,
-         ("node", "vmid", "timeframe", "cf")),
-    Stub("pve_get_container_metrics", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
-         ("node", "vmid", "timeframe", "cf")),
     Stub("pve_get_vm_pending", Tier.READ, (True, False, True), _VM, ("node", "vmid")),
     Stub("pve_get_container_pending", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
          ("node", "vmid")),
@@ -65,7 +61,7 @@ IDS = [s.tool for s in STUBS]
 
 def test_the_stub_table_is_the_set_the_other_suites_skip() -> None:
     assert {s.tool for s in STUBS} == M6_STUBS
-    assert len(STUBS) == len(M6_STUBS) == 8
+    assert len(STUBS) == len(M6_STUBS)
 
 
 @pytest.mark.parametrize("stub", STUBS, ids=IDS)

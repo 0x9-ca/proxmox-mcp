@@ -45,6 +45,8 @@ from proxmox_mcp.tools._support import (
 )
 from proxmox_mcp.tools.qemu_read import (
     DiskRecord,
+    MetricsOutput,
+    metrics_output,
     parse_options,
     slot_values,
     summary_row,
@@ -299,12 +301,7 @@ async def get_container_config(env: ToolEnv, node: NodeName, vmid: VMID) -> Cont
     )
 
 
-# ---------------------------------------------------------------- M6 stubs (T-153)
-# `pve_get_container_metrics` (T-157) and `pve_get_container_pending` (T-158) are declared with
-# their final signature, tier, hints and description (T-152 section 5.4) and nothing else: the
-# bodies raise before any request. The story that owns each tool writes its body and its
-# output model; it must not change the declaration.
-# ---------------------------------------------------------------- M6 stub (T-153): metrics
+# ---------------------------------------------------------------- metrics, T-157
 
 
 @REGISTRY.tool(
@@ -327,8 +324,17 @@ async def get_container_metrics(
     vmid: VMID,
     timeframe: Literal["hour", "day", "week", "month", "year"] = "hour",
     cf: Literal["AVERAGE", "MAX"] = "AVERAGE",
-) -> NoReturn:
-    raise not_implemented("pve_get_container_metrics")
+) -> MetricsOutput:
+    data = await api_client(env).request(
+        EndpointId.LXC_RRDDATA,
+        params={"timeframe": timeframe, "cf": cf},
+        correlation_id=env.correlation_id,
+        node=node,
+        vmid=vmid,
+    )
+    return metrics_output(
+        data, node=node, vmid=vmid, timeframe=timeframe, cf=cf, settings=env.settings
+    )
 
 
 # ---------------------------------------------------------------- M6 stub (T-153): pending
