@@ -48,3 +48,45 @@ Date: 2026-12-12 | Input: `docs/BACKLOG_V1X.md` Sprint 1 (T-152 to T-164)
 
 Ready: T-152, T-155, T-157, T-158, T-159, T-164, T-153 (after Q3). Conditional on T-152:
 T-154, T-156, T-160, T-161. Not Ready: T-162, T-163.
+
+## PO answers (2026-12-12)
+
+1. **Descope order:** T-159 first, then T-156. Never T-152, T-153, T-154 or T-164.
+2. **T-152 is a hard gate** for T-154 and T-156. Wave 3 starts with T-155, T-157, T-158
+   only (no new SR needed). T-160 and T-161 wait for the SR numbers.
+3. **T-153 is not split.** Security signs off its goldens in review.
+4. **UPID/permission spike** is folded into T-152: Security reads the code and reports.
+   Nothing runs against the lab until T-162. Lab (PO-confirmed): node `pve`, 192.168.17.1,
+   tokens in `/home/matt/mcp-lab-secrets`, guests 9100-9199, as in `docs/TEST_REPORT.md`.
+5. **Estimates kept** at 44 points. The actual becomes the first velocity data point; the
+   review records which stories were under-estimated (watch T-154, T-156, T-160, T-153).
+6. **AC for T-162 and T-163** drafted below and copied into `docs/BACKLOG_V1X.md` for those
+   two stories only. SR-12 added to T-159.
+
+### Draft AC: T-162 (live lab check)
+
+- Preconditions: lab as in answer 4; read-role and lifecycle-role tokens; a pool with one
+  running QEMU guest plus one guest outside it; a long task to stop; start only after
+  T-160 and T-161 are signed.
+- Checks, each pass/fail in `TEST_REPORT.md` with call, request count and audit record:
+  1. Pools: in-pool allowed; out-of-pool refused with zero requests; membership change
+     effective on the next call; no-pool guest refused.
+  2. Suspend then resume on a running QEMU guest; state confirmed; no LXC tool.
+  3. Stop task: real stoppable task stops; foreign-node UPID, node-level task and unlisted
+     type refused; behaviour of a token without `Sys.Modify` recorded.
+  4. Five read tools under the read token; pending output has no secret key; cluster
+     listing shows only in-allowlist entries.
+  5. UPID VMID extraction for each type in the stoppable list.
+- Pass: all groups pass, or every failure is filed as a finding with severity (no fixes
+  in-story; the PO rules on any T-156 change). Only guests 9100-9199 touched; no secrets.
+
+### Draft AC: T-163 (docs)
+
+- Files: `TOOLS.md`, `CONFIGURATION.md`, `PROXMOX_SETUP.md`, `CHANGELOG.md`, and tool
+  counts wherever they appear.
+- Content: `allowed_pools` semantics; the eight tools; LXC suspend limit and `todisk` = 0;
+  stoppable task types and node-level refusal; permission changes or "none"; CHANGELOG
+  1.1.0.
+- Pass: totals 40 / 22 / 33 / 40 everywhere; every stated name, argument and limit checked
+  against code and surface golden, with the checks listed in the report (RA-02); no
+  secrets or lab addresses; `make check` green.
