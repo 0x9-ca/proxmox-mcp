@@ -119,8 +119,12 @@ async def test_every_mutating_parameter_is_one_scalar(harness: HarnessFactory) -
     """SR-18: one required node and VMID per call, and no list or object anywhere."""
     published = await _published(harness)
     mutating = sorted(set(TIERS["destructive"]) - set(TIERS["read"]))
-    wanted = {"node": {"string"}, "vmid": {"integer"}}
+    # SR-42 (M6): the one mutating tool without a `vmid`. Its guest is the one named by
+    # the UPID, which policy extracts and checks against every allowlist; it is still one
+    # required node and one required scalar.
+    by_upid = {"pve_stop_task": {"node": {"string"}, "upid": {"string"}}}
     for tool in mutating:
+        wanted = by_upid.get(tool, {"node": {"string"}, "vmid": {"integer"}})
         schema = published[tool]
         defs = schema.get("$defs", {})
         types = {name: _types(p, defs) for name, p in schema["properties"].items()}

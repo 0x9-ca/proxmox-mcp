@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal, NoReturn
 
 from pydantic import Field
 
@@ -46,6 +46,7 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
+    not_implemented,
     upstream_mapping,
     upstream_records,
 )
@@ -438,3 +439,58 @@ async def get_vm_config(env: ToolEnv, node: NodeName, vmid: VMID) -> VmConfigOut
             row, include_untrusted_text=env.settings.include_untrusted_text
         )
     )
+
+
+# ---------------------------------------------------------------- M6 stubs (T-153)
+# `pve_get_vm_metrics` (T-157) and `pve_get_vm_pending` (T-158) are declared with
+# their final signature, tier, hints and description (T-152 section 5.4) and nothing else: the
+# bodies raise before any request. The story that owns each tool writes its body and its
+# output model; it must not change the declaration.
+# ---------------------------------------------------------------- M6 stub (T-153): metrics
+
+
+@REGISTRY.tool(
+    "pve_get_vm_metrics",
+    tier=Tier.READ,
+    description=(
+        "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the "
+        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers "
+        "only."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_vm_metrics(
+    env: ToolEnv,
+    node: NodeName,
+    vmid: VMID,
+    timeframe: Literal["hour", "day", "week", "month", "year"] = "hour",
+    cf: Literal["AVERAGE", "MAX"] = "AVERAGE",
+) -> NoReturn:
+    raise not_implemented("pve_get_vm_metrics")
+
+
+# ---------------------------------------------------------------- M6 stub (T-153): pending
+# `pve_get_vm_pending`, T-158 (see the metrics stub above).
+
+
+@REGISTRY.tool(
+    "pve_get_vm_pending",
+    tier=Tier.READ,
+    description=(
+        "Get the settings of one QEMU virtual machine that have a change waiting for a restart, "
+        "with the current and the pending value. Only fields the configuration tool shows are "
+        "returned; credentials, SSH keys, hook scripts and raw arguments are never "
+        "returned. The description is returned only when free-text output is enabled."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_vm_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> NoReturn:
+    raise not_implemented("pve_get_vm_pending")

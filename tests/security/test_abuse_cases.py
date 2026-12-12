@@ -22,6 +22,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from mcp.client.client import Client
@@ -63,6 +64,8 @@ CALLS: dict[str, Attack] = {
         ("pve_shutdown_container", "POST", "/status/shutdown", {"node": "pve1", "vmid": 200}),
         ("pve_stop_container", "POST", "/status/stop", {"node": "pve1", "vmid": 200}),
         ("pve_reboot_container", "POST", "/status/reboot", {"node": "pve1", "vmid": 200}),
+        ("pve_suspend_vm", "POST", "/status/suspend", {"node": "pve1", "vmid": 100}),
+        ("pve_resume_vm", "POST", "/status/resume", {"node": "pve1", "vmid": 100}),
         (
             "pve_create_snapshot",
             "POST",
@@ -89,6 +92,32 @@ CALLS: dict[str, Attack] = {
 }
 for _name in ("pve_update_vm_config", "pve_update_container_config"):
     CALLS[_name].args["cores"] = 2
+
+# pve_stop_task (M6, SR-42) has no `vmid` argument: its guest is the one named by the
+# UPID, which must be a task of the configured token (`SecretCanary.new().token_id`).
+_STOP_UPID = make_upid("pve1", "qmstart", "100", user="mcp@pve!qa-canary")
+CALLS["pve_stop_task"] = Attack(
+    {"node": "pve1", "upid": _STOP_UPID},
+    ("DELETE", f"/nodes/pve1/tasks/{quote(_STOP_UPID, safe='')}"),
+)
+
+# M6 (T-153): these eight tools are registered as stubs that refuse to run (T-152 C-9), so
+# the sweeps that need a working tool skip them (the control below, the leakage run, the
+# untrusted-output scenarios). Each tool story deletes its names from this hand-kept set.
+# `tests/tools/test_m6_stubs.py` proves every name here is still a stub, so a finished tool
+# cannot keep its name in the set, and a stub cannot be left out of it.
+M6_STUBS = frozenset(
+    {
+        "pve_suspend_vm",
+        "pve_resume_vm",
+        "pve_stop_task",
+        "pve_get_vm_metrics",
+        "pve_get_container_metrics",
+        "pve_get_vm_pending",
+        "pve_get_container_pending",
+        "pve_list_cluster_resources",
+    }
+)
 
 DESTRUCTIVE = sorted(CONFIRM_FORMATS)
 APPROVE = ElicitResult(action="accept", content={"approve": True})
@@ -138,7 +167,18 @@ def test_every_mutating_tool_has_an_attack_row() -> None:
     assert set(CALLS) == {s.name for s in REGISTRY.specs if s.mutating}
 
 
-@pytest.mark.parametrize("tool", sorted(CALLS))
+@pytest.mark.parametrize(
+    "tool",
+    [
+        pytest.param(
+            tool,
+            marks=pytest.mark.xfail(strict=True, reason="M6 stub: the tool story removes this"),
+        )
+        if tool in M6_STUBS
+        else tool
+        for tool in sorted(CALLS)
+    ],
+)
 async def test_control_the_unopposed_call_makes_its_one_change(
     harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, tool: str
 ) -> None:

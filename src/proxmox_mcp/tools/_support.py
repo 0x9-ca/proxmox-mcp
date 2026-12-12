@@ -34,6 +34,7 @@ __all__ = [
     "api_client",
     "build_page",
     "cached_pve_version",
+    "not_implemented",
     "tracker_for",
     "upstream_mapping",
     "upstream_records",
@@ -41,6 +42,18 @@ __all__ = [
 
 _API_ATTR: Final = "api"
 _PVE_VERSION_ATTR: Final = "pve_version"
+
+
+def not_implemented(tool: str) -> InternalError:
+    """The error a declared-but-unwritten tool raises (M6 T-153 stubs).
+
+    A stub is registered at its final tier with its final declaration, so the
+    surface goldens can be signed once (T-152 C-9), but it must do nothing: the
+    handler calls this *first* and raises the result, before it reads ``env`` and
+    so before any request. The message is a fixed literal. Each tool story
+    deletes its stub body and this call.
+    """
+    return InternalError(f"{tool} is declared but not implemented in this build.")
 
 
 def api_client(env: ToolEnv) -> ProxmoxClient:

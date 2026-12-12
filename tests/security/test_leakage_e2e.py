@@ -47,14 +47,16 @@ from mcp_types import CallToolResult, ElicitRequestParams, ElicitResult, ErrorDa
 from tests.fakes.canary import AUTH_MARKER, SecretCanary, log_record_text
 from tests.fakes.leakage import PERMISSIONS, Canaries, Poisoner, Rewrite, plant
 from tests.fakes.pve import FakePVE, Json, Raise, RawBody, Redirect, Status
-from tests.security.test_abuse_cases import CALLS, DESTRUCTIVE
+from tests.security.test_abuse_cases import CALLS, DESTRUCTIVE, M6_STUBS
 
 from proxmox_mcp import logsetup
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.config import Settings
 from proxmox_mcp.tools import REGISTRY
 
-TOOLS = sorted(spec.name for spec in REGISTRY.specs)
+# The M6 stubs refuse to run and have nothing to leak yet; each tool story removes its name
+# from `M6_STUBS`, which brings the tool into every phase below.
+TOOLS = sorted(spec.name for spec in REGISTRY.specs if spec.name not in M6_STUBS)
 APPROVE = ElicitResult(action="accept", content={"approve": True})
 
 
@@ -89,6 +91,8 @@ def _all_calls(upids: list[str], *, wait: bool) -> dict[str, dict[str, Any]]:
     calls = _read_calls(upids)
     # Deleting a guest last: later calls on it would fail for a reason that is not the test's.
     for tool, attack in sorted(CALLS.items(), key=lambda kv: kv[0] in _DELETES):
+        if tool in M6_STUBS:
+            continue
         args = dict(attack.args)
         if wait and "wait" in _params(tool):
             args.update(wait=True, timeout_s=2)
@@ -471,7 +475,7 @@ async def test_no_canary_leaks_from_any_tool_at_debug(
         await _phase_poison(run, canaries)
         sinks = _sinks(run, caplog, capfd)
         # The run really did exercise the logging and the audit paths it is meant to.
-        assert sinks["audit file"][0].count('"event":"outcome"') >= len(CALLS)
+        assert sinks["audit file"][0].count('"event":"outcome"') >= len(CALLS.keys() - M6_STUBS)
         assert sinks["log records"], "nothing was logged: the DEBUG run proves nothing"
         _assert_sieve(run, sinks, secret_canary, canaries, free_text=free_text)
     # The canary text reached the client where it is allowed (so the sieve can fail).
@@ -497,7 +501,7 @@ async def test_no_canary_leaks_when_the_audit_log_goes_to_stderr(
         await _phase_poison(run, canaries)
         sinks = _sinks(run, caplog, capfd)
         assert not run.audit_path.exists()
-        assert sinks["stderr"][0].count('"event":"outcome"') >= len(CALLS)
+        assert sinks["stderr"][0].count('"event":"outcome"') >= len(CALLS.keys() - M6_STUBS)
         _assert_sieve(run, sinks, secret_canary, canaries, free_text=True)
 
 
