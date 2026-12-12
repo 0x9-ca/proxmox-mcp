@@ -1,9 +1,33 @@
 # Team performance log (manager-owned)
 
-Each agent is reviewed after every delivery. Ratings: **A** exceeds, **B** meets,
-**C** needs improvement (written reprimand with the fix expected), **D** removed
-from the team. Rewards: harder or lead assignments, a higher effort level, first
-pick of the next task. Two C ratings in a row means replacement.
+Each agent is reviewed after every delivery.
+
+## Rating scale (revised 2026-12-12, D-22)
+
+- **Meets** is the baseline: the work is correct, honest, in scope and
+  reviewed clean after normal findings. Most deliveries are Meets.
+- **Exceeds** is rare. At most about 15 % of the ratings in a sprint (and of the
+  team over a quarter) may be Exceeds. It needs something the sprint's goal
+  depended on: a real defect nobody else would have found, a security gap
+  closed with proof, a design that removed work for others. Finishing on time,
+  being honest or being clean are Meets.
+- **Below** needs improvement: a written note with the fix expected. Two Below
+  in a row means replacement.
+- **Removed**: the agent leaves the team.
+- Rewards: harder or lead work, a higher effort level, first pick. The manager
+  rates each sprint's deliveries together so the 15 % cap is applied against the
+  whole sprint, not one task at a time.
+
+### Recalibration of M2 to M5 ratings (the old scale was too generous)
+
+Old A/B/C ratings below were given when almost every clean delivery was an A.
+Read them on the new scale as: **old A = Meets, old B = Meets (with the note
+shown), old C = Below.** Only these deliveries are re-rated **Exceeds** on the
+new scale (about 15 % of the 70 or so M3 to M5 deliveries): dev-power (T-081,
+T-082, T-098), sec-m3 (pre-review), qa-m4b (unconfirmable snapshot targets),
+qa-live (live run, five defects), dev-confirm (T-100, T-116) and sec-m4 (replay
+and forged-answer paths before code existed), plus sec-m5 (T-130, eight
+traceability gaps). New ratings use the new labels.
 
 ## Carried from M2
 - Dev and Security agents: caught and fixed real defects (SR-20, T65-1). Rating A/B.
