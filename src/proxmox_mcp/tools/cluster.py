@@ -14,7 +14,7 @@ node identifiers Proxmox returns are re-validated raw before they are returned
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal, NoReturn
 
 from pydantic import Field
 
@@ -34,6 +34,7 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
+    not_implemented,
     upstream_mapping,
     upstream_records,
 )
@@ -249,3 +250,32 @@ async def get_cluster_status(env: ToolEnv) -> ClusterStatus:
         total=page.total,
         truncated=page.truncated,
     )
+
+
+# ---------------------------------------------------------------- pve_list_cluster_resources
+# M6 stub (T-153). Declared with its final signature, tier, hints and description
+# (T-152 section 5.4) and nothing else: the body raises before any request. T-159
+# writes the body and the output models; it must not change the declaration. `type` is
+# required and is always sent (R-5); there is no per-call free-text switch (R-6).
+
+
+@REGISTRY.tool(
+    "pve_list_cluster_resources",
+    tier=Tier.READ,
+    description=(
+        "List guests, storages or nodes from the Proxmox cluster resources, one kind per call "
+        "(type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools "
+        "permitted by the server's allowlists are returned. At most 500 entries."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node"},
+)
+async def list_cluster_resources(
+    env: ToolEnv,
+    type: Literal["vm", "storage", "node"],  # noqa: A002 - the PVE query key
+    node: NodeName | None = None,
+) -> NoReturn:
+    raise not_implemented("pve_list_cluster_resources")

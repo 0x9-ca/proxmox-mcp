@@ -50,8 +50,31 @@ FORBIDDEN_SAMPLES = [
     "/nodes/{node}/qemu/{vmid}/migrate",
     "/nodes/{node}/qemu/{vmid}/mtunnel",
     "/nodes/{node}/vzdump",
-    "/nodes/{node}/qemu/{vmid}/status/suspend",
+    # M6 (T-152 C-3): only the two QEMU templates are allowed, and only as POST. LXC (CRIU)
+    # suspend and resume and every near miss stay refused for every method.
+    "/nodes/{node}/lxc/{vmid}/status/suspend",
+    "/nodes/{node}/lxc/{vmid}/status/resume",
+    "/nodes/{node}/{type}/{vmid}/status/suspend",
+    "/nodes/{node}/{type}/{vmid}/status/resume",
+    "/nodes/{node}/qemu/{vmid}/status/suspend/x",
+    "/nodes/{node}/qemu/{vmid}/status/resume/x",
+    "/nodes/{node}/qemu/{vmid}/suspend",
+    "/nodes/{node}/qemu/{vmid}/resume",
+    "/nodes/{node}/suspendall",
     "/pools/{poolid}",
+]
+
+QEMU_PAUSE_POST = [
+    "/nodes/{node}/qemu/{vmid}/status/suspend",
+    "/nodes/{node}/qemu/{vmid}/status/resume",
+]
+# M6 templates that no pattern may match, for any method that the registry uses.
+M6_ALLOWED = [
+    (Method.DELETE, "/nodes/{node}/tasks/{upid}"),
+    (Method.GET, "/nodes/{node}/qemu/{vmid}/rrddata"),
+    (Method.GET, "/nodes/{node}/lxc/{vmid}/rrddata"),
+    (Method.GET, "/nodes/{node}/qemu/{vmid}/pending"),
+    (Method.GET, "/nodes/{node}/lxc/{vmid}/pending"),
 ]
 
 
@@ -68,6 +91,76 @@ def test_no_registry_template_matches_sr19_denylist() -> None:
 @pytest.mark.parametrize("path", FORBIDDEN_SAMPLES)
 def test_denylist_catches_forbidden_paths(path: str) -> None:
     assert forbidden_matches(path), path
+
+
+@pytest.mark.parametrize("path", [p for p in FORBIDDEN_SAMPLES if "suspend" in p or "resume" in p])
+@pytest.mark.parametrize("method", list(Method))
+def test_lxc_and_near_miss_suspend_resume_stay_refused_for_every_method(
+    path: str, method: Method
+) -> None:
+    assert forbidden_matches(path, method), (method, path)
+
+
+@pytest.mark.parametrize("path", QEMU_PAUSE_POST)
+def test_qemu_suspend_and_resume_are_allowed_for_post_and_nothing_else(path: str) -> None:
+    assert forbidden_matches(path, Method.POST) == []
+    for method in (Method.GET, Method.PUT, Method.DELETE):
+        assert forbidden_matches(path, method), (method, path)
+    assert forbidden_matches(path), path  # "forbidden for at least one method"
+
+
+@pytest.mark.parametrize(("method", "path"), M6_ALLOWED)
+def test_m6_templates_match_no_denylist_pattern(method: Method, path: str) -> None:
+    assert forbidden_matches(path, method) == []
+    assert forbidden_matches(path) == []
+
+
+def test_m6_endpoints_exist_with_the_planned_shape() -> None:
+    """The seven entries of T-152 section 5.1; the golden file pins the rest."""
+    suspend = endpoint(EndpointId.QEMU_SUSPEND)
+    assert (suspend.method, suspend.tier) == (Method.POST, "lifecycle")
+    assert dict(suspend.validate_params(None)) == {"todisk": 0}  # always sent, always 0
+    assert dict(suspend.validate_params({"todisk": False})) == {"todisk": 0}
+    for bad in ({"todisk": 1}, {"todisk": True}, {"todisk": "0"}):
+        with pytest.raises(InputValidationError, match="fixed by the server"):
+            suspend.validate_params(bad)
+    for key in ("skiplock", "statestorage", "nocheck", "statefile", "force"):
+        with pytest.raises(InputValidationError, match="not allowed"):
+            suspend.validate_params({key: 1})
+    for eid in (EndpointId.QEMU_RESUME, EndpointId.TASK_STOP):
+        assert endpoint(eid).params == frozenset()
+        with pytest.raises(InputValidationError, match="not allowed"):
+            endpoint(eid).validate_params({"skiplock": 1})
+    stop = endpoint(EndpointId.TASK_STOP)
+    assert (stop.method, stop.tier, stop.template) == (
+        Method.DELETE,
+        "lifecycle",
+        "/nodes/{node}/tasks/{upid}",
+    )
+    assert stop.mutating
+
+
+@pytest.mark.parametrize("eid", [EndpointId.QEMU_RRDDATA, EndpointId.LXC_RRDDATA])
+def test_rrddata_takes_only_the_two_enums(eid: EndpointId) -> None:
+    spec = endpoint(eid)
+    assert (spec.method, spec.tier) == (Method.GET, "read")
+    assert spec.params == frozenset({"timeframe", "cf"})
+    ok = spec.validate_params({"timeframe": "week", "cf": "MAX"})
+    assert dict(ok) == {"timeframe": "week", "cf": "MAX"}
+    for bad in ("decade", "Hour", "hour ", "", 1, None):
+        with pytest.raises(InputValidationError):
+            spec.validate_params({"timeframe": bad})
+    for bad in ("MIN", "average", "AVERAGE,MAX", ""):
+        with pytest.raises(InputValidationError):
+            spec.validate_params({"cf": bad})
+    with pytest.raises(InputValidationError, match="not allowed"):
+        spec.validate_params({"ds": "cpu"})  # the free-form series of the PNG endpoint
+
+
+def test_no_registry_template_is_a_png_graph_or_a_pool_path() -> None:
+    for eid, spec in REGISTRY.items():
+        assert not spec.template.endswith("/rrd"), eid
+        assert not spec.template.startswith("/pool"), eid
 
 
 def test_access_permissions_is_the_only_access_endpoint_and_get_only() -> None:

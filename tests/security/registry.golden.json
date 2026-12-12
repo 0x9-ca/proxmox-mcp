@@ -87,6 +87,16 @@
       "template": "/nodes/{node}/lxc",
       "tier": "read"
     },
+    "lxc_pending": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/lxc/{vmid}/pending",
+      "tier": "read"
+    },
     "lxc_reboot": {
       "bounds": {},
       "method": "POST",
@@ -100,6 +110,19 @@
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/lxc/{vmid}/status/reboot",
       "tier": "lifecycle"
+    },
+    "lxc_rrddata": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "cf",
+        "timeframe"
+      ],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/lxc/{vmid}/rrddata",
+      "tier": "read"
     },
     "lxc_shutdown": {
       "bounds": {},
@@ -224,6 +247,16 @@
       "template": "/nodes/{node}/qemu",
       "tier": "read"
     },
+    "qemu_pending": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/qemu/{vmid}/pending",
+      "tier": "read"
+    },
     "qemu_reboot": {
       "bounds": {},
       "method": "POST",
@@ -237,6 +270,29 @@
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/qemu/{vmid}/status/reboot",
       "tier": "lifecycle"
+    },
+    "qemu_resume": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/qemu/{vmid}/status/resume",
+      "tier": "lifecycle"
+    },
+    "qemu_rrddata": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "cf",
+        "timeframe"
+      ],
+      "pinned": {},
+      "privilege": "VM.Audit",
+      "template": "/nodes/{node}/qemu/{vmid}/rrddata",
+      "tier": "read"
     },
     "qemu_shutdown": {
       "bounds": {},
@@ -282,6 +338,20 @@
       "pinned": {},
       "privilege": "VM.PowerMgmt",
       "template": "/nodes/{node}/qemu/{vmid}/status/stop",
+      "tier": "lifecycle"
+    },
+    "qemu_suspend": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "todisk"
+      ],
+      "pinned": {
+        "todisk": 0
+      },
+      "privilege": "VM.PowerMgmt",
+      "template": "/nodes/{node}/qemu/{vmid}/status/suspend",
       "tier": "lifecycle"
     },
     "snapshot_create": {
@@ -396,6 +466,16 @@
       "privilege": "(own tasks; Sys.Audit for all)",
       "template": "/nodes/{node}/tasks/{upid}/status",
       "tier": "read"
+    },
+    "task_stop": {
+      "bounds": {},
+      "method": "DELETE",
+      "mutating": true,
+      "params": [],
+      "pinned": {},
+      "privilege": "(own tasks; Sys.Modify for others, never granted)",
+      "template": "/nodes/{node}/tasks/{upid}",
+      "tier": "lifecycle"
     },
     "version": {
       "bounds": {},

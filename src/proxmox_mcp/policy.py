@@ -233,6 +233,11 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_get_task_status",
         "pve_get_task_log",
         "pve_wait_for_task",
+        "pve_get_vm_metrics",
+        "pve_get_container_metrics",
+        "pve_get_vm_pending",
+        "pve_get_container_pending",
+        "pve_list_cluster_resources",
         # lifecycle
         "pve_start_vm",
         "pve_stop_vm",
@@ -243,6 +248,9 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_shutdown_container",
         "pve_reboot_container",
         "pve_create_snapshot",
+        "pve_suspend_vm",
+        "pve_resume_vm",
+        "pve_stop_task",
         # destructive
         "pve_rollback_snapshot",
         "pve_delete_snapshot",

@@ -44,6 +44,7 @@ from mcp_types import CallToolResult
 from tests.fakes.harness import HarnessFactory
 from tests.fakes.pve import FakePVE, make_upid
 from tests.fixtures import hostile as h
+from tests.security.test_abuse_cases import M6_STUBS
 
 from proxmox_mcp.output import (
     FREE_TEXT_MAX,
@@ -642,7 +643,8 @@ def _groups(sc: Scenario) -> list[list[Plant]]:
 
 
 def test_every_registered_tool_has_a_scenario() -> None:
-    registered = {s.name for s in REGISTRY.specs}
+    # The M6 stubs return nothing yet; each tool story adds its scenario and leaves M6_STUBS.
+    registered = {s.name for s in REGISTRY.specs} - M6_STUBS
     assert registered - SCENARIOS.keys() == set(), "tool(s) without an untrusted-output scenario"
     assert SCENARIOS.keys() - registered == set(), "scenario(s) for tools that no longer exist"
 

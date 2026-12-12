@@ -24,7 +24,7 @@ foreign-node UPID is refused before any request is sent.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, NoReturn
 
 from pydantic import Field
 
@@ -49,7 +49,13 @@ from proxmox_mcp.task_tracker import (
     WaitSeconds,
     classify_exit_text,
 )
-from proxmox_mcp.tools._support import api_client, build_page, tracker_for, upstream_records
+from proxmox_mcp.tools._support import (
+    api_client,
+    build_page,
+    not_implemented,
+    tracker_for,
+    upstream_records,
+)
 from proxmox_mcp.validation import (
     UPID,
     VMID,
@@ -347,3 +353,30 @@ async def get_task_log(
         text_disabled=None if include else LOG_DISABLED_NOTICE,
         lines=lines if include else [],
     )
+
+
+# ---------------------------------------------------------------- pve_stop_task (M6 stub, T-153)
+# Declared with its final signature, tier, hints and description (T-152 section 5.4)
+# and nothing else: the body raises before any request. T-156 writes the body, the
+# output model and the guest-required flag; it must not change the declaration.
+
+
+@REGISTRY.tool(
+    "pve_stop_task",
+    tier=Tier.LIFECYCLE,
+    description=(
+        "Ask Proxmox to abort one running task that this server's own API token started: a "
+        "start, shutdown, reboot, suspend or resume of one guest on the given node. Tasks of "
+        "other users, tasks without a single guest, and other task types (backups, deletions, "
+        "rollbacks, snapshots) are refused. The task can still be running when this call "
+        "returns; read its status to confirm. Returns the task ID."
+    ),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},
+)
+async def stop_task(env: ToolEnv, node: NodeName, upid: UPID) -> NoReturn:
+    raise not_implemented("pve_stop_task")

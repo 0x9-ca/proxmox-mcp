@@ -68,6 +68,91 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Get recent CPU, memory, disk and network figures of one LXC container from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cf": {
+            "default": "AVERAGE",
+            "enum": [
+              "AVERAGE",
+              "MAX"
+            ],
+            "title": "Cf",
+            "type": "string"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "hour",
+            "enum": [
+              "hour",
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_container_metricsArguments",
+        "type": "object"
+      },
+      "name": "pve_get_container_metrics"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the settings of one LXC container that have a change waiting for a restart, with the current and the pending value. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments (raw lxc.* keys and environment values) are never returned. The description is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_container_pendingArguments",
+        "type": "object"
+      },
+      "name": "pve_get_container_pending"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Get the current runtime status of one LXC container: power state, CPU, memory, swap, disk and network counters, and uptime.",
       "inputSchema": {
         "additionalProperties": false,
@@ -233,6 +318,91 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cf": {
+            "default": "AVERAGE",
+            "enum": [
+              "AVERAGE",
+              "MAX"
+            ],
+            "title": "Cf",
+            "type": "string"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "hour",
+            "enum": [
+              "hour",
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_vm_metricsArguments",
+        "type": "object"
+      },
+      "name": "pve_get_vm_metrics"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the settings of one QEMU virtual machine that have a change waiting for a restart, with the current and the pending value. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments are never returned. The description is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_vm_pendingArguments",
+        "type": "object"
+      },
+      "name": "pve_get_vm_pending"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Get the current runtime status of one QEMU virtual machine: power state, CPU, memory, disk and network counters, and uptime.",
       "inputSchema": {
         "additionalProperties": false,
@@ -257,6 +427,48 @@
         "type": "object"
       },
       "name": "pve_get_vm_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List guests, storages or nodes from the Proxmox cluster resources, one kind per call (type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools permitted by the server's allowlists are returned. At most 500 entries.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "anyOf": [
+              {
+                "maxLength": 63,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node"
+          },
+          "type": {
+            "enum": [
+              "vm",
+              "storage",
+              "node"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "list_cluster_resourcesArguments",
+        "type": "object"
+      },
+      "name": "pve_list_cluster_resources"
     },
     {
       "annotations": {

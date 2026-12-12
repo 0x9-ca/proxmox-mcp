@@ -32,6 +32,7 @@ VALUES: dict[str, Any] = {
     "storage": "local",
     "start": 0,
     "limit": 10,
+    "type": "vm",  # pve_list_cluster_resources
     "upid": make_upid("pve1", "qmstart", "100"),
 }
 SPECS = pytest.mark.parametrize("spec", REGISTRY.specs, ids=lambda s: s.name)

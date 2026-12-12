@@ -134,6 +134,7 @@ _NEVER_PARAM_KEYS = frozenset(
         "skiplock", "force", "revert", "hookscript", "args", "protection", "lock",
         "unprivileged", "vmstate", "keepActive", "migratedfrom", "stateuri",
         "hostname", "nameserver", "searchdomain", "download",
+        "statestorage", "nocheck",
     }
 )  # fmt: skip
 _FORBIDDEN_SEGMENTS = (
@@ -145,11 +146,32 @@ _FORBIDDEN_SEGMENTS = (
     "/wakeonlan",
 )  # fmt: skip
 # Keys whose value the registry must pin wherever they are allowed (E-2).
-_MUST_PIN = {"purge": 0, "destroy-unreferenced-disks": 0, "forceStop": 0}
+_MUST_PIN = {"purge": 0, "destroy-unreferenced-disks": 0, "forceStop": 0, "todisk": 0}
 # Keys pinned only on specific endpoints: `start` means "start the guest after
 # rollback" on snapshot_rollback, but it is a pagination offset on task_list/task_log.
 _MUST_PIN_ON = {"snapshot_rollback": {"start": 0}}
 _TIERS = ("read", "lifecycle", "destructive")
+
+# M6 (T-152 section 5): the one DELETE below the destructive tier. The exemption names the
+# entry, the exact template and the tier, so it cannot be widened by accident (K-1, C-4).
+_DELETE_BELOW_DESTRUCTIVE = ("task_stop", "/nodes/{node}/tasks/{upid}", "lifecycle")
+# The only templates that may contain /status/suspend or /status/resume, and only as POST (S-2).
+_QEMU_PAUSE_TEMPLATES = frozenset(
+    {
+        "/nodes/{node}/qemu/{vmid}/status/suspend",
+        "/nodes/{node}/qemu/{vmid}/status/resume",
+    }
+)
+# The exact parameters of the seven M6 entries (T-152 section 5.1); a new key needs a review.
+_M6_PARAMS = {
+    "qemu_suspend": {"todisk"},
+    "qemu_resume": set(),
+    "task_stop": set(),
+    "qemu_rrddata": {"timeframe", "cf"},
+    "lxc_rrddata": {"timeframe", "cf"},
+    "qemu_pending": set(),
+    "lxc_pending": set(),
+}
 
 
 def _golden_entries() -> dict[str, Any]:
@@ -173,8 +195,29 @@ def test_golden_file_invariants() -> None:
             problems.append(f"{name}: unknown tier {tier!r}")
         if (method == "GET") != (tier == "read"):
             problems.append(f"{name}: read tier must be exactly the GET endpoints")
-        if method == "DELETE" and tier != "destructive":
+        if (
+            method == "DELETE"
+            and tier != "destructive"
+            and (name, template, tier) != _DELETE_BELOW_DESTRUCTIVE
+        ):
             problems.append(f"{name}: DELETE must be destructive tier")
+        if (name, template) == _DELETE_BELOW_DESTRUCTIVE[:2] and (method, tier) != (
+            "DELETE",
+            _DELETE_BELOW_DESTRUCTIVE[2],
+        ):
+            problems.append(f"{name}: the task_stop exemption is for DELETE at lifecycle only")
+        if "/tasks/" in template and method != "GET" and name != _DELETE_BELOW_DESTRUCTIVE[0]:
+            problems.append(f"{name}: no write under /tasks/ except task_stop")
+        if ("/status/suspend" in template or "/status/resume" in template) and (
+            template not in _QEMU_PAUSE_TEMPLATES or method != "POST"
+        ):
+            problems.append(f"{name}: suspend and resume are the two QEMU templates, POST only")
+        if template.endswith("/rrd"):
+            problems.append(f"{name}: the /rrd graph endpoint (free-form ds) is not allowed")
+        if template.startswith(("/pools", "/pool")):
+            problems.append(f"{name}: the server never uses /pools (SR-41)")
+        if name in _M6_PARAMS and params != _M6_PARAMS[name]:
+            problems.append(f"{name}: params {sorted(params)} != {sorted(_M6_PARAMS[name])}")
         if template.startswith("/access") and (
             template != "/access/permissions" or method != "GET"
         ):

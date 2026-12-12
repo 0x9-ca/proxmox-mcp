@@ -65,6 +65,24 @@ FREE_TEXT_NAMES = frozenset(
 )  # fmt: skip
 
 
+# M6 (T-153, T-152 C-9): six tools are registered as stubs whose output models are written by
+# their own stories (T-156 stop task, T-157 metrics, T-158 pending, T-159 cluster resources),
+# in the order T-157, T-158, T-159, T-156. Until then they are absent from the golden and
+# from every check below. Each story deletes its names from this set in the same change that
+# writes the model and regenerates its entries; `test_tools_without_a_model_are_the_m6_stubs`
+# fails the moment a tool here has a model, or a tool without a model is not listed.
+NO_MODEL_YET = frozenset(
+    {
+        "pve_stop_task",
+        "pve_get_vm_metrics",
+        "pve_get_container_metrics",
+        "pve_get_vm_pending",
+        "pve_get_container_pending",
+        "pve_list_cluster_resources",
+    }
+)
+
+
 # ------------------------------------------------------------ current schemas
 def _return_type(name: str) -> type[ToolOutput]:
     spec = REGISTRY.get(name)
@@ -78,7 +96,11 @@ def _return_type(name: str) -> type[ToolOutput]:
 
 
 def _current() -> dict[str, Any]:
-    tools = {s.name: _return_type(s.name).model_json_schema() for s in REGISTRY.specs}
+    tools = {
+        s.name: _return_type(s.name).model_json_schema()
+        for s in REGISTRY.specs
+        if s.name not in NO_MODEL_YET
+    }
     return {"format": FORMAT_VERSION, "tools": dict(sorted(tools.items()))}
 
 
@@ -128,7 +150,7 @@ def test_output_models_match_golden() -> None:
 
 
 def test_every_registered_tool_has_a_golden_entry_and_vice_versa() -> None:
-    registered = {s.name for s in REGISTRY.specs}
+    registered = {s.name for s in REGISTRY.specs} - NO_MODEL_YET
     golden = set(_golden_tools())
     assert registered, "no tools registered"
     missing = sorted(registered - golden)
@@ -138,6 +160,26 @@ def test_every_registered_tool_has_a_golden_entry_and_vice_versa() -> None:
     # Every registered tool must also resolve to an annotated ToolOutput return type.
     for name in registered:
         _return_type(name)
+
+
+def _has_model(name: str) -> bool:
+    spec = REGISTRY.get(name)
+    assert spec is not None, f"{name}: not registered"
+    ret = typing.get_type_hints(spec.handler).get("return")
+    return isinstance(ret, type) and issubclass(ret, ToolOutput)
+
+
+def test_tools_without_a_model_are_the_m6_stubs() -> None:
+    """The NO_MODEL_YET escape hatch cannot outlive the stub it was made for (T-152 C-9)."""
+    registered = {s.name for s in REGISTRY.specs}
+    assert registered >= NO_MODEL_YET
+    with_model = sorted(n for n in NO_MODEL_YET if _has_model(n))
+    assert not with_model, (
+        f"{with_model} now have an output model: remove them from NO_MODEL_YET and "
+        "regenerate their golden entries (Security sign-off)"
+    )
+    without = sorted(n for n in registered - NO_MODEL_YET if not _has_model(n))
+    assert not without, f"{without} have no ToolOutput return type and are not listed here"
 
 
 def test_golden_is_canonical_and_deterministic() -> None:

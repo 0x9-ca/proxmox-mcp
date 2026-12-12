@@ -114,6 +114,8 @@ HINT_EXCEPTIONS: dict[str, dict[str, bool]] = {
     "pve_reboot_vm": {"idempotentHint": False},
     "pve_reboot_container": {"idempotentHint": False},
     "pve_create_snapshot": {"idempotentHint": False},
+    # M6, SR-42 / K-1: an abort is a lifecycle tool that clients still confirm.
+    "pve_stop_task": {"destructiveHint": True},
 }
 
 
@@ -139,6 +141,15 @@ TOOL_TIER: dict[str, str] = {
     "pve_get_task_status": "read",
     "pve_get_task_log": "read",
     "pve_wait_for_task": "read",
+    # M6 (T-152 section 5.4)
+    "pve_get_vm_metrics": "read",
+    "pve_get_container_metrics": "read",
+    "pve_get_vm_pending": "read",
+    "pve_get_container_pending": "read",
+    "pve_list_cluster_resources": "read",
+    "pve_suspend_vm": "lifecycle",
+    "pve_resume_vm": "lifecycle",
+    "pve_stop_task": "lifecycle",
     "pve_start_vm": "lifecycle",
     "pve_shutdown_vm": "lifecycle",
     "pve_stop_vm": "lifecycle",
@@ -163,6 +174,7 @@ ABOVE_READ_TOOLS = frozenset(
         "pve_reboot_container", "pve_create_snapshot", "pve_rollback_snapshot",
         "pve_delete_snapshot", "pve_update_vm_config", "pve_update_container_config",
         "pve_delete_vm", "pve_delete_container",
+        "pve_suspend_vm", "pve_resume_vm", "pve_stop_task",
     }
 )  # fmt: skip
 
@@ -386,6 +398,73 @@ def test_golden_annotations_match_expectation_table(tier: str) -> None:
             if got.get(hint) is not value
         )
     assert not problems, "\n".join(problems)
+
+
+# M6 (T-152 C-8, R-6, P-3): what a tool may never take as an argument. Pools are operator
+# configuration (SR-41), free text is switched in configuration (SR-24), no tool takes a
+# list (SR-18) and no tool has a catch-all or override flag.
+_NEVER_PROPERTIES = frozenset({"include_untrusted_text", "pool", "pools", "all", "force"})
+
+
+def _surface_problems(tools: list[dict[str, Any]]) -> list[str]:
+    problems: list[str] = []
+    for tool in tools:
+        schema = tool["inputSchema"]
+        defs = schema.get("$defs", {})
+        for name, prop in schema.get("properties", {}).items():
+            if name in _NEVER_PROPERTIES:
+                problems.append(f"{tool['name']}: takes the argument {name!r}")
+            if _array_like(prop, defs):
+                problems.append(f"{tool['name']}: argument {name!r} admits a list or object")
+    return problems
+
+
+def _array_like(prop: dict[str, Any], defs: dict[str, Any]) -> bool:
+    """True if the property schema admits an array or an object (following refs and combinators)."""
+    if "$ref" in prop:
+        return _array_like(defs[prop["$ref"].rsplit("/", 1)[1]], defs)
+    if prop.get("type") in ("array", "object") or "items" in prop or "properties" in prop:
+        return True
+    return any(
+        _array_like(member, defs)
+        for combinator in ("anyOf", "oneOf", "allOf")
+        for member in prop.get(combinator, [])
+    )
+
+
+@pytest.mark.parametrize("tier", sorted(GOLDENS))
+def test_golden_no_tool_takes_a_pool_a_list_or_a_free_text_switch(tier: str) -> None:
+    """On the golden: regenerating it cannot approve such an argument (T-152 C-8)."""
+    problems = _surface_problems(_golden(tier)["tools"])
+    assert not problems, "\n".join(problems)
+
+
+async def test_live_no_tool_takes_a_pool_a_list_or_a_free_text_switch(
+    secret_canary: SecretCanary,
+) -> None:
+    async with _running(secret_canary, "destructive") as started:
+        tools = (await _capture(started))["tools"]
+    assert len(tools) >= 40
+    problems = _surface_problems(tools)
+    assert not problems, "\n".join(problems)
+
+
+def test_the_surface_check_can_fail() -> None:
+    """The sweep above is not vacuous: each kind of bad argument is found."""
+    base: dict[str, Any] = {"type": "object", "properties": {"node": {"type": "string"}}}
+    assert _surface_problems([{"name": "t", "inputSchema": base}]) == []
+    for bad in (
+        {"include_untrusted_text": {"type": "boolean"}},
+        {"pool": {"type": "string"}},
+        {"pools": {"type": "string"}},
+        {"all": {"type": "boolean"}},
+        {"force": {"type": "boolean"}},
+        {"ids": {"type": "array", "items": {"type": "integer"}}},
+        {"x": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/L"}]}},
+    ):
+        schema = {**base, "properties": {**base["properties"], **bad}}
+        schema["$defs"] = {"L": {"type": "array", "items": {"type": "string"}}}
+        assert _surface_problems([{"name": "t", "inputSchema": schema}]), bad
 
 
 def test_golden_capabilities_are_fixed_and_without_sampling() -> None:
