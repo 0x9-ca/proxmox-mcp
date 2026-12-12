@@ -113,6 +113,16 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
 - **T-CD-3 (EoP):** Generic passthrough lets the LLM reach `/access`, `/nodes/*/execute`, `/nodes/*/termproxy`.
   - No passthrough, no exec/console (charter, SR-19). Endpoint registry is a static allowlist of (method, path template) (SR-05).
 
+- **T-POOL-1 (EoP, M6):** pool membership is changed (by someone with `Pool.Allocate`) between the allowlist check and the request, or while a human is asked to confirm a destructive call, so the server acts on a guest that is no longer in the pool it is restricted to. Also: a list or lookup that cannot show a guest's pool is treated as "allowed".
+  - Pool of a guest is read from `GET /cluster/resources` on every check and never cached; any failure to show membership refuses (fail closed); mutating calls check again after the confirmation and before the request; list helpers raise instead of skipping the pool when they have no pool source (SR-41).
+  - Residual: a few milliseconds between the re-check and the request. Only a Proxmox user with `Pool.Allocate` can change membership, never the model (all `/pools` writes are denylisted). With guest privileges granted on the pool path (SR-35), Proxmox refuses the token for a guest that has left the pool; the start-up check warns when the ACL is broader (SR-41, SHOULD).
+- **T-TASK-1 (EoP, M6):** the model aborts a task it should not: another user's task, a node-level task (apt update, start all), a snapshot, rollback or delete half way, or a task of a guest outside the allowlist.
+  - UPID validated, node must match, task must name one allowed guest, exact list of eight start/shutdown/reboot/suspend/resume types, the UPID user must be the token's own, lock on the guest, zero requests on any refusal (SR-42). Proxmox's own rule (another user's task needs `Sys.Modify`, never granted) is the backstop.
+  - Residual: aborting a start, shutdown or reboot can leave the guest running, stopped or half started; it is readable with the status tools and fixable with the lifecycle tools.
+- **T-PWR-1 (Info/DoS, M6):** suspend written to storage (`todisk=1`) would put guest RAM, with keys and secrets, in a file on possibly shared storage; resume of a guest in a migration or snapshot state could cause two running copies.
+  - `todisk` pinned to 0, `statestorage`, `skiplock` and `nocheck` never sent, VM only, Proxmox's lock check is the guard for resume (SR-09, SR-35).
+  - Residual: a paused guest drops its network connections; this is the same class as a shutdown or reboot at the `lifecycle` tier.
+
 ### 5.3 SSRF and path traversal in URL construction (T1, T2)
 
 - **T-URL-1 (EoP/Info):** Input like `node="pve1/../../access/users"`, `vmid="100?foo"`, `%2e%2e`, `\`, unicode dot look-alikes, or absolute URLs reaching a different host.

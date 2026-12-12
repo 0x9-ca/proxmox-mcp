@@ -98,7 +98,11 @@ are built from an explicit field mapping per tool, never by dumping the model.
 Flags `skiplock`, `force`, `purge`, `destroy-unreferenced-disks`, `forceStop`,
 `timeout` overrides and `vmstate` are hard-coded per tool (secure value) or not
 sent, unless a tool explicitly exposes them at the `destructive` tier with
-security sign-off.
+security sign-off. (M6, T-152) Suspend sends `todisk=0` only (pinned): the VM
+state is never written to storage, so `statestorage` and `stateuri` are never sent
+and the extra `skiplock` and `nocheck` options of suspend and resume are not
+parameters. The registry golden test lists `statestorage` and `nocheck` as never-allowed
+keys and `todisk` as must-pin (value 0).
 - Rationale: T-URL-3 (parameter smuggling); a caller that believes an ignored
   argument (`dry_run`, a misspelt option) took effect must not cause a change.
 - Verify, for every registered tool, through a real MCP client session:
@@ -132,19 +136,26 @@ request (defense in depth against registration bugs).
 If `allowed_nodes` and/or `allowed_vmids` (ints and inclusive ranges) are
 configured, every tool that targets a node/VMID MUST reject out-of-list targets
 before any request to that target. For tools taking a VMID without a node, the
-resolved node must also be allowed.
+resolved node must also be allowed. (M6, T-152) With `allowed_pools` set (SR-41)
+a guest must also be in one of the listed pools: the allowlists are an
+intersection, and a guest that cannot be shown to pass every configured list is
+refused.
 - Rationale: T-CD-1, T-PI-1 (limits blast radius of injection).
 - Verify: allowlist `{100-109}`; call each targeted tool with 110 → error, zero requests to the VM path; with 105 on a disallowed node (resolved via mocked `/cluster/resources`) → error.
 
 ### SR-13 Allowlists filter read output
 List/summary tools MUST drop items outside the allowlists before returning
-(nodes, VMs, CTs, tasks whose UPID node/ID is outside the list).
+(nodes, VMs, CTs, tasks whose UPID node/ID is outside the list). (M6, T-152) The
+pool allowlist (SR-41) applies to every list row that belongs to a guest; a helper
+that is given guest-bound rows and no pool source while `allowed_pools` is set MUST
+raise, not skip.
 - Rationale: T-CD-1 (agent shouldn't see — and thus target — out-of-scope resources); A4.
 - Verify: mock `/cluster/resources` with VMs 100, 200; allowlist 100; assert output contains only 100 and the reported count reflects filtering.
 
 ### SR-14 Tier and allowlist are startup-only
-Tier and allowlists are read once at startup; there is no tool or runtime path
-that changes them.
+Tier and allowlists (nodes, VMIDs and, from M6, pools) are read once at startup; there
+is no tool or runtime path that changes them. The configured list is fixed; which
+guest is in a pool is not (SR-41).
 - Rationale: T-CD-1, T-MCP-3.
 - Verify: assert the config object is frozen (`model_config = ConfigDict(frozen=True)`), and that no registered tool name/description refers to config mutation (golden list from SR-10).
 
@@ -210,6 +221,9 @@ Mutating calls are limited (default: 10/minute, 100/session, configurable;
 
 ### SR-18 Single-target mutations
 No mutating tool accepts lists, wildcards, "all", pools or tags as a target in v1.
+(M6, T-152) `allowed_pools` (SR-41) is server configuration that narrows the guests a
+single-target tool may act on; no tool takes a pool as an argument, and
+`pve_stop_task` (SR-42) names one task of one guest.
 - Rationale: T-CD-2.
 - Verify: schema test asserting every mutating tool's target parameters are scalar (`node: str`, `vmid: int`).
 
@@ -259,6 +273,8 @@ data — are excluded from tool output unless `include_untrusted_text: true` is
 set in config. Even then they are only in the labelled container (SR-25).
 Names and tags are always included (sanitized) because they are needed for
 identification.
+Whether free text is returned is decided by the operator's configuration only; no
+tool argument may switch it on (M6, T-152).
 Task exit text (`exitstatus`, the task list `status`) is shown only as `OK`,
 `WARNINGS: <n>` or `error`; the raw text is free text (review T-090-prereview
 section 1).
@@ -349,6 +365,10 @@ T-090-prereview G-7), and neither is a `requestState` the SDK rejects (accepted,
 T-113-prereview E-13). A call refused because its argument names were never
 checked (SDK fault, SR-09) is logged as a security event, not audited (review
 T-090). An `attempt` with no `outcome` means the request may have been sent.
+(M6, T-152) A task ID (UPID) given as an argument is recorded as text in `args.upid`
+on every record, and the `target` names the guest it belongs to; for
+`pve_stop_task` the `upid` field is the task being aborted, and `success` means
+Proxmox accepted the request, not that the task has ended.
 Destination: stderr, or the file named by `audit_log_path` when set (both is
 allowed), file created `0o600` with `O_APPEND`. No secrets, no Proxmox free
 text, no configuration values, never the `confirm` string.
@@ -412,7 +432,16 @@ Rules:
   node allowlist applies to both paths. A 403 on the second request is returned as
   `permission_denied`. No new endpoint and no new privilege were added; the
   registry golden is unchanged.
-- `Pool.Audit` is optional; no v1 tool needs it.
+- `Pool.Audit` is optional; no v1 tool needs it. (M6, T-152) That stays true with
+  `allowed_pools`: the pool of a guest is read from `GET /cluster/resources`, never
+  from `/pools`, which needs `Pool.Audit` and returns pool comments. M6 adds no
+  privilege: suspend with `todisk=0`, resume and a task the token started itself need
+  only `VM.PowerMgmt` (or none); `rrddata`, `pending` and cluster resources need
+  `VM.Audit`. `Datastore.AllocateSpace`, which `todisk=1` would need, and `Sys.Modify`,
+  which stopping another user's task would need, stay on the never-grant list. Grant
+  the guest roles on `/pool/<pool>` and not on `/` or `/vms`: when a guest leaves the
+  pool, Proxmox then refuses the token and the pool allowlist is a second control, not
+  the only one (SR-41).
 - `VM.Snapshot` alone already permits snapshot deletion and rollback in PVE.
   The `lifecycle` boundary for those actions is therefore enforced by the
   server only (accepted in D-01.3). Operators who don't accept that can leave
@@ -548,3 +577,116 @@ GitHub Actions pinned to commit SHAs; `permissions:` least-privilege
 forks; releases via PyPI Trusted Publishing with build provenance/attestations.
 - Rationale: T-SC-2.
 - Verify: lint workflows with `zizmor` or equivalent in CI; review checklist item.
+
+## L. Operations scope (M6, v1.1)
+
+### SR-41 Pool-scoped allowlist (`allowed_pools`)
+`allowed_pools` is an optional list of pool IDs (SR-07), set in the config file or
+`PROXMOX_MCP_ALLOWED_POOLS` (comma-separated). Unset: no pool restriction. An empty
+list, an entry that is not a valid pool ID, or more entries than the other allowlists
+allow, is a start-up error. The value is fixed at start-up (SR-14).
+
+1. **Semantics.** A guest (QEMU or LXC) is in scope only if every configured list
+   admits it: `allowed_nodes`, `allowed_vmids` and `allowed_pools` are an
+   **intersection**; inside `allowed_pools` any listed pool admits. A pool name is
+   compared for exact equality (case-sensitive, no prefix, no substring, no parent of a
+   nested pool `a/b`) after the raw value passed the pool ID rule (SR-06, no
+   normalising). Pool scoping applies to guests and guest-derived data only; node and
+   storage data are governed by `allowed_nodes`.
+2. **Source and freshness.** The pool of a guest is the `pool` field of its row in
+   `GET /cluster/resources?type=vm`, read during the tool call. `/pools` is not used and
+   `Pool.Audit` is not needed. Nothing that outlives the tool call is kept: no cache, TTL
+   or memo of a guest, a pool or a VMID-to-pool map, on any object. A per-call
+   snapshot may serve every check and filter of that one call.
+3. **Fail closed.** If membership cannot be shown, the call is refused and no request
+   goes to the guest's path: the lookup failed for any reason, there is no row or more
+   than one row for the VMID, the row has no pool, the pool value is not a valid pool
+   ID or is not listed, or (SHOULD) the node of the row differs from the `node`
+   argument. A guest that does not appear is answered like an out-of-scope guest
+   (`target_not_allowed`), so the answer does not reveal what exists outside the scope.
+   Messages, logs and audit records never contain a guest's pool or the configured
+   pool names; `pve_server_status` and the start-up summary show only the number of pools.
+4. **Every guest path.** Every tool that targets a guest (a `vmid` target or a guest
+   named by a task ID) is checked before any request to the guest (SR-12); a task ID
+   that names no single guest is refused when pools are set. Every list that contains
+   guest-bound rows drops rows outside the scope before the cap, and `total` reflects
+   the filtering (SR-13). A list helper given guest-bound rows without a pool source
+   while `allowed_pools` is set raises instead of skipping the check. A hand-kept
+   table assigns every registered tool one of: guest target, guest list, not
+   guest-bound; a test fails if the table and the registry differ.
+5. **Race.** Pool membership can change at any time. A mutating call checks it again
+   with a **new** snapshot after the last step that can wait (guard, confirmation)
+   and before the audit `attempt`; a failure is `denied` and nothing is sent to the
+   guest. The window between that check and the request is accepted residual: only a
+   Proxmox user with `Pool.Allocate` can change membership, never the model, and with
+   guest privileges granted on the pool path (SR-35) Proxmox itself refuses a guest that
+   has left the pool.
+6. **Token ACL (SHOULD).** When `allowed_pools` is set, the start-up check (SR-37)
+   warns if guest privileges (`VM.*`) are granted on `/`, `/vms`, `/vms/<id>` or on a
+   pool that is not listed, because then the allowlist is the only control.
+- Rationale: T-CD-1, T-PI-1; PLAN section 5 (no caching). A pool is the unit of
+  delegation in Proxmox, so it is the natural unit to restrict the server to.
+- Verify: with a fake PVE whose `/cluster/resources` the test can change between calls:
+  (a) guests 100 (pool `a`), 101 (pool `b`), 102 (no pool), 103 (pool `a/x`), 104 (pool
+  `A`), 105 (pool `a2`), a hostile pool string; `allowed_pools = ["a"]` admits only 100
+  through every tool of the table in item 4 and sends zero requests to the others'
+  paths; (b) intersection: `allowed_vmids = 100-101` with `["b"]` admits only 101;
+  `allowed_nodes` excludes 100's node: refused; (c) the pool is changed between two
+  calls: the second call follows the change, with the request count showing a new
+  read each time; (d) the pool is changed after a destructive call's confirmation:
+  nothing is sent; (e) `/cluster/resources` answers 500, 403, a timeout, an oversized
+  body, malformed JSON and duplicate VMID rows: each is a refusal with no request
+  to the guest and the fixed message with no pool name (canary pool name absent from the
+  result, audit file and stderr); (f) a list helper called with guest rows and no pool
+  source raises; (g) config: empty list, `a/b`, a 65-character name, `..` fail
+  start-up; the env form parses; `pve_server_status` shows a count; (h) a task ID with
+  no guest is refused or dropped under `allowed_pools` alone. Mutation proofs: remove
+  the check, loosen the comparison, treat a missing pool or a failed lookup as allowed,
+  add a cache, remove the re-check, use union: each fails a named test.
+
+### SR-42 Stop-task scope (`pve_stop_task`)
+`pve_stop_task(node, upid)` aborts one running Proxmox task. It is a `lifecycle` tool
+(`destructiveHint=true`, no elicitation, like `pve_stop_vm`) and the only registry
+endpoint below `destructive` that uses `DELETE`.
+
+1. **Request.** Exactly one `DELETE /nodes/{node}/tasks/{upid}`, no query, no body, no
+   retry. The response body is ignored and never returned. The tool has no
+   other parameter and does not wait.
+2. **Task.** The UPID is validated (SR-07) before any request, is at most 256
+   characters, and its node equals the `node` argument. Its `id` names exactly one valid
+   guest VMID; a node-level, multi-guest or non-numeric task is refused **whether or not
+   an allowlist is set**. Its type is exactly one of `qmstart`, `qmshutdown`, `qmreboot`,
+   `qmsuspend`, `qmresume`, `vzstart`, `vzshutdown`, `vzreboot`; every other type,
+   including an unknown one, is refused (no prefix matching). Changing the list needs a
+   Security review.
+3. **Owner.** The UPID `user` equals the configured `token_id` exactly. Proxmox applies
+   the same rule (another user's task needs `Sys.Modify`, SR-35 never grants it); a 403
+   from Proxmox is returned as `permission_denied`.
+4. **Scope.** The node (SR-12), the VMID of the task's guest (SR-12) and, with pools
+   set, the guest's pool (SR-41, including the re-check before the request) must all
+   admit it. These refusals happen before the rate limiter and send no request.
+5. **Lock.** The per-guest mutation lock (SR-18, T-084) is taken on the VMID of the
+   task's guest, the same key the guest's other mutating tools use, not on the node.
+6. **Audit and result.** The `attempt` and `outcome` records carry the UPID of the
+   aborted task and the guest (SR-31). The result says a stop was requested, never that
+   the task stopped. A timeout, a lost connection, a 5xx or an unreadable answer is
+   `outcome_unknown: true` (SR-22), never a success.
+- Rationale: T-CD-1, T-CD-2, T-REP-1. Aborting the wrong task can leave a guest with a
+  half-finished snapshot, rollback or deletion; the allowed types are only those whose
+  interruption leaves a state the operator can read and change with another lifecycle
+  tool.
+- Verify: tool declared at `lifecycle`, absent at `read`, `tier_not_enabled` when
+  called directly; for each of: a UPID of another node, a node-level task (empty id,
+  service name, `100,101`, number out of range), every type of the refusal list and
+  an unknown type, a user other than the token (other token of the same user, other
+  case, `root@pam`), a 257-character UPID, a guest outside the node, VMID or pool
+  allowlist: the request recorder shows **zero** requests to the task path and a
+  mutating tool writes one `denied` record without using rate quota; for each allowed
+  type a valid UPID of the token sends exactly one `DELETE` with no query or body; a
+  concurrent mutation of the same guest is refused by the lock and a stop-task of a
+  second guest on the same node is not; the audit file has the UPID text in `args.upid`
+  and in `upid`; a 403 is `permission_denied`; a timeout is `outcome_unknown` and is not
+  retried; the result never contains the word stopped; the registry golden invariant
+  allows `DELETE` below `destructive` for `task_stop` only. Mutation proofs: widen or
+  prefix-match the type list, drop the owner, node or guest check, lock on the node,
+  retry the DELETE, report success on a timeout, drop the UPID from the audit record.
