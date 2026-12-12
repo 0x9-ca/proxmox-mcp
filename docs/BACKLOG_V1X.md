@@ -120,7 +120,7 @@ New tools: `pve_get_vm_metrics`, `pve_get_container_metrics`, `pve_get_vm_pendin
 | T-156 | **[G] Stop a running task.** As an operator, I want to abort one stuck guest task, so that a hung start or shutdown does not block the guest. | P1 | 5 | lifecycle | SR-07, SR-12, SR-18, SR-31, NEW SR-B | T-153, T-154 | dev |
 | T-157 | **[G] Guest metrics (rrddata).** As an operator, I want recent CPU, memory, disk and network figures for a VM or container, so that I can judge load without a monitoring system. | P1 | 3 | read | SR-12, SR-25, SR-29 | T-153 | dev |
 | T-158 | **[G] Pending config changes.** As an operator, I want to see config changes that need a restart, so that I know why a guest differs from its saved config. | P1 | 3 | read | SR-23, SR-24, SR-25 | T-153 | dev |
-| T-159 | **[G] Cluster resources listing.** As an operator, I want one filtered inventory of guests, storage and nodes, so that I do not call five list tools. | P1 | 3 | read | SR-13, SR-25, SR-29 | T-153, T-154 | dev |
+| T-159 | **[G] Cluster resources listing.** As an operator, I want one filtered inventory of guests, storage and nodes, so that I do not call five list tools. | P1 | 3 | read | SR-12, SR-13, SR-25, SR-29 | T-153, T-154 | dev |
 | T-160 | **QA: pools and read tools.** As QA, I verify pool allowlists and the five read tools against the hostile corpus and the fake PVE. | P0 | 5 | - | SR-12, SR-13, SR-23-25, SR-29, NEW SR-A | T-154, T-157, T-158, T-159 | qa |
 | T-161 | **QA: lifecycle additions.** As QA, I verify suspend, resume and task stop (tiers, allowlists, locks, audit, foreign UPIDs). | P0 | 3 | - | SR-10, SR-11, SR-12, SR-18, SR-31, NEW SR-B | T-155, T-156 | qa |
 | T-162 | **Live lab check of M6.** As QA, I run M6 against the lab PVE 9 node: pool resolution, suspend/resume on a QEMU guest, stop of a real task, and the new read tools under a real read token. | P1 | 2 | - | SR-35 | T-160, T-161 | qa |
@@ -168,8 +168,33 @@ AC (compact; QA expands each into tests):
 - **T-160/T-161:** the SR-12/13 verify cases for pools; a pool-membership change between
   two calls; hostile pool names; each new tool in the tier matrix, the MCP surface test and
   the output-model golden; request recorder shows zero requests to out-of-scope targets.
-- **T-162:** results appended to `TEST_REPORT.md`; `pve_suspend_vm` on a running QEMU guest
-  and resume; stop of a long task; findings filed, not fixed in-story.
+- **T-162:** preconditions (PO-confirmed): lab node `pve` at 192.168.17.1; tokens read from
+  `/home/matt/mcp-lab-secrets` by path only; only guests 9100-9199; a read-role and a
+  lifecycle-role token; a pool containing one running QEMU guest and a second guest outside
+  it; one long-running guest task available to stop. Nothing runs against the lab before
+  this story. Checks, each recorded pass/fail in `TEST_REPORT.md` with the tool call, the
+  request count and the audit record: (1) `allowed_pools` set: in-pool guest allowed,
+  out-of-pool guest refused with zero requests to it, guest moved in and out of the pool
+  takes effect on the next call, no-pool guest refused; (2) `pve_suspend_vm` then
+  `pve_resume_vm` on a running QEMU guest, guest state confirmed, LXC offered no tool;
+  (3) `pve_stop_task` stops a real stoppable task, refuses a foreign-node UPID, a
+  node-level task and an unlisted type, and reports what a token without `Sys.Modify`
+  gets; (4) each of the five read tools returns data under the read token, with the
+  `pve_get_*_pending` output carrying no secret key and `pve_list_cluster_resources`
+  showing only in-allowlist entries; (5) UPID VMID extraction checked for every type in
+  the stoppable list. Pass: all five groups pass or each failure is filed as a finding
+  with severity; no fix in-story; the PO decides on any T-156 change. Lab guests outside
+  9100-9199 untouched; no secret in the report.
+- **T-163:** files: `TOOLS.md`, `CONFIGURATION.md`, `PROXMOX_SETUP.md`, `CHANGELOG.md`, plus
+  tool counts wherever they appear (`README.md`, `SECURITY.md`, `PLAN.md` references).
+  Content: `allowed_pools` (file/env, intersection with node and VMID lists, resolved on
+  every call, refused when unresolvable); the eight new tools with tier, arguments and
+  limits; the LXC suspend limit and `todisk` pinned 0 stated in `TOOLS.md`; the stoppable
+  task-type list and the refusal of node-level tasks; any new permission noted in
+  `PROXMOX_SETUP.md` (or "none"); CHANGELOG 1.1.0 entry. Pass: totals read 40 / 22 / 33 / 40
+  everywhere; every tool name, argument and limit stated in the docs is checked against the
+  code and the surface golden and the check is listed in the report (RA-02); no secret or
+  lab address in the docs; `make check` green (docs lint and links).
 - **T-164:** `TRACEABILITY.md` updated; no open P0/P1; goldens re-checked against the code.
 
 **Golden order in Sprint 1:** T-153 (registry and surface goldens), then
