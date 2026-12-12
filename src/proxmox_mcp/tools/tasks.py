@@ -53,6 +53,7 @@ from proxmox_mcp.tools._support import (
     api_client,
     build_page,
     not_implemented,
+    pool_snapshot,
     tracker_for,
     upstream_records,
 )
@@ -192,6 +193,9 @@ async def list_tasks(
         env.settings,
         node_of=lambda r: r.get("node"),
         vmid_of=_task_vmid,
+        guests=await pool_snapshot(env),
+        # A task ran on the node it is listed on, which need not be the guest's node now.
+        pin_node=False,
     )
     # A task the by-ID tools would refuse is not listed either, with or without an
     # allowlist: whatever the list shows can be fetched (T65-1).

@@ -29,6 +29,7 @@ from proxmox_mcp.policy import (
     ToolEnv,
     ToolRegistry,
 )
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.server import startup
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.tools import REGISTRY
@@ -38,6 +39,9 @@ TOKEN = "mcp@pve!qa"  # noqa: S105 - token ID, not a secret
 
 
 class NoClient:
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        raise NotImplementedError
+
     async def locate_guest(self, vmid: VMID) -> NodeName:
         raise AssertionError("not needed without a node allowlist")
 

@@ -54,6 +54,9 @@ class AllowlistSummary(UntrustedRecord):
     node_count: Count
     vmids_restricted: bool
     vmid_range_count: Count
+    pools_restricted: bool
+    # Pools (SR-41) are counted like the other lists: the names are never echoed.
+    pool_count: Count
 
 
 class RateLimitSettings(UntrustedRecord):
@@ -102,6 +105,8 @@ async def server_status(env: ToolEnv) -> ServerStatus:
             node_count=len(s.allowed_nodes or ()),
             vmids_restricted=s.allowed_vmids is not None,
             vmid_range_count=len(s.allowed_vmids or ()),
+            pools_restricted=s.allowed_pools is not None,
+            pool_count=len(s.allowed_pools or ()),
         ),
         rate_limits=RateLimitSettings(
             mutations_enabled=s.mutations_enabled,

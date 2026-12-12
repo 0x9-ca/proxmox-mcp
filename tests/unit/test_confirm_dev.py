@@ -53,6 +53,7 @@ from proxmox_mcp.policy import (
     create_server,
     register_enabled,
 )
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.validation import VMID, GuestType, NodeName, SnapshotName
 
@@ -67,6 +68,9 @@ def delete_args(vmid: int = 101) -> dict[str, Any]:
 
 
 class NoClient:
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        raise NotImplementedError
+
     async def locate_guest(self, vmid: VMID) -> NodeName:
         raise NotImplementedError
 

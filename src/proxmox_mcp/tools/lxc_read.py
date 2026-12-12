@@ -40,6 +40,7 @@ from proxmox_mcp.tools._support import (
     api_client,
     build_page,
     not_implemented,
+    pool_snapshot,
     upstream_mapping,
     upstream_records,
 )
@@ -115,7 +116,14 @@ async def list_containers(env: ToolEnv, node: NodeName | None = None) -> Contain
             correlation_id=env.correlation_id,
         )
         rows = [summary_row(r) for r in upstream_records(data) if r.get("type") == "lxc"]
-    page = build_page(rows, ContainerSummary, env.settings, node_key="node", vmid_key="vmid")
+    page = build_page(
+        rows,
+        ContainerSummary,
+        env.settings,
+        node_key="node",
+        vmid_key="vmid",
+        guests=await pool_snapshot(env),
+    )
     return ContainerList(containers=page.items, total=page.total, truncated=page.truncated)
 
 

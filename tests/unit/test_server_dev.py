@@ -512,3 +512,21 @@ async def test_startup_uses_secret_captured_by_main(
         env_secret=secret_canary.secret,
     )
     await started.aclose()
+
+
+async def test_pool_allowlist_with_a_wider_acl_warns_at_start_up(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    """T-154 P-14 end to end: the configured pools reach the privilege check."""
+    fake_pve.state.permissions["/vms"] = {"VM.Audit": 1}
+    quiet = io.StringIO()
+    await (await start(fake_pve, env_for(secret_canary), quiet)).aclose()
+    assert "pool allowlist" not in quiet.getvalue()
+    err = io.StringIO()
+    started = await start(fake_pve, env_for(secret_canary, PROXMOX_MCP_ALLOWED_POOLS="mcp"), err)
+    await started.aclose()
+    out = err.getvalue()
+    assert "WARNING: the Proxmox ACL is broader than the pool allowlist" in out
+    assert "/vms" in out
+    assert "pools = 1" in out  # the start-up summary counts the pools
+    assert "mcp" not in out.split("pools = 1", 1)[1].splitlines()[0]  # and never names them

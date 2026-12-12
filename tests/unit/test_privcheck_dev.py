@@ -292,3 +292,47 @@ def test_pc1_sys_audit_on_root_refused_then_warned_under_override(flag: int) -> 
     assert not overridden.refuse
     overridden.enforce()
     assert any("WARNING" in ln and "Sys.Audit" in ln for ln in overridden.log_lines())
+
+
+# ---------------------------------------------------------------- pool allowlist ACL (T-154, P-14)
+
+
+def _pool_report(perms: object, pools: object) -> list[tuple[FindingKind, tuple[str, ...]]]:
+    report = check_privileges(
+        perms,
+        tier="read",
+        token_id=TOKEN,
+        pve_version=PVE9,
+        allowed_pools=pools,  # type: ignore[arg-type]
+    )
+    return [(f.kind, f.paths) for f in report.findings if f.kind is FindingKind.POOL_ACL_BROADER]
+
+
+def test_pool_acl_on_the_listed_pool_only_is_quiet() -> None:
+    perms = {"/pool/mcp": {"VM.Audit": 1}, "/nodes/pve1": {"Sys.Audit": 1}}
+    assert _pool_report(perms, ["mcp"]) == []
+
+
+@pytest.mark.parametrize("path", ["/", "/vms", "/pool/other", "/pool/mcp/web"])
+def test_a_guest_privilege_wider_than_the_pools_is_a_warning(path: str) -> None:
+    perms = {"/pool/mcp": {"VM.Audit": 1}, path: {"VM.Audit": 1}}
+    found = _pool_report(perms, ["mcp"])
+    assert found == [(FindingKind.POOL_ACL_BROADER, (path,))]
+    report = check_privileges(
+        perms, tier="read", token_id=TOKEN, pve_version=PVE9, allowed_pools=["mcp"]
+    )
+    assert not report.refuse  # a warning, not a refusal
+    assert any("allowlist is the only control" in line for line in report.log_lines())
+
+
+def test_the_pool_warning_needs_allowed_pools_and_a_guest_privilege() -> None:
+    perms = {"/vms": {"VM.Audit": 1}, "/pool/other": {"Pool.Audit": 1}}
+    assert _pool_report(perms, None) == []  # unset: nothing new
+    assert _pool_report({"/pool/other": {"Pool.Audit": 1}}, ["mcp"]) == []  # not a guest privilege
+    assert SEVERITY[FindingKind.POOL_ACL_BROADER] is Severity.WARN
+
+
+def test_members_listed_as_vms_ids_are_not_flagged() -> None:
+    """PVE 9 lists pool members as /vms/<id>: no way to tell them from a direct grant."""
+    perms = {"/pool/mcp": {"VM.Audit": 1}, "/vms/100": {"VM.Audit": 1}}
+    assert _pool_report(perms, ["mcp"]) == []
