@@ -1355,6 +1355,34 @@ class FakePVE:
         for action in ("start", "stop", "shutdown", "reboot"):
             add("POST", f"{base}/{{vmid}}/status/{action}", power(action))
 
+        def pause(action: str) -> RouteHandler:
+            """QEMU suspend (RAM only) and resume (T-155). Like PVE's schema, it refuses any
+            parameter but ``todisk=0`` on suspend and every parameter on resume."""
+
+            def handler(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+                guest, err = self._lookup_guest(kind, p)
+                if guest is None:
+                    assert err is not None
+                    return err
+                body = {**self._body_params(rq), **dict(rq.url.params)}
+                allowed = {"todisk": "0"} if action == "suspend" else {}
+                if body != allowed:
+                    return _error(400, f"parameter verification failed: {sorted(body)}")
+                if "lock" in guest.config:
+                    return _error(500, f"VM is locked ({guest.config['lock']})")
+                # PVE's `cont` is a no-op on a running guest; only a stopped one is refused.
+                ok = ("running",) if action == "suspend" else ("paused", "running")
+                if guest.status not in ok:
+                    return _error(500, f"VM {guest.vmid} not running")
+                guest.status = "paused" if action == "suspend" else "running"
+                return self._new_task(guest.node, f"qm{action}", str(guest.vmid), rq)
+
+            return handler
+
+        if kind == "qemu":
+            for action in ("suspend", "resume"):
+                add("POST", f"{base}/{{vmid}}/status/{action}", pause(action))
+
         def snap_create(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
             guest, err = self._lookup_guest(kind, p)
             if guest is None:

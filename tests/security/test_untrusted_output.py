@@ -409,7 +409,10 @@ def _power(kind: str, action: str) -> Scenario:
 
 
 for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
-    for _action in ("start", "shutdown", "stop", "reboot"):
+    _actions = ["start", "shutdown", "stop", "reboot"]
+    if _kind == "qemu":
+        _actions += ["suspend", "resume"]  # T-155: VM only
+    for _action in _actions:
         SCENARIOS[f"pve_{_action}_{_suffix}"] = _power(_kind, _action)
 
 
