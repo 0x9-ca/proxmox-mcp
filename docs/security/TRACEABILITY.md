@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-42 (T-130, M6 added at T-164)
+# SR traceability: SR-01 to SR-44 (T-130; M6 added at T-164, M6.1 started at T-192)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -17,12 +17,16 @@ Each SR record has:
 - **Proof:** `strong` (the SR's control is removed and a named test fails), `adequate` or `weak`.
 
 **M6 (T-164, 2026-12-13, `m6` @ `3113b9f`).** SR-41 and SR-42 are added, and the records of the
-requirements that M6 amended carry lines marked `(M6)`. SR-43 to SR-50 (operator command line) are
-design only, with no story scheduled, and are not counted. Gate record: `reviews/T-164.md`.
+requirements that M6 amended carry lines marked `(M6)`. Gate record: `reviews/T-164.md`.
+
+**M6.1 (T-192).** SR-43 and SR-44 are added as `partial`: the command-line skeleton and the parser
+rules exist, the commands do not. SR-45 to SR-50 are not implemented yet and are not counted. The
+mutation lines of these records are the developer's (commit bodies), not yet re-run by Security.
 
 ## 1. Summary
 
-42 of 42 SRs are mapped: 35 `covered`, 2 `partial` (SR-03, SR-35), 1 `docs-only` (SR-36), 3 `ci-only`
+44 of 44 SRs are mapped: 35 `covered`, 4 `partial` (SR-03, SR-35, SR-43, SR-44), 1 `docs-only`
+(SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
 
 Mutation spot-check: about 105 single edits (`src/`, two of `scripts/` and one of `docs/DEPENDENCIES.md`),
@@ -84,6 +88,8 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-40 | CI and release hardening (SHOULD) | ci-only | adequate | repository settings, zizmor run (T-133, T-136) |
 | SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
+| SR-43 | Operator CLI is separate from the server | partial | strong (skeleton) | commands: T-193 to T-198 |
+| SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser) | secret intake: T-196, T-197 |
 
 ## 2. Findings
 
@@ -483,3 +489,20 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/tools/test_stop_task.py::test_the_stoppable_type_list_is_exactly_the_eight`, `tests/tools/test_stop_task.py::test_every_other_type_is_refused_with_nothing_sent`, `tests/tools/test_stop_task.py::test_a_task_of_any_other_user_is_refused_with_nothing_sent`, `tests/tools/test_stop_task.py::test_a_upid_of_another_node_is_refused_with_nothing_sent`, `tests/tools/test_stop_task.py::test_a_task_without_one_guest_is_refused_with_no_allowlist_set`, `tests/tools/test_stop_task.py::test_the_guest_of_the_upid_must_be_in_an_allowed_pool`, `tests/tools/test_stop_task.py::test_a_reboot_of_the_guest_in_flight_blocks_its_stop_task_but_not_another_guest`, `tests/tools/test_stop_task.py::test_a_failed_delete_is_sent_once_and_says_whether_it_may_have_happened`, `tests/tools/test_stop_task.py::test_the_task_of_a_suspend_can_be_stopped`, `tests/tools/test_tasks_dev.py::test_list_tasks_with_errors_only_returns_no_running_task`, `tests/tools/test_tasks_dev.py::test_list_tasks_running_word_only_for_a_row_that_has_not_ended`
 - Mutation (T-164): type list widened; prefix match; owner check off; owner case-folded; node check off; handler check off; node-level task allowed; lock on the node; `DELETE` retried; failure reported as success; UPID left out of the audit record: all killed.
 - Proof: strong. Live: `TEST_REPORT.md` T-162 group 3 and F8.
+
+### SR-43 Operator CLI is separate from the server (single purpose)
+
+- Status: partial
+- Code: `src/proxmox_mcp/__main__.py::CLI_COMMANDS`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/emit.py::emit`, `src/proxmox_mcp/server.py::server_path_entered`, `scripts/grep_gates.sh::cli/emit.py`
+- Tests: `tests/unit/test_cli_dev.py::test_server_never_imports_the_cli`, `tests/unit/test_cli_dev.py::test_the_import_check_sees_the_cli`, `tests/unit/test_cli_dev.py::test_no_tool_mentions_the_commands`, `tests/unit/test_cli_dev.py::test_emit_refuses_after_server_start_up`, `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`
+- Mutation (T-192): `cli` imported at the top of `__main__`; dispatch off; "doctor" in a tool description; start-up not marking the server path; `emit.py` exception removed or widened to `print`: all killed.
+- Proof: strong for what exists. No dependency was added and no golden changed. Partial until the commands are written (T-193 to T-198).
+
+### SR-44 No secret on argv, in the environment or in an error
+
+- Status: partial
+- Code: `src/proxmox_mcp/server.py::StderrArgumentParser`, `src/proxmox_mcp/cli/__init__.py::main`
+- Tests: `tests/unit/test_cli_dev.py::test_bad_arguments_are_refused_without_showing_them`, `tests/unit/test_cli_dev.py::test_command_removes_the_secret_variable_without_showing_it`, `tests/unit/test_cli_dev.py::test_command_disables_core_dumps_before_parsing`
+- Mutation (T-192): abbreviations allowed; argparse's message printed; secret variable read and left; core-dump limit not set: all killed.
+- Proof: strong for the parser, the variable and `RLIMIT_CORE` (E-1 closed). The secret intake paths (hidden `/dev/tty` prompt, bounded stdin) and their pty test do not exist yet (T-196, T-197).
+

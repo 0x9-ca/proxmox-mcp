@@ -13,6 +13,7 @@ see [PROXMOX_SETUP.md](PROXMOX_SETUP.md).
 
 ## Contents
 
+- [Command line](#command-line)
 - [Sources and precedence](#sources-and-precedence)
 - [The config file](#the-config-file)
 - [Environment variables](#environment-variables)
@@ -21,6 +22,27 @@ see [PROXMOX_SETUP.md](PROXMOX_SETUP.md).
 - [TLS](#tls)
 - [Settings that weaken security](#settings-that-weaken-security)
 - [Examples](#examples)
+
+## Command line
+
+With no command, `proxmox-mcp` is the MCP server.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | Config file (absolute path). Without it, `PROXMOX_MCP_CONFIG` is used. |
+| `--log-level LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`; logs go to stderr. |
+| `--version`, `--help` | Print to stderr and exit. |
+
+Options must be written in full; abbreviations such as `--conf` are refused.
+A command line that can't be parsed exits with status 2, and the error does
+not repeat what you typed, because MCP clients keep the server's stderr in
+their logs. No option takes the token secret; see
+[The token secret](#the-token-secret).
+
+The operator commands `doctor`, `init`, `token import` and
+`print-client-config` are reserved but **not implemented yet**: each says so
+and exits with status 2. They remove `PROXMOX_MCP_TOKEN_SECRET` from their
+environment without reading it.
 
 ## Sources and precedence
 
@@ -378,11 +400,9 @@ Create the audit directory first (`mkdir -p -m 0700
 
 ### MCP client
 
-The `proxmox-mcp` command takes no arguments for now, so the config file
-is given through `PROXMOX_MCP_CONFIG`. The client config then contains a
-path but no secret:
+Give the config file through `PROXMOX_MCP_CONFIG` (or `--config`). The
+client config then contains a path but no secret:
 
-<!-- TODO(cli): revisit if a --config flag is added to __main__.py -->
 ```json
 {
   "mcpServers": {
