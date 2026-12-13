@@ -233,7 +233,7 @@ async def test_modern_a_busy_guest_in_round_two_keeps_the_approval(
     async with Client(rig.started.server, elicitation_callback=rig.answering(APPROVAL)) as c:
         state = await ask(c)
         other = MutationRequest(
-            spec=cast("Any", type("Spec", (), {"targets": {"vmid": "vmid"}})),
+            spec=cast("Any", type("Spec", (), {"targets": {"vmid": "vmid"}, "derived_vmids": {}})),
             args={"vmid": VMID_UNDER_TEST},
             target="",
             correlation_id="qa",

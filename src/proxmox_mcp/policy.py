@@ -22,6 +22,11 @@ refuses the call (the item cannot be shown to be an allowed guest's); without on
 it is allowed. An extractor that raises (malformed or out-of-range ID) refuses the
 call, fail closed: `TargetNotAllowed`, no request.
 
+A *mutating* tool whose guest comes from such a parameter (``pve_stop_task``) also declares
+``guest_required=True``, so a task without one guest is refused even with no allowlist set,
+and may declare a ``precheck`` for rules beyond the allowlists (SR-42). The guest it names
+is part of the audit target and the mutation guard locks it by VMID, as for a ``vmid`` target.
+
 Declaring tools
 ---------------
 Tools are declared on a `ToolRegistry` with `ToolRegistry.tool`. Every hint
@@ -376,6 +381,11 @@ class ToolSpec:
     optional_targets: frozenset[str] = frozenset()
     """Targets typed ``X | None`` with default ``None`` (read tier only, D-14). Policy checks
     them only when the argument is given; otherwise the handler filters its output."""
+    guest_required: bool = False
+    """Every ``vmid_from`` extractor must return one guest, with or without allowlists: a
+    call about a node-level or multi-guest item is refused at step 2 (SR-42, K-4)."""
+    precheck: Callable[[Settings, Mapping[str, object]], None] | None = None
+    """Step-2 argument check beyond the allowlists; it raises to refuse (SR-42)."""
 
     @property
     def mutating(self) -> bool:
@@ -564,6 +574,8 @@ class ToolRegistry:
         open_world: bool,
         targets: Mapping[str, TargetKind] | None = None,
         vmid_from: Mapping[str, Callable[[Any], object]] | None = None,
+        guest_required: bool = False,
+        precheck: Callable[[Settings, Mapping[str, object]], None] | None = None,
         title: str | None = None,
     ) -> Callable[[H], H]:
         """Declare a tool; see the module docstring for the rules. Returns the handler unchanged.
@@ -583,6 +595,12 @@ class ToolRegistry:
         (a task ID) to an extractor returning that guest's VMID, or None if it refers to
         none. Policy allowlist-checks the result like a ``vmid`` target; an extractor that
         raises refuses the call (fail closed).
+
+        *guest_required* (needs *vmid_from*) refuses a call whose extractor returns None,
+        even when no VMID or pool allowlist is set (a node-level task is never a guest's).
+        *precheck* is called with the settings and the validated arguments at step 2,
+        with the allowlist checks; whatever it raises refuses the call (`TargetNotAllowed`
+        unless it raised a `PolicyDenied`).
         """
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
@@ -603,6 +621,10 @@ class ToolRegistry:
             _check_description(name, title)
         target_map = dict(targets or {})
         derived = dict(vmid_from or {})
+        if guest_required and not derived:
+            raise ToolDeclarationError(f"{name}: guest_required needs vmid_from")
+        if precheck is not None and not callable(precheck):
+            raise ToolDeclarationError(f"{name}: precheck must be callable")
         for fn in derived.values():
             if not callable(fn):
                 raise ToolDeclarationError(f"{name}: vmid_from extractors must be callable")
@@ -635,6 +657,8 @@ class ToolRegistry:
                 audit_params=audit,
                 derived_vmids=derived,
                 optional_targets=optional,
+                guest_required=guest_required,
+                precheck=precheck,
             )
             return handler
 
@@ -951,11 +975,23 @@ def _success_payload(result: object) -> dict[str, object]:
 
 def _target_label(spec: ToolSpec, args: Mapping[str, object]) -> str:
     # Space-separated audit label, not a URL path (SR-05 gate forbids path joins here).
-    return " ".join(
+    parts = [
         f"{kind}={args[p]}"
         for p, kind in spec.targets.items()
         if not (p in spec.optional_targets and args.get(p) is None)
-    )
+    ]
+    if spec.mutating:
+        # The guest a derived argument (a task ID) names is a target too (K-9). An extractor
+        # that fails adds nothing here; `check_targets` refuses the call.
+        for param, extract in spec.derived_vmids.items():
+            vmid: object = None
+            try:
+                vmid = extract(args[param])
+            except Exception:  # noqa: BLE001 - refused at step 2
+                _log.debug("no guest for the audit target", extra={"tool": spec.name})
+            if vmid is not None:
+                parts.append(f"vmid={vmid}")
+    return " ".join(parts)
 
 
 class Policy:
@@ -1023,11 +1059,18 @@ class Policy:
                 raise TargetNotAllowed() from exc
             if derived is not None:
                 vmids.append(derived)
-            elif self.settings.allowed_vmids is not None or pools:
+            elif spec.guest_required or self.settings.allowed_vmids is not None or pools:
                 # Not tied to exactly one guest (node-level or multi-guest task): with a
                 # VMID or pool allowlist it could reveal other guests, so refuse
                 # (T65-1, SR-12/13; a task with no guest has no pool, P-13).
                 raise TargetNotAllowed()
+        if spec.precheck is not None:
+            try:
+                spec.precheck(self.settings, args)
+            except PolicyDenied:
+                raise
+            except Exception as exc:  # any failure refuses (fail closed)
+                raise TargetNotAllowed() from exc
         for node in nodes:
             if not isinstance(node, str) or not self.settings.node_allowed(node):
                 raise TargetNotAllowed()
@@ -1080,7 +1123,11 @@ class Policy:
         scope: CallScope,
     ) -> CallToolResult | InputRequiredResult:
         cid = new_correlation_id()
-        audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
+        # A task ID is audited as its text (K-9); the dataclass would show as "<UPID>".
+        audit_args = {
+            p: v.raw if isinstance(v, UPID) else v
+            for p, v in ((p, kwargs[p]) for p in spec.audit_params if p in kwargs)
+        }
         changed = changed_keys(kwargs) if spec.name in CONFIG_UPDATE_TOOLS else None
         if changed is not None:
             audit_args["changed"] = changed  # names only, on every record of the call

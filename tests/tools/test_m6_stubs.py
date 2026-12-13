@@ -21,13 +21,12 @@ from typing import Any
 
 import pytest
 from tests.fakes.harness import HarnessFactory
-from tests.fakes.pve import FakePVE, make_upid
+from tests.fakes.pve import FakePVE
 from tests.security.test_abuse_cases import M6_STUBS
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.tools import REGISTRY
 
-_TOKEN_ID = "mcp@pve!qa-canary"  # noqa: S105 - the harness's token ID, not a secret
 _VM = {"node": "pve1", "vmid": 100}
 
 
@@ -46,9 +45,6 @@ STUBS = (
          ("node", "vmid", "wait", "timeout_s")),
     Stub("pve_resume_vm", Tier.LIFECYCLE, (False, False, True), _VM,
          ("node", "vmid", "wait", "timeout_s")),
-    Stub("pve_stop_task", Tier.LIFECYCLE, (False, True, True),
-         {"node": "pve1", "upid": make_upid("pve1", "qmstart", "100", _TOKEN_ID)},
-         ("node", "upid")),
     Stub("pve_get_vm_metrics", Tier.READ, (True, False, True), _VM,
          ("node", "vmid", "timeframe", "cf")),
     Stub("pve_get_container_metrics", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
@@ -65,7 +61,7 @@ IDS = [s.tool for s in STUBS]
 
 def test_the_stub_table_is_the_set_the_other_suites_skip() -> None:
     assert {s.tool for s in STUBS} == M6_STUBS
-    assert len(STUBS) == len(M6_STUBS) == 8
+    assert len(STUBS) == len(M6_STUBS) == 7
 
 
 @pytest.mark.parametrize("stub", STUBS, ids=IDS)

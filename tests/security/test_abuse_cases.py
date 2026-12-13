@@ -101,6 +101,13 @@ CALLS["pve_stop_task"] = Attack(
     ("DELETE", f"/nodes/pve1/tasks/{quote(_STOP_UPID, safe='')}"),
 )
 
+
+@pytest.fixture(autouse=True)
+def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
+    """The unopposed `pve_stop_task` call needs a running task of the token to abort."""
+    fake_pve.adopt_task(_STOP_UPID)
+
+
 # M6 (T-153): these eight tools are registered as stubs that refuse to run (T-152 C-9), so
 # the sweeps that need a working tool skip them (the control below, the leakage run, the
 # untrusted-output scenarios). Each tool story deletes its names from this hand-kept set.
@@ -110,7 +117,6 @@ M6_STUBS = frozenset(
     {
         "pve_suspend_vm",
         "pve_resume_vm",
-        "pve_stop_task",
         "pve_get_vm_metrics",
         "pve_get_container_metrics",
         "pve_get_vm_pending",
