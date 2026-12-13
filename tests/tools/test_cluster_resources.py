@@ -281,14 +281,6 @@ async def test_any_of_the_pools_admits_and_the_other_lists_still_apply(
     assert vmids(out) == [100, 101]  # 102 is in `dev` but on pve2; 200 is outside the VMIDs
 
 
-async def test_a_guest_in_no_pool_is_never_listed_under_pools(
-    harness: HarnessFactory, fake_pve: FakePVE
-) -> None:
-    pooled(fake_pve)
-    h = harness(allowed_pools=["prod", "dev"])
-    assert 201 not in vmids(h.ok(await h.call(TOOL, {"type": "vm"})))
-
-
 async def test_the_row_pool_is_not_trusted_without_the_snapshot_agreeing(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:

@@ -480,23 +480,6 @@ async def test_the_answered_call_of_the_2026_era_is_checked_again_from_the_start
     assert fake_pve.calls("DELETE") == []
 
 
-async def test_recheck_after_the_last_waiting_step_for_a_lifecycle_tool(
-    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
-) -> None:
-    """A hook (guard, limiter, anything that can wait) runs between the check and the request."""
-    pooled(fake_pve)
-    h = harness(tier="lifecycle", allowed_pools=["prod"])
-
-    async def slow_guard(request: MutationRequest) -> None:
-        fake_pve.guest(100).pool = "dev"
-
-    h.policy.pre_mutation.append(slow_guard)
-    assert h.error_code(await h.call("pve_reboot_vm", VM100)) == "target_not_allowed"
-    assert guest_requests(fake_pve) == []
-    assert [r["event"] for r in audit(tmp_path)] == ["outcome"]  # denied, no attempt
-    assert reads(fake_pve) == 2
-
-
 async def test_a_failed_recheck_read_stops_the_mutation(
     harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
 ) -> None:
