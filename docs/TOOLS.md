@@ -108,6 +108,7 @@ Privileges are granted by ACL path, using the path-split roles from
 | `MCPGuestRead` | `VM.Audit` | `/pool/<pool>` (or `/vms/<id>`) |
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same; `lifecycle` tier only |
 | `MCPGuestDestructive` | the lifecycle three, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same; `destructive` tier only |
+| `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, every pool in `allowed_pools`; only if that list is set |
 
 `Sys.Audit` is never granted on `/vms`, `/vms/<id>`, `/pool/<pool>` or `/`.
 The privilege is needed on the node path only. Grant the role to both the
@@ -138,7 +139,8 @@ Summary by tool:
 | `pve_update_vm_config`, `pve_update_container_config` | `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Options`, as the keys require | `/pool/<pool>` or `/vms/<id>` |
 
 At startup the server reads the token's own permissions (`GET
-/access/permissions`) and refuses to start if they exceed these roles (SR-37).
+/access/permissions`) and refuses to start if they exceed these roles, or if
+`allowed_pools` is set and `Pool.Audit` is missing on a listed pool (SR-37).
 See [CONFIGURATION.md](CONFIGURATION.md) for the override and its risks.
 
 ---
@@ -247,9 +249,7 @@ Guests, storages or nodes from the cluster resource list, one kind per call.
     `disk`, `maxdisk`.
   - `node`: `node`, `status`, `level`, `cpu`, `maxcpu`, `mem`, `maxmem`,
     `disk`, `maxdisk`, `uptime`.
-- **Caps:** `max_list_items`, after allowlist filtering. The tool's MCP
-  description says "at most 500 entries"; that is the default, and a higher
-  `max_list_items` raises it.
+- **Caps:** `max_list_items` (500 by default), after allowlist filtering.
 - **Free text:** none.
 - **Allowlist:** a given `node` outside `allowed_nodes` is refused. `vm` rows are
   filtered by node, VMID and pool; `storage` and `node` rows by
@@ -325,6 +325,9 @@ Selected configuration fields of one VM.
 - **Field allowlist:** only the fields above are read. Everything else is
   dropped, including `cipassword`, `sshkeys`, `ciuser`, `args`, `hookscript`,
   `smbios1` and unknown keys.
+- **Queued changes:** on a running VM this shows the values waiting for a restart
+  as if they were current. Use [`pve_get_vm_pending`](#pve_get_vm_pending): its
+  `current` has the running values.
 
 ### `pve_get_vm_metrics`
 
@@ -344,7 +347,11 @@ round-robin data.
   (`upstream_invalid_data`). The shape of the series on a live node is
   unverified.
 - **Caps:** at most 500 points (fewer if `max_list_items` is lower), oldest
-  first; when cut, the newest are kept.
+  first. When the time frame holds more, an evenly spaced sample across all of it
+  is returned, including the first and the newest point, so short peaks can be
+  missed (most relevant with `cf=MAX`). Nothing is averaged: each point is one
+  Proxmox sent. With a cap of 1, only the newest point is returned. `total` is the
+  number of points Proxmox sent and `truncated` is true when some were left out.
 - **Free text:** none.
 - **Allowlist:** `node` and `vmid` must be allowed; checked before the request.
 
@@ -358,7 +365,7 @@ Current and pending values of one VM's configuration.
 - **Output:**
   - `current`: the current values, with the fields of
     [`pve_get_vm_config`](#pve_get_vm_config). It holds all the current settings
-    Proxmox lists, not only the changed ones (the MCP description is narrower).
+    Proxmox lists, not only the changed ones.
   - `pending`: the same fields, filled only for settings with a queued new value.
   - `pending_delete.settings`: names of settings queued for removal.
   - `other_pending_changes`: a count only, of queued changes to settings the
@@ -510,7 +517,8 @@ Snapshots of one guest, QEMU or LXC.
 
 ### `pve_list_tasks`
 
-Recent tasks on one node, newest first.
+Tasks on one node: running tasks first (in no promised order), then finished
+tasks, newest first. With `errors_only`, finished tasks that failed only.
 
 - **Parameters:**
 
@@ -522,14 +530,17 @@ Recent tasks on one node, newest first.
   | `vmid` | vmid | none | |
   | `errors_only` | boolean | false | |
 
-- **Endpoint:** `GET /nodes/{node}/tasks`, with `limit`, `start`, and
-  optional `vmid` and `errors` query parameters.
+- **Endpoint:** `GET /nodes/{node}/tasks`, with `limit`, `start`, optional
+  `vmid`, and `source=all` (running and finished). With `errors_only` it sends
+  `errors` and no `source`, because Proxmox would count a running task as failed.
 - **Privilege:** the token sees its own tasks; `Sys.Audit` on `/nodes/<node>`
   is needed to see all tasks.
 - **Output:** `tasks`, `total`, `truncated`. Each: `upid`, `node`, `pid`,
   `pstart`, `starttime`, `endtime`, `type`, `id`, `user`, `status`.
-  `status` is the exit text of a finished task, reduced as described under
-  [exit text](#task-exit-text); it is absent (`null`) if Proxmox sends none.
+  `status` is `running` for a task with no `endtime` (and no exit status, or
+  `RUNNING`); it carries no `untrusted_text`. Otherwise it is the exit text,
+  reduced as described under [exit text](#task-exit-text); it is absent (`null`)
+  if Proxmox sends none for an ended task.
 - **Caps:** `limit` (at most 500) is sent to Proxmox; the result is then
   also cut to `max_list_items`, so the effective maximum is the smaller of
   the two.
@@ -694,7 +705,9 @@ Ask Proxmox to abort one running task that this server's own API token started.
 - **Endpoint:** `DELETE /nodes/{node}/tasks/{upid}`, sent once, with no query or
   body.
 - **Stoppable task types**, matched exactly: `qmstart`, `qmshutdown`,
-  `qmreboot`, `qmsuspend`, `qmresume`, `vzstart`, `vzshutdown`, `vzreboot`.
+  `qmreboot`, `qmpause`, `qmresume`, `vzstart`, `vzshutdown`, `vzreboot`.
+  A suspend by this server is a `qmpause` task; `qmsuspend` (hibernate to disk)
+  is refused.
   Everything else (including hard stop, snapshot, rollback, delete, backup,
   clone, restore, migrate, HA and node tasks) is refused.
 - **Refused with no request to the task:** a task of another node; a task not
@@ -707,17 +720,20 @@ Ask Proxmox to abort one running task that this server's own API token started.
   before the request).
 - **Output:** `task` (`upid`, `node`) and `stop_requested: true`. It means
   Proxmox accepted the request; the task may still be running, so read it with
-  `pve_get_task_status`. A task that already ended gives an error. Errors can
-  carry `outcome_unknown`, as for other mutating tools.
+  `pve_get_task_status`. `stop_requested: true` can also come back for a task
+  that had already ended (seen on PVE 9.2; nothing happens). Errors can carry
+  `outcome_unknown`, as for other mutating tools.
+- **Shutdown and reboot of a container:** aborting `vzshutdown` or `vzreboot`
+  interrupts only the waiting command. The task can end `OK` and the container can
+  still shut down or reboot, so check its state with `pve_get_container_status`.
 - **Hints:** `destructiveHint: true`, `idempotentHint: true`. No confirmation is
   asked. Rate limits apply; the audit record carries the UPID.
 - **Slots and `wait`:** it shares the one-mutation-per-guest lock. While
   `pve_start_vm(wait=true)` (or any other waiting call) holds a guest, stopping
   that guest's task is refused (`policy_denied`). Start anything you may need
   to abort with `wait: false`.
-- **Privilege:** none extra is granted; see the table above. Whether Proxmox
-  lets a token without `Sys.Modify` abort its own task, and that the UPID ID is
-  the VMID for all eight types, are unverified on a live node.
+- **Privilege:** none extra is granted; see the table above. On PVE 9.2 a token
+  without `Sys.Modify` stopped its own task, and the UPID ID was the VMID.
 
 ### `pve_create_snapshot`
 
