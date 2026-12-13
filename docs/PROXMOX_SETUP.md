@@ -550,8 +550,8 @@ pveum user token modify mcp@pve read --regenerate 1 --expire "$(date -d '+90 day
 ```
 
 The new secret is shown once, as on creation. Store it with the same
-`proxmox-mcp token import` command as before plus `--replace`; leave
-`--base-url` out to keep your config file as it is.
+`proxmox-mcp token import` command as before, adding `--replace` and leaving
+out `--base-url` (the command does not rewrite a config file).
 
 Option B: no gap. Create a new token (e.g. `read-2027q1`) with the same
 ACLs as in [section 6](#6-set-the-acls), switch the server's `token_id` and

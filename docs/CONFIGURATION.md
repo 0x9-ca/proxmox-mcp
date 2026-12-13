@@ -195,8 +195,8 @@ Proxmox. No option takes the secret itself.
 | `--from pveum-json` | The piped output of `pveum user token add ... --output-format json`. The token ID and expiry come from it. |
 | `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
-| `--base-url URL` | Also write `<name>.toml`. |
-| `--replace` | Overwrite the files this run writes. |
+| `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
+| `--replace` | Overwrite the secret and intent files. A config is never rewritten. |
 | `--allow-nonstandard-secret` | Accept a secret that is not 36 characters of `0-9`, `a-f` and `-`. |
 
 Files written, each with mode 0600:
@@ -209,9 +209,10 @@ Files written, each with mode 0600:
 
 For a `lifecycle` or `destructive` token, set `tier` and the allowlists in the
 config yourself; the server refuses a token that holds more than its tier.
-`--replace` writes the files afresh and merges nothing: with `--base-url` it
-drops what you added to the config, without `--base-url` it leaves the config
-alone.
+The command never rewrites a config file, whose tier, allowlists and audit
+settings are yours: with `--base-url`, if `<name>.toml` exists, it stops before
+the secret is read, with or without `--replace`. To rotate a secret, use
+`--replace` and leave `--base-url` out.
 
 The directory is created with mode 0700. An existing one must be yours, mode
 0700 and free of symlinks in its path; the command never changes the mode of a

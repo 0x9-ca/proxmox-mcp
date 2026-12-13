@@ -280,8 +280,8 @@ def test_a_nonstandard_secret_needs_the_option(keys: Path) -> None:
         assert not keys.exists()
     assert run(value, keys, "--allow-nonstandard-secret") == ExitCode.OK
     assert (keys / "token-lab.secret").read_text() == value
-    document = pveum(value)
-    assert run(document, keys, "--replace", "--allow-nonstandard-secret", source="pveum-json") == 0
+    options = ["--replace", "--allow-nonstandard-secret"]
+    assert run(pveum(value), keys, *options, source="pveum-json", url=False) == 0
 
 
 @pytest.mark.parametrize("source", ["stdin", "pveum-json"])
@@ -403,12 +403,64 @@ def test_replace_rotates_the_secret_and_leaves_the_config_without_base_url(
     leak_check.check(files=open_files(tmp_path))
 
 
-def test_replace_with_base_url_writes_the_config_afresh(keys: Path) -> None:
+HAND_EDITED = """base_url = "https://pve.test:8006"
+token_id = "mcp@pve!read"
+token_secret_file = "/somewhere/token-lab.secret"
+tier = "lifecycle"
+allowed_vmids = ["100-109"]
+allowed_nodes = ["pve1"]
+audit_log_path = "/somewhere/audit.log"
+"""
+
+
+@pytest.mark.parametrize("replace", [["--replace"], []], ids=["replace", "new"])
+@pytest.mark.parametrize("source", ["prompt", "stdin", "pveum-json"])
+def test_an_existing_config_is_never_rewritten_and_no_secret_is_read(
+    keys: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    replace: list[str],
+) -> None:
+    """T197-1: rewriting would drop the tier, the allowlists and the audit log."""
     keys.mkdir(mode=0o700)
-    (keys / "lab.toml").write_text("allowed_vmids = [100]\n")
-    secret = "00000000-1111-2222-3333-444444444444"  # noqa: S105 - test data, not a credential
-    assert run(secret, keys, "--replace") == ExitCode.OK
-    assert "allowed_vmids" not in (keys / "lab.toml").read_text()
+    old = {"lab.toml": HAND_EDITED, "lab.intent": "old intent", "token-lab.secret": "old secret"}
+    for name, text in old.items():
+        (keys / name).write_text(text)
+
+    def never(*_a: object, **_k: object) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr(token_import, "prompt_secret", never)
+    monkeypatch.setattr(token_import, "read_stdin", never)
+    assert command(keys, *replace, source=source) == ExitCode.CONFIG
+    assert {p.name: p.read_text() for p in keys.iterdir()} == old
+    assert "never rewrites a config; leave --base-url out" in capfd.readouterr().err
+
+
+def test_a_dangling_symlink_counts_as_an_existing_config(
+    keys: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    keys.mkdir(mode=0o700)
+    (keys / "lab.toml").symlink_to(tmp_path / "gone")
+    assert run("00000000-1111-2222-3333-444444444444", keys, "--replace") == ExitCode.CONFIG
+    assert names(keys) == ["lab.toml"]
+    assert "never rewrites a config" in capfd.readouterr().err
+
+
+def test_a_config_that_appears_after_the_first_check_is_not_rewritten(
+    keys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys.mkdir(mode=0o700)
+
+    def read() -> bytearray:
+        (keys / "lab.toml").write_text(HAND_EDITED)
+        return bytearray(b"00000000-1111-2222-3333-444444444444")
+
+    monkeypatch.setattr(token_import, "read_stdin", read)
+    assert command(keys, "--replace") == ExitCode.CONFIG
+    assert names(keys) == ["lab.toml"]
+    assert (keys / "lab.toml").read_text() == HAND_EDITED
 
 
 def test_without_base_url_the_lines_to_add_are_printed(keys: Path, leak_check: LeakChecker) -> None:

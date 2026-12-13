@@ -2,9 +2,11 @@
 
 Stores one API token secret that Proxmox VE has already issued: the secret file
 ``token-<name>.secret``, the advisory intent file ``<name>.intent`` and, with
-``--base-url``, the server configuration ``<name>.toml`` (tier ``read``, no
+``--base-url``, a new server configuration ``<name>.toml`` (tier ``read``, no
 allowlists). All three are 0600 files in a 0700 directory, written by
-`proxmox_mcp.cli.files`. Nothing is sent to Proxmox.
+`proxmox_mcp.cli.files`. Nothing is sent to Proxmox. ``--replace`` covers the
+secret and the intent file: a configuration that exists is never rewritten, and
+asking for that is refused before the secret is read (SR-45).
 
 The secret comes from the hidden prompt, from a pipe, or from the JSON that
 ``pveum user token add ... --output-format json`` prints, piped in; never from
@@ -26,6 +28,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import re
 import shlex
 from collections.abc import Callable
@@ -87,8 +90,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         type=Path,
         help="directory of its own for the files (default: ~/.config/proxmox-mcp)",
     )
-    parser.add_argument("--base-url", help="https://host:8006; also write <name>.toml (tier read)")
-    parser.add_argument("--replace", action="store_true", help="overwrite existing files")
+    parser.add_argument(
+        "--base-url", help="https://host:8006; also write a new <name>.toml (tier read)"
+    )
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="overwrite the secret and intent files (a config is never rewritten)",
+    )
     parser.add_argument(
         "--allow-nonstandard-secret",
         action="store_true",
@@ -101,6 +110,24 @@ class _Received:
     secret: Secret
     token_id: TokenId
     expires: datetime.date | None = None
+
+
+Files = list[tuple[str, bytes | memoryview, bool]]
+"""Name, content and whether an existing file may be replaced."""
+
+
+def _config_path(directory: Path, name: str) -> Path:
+    return directory / f"{name}.toml"
+
+
+def _require_new_config(directory: Path, name: str) -> None:
+    """A configuration holds the operator's tier, allowlists and audit settings."""
+    path = _config_path(directory, name)
+    if os.path.lexists(path):
+        raise RefusedError(
+            f"{path} exists and a command never rewrites a config; leave --base-url out "
+            "to keep it (with --replace to rotate the secret)"
+        )
 
 
 def _config(directory: Path, name: str, base_url: str, token_id: str) -> str:
@@ -189,9 +216,7 @@ def _receive(args: argparse.Namespace, say: Say) -> _Received:
 # ---------------------------------------------------------------- the files
 
 
-def _plan(
-    args: argparse.Namespace, directory: Path, received: _Received
-) -> tuple[str, list[tuple[str, bytes | memoryview]]]:
+def _plan(args: argparse.Namespace, directory: Path, received: _Received) -> tuple[str, Files]:
     """The fingerprint and everything to be written, the secret first; nothing is written."""
     token = ApiToken(
         token_id=received.token_id, secret=SecretStr(str(received.secret.view(), "ascii"))
@@ -209,36 +234,30 @@ def _plan(
         secret_fp=fingerprint,
         issued_by=_ISSUED_BY,
     )
-    files: list[tuple[str, bytes | memoryview]] = [
-        (secret_file_name(args.name), received.secret.view()),
-        (intent_file_name(args.name), render_intent(intent).encode("utf-8")),
+    files: Files = [
+        (secret_file_name(args.name), received.secret.view(), args.replace),
+        (intent_file_name(args.name), render_intent(intent).encode("utf-8"), args.replace),
     ]
     if args.base_url is not None:
         text = _config(directory, args.name, args.base_url, str(received.token_id))
-        files.append((f"{args.name}.toml", text.encode("utf-8")))
+        config = _config_path(directory, args.name).name
+        files.append((config, text.encode("utf-8"), False))  # never replaced
     return fingerprint, files
 
 
-def _write(
-    directory: Path,
-    files: list[tuple[str, bytes | memoryview]],
-    say: Say,
-    *,
-    default: bool,
-    replace: bool,
-) -> list[Path]:
+def _write(directory: Path, files: Files, say: Say, *, default: bool) -> list[Path]:
     if default:
         make_default_parent(directory)
     written: list[Path] = []
     with open_secret_dir(directory) as opened:
-        for file_name, _ in files:
+        for file_name, _, replace in files:
             opened.check_target(file_name, replace=replace)
         try:
-            for file_name, data in files:
+            for file_name, data, replace in files:
                 written.append(opened.write(file_name, data, replace=replace))
         except BaseException:  # an interrupt too: say what is there now
             done = ", ".join(p.name for p in written) or "nothing"
-            left = ", ".join(name for name, _ in files[len(written) :])
+            left = ", ".join(name for name, _, _ in files[len(written) :])
             say(f"stopped in {opened.path}. Written: {done}. Not completed: {left}")
             raise
     return written
@@ -251,7 +270,7 @@ def _report(
     fingerprint: str,
     written: list[Path],
 ) -> None:
-    config = directory / f"{args.name}.toml"
+    config = _config_path(directory, args.name)
     emit(f"imported the secret of {received.token_id}")
     for path in written:
         note = " (tier read, no allowlists)" if path == config else ""
@@ -274,12 +293,15 @@ def run(args: argparse.Namespace, say: Say) -> int:
     stage = ExitCode.USAGE
     try:
         directory = _directory(args)
+        if args.base_url is not None:
+            stage = ExitCode.CONFIG
+            _require_new_config(directory, args.name)
         stage = ExitCode.SECRET
         received = _receive(args, say)
         with received.secret:
             fingerprint, files = _plan(args, directory, received)
             stage = ExitCode.CONFIG
-            written = _write(directory, files, say, default=args.dir is None, replace=args.replace)
+            written = _write(directory, files, say, default=args.dir is None)
     except RefusedError as exc:
         say(str(exc))
         return stage
