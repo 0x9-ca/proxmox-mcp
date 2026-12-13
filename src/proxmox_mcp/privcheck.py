@@ -8,8 +8,12 @@
 * the configured tier and token ID;
 * the ``allow_overprivileged_token`` setting;
 * optionally the ``data`` of ``GET /version``, used for the report only;
-* optionally the configured ``allowed_pools`` (SR-41): when set, a guest privilege
-  (``VM.*``) granted on ``/``, ``/vms`` or on a pool outside the list is a
+* optionally the configured ``allowed_pools`` (SR-41): when set, the token must
+  hold ``Pool.Audit`` on every listed pool, or `FindingKind.POOL_AUDIT_MISSING`
+  refuses with no override (item 7, T-162): Proxmox does not say which pool a guest
+  is in without it. For pool ``p``, an entry for ``/pool/p`` decides; with no such
+  entry ``/pool`` counts only if it propagates. A guest privilege (``VM.*``) granted
+  on ``/``, ``/vms`` or on a pool outside the list is a
   `FindingKind.POOL_ACL_BROADER` warning (T-152 P-14).
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
@@ -28,6 +32,7 @@ privilege of a higher tier         refuse; warning with the override
 known privilege no tier needs      refuse; warning with the override
 ``Sys.Audit`` on /, /vms, /pool    refuse; warning with the override (D-11, PC-1)
 ``SDN.Audit``, ``Mapping.Audit``   warning (D-11)
+``Pool.Audit`` not on listed pool  refuse, always (``allowed_pools`` set)
 ``VM.*`` on /, /vms, other pool    warning, only with ``allowed_pools`` set (P-14)
 tier privilege on another path     warning (e.g. ``Datastore.Audit`` on ``/nodes``)
 unknown privilege name             warning
@@ -89,9 +94,9 @@ TIER_PRIVILEGES: Final[Mapping[TierName, frozenset[str]]] = {
 """Privileges each tier *adds* (cumulative upwards)."""
 
 OPTIONAL_PRIVILEGES: Final = frozenset({"Pool.Audit"})
+"""Allowed at every tier without a finding (SR-35: needed only with ``allowed_pools``)."""
 _UNNEEDED_AUDIT_PRIVILEGES: Final = frozenset({"SDN.Audit", "Mapping.Audit"})
 """Read-only and unneeded: a warning only (D-11)."""
-"""Allowed at every tier without a finding (SR-35: optional, no v1 tool needs it)."""
 
 CRITICAL_PRIVILEGES: Final = frozenset(
     {"Permissions.Modify", "User.Modify", "Sys.Modify", "Sys.Console"}
