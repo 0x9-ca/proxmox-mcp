@@ -122,4 +122,4 @@ Open impediments carried in: IMP-003.
 - **V-4 partly answered:** with `BatchMode=yes` root ssh from the workstation is refused
   (`publickey,password`), so no key is installed. Ruling (PO): the printed transfer command must
   work with a password prompt, so it does not set `BatchMode=yes`; a restricted key is documented
-  as optional. The `-T` no-terminal check over a password login is still to be confirmed.
+  as optional. **V-4 closed:** `ssh -T` over a password login reports `no-tty`, as the design expects.
