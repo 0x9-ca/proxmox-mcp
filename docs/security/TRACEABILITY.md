@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-40 (T-130)
+# SR traceability: SR-01 to SR-42 (T-130, M6 added at T-164)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -16,9 +16,13 @@ Each SR record has:
   An `equivalent` survivor is a change that cannot alter behaviour, with the reason.
 - **Proof:** `strong` (the SR's control is removed and a named test fails), `adequate` or `weak`.
 
+**M6 (T-164, 2026-12-13, `m6` @ `3113b9f`).** SR-41 and SR-42 are added, and the records of the
+requirements that M6 amended carry lines marked `(M6)`. SR-43 to SR-50 (operator command line) are
+design only, with no story scheduled, and are not counted. Gate record: `reviews/T-164.md`.
+
 ## 1. Summary
 
-40 of 40 SRs are mapped: 33 `covered`, 2 `partial` (SR-03, SR-35), 1 `docs-only` (SR-36), 3 `ci-only`
+42 of 42 SRs are mapped: 35 `covered`, 2 `partial` (SR-03, SR-35), 1 `docs-only` (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
 
 Mutation spot-check: about 105 single edits (`src/`, two of `scripts/` and one of `docs/DEPENDENCIES.md`),
@@ -78,6 +82,8 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-38 | Dependency control | ci-only | adequate | T130-8 |
 | SR-39 | Security gates in CI | ci-only | adequate | T130-3 |
 | SR-40 | CI and release hardening (SHOULD) | ci-only | adequate | repository settings, zizmor run (T-133, T-136) |
+| SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
+| SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
 
 ## 2. Findings
 
@@ -182,6 +188,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_strict_arguments_dev.py::test_every_tool_refuses_an_unknown_argument`, `tests/unit/test_strict_arguments_dev.py::test_the_same_call_without_it_is_not_refused`, `tests/unit/test_strict_arguments_dev.py::test_published_input_schemas_are_closed`, `tests/unit/test_strict_arguments_dev.py::test_an_unchecked_call_is_refused`, `tests/unit/test_strict_arguments_dev.py::test_a_refusal_uses_no_quota_and_does_not_stick`, `tests/security/test_tier_matrix.py::test_destructive_call_with_unchecked_argument_names_is_refused`, `tests/security/test_tier_matrix.py::test_no_tool_takes_a_server_setting`, `tests/security/test_mcp_surface.py::test_destructive_golden_inputs_need_confirm_and_offer_no_dangerous_flag`, `tests/security/test_abuse_cases.py::test_control_the_unopposed_call_makes_its_one_change`, `tests/security/test_registry_golden.py::test_registry_matches_golden_file`, `tests/unit/test_endpoints_dev.py::test_e2_pinned_values_always_sent`, `tests/unit/test_endpoints_dev.py::test_e2_no_vmstate_on_snapshot_create`, `tests/tools/power_cases.py::test_unknown_argument_is_refused_with_no_request`
 - Mutation: Unknown-argument check off: killed (`test_every_tool_refuses_an_unknown_argument[pve_list_nodes]`). `additionalProperties` true: killed (`test_published_input_schemas_are_closed`). Boolean `0/1` parameter coerced with `str()`: killed (`test_e2_config_values_normalized`).
 - Proof: strong. T-090 and T-113 ran their own mutation proofs on the per-tool request shapes.
+- Code: (M6) `src/proxmox_mcp/endpoints.py::QEMU_SUSPEND`, `src/proxmox_mcp/tools/_power.py::declare_power_tool`
+- Tests: (M6) `tests/tools/test_pause.py::test_the_registry_pins_todisk_and_resume_takes_nothing`, `tests/tools/test_pause.py::test_a_model_supplied_option_never_reaches_the_wire`
+- M6 mutation: `todisk` pinned to 1: killed (`test_the_post_is_exact_and_needs_no_confirmation_or_read`).
 
 ### SR-10 Tier gating at registration
 
@@ -206,6 +215,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_policy_dev.py::test_allowlist_denies_before_request`, `tests/unit/test_policy_dev.py::test_vmid_only_tool_checks_resolved_node`, `tests/unit/test_policy_dev.py::test_optional_node_given_denied_before_request`, `tests/security/test_abuse_cases.py::test_no_mutating_tool_reaches_a_target_outside_the_allowlist`, `tests/tools/power_cases.py::test_both_allowlists_admit_exactly_the_listed_guest`, `tests/tools/test_destroy.py::test_both_allowlists_admit_only_the_listed_guest`, `tests/tools/test_snapshots_destructive.py::test_both_allowlists_admit_only_the_listed_guest`, `tests/tools/test_qemu_read.py::test_denied_target_sends_zero_requests`, `tests/tools/test_security_t065_findings.py::test_t65_1_task_without_guest_id_refused_under_vmid_allowlist`
 - Mutation: VMID allowlist check off, node allowlist check off, resolved-node check off: all killed (`test_allowlist_denies_before_request[...]`, `test_vmid_only_tool_checks_resolved_node`).
 - Proof: strong.
+- Code: (M6) `src/proxmox_mcp/pools.py::GuestSnapshot.require`
+- Tests: (M6) `tests/tools/test_pools_qa.py::test_a_guest_outside_any_one_list_is_refused_with_nothing_sent_to_it`, `tests/tools/test_pools_qa.py::test_the_qa_matrix_covers_every_guest_bound_tool`
 
 ### SR-13 Allowlists filter read output
 
@@ -214,6 +225,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_policy_dev.py::test_list_output_filtered_by_allowlist`, `tests/unit/test_policy_dev.py::test_filter_by_allowlist_fails_closed`, `tests/tools/test_qemu_read.py::test_hidden_guests_never_shown_or_counted`, `tests/tools/test_qemu_read.py::test_cap_applies_after_filtering`, `tests/tools/test_lxc_read.py::test_hidden_guests_never_shown_or_counted`, `tests/tools/test_cluster.py::test_list_nodes_hidden_nodes_absent_and_uncounted`, `tests/tools/test_tasks.py::test_list_tasks_vmid_allowlist_hides_other_and_nodelevel_tasks`, `tests/tools/test_storage.py::test_vmid_allowlist_hides_other_guests_volumes`
 - Mutation: VMID filter off and node filter off in `filter_by_allowlist`: killed (`test_list_output_filtered_by_allowlist`, `test_filter_by_allowlist_fails_closed`).
 - Proof: strong at the shared filter. Each list tool's use of it is proved by the tool tests listed, which I did not mutate one by one.
+- Code: (M6) `src/proxmox_mcp/pools.py::GuestSnapshot.admits`, `src/proxmox_mcp/policy.py::filter_by_allowlist`
+- Tests: (M6) `tests/tools/test_pools.py::test_filter_by_allowlist_raises_instead_of_skipping_the_pool_check`, `tests/tools/test_pools_qa.py::test_hidden_rows_take_no_room_under_the_cap_and_are_not_counted`
+- M6 mutation: list filter ignoring pools; helper skipping the check without a pool source: both killed.
 
 ### SR-14 Tier and allowlist are startup-only
 
@@ -222,6 +236,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_config.py::test_settings_are_frozen`, `tests/unit/test_config.py::test_allowlists_are_enforced_and_immutable`, `tests/unit/test_config.py::test_revalidation_rejects_tampered_instances`, `tests/unit/test_config.py::test_settings_have_no_setters_besides_pydantic`, `tests/security/test_tier_matrix.py::test_no_tool_takes_a_server_setting`, `tests/security/test_mcp_surface.py::test_tools_list_matches_golden`
 - Mutation: `frozen=True` to `False`: killed (`test_settings_are_frozen[...]`).
 - Proof: strong. No tool changes configuration (the golden surface lists none).
+- Tests: (M6) `tests/unit/test_pools_config.py::test_the_value_is_frozen`
 
 ### SR-15 Accurate MCP tool annotations
 
@@ -254,6 +269,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/security/test_tier_matrix.py::test_every_mutating_parameter_is_one_scalar`, `tests/unit/test_policy_dev.py::test_declaration_rules`, `tests/unit/test_guards.py::test_simultaneous_calls_for_one_guest_send_one_post`, `tests/security/test_abuse_cases.py::test_traversal_and_bulk_identifiers_are_refused_by_every_mutating_tool`
 - Mutation: `vmid: list[VMID]` on a power tool: killed (declaration error: a target must be a single value).
 - Proof: strong. The rule is enforced when a tool is declared, so a bad tool cannot start; the schema test covers the published form.
+- Code: (M6) `src/proxmox_mcp/guards.py::_lock_keys`
+- Tests: (M6) `tests/unit/test_guards_dev.py::test_the_wired_server_locks_the_guest_against_suspend_resume_and_stop_task`, `tests/tools/test_pause.py::test_two_calls_on_one_guest_do_not_overlap`
 
 ### SR-19 No passthrough, exec, console, or file access
 
@@ -302,6 +319,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/security/test_untrusted_output.py::test_corpus_with_free_text_off`, `tests/security/test_untrusted_output.py::test_corpus_with_free_text_on`, `tests/security/test_untrusted_output.py::test_tools_without_free_text_never_emit_untrusted_text`, `tests/security/test_output_models.py::test_free_text_only_under_untrusted_text`, `tests/tools/test_qemu_read.py::test_description_absent_by_default`, `tests/tools/test_qemu_read.py::test_description_opt_in_only_under_untrusted_text`, `tests/tools/test_snapshots_read.py::test_description_opt_in_confined_and_clean`, `tests/tools/test_storage.py::test_comment_absent_by_default_for_every_payload`, `tests/tools/test_tasks.py::test_log_text_absent_by_default`, `tests/tools/test_tasks.py::test_exitstatus_is_sanitized_and_capped`, `tests/unit/test_task_tracker.py::test_follow_reports_a_failed_task_with_gated_exit_text`, `tests/unit/test_task_tracker_dev.py::test_classify_exit_text`
 - Mutation: `UntrustedRecord.from_upstream` free-text strip off: killed (`test_failed_task_exit_text_stays_under_untrusted_text[...]`). `project` free-text gate off: killed (`test_project_allowlist_drops_unknown_and_sensitive`). Task exit text shown raw: killed (`test_follow_reports_a_failed_task_with_gated_exit_text`).
 - Proof: strong.
+- Tests: (M6) `tests/security/test_mcp_surface.py::test_golden_no_tool_takes_a_pool_a_list_or_a_free_text_switch`, `tests/tools/test_pending_dev.py::test_pending_description_only_under_untrusted_text_and_only_when_enabled`
 
 ### SR-25 Structured, labelled output
 
@@ -347,6 +365,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_client_dev.py::test_oversized_stream_aborts_early`, `tests/unit/test_client_dev.py::test_declared_length_over_cap_reads_nothing`, `tests/unit/test_client_dev.py::test_lying_content_length_still_capped`, `tests/unit/test_client_dev.py::test_compressed_response_refused`, `tests/unit/test_output.py::test_cap_list_5000_to_500`, `tests/security/test_untrusted_output.py::test_list_cap_holds_and_is_flagged`, `tests/tools/test_tasks.py::test_log_limit_over_cap_or_wrong_type_sends_nothing`, `tests/tools/test_tasks.py::test_log_cap_holds_when_upstream_ignores_limit`, `tests/tools/test_storage.py::test_content_huge_list_capped_not_fully_returned`, `tests/tools/test_qemu_read.py::test_cap_applies_after_filtering`
 - Mutation: Content-Length check off, stream cap off: both killed (`test_declared_length_over_cap_reads_nothing`, `test_oversized_stream_aborts_early`). `truncated` always false: killed (`test_cap_list_5000_to_500`). SURVIVED: log `LogLimit` 200 to 2000 (equivalent: the registry also bounds `limit` to 1 to 200, so two controls must both go), `max_list_items` default 500 to 5000 (against 4,552 tests; T130-6).
 - Proof: adequate. Caps work when set; the default values are not pinned.
+- Code: (M6) `src/proxmox_mcp/tools/qemu_read.py::_thin`
+- Tests: (M6) `tests/tools/test_metrics_dev.py::test_metrics_over_the_cap_are_thinned_over_the_whole_series`, `tests/tools/test_metrics_dev.py::test_metrics_operator_list_cap_below_500_applies`
+- M6 mutation: newest point dropped; newest 500 kept; one-point cap returning the oldest; validation after thinning: all killed.
 
 ### SR-30 Timeouts and bounded task waiting
 
@@ -363,6 +384,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_audit.py::test_outcome_values_are_exactly_sr31`, `tests/unit/test_audit.py::test_attempt_and_outcome_records`, `tests/unit/test_audit.py::test_refused_writes_outcome_only`, `tests/unit/test_audit.py::test_hostile_strings_cannot_forge_records`, `tests/unit/test_audit.py::test_forged_newline_vm_name_adds_no_line`, `tests/unit/test_audit.py::test_new_file_is_0600_even_with_open_umask`, `tests/unit/test_audit.py::test_file_opened_append_only`, `tests/unit/test_audit.py::test_token_id_logged_but_never_the_secret`, `tests/unit/test_audit.py::test_attempt_write_failure_fails_closed`, `tests/unit/test_audit.py::test_outcome_write_failure_degrades`, `tests/unit/test_policy_dev.py::test_audit_attempt_and_success_outcome`, `tests/unit/test_policy_dev.py::test_attempt_write_failure_fails_closed`, `tests/unit/test_policy_dev.py::test_outcome_write_failure_returns_result_with_flag`, `tests/unit/test_confirm_dev.py::test_no_question_without_its_audit_record`, `tests/unit/test_mutation_prereqs_dev.py::test_success_records_upid_and_status`, `tests/tools/power_cases.py::test_cancel_during_the_wait_still_audits_the_upid`, `tests/unit/test_strict_arguments_dev.py::test_every_tool_refuses_an_unknown_argument`
 - Mutation: Audit file mode 0644, no `O_APPEND`, no redaction of values, no control stripping: all killed (`test_attempt_and_outcome_records`, `test_existing_content_is_appended_not_truncated`, `test_sensitive_keys_masked`, `test_hostile_strings_cannot_forge_records`).
 - Proof: strong. T-090 and T-113 covered the per-tool audit order.
+- Code: (M6) `src/proxmox_mcp/audit.py::bind_upid`
+- Tests: (M6) `tests/tools/test_stop_task.py::test_the_audit_names_the_aborted_task_and_the_guest_on_every_record`, `tests/tools/test_stop_task.py::test_a_cancelled_call_still_audits_the_upid`, `tests/tools/test_stop_task.py::test_a_refused_call_records_the_task_text_not_a_placeholder`
 
 ### SR-32 Static, reviewed tool descriptions
 
@@ -396,6 +419,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation: Removing `VM.Console` from the never list: killed (`test_never_privilege_at_destructive_tier_still_refused`). `VM.Snapshot` out of the lifecycle table: killed (`test_minimal_higher_tier_tokens`).
 - Proof: adequate. I read `docs/PROXMOX_SETUP.md` section 6 against the SR-35 table: they match. `tests/scripts/test_gate_floor.py` now compares the guide and the lab script with `privcheck.py` (T130-7, T-142). Real Proxmox behaviour: T-135 on PVE 9.2 (read, lifecycle and destructive tokens, 403 at the next tier; PVE 8 not run).
 - T-139 addendum (F-1): `pve_get_cluster_status` needs `Sys.Audit` on `/` on PVE 9.2, which SR-35 and SR-37 refuse, so on a 403 it falls back to `GET /nodes` (SR-35 text updated). Code: `src/proxmox_mcp/tools/cluster.py::get_cluster_status`. Tests: `tests/tools/test_live_shapes.py::test_cluster_status_degrades_to_the_node_list_on_403`, `tests/tools/test_live_shapes.py::test_cluster_status_refused_twice_is_a_permission_error`, `tests/tools/test_cluster_fallback_signoff.py::test_fallback_reports_an_offline_node_as_offline`, `tests/tools/test_cluster_fallback_signoff.py::test_fallback_applies_the_node_allowlist`. Mutation: no fallback: killed; `online` always 1: **SURVIVED** the T-143 tests, killed by the sign-off test.
+- Code: (M6) `scripts/lab/pve-lab.sh::MCPPoolAudit`, `docs/PROXMOX_SETUP.md::MCPPoolAudit`
+- Tests: (M6) `tests/scripts/test_gate_floor.py::test_lab_script_roles_match_tier_privileges`, `tests/scripts/test_pve_lab.py::test_verification_needs_pool_audit_on_the_pool_itself`
 
 ### SR-36 Privilege-separated, dedicated, expiring tokens
 
@@ -415,6 +440,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_privcheck_dev.py::test_refused_unless_overridden`, `tests/unit/test_privcheck_dev.py::test_root_pam_always_refused`, `tests/unit/test_privcheck_dev.py::test_unneeded_audit_privileges_warn_only`, `tests/unit/test_privcheck_dev.py::test_unknown_privilege_warns`, `tests/unit/test_privcheck_dev.py::test_pool_audit_is_optional`, `tests/unit/test_privcheck_dev.py::test_malformed_permissions_rejected`, `tests/unit/test_privcheck_dev.py::test_decision_does_not_depend_on_version`, `tests/unit/test_privcheck_dev.py::test_severity_table_covers_every_kind`, `tests/unit/test_server_dev.py::test_overprivileged_token_refused`, `tests/unit/test_server_dev.py::test_overprivileged_token_allowed_by_override`, `tests/unit/test_server_dev.py::test_malformed_permissions_refused`, `tests/unit/test_server_dev.py::test_permissions_call_failure_fails_closed`, `tests/unit/test_auth.py::test_root_at_pam_refused_in_any_case`, `tests/unit/test_server_dev.py::test_main_root_pam_exit_code`
 - Mutation: root@pam refusal downgraded: killed (`test_root_pam_always_refused`). `VM.GuestAgent` family match off: killed (`test_refused_unless_overridden`). Node path check off: killed (`test_tier_privilege_on_wrong_path_warns`). `report.enforce()` off: killed (`test_overprivileged_token_refused`). `Pool.Audit` made not optional: killed (`test_pool_audit_is_optional`). Case-sensitive root@pam match: killed (`test_root_at_pam_refused_in_any_case`).
 - Proof: strong. Behaviour against real tokens is T-135.
+- Code: (M6) `src/proxmox_mcp/privcheck.py::_pools_without_audit`
+- Tests: (M6) `tests/unit/test_privcheck_dev.py::test_a_listed_pool_without_pool_audit_refuses_even_with_the_override`, `tests/unit/test_server_dev.py::test_allowed_pools_without_mcp_pool_audit_refuses_start_up`
+- M6 mutation: any one pool enough; propagate flag ignored; `/pool` topping up an exact entry; `/` counted; override downgrading the refusal: all killed (T-209).
 
 ### SR-38 Dependency control
 
@@ -439,3 +467,19 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/scripts/test_supply_chain.py::test_clean_workflow_passes`, `tests/scripts/test_supply_chain.py::test_lint_rejects`, `tests/scripts/test_supply_chain.py::test_release_must_be_tag_only`, `tests/scripts/test_supply_chain.py::test_release_workflow_publishes_only_via_environment`, `tests/scripts/test_supply_chain.py::test_repo_workflows_only_have_unresolved_sha_problems`, `tests/scripts/test_supply_chain.py::test_build_is_reproducible`
 - Mutation: the SHA pattern in `lint_workflows.py` weakened from 40 to 4 hex digits: killed (`test_clean_workflow_passes`).
 - Proof: adequate, SHOULD. Both workflows pin every action to a commit SHA, `ci.yml` has `permissions: contents: read` and `persist-credentials: false`, `release.yml` starts with `permissions: {}`, runs only on a version tag, gives `id-token` and `attestations` only to the publish job, which needs the protected `pypi` environment, and uses Trusted Publishing with attestations. I did not review the release workflow in depth: that is T-139. Still open: a `zizmor` or `actionlint` run (the offline lint is a subset, T-133), the GitHub repository settings (environment reviewers, tag rule; not testable from the repository).
+
+### SR-41 Pool-scoped allowlist (`allowed_pools`)
+
+- Status: covered
+- Code: `src/proxmox_mcp/config.py::_pool_list`, `src/proxmox_mcp/config.py::Settings.pool_allowed`, `src/proxmox_mcp/pools.py::GuestSnapshot.scoped`, `src/proxmox_mcp/pools.py::GuestSnapshot.require`, `src/proxmox_mcp/pools.py::CallGuests.renew`, `src/proxmox_mcp/policy.py::Policy.check_targets`, `src/proxmox_mcp/privcheck.py::_pools_without_audit`
+- Tests: `tests/tools/test_pools.py::test_pool_name_is_matched_exactly`, `tests/tools/test_pools.py::test_any_of_the_listed_pools_admits_and_every_other_list_still_applies`, `tests/tools/test_pools.py::test_a_failed_snapshot_read_never_becomes_an_allow`, `tests/tools/test_pools.py::test_two_rows_for_one_vmid_are_invalid_data`, `tests/tools/test_pools.py::test_the_node_argument_must_be_the_guests_node`, `tests/tools/test_pools.py::test_a_mutation_reads_the_pool_twice_before_the_one_request`, `tests/tools/test_pools.py::test_a_guest_that_leaves_the_pool_while_the_human_decides_is_not_deleted`, `tests/tools/test_pools.py::test_nothing_that_outlives_a_call_remembers_a_guest_or_pool`, `tests/tools/test_pools.py::test_a_node_level_task_is_refused_while_pools_are_set`, `tests/tools/test_pools.py::test_every_tool_has_a_hand_written_pool_treatment`, `tests/tools/test_pools.py::test_an_out_of_scope_guest_answers_the_same_whatever_is_wrong_with_its_rows`, `tests/tools/test_pools.py::test_proxmox_shows_a_pool_only_to_a_token_with_pool_audit_on_it`, `tests/unit/test_pools_config.py::test_bad_values_stop_start_up_and_never_echo_the_value`
+- Mutation (T-164): check removed; case-folded match; prefix match; missing pool allowed; failed read allowed; first of duplicate rows taken; node cross-check off; union with the VMID list; re-check removed; re-check on the old snapshot; snapshot never renewed; list filter off; list helper skipping silently; node-level task allowed; empty list accepted; summary showing names; pool names in the refusal text: all killed. Pool names written to the debug log or the audit record: **SURVIVED** (T164-1).
+- Proof: strong for enforcement. "No pool name in log or audit" rests on a one-off check at T-164 (T164-1). Live: `TEST_REPORT.md` F8.
+
+### SR-42 Stop-task scope (`pve_stop_task`)
+
+- Status: covered
+- Code: `src/proxmox_mcp/tools/tasks.py::STOPPABLE_TASK_TYPES`, `src/proxmox_mcp/tools/tasks.py::_check_stoppable`, `src/proxmox_mcp/tools/tasks.py::stop_task`, `src/proxmox_mcp/tools/tasks.py::list_tasks`, `src/proxmox_mcp/guards.py::_lock_keys`, `src/proxmox_mcp/endpoints.py::TASK_STOP`
+- Tests: `tests/tools/test_stop_task.py::test_the_stoppable_type_list_is_exactly_the_eight`, `tests/tools/test_stop_task.py::test_every_other_type_is_refused_with_nothing_sent`, `tests/tools/test_stop_task.py::test_a_task_of_any_other_user_is_refused_with_nothing_sent`, `tests/tools/test_stop_task.py::test_a_upid_of_another_node_is_refused_with_nothing_sent`, `tests/tools/test_stop_task.py::test_a_task_without_one_guest_is_refused_with_no_allowlist_set`, `tests/tools/test_stop_task.py::test_the_guest_of_the_upid_must_be_in_an_allowed_pool`, `tests/tools/test_stop_task.py::test_a_reboot_of_the_guest_in_flight_blocks_its_stop_task_but_not_another_guest`, `tests/tools/test_stop_task.py::test_a_failed_delete_is_sent_once_and_says_whether_it_may_have_happened`, `tests/tools/test_stop_task.py::test_the_task_of_a_suspend_can_be_stopped`, `tests/tools/test_tasks_dev.py::test_list_tasks_with_errors_only_returns_no_running_task`, `tests/tools/test_tasks_dev.py::test_list_tasks_running_word_only_for_a_row_that_has_not_ended`
+- Mutation (T-164): type list widened; prefix match; owner check off; owner case-folded; node check off; handler check off; node-level task allowed; lock on the node; `DELETE` retried; failure reported as success; UPID left out of the audit record: all killed.
+- Proof: strong. Live: `TEST_REPORT.md` T-162 group 3 and F8.
