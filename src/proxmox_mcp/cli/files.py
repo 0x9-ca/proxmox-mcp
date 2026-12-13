@@ -7,9 +7,12 @@ that descriptor, so renaming or replacing a parent cannot redirect a write.
 A file is written to a new temporary name at mode 0600, synced and only then
 given its real name: with ``replace`` by ``rename``, without it by ``link``,
 which fails instead of overwriting. A failure or ``KeyboardInterrupt`` leaves the
-old file or the new one, never part of one, and removes the temporary file. A
-signal that kills the process outright (SIGKILL, SIGTERM) can leave the
-temporary file behind, at mode 0600 inside the 0700 directory.
+old file or the new one, never part of one, and removes the temporary file. The
+commands turn SIGTERM and SIGHUP into ``KeyboardInterrupt``. A process that is
+killed outright (SIGKILL, power loss) can leave the temporary file behind, at
+mode 0600 inside the 0700 directory. Such a leftover holds the data, and after
+``link`` it keeps the old secret alive through a later ``replace``, so every
+write first removes the leftovers of the file it is about to write.
 """
 
 # RefusedError takes a server-authored message by design; TRY003 does not apply.
@@ -164,6 +167,21 @@ def _open_dir(path: Path) -> int:
 # ---------------------------------------------------------------- the writer
 
 
+def _remove_leftovers(dir_fd: int, name: str) -> None:
+    """Remove the temporary files an interrupted write of *name* left behind.
+
+    Only the writer's own name pattern, and only regular files of this user.
+    """
+    pattern = re.compile(rf"\.{re.escape(name)}\.[0-9a-f]{{16}}\.tmp", re.ASCII)
+    for entry in os.listdir(dir_fd):
+        if pattern.fullmatch(entry) is None:
+            continue
+        with suppress(FileNotFoundError):  # another run removed it first
+            st = os.stat(entry, dir_fd=dir_fd, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid():
+                os.unlink(entry, dir_fd=dir_fd)
+
+
 def _write_new(dir_fd: int, name: str, data: bytes | bytearray | memoryview) -> None:
     fd = os.open(name, _CREATE, _FILE_MODE, dir_fd=dir_fd)
     try:
@@ -218,6 +236,7 @@ class SecretDir:
         path = self.path / name
         temp = f".{name}.{secrets.token_hex(8)}.tmp"
         try:
+            _remove_leftovers(self._fd, name)
             try:
                 _write_new(self._fd, temp, data)
                 if replace:
