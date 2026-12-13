@@ -106,6 +106,28 @@ LIFECYCLE: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
 ]
 
 
+# Pool.Audit on the fake (T-206, T-162 (a))
+
+
+@pytest.mark.parametrize("mcp_pool_audit", [False, True])
+async def test_proxmox_shows_a_pool_only_to_a_token_with_pool_audit_on_it(
+    harness: HarnessFactory, fake_pve: FakePVE, mcp_pool_audit: bool
+) -> None:
+    """The T162-1 symptom: guest role on the pool but no MCPPoolAudit refuses every guest."""
+    h = harness(allowed_pools=["prod"])
+    pooled(fake_pve)
+    guest_role = {"VM.Audit": 1, **({"Pool.Audit": 1} if mcp_pool_audit else {})}
+    fake_pve.state.permissions = {"/pool/prod": guest_role}  # no /pool entry
+    listed = h.ok(await h.call("pve_list_vms"))
+    status = await h.call("pve_get_vm_status", VM100)
+    if mcp_pool_audit:
+        assert sorted(v["vmid"] for v in listed["vms"]) == [100, 101]
+        h.ok(status)
+    else:
+        assert (listed["vms"], listed["total"]) == ([], 0)
+        refused(h, status)
+
+
 # targets (P-1, P-4, P-5, P-7)  # noqa: ERA001
 
 

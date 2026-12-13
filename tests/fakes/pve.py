@@ -1120,6 +1120,24 @@ class FakePVE:
 
     # ------------------------------------------------------------ PVE-like validation
 
+    def _pool_visible(self, pool: object) -> bool:
+        """Whether the token has ``Pool.Audit`` on ``/pool/<pool>`` (``state.permissions``).
+
+        Without it Proxmox deletes ``pool`` from the guest's ``/cluster/resources`` row
+        (``PVE/API2/Cluster.pm``, T-162). An ACL entry on the path itself decides; else the
+        nearest parent entry counts, if it propagates.
+        """
+        path = f"/pool/{pool}"
+        entry = self.state.permissions.get(path)
+        if entry is not None:
+            return "Pool.Audit" in entry
+        while path != "/":
+            path = path.rsplit("/", 1)[0] or "/"
+            entry = self.state.permissions.get(path)
+            if entry is not None:
+                return bool(entry.get("Pool.Audit"))
+        return False
+
     def _check_node(self, node: str) -> httpx2.Response | None:
         if not _PVE_NODE_RE.fullmatch(node):
             return _param_error(
@@ -1259,7 +1277,7 @@ class FakePVE:
                 for g in s.guests.values():
                     rec = g.list_record()
                     rec.update({"id": f"{g.kind}/{g.vmid}", "type": g.kind, "node": g.node})
-                    if g.pool is not None:
+                    if g.pool is not None and self._pool_visible(g.pool):
                         rec["pool"] = g.pool
                     rec.pop("pid", None)
                     out.append(rec)

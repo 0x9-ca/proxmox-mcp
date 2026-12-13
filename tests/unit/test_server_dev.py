@@ -519,6 +519,7 @@ async def test_pool_allowlist_with_a_wider_acl_warns_at_start_up(
 ) -> None:
     """T-154 P-14 end to end: the configured pools reach the privilege check."""
     fake_pve.state.permissions["/vms"] = {"VM.Audit": 1}
+    fake_pve.state.permissions["/pool/mcp"] = {"Pool.Audit": 1}  # SR-41 item 7
     quiet = io.StringIO()
     await (await start(fake_pve, env_for(secret_canary), quiet)).aclose()
     assert "pool allowlist" not in quiet.getvalue()
@@ -530,3 +531,56 @@ async def test_pool_allowlist_with_a_wider_acl_warns_at_start_up(
     assert "/vms" in out
     assert "pools = 1" in out  # the start-up summary counts the pools
     assert "mcp" not in out.split("pools = 1", 1)[1].splitlines()[0]  # and never names them
+
+
+def _documented_acls(*, mcp_pool_audit: bool) -> dict[str, dict[str, int]]:
+    """``/access/permissions`` of the read token after the setup guide (SR-35, T-162 (a))."""
+    guest = {"VM.Audit": 1, **({"Pool.Audit": 1} if mcp_pool_audit else {})}
+    return {
+        "/pool/mcp": guest,
+        "/nodes/pve1": {"Sys.Audit": 1},
+        "/storage/local-lvm": {"Datastore.Audit": 1},
+    }
+
+
+@pytest.mark.parametrize("override", ["false", "true"])
+async def test_allowed_pools_without_mcp_pool_audit_refuses_start_up(
+    fake_pve: FakePVE, secret_canary: SecretCanary, override: str
+) -> None:
+    """SR-41 item 7: no override; the refusal names the listed pool and no other."""
+    fake_pve.state.permissions = _documented_acls(mcp_pool_audit=False)
+    fake_pve.state.permissions["/pool/other-team"] = {"Pool.Audit": 1}
+    env = env_for(
+        secret_canary,
+        PROXMOX_MCP_ALLOWED_POOLS="mcp",
+        PROXMOX_MCP_ALLOW_OVERPRIVILEGED_TOKEN=override,
+    )
+    err = io.StringIO()
+    exc = await start_fails(fake_pve, env, err)
+    assert exc.exit_code is ExitCode.TOKEN_REFUSED
+    out = err.getvalue()
+    assert "REFUSED: allowed_pools is set" in out
+    assert "Pool.Audit on /pool/mcp" in out
+    assert "other-team" not in out
+    assert fake_pve.request_paths == ["/version", "/access/permissions"]
+
+
+async def test_allowed_pools_with_mcp_pool_audit_serves_the_guest_in_the_pool(
+    fake_pve: FakePVE, secret_canary: SecretCanary
+) -> None:
+    """SR-41 verify (i): the documented ACLs start, and the in-scope guest is admitted."""
+    fake_pve.state.permissions = _documented_acls(mcp_pool_audit=True)
+    fake_pve.guest(100).pool = "mcp"
+    fake_pve.guest(102).pool = "other-team"
+    err = io.StringIO()
+    started = await start(fake_pve, env_for(secret_canary, PROXMOX_MCP_ALLOWED_POOLS="mcp"), err)
+    try:
+        assert "token privilege check" not in err.getvalue()
+        async with Client(started.server) as c:
+            listed = await c.call_tool("pve_list_vms", {})
+            status = await c.call_tool("pve_get_vm_status", {"node": "pve1", "vmid": 100})
+        assert listed.structured_content is not None
+        assert [v["vmid"] for v in listed.structured_content["vms"]] == [100]
+        assert not status.is_error
+    finally:
+        await started.aclose()

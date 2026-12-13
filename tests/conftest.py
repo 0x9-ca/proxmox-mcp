@@ -271,6 +271,8 @@ async def harness(
         token = ApiToken(
             token_id=TokenId(secret_canary.token_id), secret=SecretStr(secret_canary.secret)
         )
+        if settings.allowed_pools is not None:  # see tests/fakes/harness.py
+            fake_pve.state.permissions.setdefault("/pool", {})["Pool.Audit"] = 1
         api = ProxmoxClient(settings, token, transport=fake_pve.transport)
         clients.append(api)
         server = create_server()
