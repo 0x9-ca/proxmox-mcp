@@ -793,8 +793,8 @@ starts (up to races). It performs no write (disk or Proxmox); its only requests 
 /version`, `GET /access/permissions` and `GET /cluster/resources?type=vm` through the
 registry; it has no flag that changes URL, tier, TLS settings or secret source; it prints no
 Proxmox free text. Offline, two verdicts are `doctor`'s own prediction of a failure the server
-would meet later, with the server's exit status: a `ca_bundle` whose certificates have all
-expired (exit 5 on the first connection) and an audit log path the server could not open
+would meet later, with the server's exit status: a `ca_bundle` with no CA certificate valid now,
+expired or not yet valid (exit 5 on the first connection) and an audit log path the server could not open
 (exit 3 at registration), judged read-only (`reviews/T-193.md`).
 - Verify: a differential test runs every config in the existing config-loading test corpus through
   both and compares exit codes; the fake-PVE records only the three GETs; a mutation
