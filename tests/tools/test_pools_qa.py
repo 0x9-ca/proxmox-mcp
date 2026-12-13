@@ -320,11 +320,6 @@ async def test_bad_values_in_a_hidden_guests_row_do_not_fail_a_pool_scoped_list(
 # ---------------------------------------------------------------- list and get must agree
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="T-160 finding: with allowed_pools and allowed_nodes, pve_list_tasks shows a task of a "
-    "guest that moved to a disallowed node, and pve_get_task_status refuses that task",
-)
 async def test_every_listed_task_can_be_fetched_when_a_guest_has_left_the_allowed_nodes(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:

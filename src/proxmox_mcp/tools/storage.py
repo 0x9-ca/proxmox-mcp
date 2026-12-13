@@ -205,8 +205,9 @@ def _vmid_visible(
 
     A volume with a ``vmid`` is checked like a guest row. A volume of a guest-owned
     content type without one is dropped. ISO, template and snippet volumes pass. With
-    ``allowed_pools`` set, *guests* (the call's snapshot) is required; no node is
-    compared, because backups of a guest may sit on another node's storage.
+    ``allowed_pools`` set, *guests* (the call's snapshot) is required; the storage's node
+    is not compared with the guest's, because backups of a guest may sit on another node's
+    storage, but the guest's current node must pass ``allowed_nodes`` (T-160).
     """
     pools = settings.allowed_pools is not None
     if pools and guests is None:

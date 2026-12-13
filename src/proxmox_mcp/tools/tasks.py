@@ -197,7 +197,9 @@ async def list_tasks(
         node_of=lambda r: r.get("node"),
         vmid_of=_task_vmid,
         guests=await pool_snapshot(env),
-        # A task ran on the node it is listed on, which need not be the guest's node now.
+        # A task ran on the node it is listed on, which need not be the guest's node now, so
+        # the two are not compared. Under pools the guest's current node must still pass
+        # allowed_nodes (T-160): pve_get_task_status refuses such a task, so it is not listed.
         pin_node=False,
     )
     # A task the by-ID tools would refuse is not listed either, with or without an

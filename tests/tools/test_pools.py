@@ -697,6 +697,59 @@ async def test_a_task_of_a_guest_that_moved_node_is_still_listed(
     assert "100" in [t["id"] for t in out["tasks"]]
 
 
+_CONTENT = {"node": "pve1", "storage": "local-lvm"}
+
+
+async def test_list_rows_of_a_guest_that_left_the_allowed_nodes_are_dropped(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-160: lists agree with the get routes, which refuse a guest outside `allowed_nodes`."""
+    pooled(fake_pve)
+    moved = fake_pve.add_task("pve1", "qmstart", "100").upid
+    kept = fake_pve.add_task("pve1", "qmstart", "101").upid
+    fake_pve.guest(100).node = "pve2"
+    h = harness(allowed_pools=["prod"], allowed_nodes=["pve1"], max_list_items=1)
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))
+    assert [t["upid"] for t in out["tasks"]] == [kept]  # the hidden row takes no room
+    h.ok(await h.call("pve_get_task_status", {"node": "pve1", "upid": kept}))
+    refused(h, await h.call("pve_get_task_status", {"node": "pve1", "upid": moved}))
+    refused(h, await h.call("pve_list_tasks", {"node": "pve1", "vmid": 100}))
+
+    h = harness(allowed_pools=["prod"], allowed_nodes=["pve1"])
+    out = h.ok(await h.call("pve_list_storage_content", _CONTENT))
+    assert sorted(v["vmid"] for v in out["volumes"]) == [101, 200]  # 100 is on pve2 now
+    assert out["total"] == 2
+
+
+async def test_a_moved_guest_stays_listed_when_its_node_is_still_allowed(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """The control: the row's node and the guest's node need not be the same one."""
+    pooled(fake_pve)
+    moved = fake_pve.add_task("pve1", "qmstart", "100").upid
+    fake_pve.guest(100).node = "pve2"
+    for lists in ({}, {"allowed_nodes": ["pve1", "pve2"]}):
+        h = harness(allowed_pools=["prod"], **lists)
+        out = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))
+        assert moved in [t["upid"] for t in out["tasks"]]
+        h.ok(await h.call("pve_get_task_status", {"node": "pve1", "upid": moved}))
+        out = h.ok(await h.call("pve_list_storage_content", _CONTENT))
+        assert 100 in [v["vmid"] for v in out["volumes"]]
+
+
+async def test_without_pools_the_lists_and_the_get_agree_on_a_moved_guest(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """No pool list, no snapshot: the get routes judge the task's node, so the list does too."""
+    moved = fake_pve.add_task("pve1", "qmstart", "100").upid
+    fake_pve.guest(100).node = "pve2"
+    h = harness(allowed_nodes=["pve1"])
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))
+    assert moved in [t["upid"] for t in out["tasks"]]
+    h.ok(await h.call("pve_get_task_status", {"node": "pve1", "upid": moved}))
+    assert reads(fake_pve) == 0
+
+
 async def test_storage_content_is_cut_by_pool(harness: HarnessFactory, fake_pve: FakePVE) -> None:
     pooled(fake_pve)
     fake_pve.state.storage_content[("pve1", "local-lvm")].append(
