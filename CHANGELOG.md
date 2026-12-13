@@ -2,7 +2,8 @@
 
 ## 1.1.0 (unreleased)
 
-Not yet verified against a live node.
+Checked against a live PVE 9.2 node; the fixes made after that check have not yet
+run against one.
 
 ### Added
 - `allowed_pools` allowlist: only guests in a listed Proxmox pool, read on every
@@ -17,7 +18,16 @@ Not yet verified against a live node.
 - 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
 
 ### Notes
-- No new Proxmox privilege is needed.
+- The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`
+  on every listed pool, for the user and each token (role `MCPPoolAudit`, see
+  docs/PROXMOX_SETUP.md); without it the server refuses to start, with no
+  override.
+- `pve_stop_task` accepts `qmpause` (what a suspend creates), not `qmsuspend`.
+- `pve_list_tasks` also lists running tasks, except with `errors_only`.
+- Metrics over the point cap are an evenly spaced sample of the whole time frame,
+  so short peaks can be missed.
+- Aborting a container shutdown or reboot may not stop it: the task can end `OK`
+  and the container still shut down.
 - LXC suspend is not offered.
 
 ## 1.0.0
