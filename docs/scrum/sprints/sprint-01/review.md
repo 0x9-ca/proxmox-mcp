@@ -33,13 +33,13 @@ Medium.
 - **Not shown live:** a guest outside the listed pools (simulated only); no `qmpause` task was
   aborted while running; secret redaction in pending config (fake PVE only). PVE 8 was not tested.
 - **Still open:** the live suite does not restore guest descriptions (part of T162-6); T-204 (test
-  runtime) has no report in the repo.
+  runtime) finished after the review: `make check` 283 s before, 106 s after.
 
 ## Not done and why
 
 No story was descoped; the descope order (T-159, then T-156) was not used.
-DoD gap (inferred): no QA Lead duplicate audit for M6 is recorded in the repo; the PO should
-confirm it happened or ask for it before closing.
+The missing QA Lead duplicate audit was run before closing (dc65056): two duplicates removed, no
+vacuous M6 test found.
 
 ## Estimates (PO answer 5)
 
@@ -51,7 +51,7 @@ Inferred by the SM from follow-up commits, not from agent-reported effort:
 - **T-162 under-estimated** (2): the run produced an unplanned fix wave (T-206 to T-210).
 - Unplanned or unpointed work in the sprint: T-191, T-203, T-204, T-205 to T-210.
 
-Ratings (PO, together; Exceeds <= 15 %): see PERFORMANCE.md
-Stakeholder feedback: to be filled by PO. Recorded during the sprint: D-24 (operator setup
+Ratings (PO, together; Exceeds <= 15 %): 2 of 17 Exceeds, no Below; see PERFORMANCE.md
+Stakeholder feedback: none yet on the increment. Recorded during the sprint: D-24 (operator setup
 milestone), D-26 (test runtime), D-28 (command hook removed).
 Backlog changes: D-24 inserts M6.1 "Operator setup" as Sprint 2; M7 and M8 move to Sprints 3 and 4.

@@ -86,3 +86,30 @@ traceability gaps). New ratings use the new labels.
 | 2026-12-11 | qa-live | Sonnet / high | T-063, T-135 live run | A | Ran the real lab safely (lab VMIDs only, secrets by path), found five real defects, reported one deleted-guest incident immediately. Reward: owns live verification for the release. |
 | 2026-12-11 | qa-lead-m5 | Sonnet / medium | M5 audit | A | Found two real fuzz holes and cut test runtime by about a quarter without deleting coverage. |
 | 2026-12-11 | sec-release | Sonnet / high | T-139 release sign-off | A | PASS; verified every pinned SHA, inspected the built artifacts, added a test for the one gap found. |
+
+## Sprint 1 (M6), rated together 2026-12-13
+
+17 agents rated, 2 Exceeds (12 %), no Below. One rating per agent for the whole sprint.
+
+| Agent | Tasks | Rating | Notes and action |
+|-------|-------|--------|------------------|
+| qa-live-m6 | T-162 live check | Exceeds | Found that pool allowlists refused every guest on a real node. No test or review could see it, and the sprint goal depended on it. |
+| qa-lead-m6 | T-204, M6 audit | Exceeds | Cut `make check` from 283 s to about 105 s with coverage unchanged, and set a budget. Removes waiting for every later agent. |
+| sec-m6 | T-152, goldens, rulings, sign-off, T-164 | Meets | Flagged the `pool` field as unverified before code existed; thorough gate. |
+| sec-rev | story reviews | Meets | Reviews with reproductions; found the suspend/resume denylist anchor gap. |
+| pm-m6 | backlog | Meets | |
+| sm-scrum | ceremonies, records | Meets | Caught the missing QA Lead audit. |
+| dev-m6a | T-153 | Meets | Follow-up needed on the denylist anchor. |
+| dev-pools | T-154, T-159 | Meets | Note: fix rounds needed; keep list and get behaviour consistent. |
+| dev-pause | T-155, T-156, T-205 | Meets | |
+| dev-metrics | T-157, T-158 | Meets | |
+| dev-pools2 | T-206 | Meets | Reported four judgement calls for Security instead of deciding them. |
+| dev-m6b | T-207 | Meets | Followed the ruling over a wrong brief from the manager and said so. |
+| qa-m6a | T-160 | Meets | |
+| qa-m6b | T-161 | Meets | |
+| qa | T-210 live rerun | Meets | Honest about what the run could not show. |
+| writer-m6 | T-163 | Meets | |
+| writer | T-208 | Meets | Fixed two old statements the live run had contradicted. |
+
+Manager note: one developer was launched with an unfilled placeholder instead of the team
+rules, and one brief misstated a ruling. Check each brief before launching.
