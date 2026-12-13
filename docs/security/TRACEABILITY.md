@@ -26,7 +26,7 @@ rules exist, the commands do not. The mutation lines of these records were re-ru
 
 **M6.1 (T-196).** SR-45 and SR-48 are added as `partial`, and the SR-44 record gains the secret
 intake: library code under `proxmox_mcp.cli` that no command calls yet. The mutation lines marked
-(T-196) are the developer's runs; Security has not re-run them.
+(T-196) are the developer's runs; Security re-ran a sample (`reviews/T-196.md`).
 
 ## 1. Summary
 

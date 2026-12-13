@@ -237,6 +237,9 @@ No tool may call: arbitrary paths, `/access/*` (except `GET /access/permissions`
 ### SR-20 Secret handling type
 The token secret is held only as `pydantic.SecretStr`; `.get_secret_value()`
 is called in exactly one place (building the `Authorization: PVEAPIToken=user@realm!id=secret` header for the outgoing request). The token ID (non-secret) may be logged.
+One exception (M6.1): the operator command line's secret intake (SR-44) holds the bytes it has
+just read in a `bytearray` inside a wrapper whose `repr` shows nothing, registers them with the
+log redactor and wipes the buffer after use.
 - Rationale: T-CRED-1.
 - Verify: grep gate — `get_secret_value` occurs once in `src/`; `repr(config)`, `str(config)`, `config.model_dump_json()` do not contain a canary secret.
 
@@ -733,10 +736,8 @@ These requirements bind the `doctor`, `init`, `token import` and `print-client-c
 subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
 tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
-requirement binds from the story that builds it. After T-192, SR-43 and SR-44 are partly
-implemented (dispatch, the stdout exception, the parser rules). T-196 added the secret intake,
-the file writer and the TOML emitter as library code (parts of SR-44, SR-45 and SR-48); no
-command uses them yet. `TRACEABILITY.md` records what exists.
+requirement binds from the story that builds it, and `TRACEABILITY.md` records, per
+requirement, what exists and what is still missing.
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 The subcommands `doctor`, `init`, `token import` and `print-client-config` live in
@@ -765,7 +766,8 @@ the server's rule message and the SR-46 fingerprint.
 
 ### SR-45 Secret files are written atomically, owner-only, and never loosened
 The writer uses an `O_EXCL | O_NOFOLLOW` temp file at mode 0600 created through a directory
-descriptor, fsyncs, and renames; it creates a new secret directory at exactly 0700
+descriptor, fsyncs, and gives it its name by `rename` with `--replace` and by `link` without it
+(which fails rather than overwrite); it creates a new secret directory at exactly 0700
 independent of umask; it never changes the mode of a directory it did not create, never
 overwrites without `--replace`, refuses `/`, the home directory itself and world-writable
 parents, removes its temp file on every failure path, and writes nothing until all input has
