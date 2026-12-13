@@ -37,10 +37,12 @@ stripped (``\\n`` or ``\\r\\n``), must be `SECRET_MIN_LEN` to
 Secret hygiene (SR-20)
 ----------------------
 The secret is held only as `pydantic.SecretStr` inside `ApiToken`.
-The secret is unwrapped in exactly one place in ``src/``:
-`authorization_header_value`, which builds the
-``PVEAPIToken=user@realm!tokenid=secret`` header value for the HTTP client
-and registers the literal with the log redaction filter (D-05).
+The secret is unwrapped in exactly one place in ``src/``: the private
+``_unwrap``. It has two callers: `authorization_header_value`, which builds the
+``PVEAPIToken=user@realm!tokenid=secret`` header value for the HTTP client and
+registers the literal with the log redaction filter (D-05), and
+`secret_fingerprint`, which returns 32 bits of a hash for the operator commands
+(SR-46).
 Error messages name the path or the variable, never the content, and no
 exception raised here chains an exception that holds secret bytes.
 """
@@ -50,6 +52,7 @@ exception raised here chains an exception that holds secret bytes.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -65,6 +68,7 @@ from proxmox_mcp import logsetup
 from proxmox_mcp.errors import ConfigError, TokenRefused
 
 __all__ = [
+    "FINGERPRINT_PREFIX",
     "SECRET_ENV_VAR",
     "SECRET_MAX_LEN",
     "SECRET_MIN_LEN",
@@ -73,6 +77,7 @@ __all__ = [
     "authorization_header_value",
     "load_api_token",
     "read_secret_file",
+    "secret_fingerprint",
 ]
 
 _log = logging.getLogger(__name__)
@@ -94,6 +99,9 @@ _TOKEN_ID_RE: Final = re.compile(
     re.ASCII,
 )
 _AUTH_SCHEME: Final = "PVEAPIToken"
+FINGERPRINT_PREFIX: Final = b"proxmox-mcp fp v1\n"
+"""Hashed before the secret, so a fingerprint matches no other hash of it."""
+_FINGERPRINT_HEX: Final = 8
 
 
 def _fail(message: str) -> ConfigError:
@@ -184,10 +192,15 @@ class ApiToken(BaseModel):
     secret: SecretStr
 
 
+def _unwrap(token: ApiToken) -> str:
+    """The plain secret. The **only** place it is unwrapped (SR-20, D-05)."""
+    return token.secret.get_secret_value()
+
+
 def authorization_header_value(token: ApiToken) -> str:
     """Return the ``Authorization`` header value ``PVEAPIToken=user@realm!tokenid=secret``.
 
-    This is the **only** place the secret is unwrapped (SR-20, D-05). It also
+    It also
     registers the literal secret with the log redaction filter
     (`proxmox_mcp.logsetup.register_redaction_literal`, idempotent), so the
     redactor knows it before the header can reach any request.
@@ -197,9 +210,19 @@ def authorization_header_value(token: ApiToken) -> str:
     request only (never as a default header). Never log it, return it to a
     client or put it in an exception.
     """
-    secret = token.secret.get_secret_value()
+    secret = _unwrap(token)
     logsetup.register_redaction_literal(secret)
     return f"{_AUTH_SCHEME}={str.__str__(token.token_id)}={secret}"
+
+
+def secret_fingerprint(token: ApiToken) -> str:
+    """8 hex characters that identify the secret without revealing it (SR-46).
+
+    ``SHA-256(FINGERPRINT_PREFIX + secret)``, cut to 32 bits. The only value
+    derived from the secret that may be printed or stored.
+    """
+    digest = hashlib.sha256(FINGERPRINT_PREFIX + _unwrap(token).encode("utf-8"))
+    return digest.hexdigest()[:_FINGERPRINT_HEX]
 
 
 # ---------------------------------------------------------------- secret sources
