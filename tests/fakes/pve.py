@@ -609,7 +609,9 @@ class Task:
     def list_record(self) -> dict[str, Any]:
         rec = {k: v for k, v in self.status_record().items() if k not in {"exitstatus"}}
         rec["user"] = self.user
-        if not self.running:
+        if self.running:
+            rec["status"] = "RUNNING"  # what Proxmox writes for an active task (Tasks.pm)
+        else:
             rec["endtime"] = self.starttime + 3
             rec["status"] = self.exitstatus
         return rec
@@ -1316,12 +1318,19 @@ class FakePVE:
             if (err := self._check_node(p["node"])) is not None:
                 return err
             q = rq.url.params
+            if (source := q.get("source", "archive")) not in ("archive", "active", "all"):
+                return _param_error("source", f"value '{source}' is not allowed")
             tasks = [t for t in s.tasks.values() if t.node == p["node"]]
             if (vmid := q.get("vmid")) is not None:
                 tasks = [t for t in tasks if t.id == vmid]
             if q.get("errors") in ("1", "true"):
-                tasks = [t for t in tasks if not t.running and t.exitstatus != "OK"]
-            tasks.sort(key=lambda t: t.starttime, reverse=True)
+                # A running task has no status at filter time, so it counts as not OK.
+                tasks = [t for t in tasks if t.running or t.exitstatus != "OK"]
+            # Running tasks first, in no promised order; then finished ones, newest first.
+            running = [t for t in tasks if t.running] if source != "archive" else []
+            done = [t for t in tasks if not t.running] if source != "active" else []
+            done.sort(key=lambda t: t.starttime, reverse=True)
+            tasks = running + done
             start, limit = int(q.get("start", "0")), int(q.get("limit", "50"))
             return pve_response([t.list_record() for t in tasks[start : start + limit]])
 

@@ -1,6 +1,7 @@
 """Task read tools (T-054, T-080; SR-06, SR-07, SR-13, SR-24, SR-29, SR-30).
 
-* ``pve_list_tasks``: recent tasks on one node (``limit`` at most 500). Tasks of
+* ``pve_list_tasks``: tasks on one node, running ones too (``limit`` at most 500;
+  with ``errors_only`` finished ones only). A running row shows ``running``. Tasks of
   guests outside the VMID allowlist are dropped before the cap; node-level
   tasks (no guest ID) are dropped too while a VMID allowlist is set. Every UPID
   Proxmox returns is re-validated raw, and its node must be the requested node.
@@ -184,7 +185,11 @@ async def list_tasks(
     if vmid is not None:
         params["vmid"] = int(vmid)
     if errors_only:
+        # No `source`: a running task has no exit status yet, so Proxmox would count it as
+        # failed and return it with the finished ones (T-162).
         params["errors"] = True
+    else:
+        params["source"] = "all"  # running tasks too, so a hung one can be found (SR-42 7)
     data = await api_client(env).request(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
@@ -212,14 +217,22 @@ async def list_tasks(
         if str(record.get("node")) != str(node):
             raise UpstreamDataError()
         ref = TaskRef.from_upstream(record.get("upid"), node=node, vmid=None)
-        exit_text = classify_exit_text(record.get("status"))
+        # A running task has no end time and no exit status (Proxmox writes "RUNNING" there).
+        # The word shown is the server's own; with an end time, "RUNNING" is an error text.
+        shown: str | None
+        raw: str | None
+        if record.get("endtime") is None and record.get("status") in (None, "RUNNING"):
+            shown, raw = "running", None
+        else:
+            exit_text = classify_exit_text(record.get("status"))
+            shown, raw = exit_text.shown, exit_text.raw
         rows.append(
             {
                 **record,
                 "upid": ref.upid.raw,
-                "status": exit_text.shown,
+                "status": shown,
                 # Always replaces any upstream key of this name (T65-3).
-                "untrusted_text": None if exit_text.raw is None else {"status": exit_text.raw},
+                "untrusted_text": None if raw is None else {"status": raw},
             }
         )
     page = build_page(rows, TaskSummary, env.settings)

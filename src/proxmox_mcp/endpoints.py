@@ -294,6 +294,9 @@ _PARAM_RULES: Final[Mapping[str, ParamRule]] = MappingProxyType(
         # enums
         "content": _enum("images", "rootdir", "vztmpl", "iso", "backup", "snippets", "import"),
         "type": _enum("vm", "storage", "node"),
+        # T-162: finished and running tasks. `archive` (Proxmox's default) is sent by leaving
+        # the key out, and `active` is not used, so neither is accepted.
+        "source": _enum("all"),
         # M6 rrddata: no `decade` (PVE 9 may add it) and no other value
         "timeframe": _enum("hour", "day", "week", "month", "year"),
         "cf": _enum("AVERAGE", "MAX"),
@@ -560,7 +563,7 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "/nodes/{node}/tasks",
             "read",
             "(own tasks; Sys.Audit for all)",
-            _keys("start", "limit", "vmid", "errors"),
+            _keys("start", "limit", "vmid", "errors", "source"),
         ),
         EndpointId.TASK_STATUS: _E(
             _G, "/nodes/{node}/tasks/{upid}/status", "read", "(own tasks; Sys.Audit for all)"
