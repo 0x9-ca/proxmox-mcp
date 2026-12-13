@@ -161,6 +161,9 @@ class GuestSnapshot:
     ) -> bool:
         """Whether a list row of guest *vmid* may be shown (False on anything unclear).
 
+        The guest's node in the snapshot must pass ``allowed_nodes``, whatever node the row
+        is listed under, as `require` demands for the call that fetches it (T-160).
+
         With *pin_node* the row's own *node* must equal the snapshot's: a per-node list
         (``/nodes/{n}/qemu``) carries no pool, and a row that Proxmox lists on another
         node than the snapshot says is dropped. A duplicate, a missing guest or a bad value
@@ -168,7 +171,7 @@ class GuestSnapshot:
         """
         try:
             entry = self.scoped(int(VMID(vmid)), settings)
-            if entry is None:
+            if entry is None or not settings.node_allowed(entry.node):
                 return False
             if pin_node and entry.node != NodeName(node):
                 return False

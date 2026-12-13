@@ -848,7 +848,8 @@ def filter_by_allowlist[T](
     fails its first test, it does not leak). *pin_node* (default: when *node_of* is
     given) also requires the row's node to be the snapshot's node: right for a per-node
     guest list, wrong for a task or a volume, which may sit on another node than the
-    guest does, so those pass ``pin_node=False``.
+    guest does, so those pass ``pin_node=False``. The guest's current node must still pass
+    ``allowed_nodes`` (T-160), so a list never shows what the matching get would refuse.
     """
     pools = settings.allowed_pools is not None
     if pools and vmid_of is not None and guests is None:
