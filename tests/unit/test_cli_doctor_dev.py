@@ -71,8 +71,8 @@ class Lab:
         self,
         extra: str = "",
         *,
-        token_id: str = "mcp@pve!qa",
-        secret: bool = True,  # noqa: S107
+        token_id: str = "mcp@pve!qa",  # noqa: S107
+        secret: bool = True,
     ) -> Path:
         lines = ['base_url = "https://pve.test:8006"', f"token_id = {json.dumps(token_id)}"]
         if secret:
@@ -826,6 +826,13 @@ SWEEP: list[Case] = [
 ]
 
 
+SWEEP_INTENTS = [
+    'issued_by = "{s}"\nallowed_pools = ["{s}"]\n',  # used
+    'token_secret = "{s}"\n',  # ignored: unknown key
+]
+
+
+@pytest.mark.parametrize("intent", SWEEP_INTENTS, ids=["used", "ignored"])
 @pytest.mark.parametrize("mode", [["--json"], ["--strict"]], ids=["json", "human"])
 @pytest.mark.parametrize("case", SWEEP, ids=range(len(SWEEP)))
 def test_canary_in_no_sink(
@@ -834,6 +841,7 @@ def test_canary_in_no_sink(
     leak_check: LeakChecker,
     case: Case,
     mode: list[str],
+    intent: str,
 ) -> None:
     extra, env, secret_mode = case
     secret = lab.canary.secret
@@ -841,7 +849,7 @@ def test_canary_in_no_sink(
     for name, value in env.items():
         monkeypatch.setenv(name, value.replace("{s}", secret))
     lab.secret.chmod(secret_mode)
-    lab.intent(f'issued_by = "{secret}"\nallowed_pools = ["{secret}"]\n')
+    lab.intent(intent.replace("{s}", secret))
     main(["doctor", "--config", str(lab.config), *mode])
     planted = {lab.secret, lab.config, lab.directory / "lab.intent"}
     leak_check.check(files=[p for p in lab.root.rglob("*") if p.is_file() and p not in planted])
