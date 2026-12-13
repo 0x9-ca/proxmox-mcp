@@ -54,6 +54,11 @@ allowed_vmids = [110, 111, "200-204"]
 
 Without them, everything the token can see is in scope. Put the guests you
 let the model touch in a Proxmox pool and give the token its ACL on that pool.
+`allowed_pools = ["mcp"]` makes the server enforce the same boundary itself.
+
+At `lifecycle`, `pve_stop_task` can abort the token's own start, shutdown,
+reboot, suspend and resume tasks, and `pve_suspend_vm` pauses a guest. Neither
+asks for confirmation.
 
 ## 4. TLS: set `ca_bundle`
 

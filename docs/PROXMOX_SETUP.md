@@ -90,6 +90,10 @@ A pool is easiest to maintain: adding a guest to the pool brings it into
 scope, and removing it takes it out. Only an account with `Pool.Allocate`
 can change pool membership, and `mcp@pve` never gets that.
 
+You can also restrict the server to pools with `allowed_pools` (see
+[CONFIGURATION.md](CONFIGURATION.md)); it applies on top of the ACLs, needs no
+extra privilege, and refuses guests that are in no listed pool.
+
 ```sh
 pveum pool add mcp --comment "Guests managed by proxmox-mcp"
 pveum pool modify mcp --vms 101,102,103
@@ -160,9 +164,14 @@ the holder can read that, but can't change anything with it. We accept
 this because node status and the task list need it; it is one more reason
 to keep token expiry short.
 
+Version 1.1 adds **no new privilege**: suspend and resume use `VM.PowerMgmt`,
+the new read tools use `VM.Audit` (and the ACL filtering above), and
+`pve_stop_task` only aborts the token's own tasks, so never grant `Sys.Modify`
+for it (that a token can abort its own task without it is unverified).
+
 Notes:
 
-- `Pool.Audit` is optional for `read`. The v1 tools don't need it.
+- `Pool.Audit` is optional for `read`. The tools don't need it.
 - `MCPGuestDestructive` has no `VM.Config.Disk`, `VM.Config.Network`,
   `Datastore.AllocateSpace` or `SDN.Use`, because v1 has no disk or NIC
   tools.

@@ -1,6 +1,7 @@
 # Tools reference
 
-This page documents every registered tool (`read`, `lifecycle` and `destructive` tiers), written
+This page documents every registered tool: 40 in total. Tiers are cumulative: the `read` tier
+registers 22, `lifecycle` 34 and `destructive` all 40. It is written
 from the code in `src/proxmox_mcp/tools/` and the endpoint registry in
 `src/proxmox_mcp/endpoints.py`. If this page and the code disagree, the code
 is right; please file an issue.
@@ -10,13 +11,13 @@ Contents:
 - [Conventions](#conventions)
 - [Privileges required (SR-35)](#privileges-required-sr-35)
 - [Server](#server): `pve_server_status`
-- [Cluster and nodes](#cluster-and-nodes): `pve_list_nodes`, `pve_get_node_status`, `pve_get_cluster_status`
-- [QEMU virtual machines](#qemu-virtual-machines): `pve_list_vms`, `pve_get_vm_status`, `pve_get_vm_config`
-- [LXC containers](#lxc-containers): `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config`
+- [Cluster and nodes](#cluster-and-nodes): `pve_list_nodes`, `pve_get_node_status`, `pve_get_cluster_status`, `pve_list_cluster_resources`
+- [QEMU virtual machines](#qemu-virtual-machines): `pve_list_vms`, `pve_get_vm_status`, `pve_get_vm_config`, `pve_get_vm_metrics`, `pve_get_vm_pending`
+- [LXC containers](#lxc-containers): `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config`, `pve_get_container_metrics`, `pve_get_container_pending`
 - [Storage](#storage): `pve_list_storage`, `pve_list_storage_content`
 - [Snapshots](#snapshots): `pve_list_snapshots`
 - [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
-- [Lifecycle tools](#lifecycle-tools): eight power tools, `pve_create_snapshot`
+- [Lifecycle tools](#lifecycle-tools): ten power tools, `pve_create_snapshot`, `pve_stop_task`
 - [Destructive tools](#destructive-tools): rollback and delete snapshot, delete VM and container, update VM and container config
 - [What is never returned](#what-is-never-returned)
 
@@ -50,8 +51,12 @@ Integers are strict (no strings or floats). Values are validated before any
 request is made, so an invalid value never reaches Proxmox. An argument the
 tool does not declare is rejected, not ignored.
 
-**Allowlists.** `allowed_nodes` and `allowed_vmids` (see
-[CONFIGURATION.md](CONFIGURATION.md)) apply as follows:
+**Allowlists.** `allowed_nodes`, `allowed_vmids` and `allowed_pools` (see
+[CONFIGURATION.md](CONFIGURATION.md)) apply as follows. A guest is in scope only
+if it passes every list that is set. Pool membership is read from Proxmox on every
+call; a guest in no pool, or whose pool cannot be shown, is refused
+(`target_not_allowed`). `allowed_pools` applies to guests (and their tasks and
+volumes), not to nodes or storages.
 
 - A **required** `node` or `vmid` argument outside the allowlist is refused
   before any request is sent.
@@ -122,7 +127,10 @@ Summary by tool:
 | `pve_list_snapshots` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_storage`, `pve_list_storage_content` | `Datastore.Audit` | `/storage/<id>` |
 | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log` | the token sees its own tasks; `Sys.Audit` is needed to see all tasks | `/nodes/<node>` |
-| the eight power tools | `VM.PowerMgmt` | `/pool/<pool>` or `/vms/<id>` |
+| `pve_list_cluster_resources` | none beyond ACL filtering (`VM.Audit`, `Datastore.Audit`, `Sys.Audit` decide what appears) | pool, storage and node paths |
+| `pve_get_vm_metrics`, `pve_get_container_metrics`, `pve_get_vm_pending`, `pve_get_container_pending` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
+| the ten power tools | `VM.PowerMgmt` | `/pool/<pool>` or `/vms/<id>` |
+| `pve_stop_task` | the token's own tasks need none; other tasks need `Sys.Modify`, which is never granted (and are refused anyway) | n/a |
 | `pve_create_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_rollback_snapshot` | `VM.Snapshot.Rollback`; `VM.Audit` for the protection check | `/pool/<pool>` or `/vms/<id>` |
 | `pve_delete_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
@@ -156,6 +164,8 @@ Reports this server's own version and posture.
     `allowlists.vmids_restricted`, `allowlists.vmid_range_count`: whether an
     allowlist is set and how many entries it has. The listed nodes and VMIDs
     themselves are not returned.
+  - `allowlists.pools_restricted`, `allowlists.pool_count`: the same for
+    `allowed_pools`; pool names are not returned.
   - `rate_limits.mutations_enabled`, `rate_limits.mutations_per_minute`,
     `rate_limits.mutations_per_session`.
   - `limits.max_list_items`.
@@ -218,6 +228,32 @@ Cluster name, quorum state and member nodes.
 - **Allowlist:** member nodes are filtered by `allowed_nodes`. `total` is the
   number of allowlisted nodes, not the cluster-wide node count; the real node
   count is never returned.
+
+### `pve_list_cluster_resources`
+
+Guests, storages or nodes from the cluster resource list, one kind per call.
+
+- **Parameters:** `type` (required: `vm`, `storage` or `node`); `node`
+  (optional filter). There is no `include_untrusted_text` argument.
+- **Endpoint:** `GET /cluster/resources?type=<type>`. `node` is applied by this
+  server, not sent to Proxmox.
+- **Privilege:** none beyond authentication; Proxmox filters by the token's ACLs.
+- **Output:** `type`, `resources`, `total`, `truncated`. Each entry has `kind`
+  (`vm`, `storage` or `node`):
+  - `vm`: `guest_type` (`qemu` or `lxc`), `vmid`, `node`, `name`, `status`,
+    `pool`, `tags`, `template`, `cpu`, `maxcpu`, `mem`, `maxmem`, `disk`,
+    `maxdisk`, `uptime`.
+  - `storage`: `storage`, `node`, `status`, `plugintype`, `content`, `shared`,
+    `disk`, `maxdisk`.
+  - `node`: `node`, `status`, `level`, `cpu`, `maxcpu`, `mem`, `maxmem`,
+    `disk`, `maxdisk`, `uptime`.
+- **Caps:** `max_list_items`, after allowlist filtering. The tool's MCP
+  description says "at most 500 entries"; that is the default, and a higher
+  `max_list_items` raises it.
+- **Free text:** none.
+- **Allowlist:** a given `node` outside `allowed_nodes` is refused. `vm` rows are
+  filtered by node, VMID and pool; `storage` and `node` rows by
+  `allowed_nodes` only. `total` counts what passed.
 
 ## Notes on Proxmox values
 
@@ -290,6 +326,49 @@ Selected configuration fields of one VM.
   dropped, including `cipassword`, `sshkeys`, `ciuser`, `args`, `hookscript`,
   `smbios1` and unknown keys.
 
+### `pve_get_vm_metrics`
+
+Recent CPU, memory, disk and network figures of one VM from Proxmox's
+round-robin data.
+
+- **Parameters:** `node`, `vmid` (required); `timeframe` (`hour`, `day`,
+  `week`, `month`, `year`; default `hour`); `cf` (consolidation: `AVERAGE` or
+  `MAX`; default `AVERAGE`).
+- **Endpoint:** `GET /nodes/{node}/qemu/{vmid}/rrddata` with `timeframe` and `cf`.
+- **Privilege:** `VM.Audit` on `/pool/<pool>` or `/vms/<id>`.
+- **Output:** `target` (`node`, `vmid`, echoed from the call), `timeframe`,
+  `cf`, `points`, `total`, `truncated`. Each point: `time` and, where Proxmox has
+  a value, `cpu`, `maxcpu`, `mem`, `maxmem`, `disk`, `maxdisk`, `diskread`,
+  `diskwrite`, `netin`, `netout` (otherwise `null`). Unknown keys are dropped.
+  A non-numeric value or a missing `time` fails the whole call
+  (`upstream_invalid_data`). The shape of the series on a live node is
+  unverified.
+- **Caps:** at most 500 points (fewer if `max_list_items` is lower), oldest
+  first; when cut, the newest are kept.
+- **Free text:** none.
+- **Allowlist:** `node` and `vmid` must be allowed; checked before the request.
+
+### `pve_get_vm_pending`
+
+Current and pending values of one VM's configuration.
+
+- **Parameters:** `node`, `vmid` (both required).
+- **Endpoint:** `GET /nodes/{node}/qemu/{vmid}/pending`.
+- **Privilege:** `VM.Audit` on `/pool/<pool>` or `/vms/<id>`.
+- **Output:**
+  - `current`: the current values, with the fields of
+    [`pve_get_vm_config`](#pve_get_vm_config). It holds all the current settings
+    Proxmox lists, not only the changed ones (the MCP description is narrower).
+  - `pending`: the same fields, filled only for settings with a queued new value.
+  - `pending_delete.settings`: names of settings queued for removal.
+  - `other_pending_changes`: a count only, of queued changes to settings the
+    config tool does not show (for example `cipassword`). No names or values.
+- **Caps:** per-string caps only.
+- **Free text:** the description is at `current.untrusted_text.description` and
+  `pending.untrusted_text.description`, only when `include_untrusted_text` is on.
+- **Allowlist:** `node` and `vmid` must be allowed; checked before the request.
+- **Field allowlist:** that of `pve_get_vm_config`, applied to both sides.
+
 ## LXC containers
 
 ### `pve_list_containers`
@@ -341,6 +420,19 @@ Selected configuration fields of one container.
 - **Field allowlist:** everything else is dropped, including every raw
   `lxc.*` key, `hookscript`, `env`, `entrypoint`, `nameserver`,
   `searchdomain`, `devN` and unknown keys.
+
+### `pve_get_container_metrics`
+
+As [`pve_get_vm_metrics`](#pve_get_vm_metrics), for a container:
+`GET /nodes/{node}/lxc/{vmid}/rrddata`. Same parameters (`node`, `vmid`,
+`timeframe`, `cf`), output, caps and allowlist.
+
+### `pve_get_container_pending`
+
+As [`pve_get_vm_pending`](#pve_get_vm_pending), for a container:
+`GET /nodes/{node}/lxc/{vmid}/pending`. `current` and `pending` have the fields
+of [`pve_get_container_config`](#pve_get_container_config), with the same field
+allowlist; raw `lxc.*` keys and environment values are never shown.
 
 ## Storage
 
@@ -531,8 +623,9 @@ A window of one task's log.
 
 ## Lifecycle tools
 
-Registered only when `tier` is `lifecycle` or `destructive`. Each call starts one
-Proxmox task with a single `POST` that is never retried. These tools change
+Registered only when `tier` is `lifecycle` or `destructive`. Each power and
+snapshot call starts one Proxmox task with a single `POST` that is never retried
+(`pve_stop_task` sends one `DELETE`, also never retried). These tools change
 guest state and are [audited](AUDIT_LOG.md). The server asks for **no
 confirmation** for these tools; approval is up to the MCP client.
 
@@ -543,6 +636,8 @@ confirmation** for these tools; approval is up to the MCP client.
 
 ### Common behaviour
 
+- **Applies to** the power tools and `pve_create_snapshot` (`pve_stop_task` is
+  described [below](#pve_stop_task) and differs).
 - **Parameters:** `node`, `vmid` (required); `wait` (boolean, default `false`);
   `timeout_s` (integer, 1-300, default 60; used only with `wait`).
 - **Output:** `task` (`upid`, `node`), `task_status` (as
@@ -577,10 +672,52 @@ confirmation** for these tools; approval is up to the MCP client.
 | `pve_shutdown_vm` | `pve_shutdown_container` | Graceful shutdown, 180 s allowed; never falls back to a hard stop | false | true |
 | `pve_stop_vm` | `pve_stop_container` | **Hard stop** | **true** | true |
 | `pve_reboot_vm` | `pve_reboot_container` | Reboot, 180 s allowed for the shutdown | false | false |
+| `pve_suspend_vm` | not offered | Pause in host RAM | false | true |
+| `pve_resume_vm` | not offered | Resume a paused VM | false | true |
 
 - **Endpoints:** `POST /nodes/{node}/qemu/{vmid}/status/{action}`, or `lxc` in
   place of `qemu` for containers. The shutdown and reboot timeouts are fixed.
 - **Privilege:** `VM.PowerMgmt`.
+- **Suspend and resume are VM only.** LXC suspend is not offered: there is no
+  container tool and the container suspend and resume paths are refused by the
+  endpoint registry. `pve_suspend_vm` always sends `todisk=0`: memory stays in
+  host RAM, nothing is written to storage and the guest is not hibernated; its
+  network connections can time out. `pve_resume_vm` sends no parameter, and
+  Proxmox refuses a guest that holds a lock (for example a backup or a
+  migration). Live behaviour is unverified.
+
+### `pve_stop_task`
+
+Ask Proxmox to abort one running task that this server's own API token started.
+
+- **Parameters:** `node`, `upid` (both required; no `wait` or `timeout_s`).
+- **Endpoint:** `DELETE /nodes/{node}/tasks/{upid}`, sent once, with no query or
+  body.
+- **Stoppable task types**, matched exactly: `qmstart`, `qmshutdown`,
+  `qmreboot`, `qmsuspend`, `qmresume`, `vzstart`, `vzshutdown`, `vzreboot`.
+  Everything else (including hard stop, snapshot, rollback, delete, backup,
+  clone, restore, migrate, HA and node tasks) is refused.
+- **Refused with no request to the task:** a task of another node; a task not
+  tied to one guest (node-level or multi-guest, even with no allowlist); an ID
+  with a leading zero; a task started by any user or token other than this
+  server's (so a `lifecycle` server cannot stop a task started by another
+  token, for example a destructive-tier one, or from the GUI); a type not
+  listed; a UPID over 256 characters; a guest outside `allowed_nodes`,
+  `allowed_vmids` or `allowed_pools` (pool membership is checked again just
+  before the request).
+- **Output:** `task` (`upid`, `node`) and `stop_requested: true`. It means
+  Proxmox accepted the request; the task may still be running, so read it with
+  `pve_get_task_status`. A task that already ended gives an error. Errors can
+  carry `outcome_unknown`, as for other mutating tools.
+- **Hints:** `destructiveHint: true`, `idempotentHint: true`. No confirmation is
+  asked. Rate limits apply; the audit record carries the UPID.
+- **Slots and `wait`:** it shares the one-mutation-per-guest lock. While
+  `pve_start_vm(wait=true)` (or any other waiting call) holds a guest, stopping
+  that guest's task is refused (`policy_denied`). Start anything you may need
+  to abort with `wait: false`.
+- **Privilege:** none extra is granted; see the table above. Whether Proxmox
+  lets a token without `Sys.Modify` abort its own task, and that the UPID ID is
+  the VMID for all eight types, are unverified on a live node.
 
 ### `pve_create_snapshot`
 

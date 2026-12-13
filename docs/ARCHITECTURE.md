@@ -34,21 +34,22 @@ docstring says it implements.
 | `client.py` | `ProxmoxClient`, the only `httpx2` user: send-time re-checks (including the calling tool's tier), bounded JSON, size and timeout caps, status mapping, GET-only retries. | SR-04, SR-05, SR-06, SR-08, SR-22, SR-26, SR-29, SR-30 |
 | `audit.py` | JSON-lines audit of mutating calls (`attempt`/`outcome`/`confirmation_requested`), file mode and `O_APPEND` rules, fail-closed rules. | SR-27, SR-31, SR-34 |
 | `output.py` | Output sanitizer, field allowlists (`UntrustedRecord`, `ToolOutput`), free-text gating, list caps, `_notice` envelope. | SR-23, SR-24, SR-25, SR-29 |
+| `pools.py` | Per-call guest and pool snapshot for `allowed_pools`, never cached. | SR-12, SR-13, SR-41 |
 | `policy.py` | Tool declaration (`ToolRegistry.tool`), tier registration, the per-call policy steps, `MutationRateLimiter`, the destructive confirmation gate, `filter_by_allowlist`. | SR-10, SR-11, SR-12, SR-13, SR-15, SR-16, SR-17, SR-18, SR-22, SR-31, SR-32, SR-33 |
 | `guards.py` | `MutationGuard`, the per-guest lock and global cap for mutating calls. | SR-18, SR-30 |
 | `privcheck.py` | Startup over-privilege check of the token against `GET /access/permissions`. | SR-35, SR-37 |
 | `tools/__init__.py` | Fixed `TOOL_MODULES` list, the production `REGISTRY`, and "How to add a tool". | SR-10, SR-32, SR-33 |
 | `tools/_support.py` | `build_page` (allowlist, cap, raw re-validation), `api_client`, `tracker_for`, `upstream_records`. Not a tool module. | SR-06, SR-13, SR-25, SR-29 |
-| `tools/cluster.py` | `pve_list_nodes`, `pve_get_node_status`, `pve_get_cluster_status`. Reference module. | SR-13, SR-15, SR-25, SR-32 |
+| `tools/cluster.py` | `pve_list_nodes`, `pve_get_node_status`, `pve_get_cluster_status`, `pve_list_cluster_resources`. Reference module. | SR-13, SR-15, SR-25, SR-32 |
 | `tools/server_status.py` | `pve_server_status`: the server's own posture. No Proxmox request. | SR-14, SR-27 |
-| `tools/qemu_read.py` | `pve_list_vms`, `pve_get_vm_status`, `pve_get_vm_config` (config allowlist). | SR-06, SR-12, SR-13, SR-24, SR-25 |
-| `tools/lxc_read.py` | `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config` (config allowlist). | SR-06, SR-12, SR-13, SR-24, SR-25 |
+| `tools/qemu_read.py` | `pve_list_vms`, `pve_get_vm_status`, `pve_get_vm_config` (config allowlist), `pve_get_vm_metrics`, `pve_get_vm_pending`. | SR-06, SR-12, SR-13, SR-24, SR-25 |
+| `tools/lxc_read.py` | `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config` (config allowlist), `pve_get_container_metrics`, `pve_get_container_pending`. | SR-06, SR-12, SR-13, SR-24, SR-25 |
 | `tools/storage.py` | `pve_list_storage`, `pve_list_storage_content`. | SR-07, SR-13, SR-24, SR-29 |
 | `tools/snapshots.py` | `pve_list_snapshots`, `pve_create_snapshot`, `pve_rollback_snapshot`, `pve_delete_snapshot`. The `current` pseudo-entry is flagged `is_current`. | SR-07, SR-09, SR-16, SR-24, SR-25 |
-| `tools/tasks.py` | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`. UPID checks before any request. | SR-06, SR-07, SR-13, SR-24, SR-29 |
+| `tools/tasks.py` | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`, `pve_stop_task` (lifecycle). UPID checks before any request. | SR-06, SR-07, SR-13, SR-24, SR-29 |
 | `task_tracker.py` | `TaskRef`, task status records, exit-text classification, bounded waiting and the result of task-starting tools. | SR-06, SR-24, SR-30 |
 | `tools/_power.py` | Shared body of the guest power tools. Not a tool module. | SR-09, SR-18, SR-31 |
-| `tools/qemu_power.py`, `tools/lxc_power.py` | Start, shutdown, stop and reboot for VMs and containers (`lifecycle` tier). | SR-09, SR-15, SR-18 |
+| `tools/qemu_power.py`, `tools/lxc_power.py` | Start, shutdown, stop and reboot for VMs and containers; suspend and resume for VMs only (`lifecycle` tier). | SR-09, SR-15, SR-18 |
 | `tools/_destroy.py`, `tools/_config.py` | Shared pre-checks and delete body; config parameter types. Not tool modules. | SR-09, SR-16, SR-18, SR-31 |
 | `tools/qemu_destroy.py`, `tools/lxc_destroy.py` | `pve_delete_vm`, `pve_delete_container`. | SR-09, SR-15, SR-16, SR-18 |
 | `tools/qemu_config.py`, `tools/lxc_config.py` | `pve_update_vm_config`, `pve_update_container_config`: closed key sets. | SR-09, SR-16, SR-18, SR-31 |
@@ -91,7 +92,7 @@ MCP request
   ▼
 Policy.call (policy.py)
   │ 1. tier re-check (check_tier)                                    → TierNotEnabled
-  │ 2. allowlists (check_targets): node, VMID; locate_guest if needed → TargetNotAllowed
+  │ 2. allowlists (check_targets): node, VMID, pool; locate_guest if needed → TargetNotAllowed
   │    [destructive] confirm echo matches the target (target_guard)     → InputValidationError
   │ 3. [mutating] pre_mutation hooks, rate limiter always first (SR-17) → RateLimited
   │    then MutationGuard: per-guest lock and concurrency cap           → PolicyDenied
