@@ -16,9 +16,13 @@ run against one.
   host RAM) and `pve_stop_task` (only this token's own start, shutdown, reboot,
   suspend and resume tasks).
 - 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
-- Command names `doctor`, `init`, `token import` and `print-client-config`
-  are reserved for operator tooling. None is implemented yet: each says so and
-  exits with status 2.
+- `proxmox-mcp doctor [--config PATH] [--json] [--strict]`: an offline,
+  read-only check of the configuration, the secret and the TLS trust. It uses
+  the server's own start-up functions, so a refusal has the server's message
+  and exit status; with `--strict`, warnings exit 9. It can compare the config
+  and the secret with an optional `<name>.intent` file.
+- Command names `init`, `token import` and `print-client-config` are reserved.
+  None is implemented yet: each says so and exits with status 2.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on

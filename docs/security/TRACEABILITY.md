@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-44 (T-130; M6 added at T-164, M6.1 started at T-192)
+# SR traceability: SR-01 to SR-47 (T-130; M6 added at T-164, M6.1 at T-192 and T-193)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -21,13 +21,17 @@ requirements that M6 amended carry lines marked `(M6)`. Gate record: `reviews/T-
 
 **M6.1 (T-192).** SR-43 and SR-44 are added as `partial`: the command-line skeleton and the parser
 rules exist, the commands do not. The mutation lines of these records were re-run by Security
-(`reviews/T-192.md`). Not implemented yet, so no record and not counted: SR-45 (T-196), SR-46
-(T-193 onwards, swept by T-201), SR-47 (T-193, T-194), SR-48 (T-198), SR-49 (T-195), SR-50
-(T-197, T-199).
+(`reviews/T-192.md`).
+
+**M6.1 (T-193).** `doctor`, offline, exists: SR-46 and SR-47 are added as `partial`. The mutation
+lines marked `(T-193)` were run by the developer, not yet re-run by Security. Not implemented
+yet, so no record and not counted: SR-45 (T-196), SR-48 (T-198), SR-49 (T-195), SR-50 (T-197,
+T-199).
 
 ## 1. Summary
 
-44 of 44 SRs are mapped: 35 `covered`, 4 `partial` (SR-03, SR-35, SR-43, SR-44), 1 `docs-only`
+46 SRs are mapped (SR-01 to SR-44, SR-46, SR-47): 35 `covered`, 6 `partial` (SR-03, SR-35, SR-43,
+SR-44, SR-46, SR-47), 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
 
@@ -92,6 +96,8 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
 | SR-43 | Operator CLI is separate from the server | partial | strong (skeleton) | commands: T-193 to T-198 |
 | SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser) | secret intake: T-196, T-197 |
+| SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor) | other commands; sweep: T-201 |
+| SR-47 | `doctor` reproduces the server's decisions and is read-only | partial | strong (offline) | online steps: T-194 |
 
 ## 2. Findings
 
@@ -417,7 +423,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/logsetup.py::configure_logging`, `src/proxmox_mcp/logsetup.py::_writes_to_stdout`, `src/proxmox_mcp/audit.py::AuditLogger`, `scripts/grep_gates.sh::SR-34`, `pyproject.toml::T20`
 - Tests: `tests/unit/test_logsetup.py::test_stdout_handlers_removed_and_nothing_on_stdout`, `tests/unit/test_logsetup.py::test_warnings_go_to_stderr_redacted`, `tests/unit/test_logsetup_dev.py::test_nothing_written_to_stdout`, `tests/unit/test_audit.py::test_nothing_on_stdout`, `tests/unit/test_server_dev.py::test_main_cli_writes_nothing_to_stdout`, `tests/integration/test_stdio_smoke.py::test_stdio_handshake_tools_and_clean_exit`, `tests/integration/test_stdio_smoke.py::test_version_and_help_never_touch_stdout`, `tests/harness/test_safety_nets.py::test_canary_net_catches_secret_on_stdout`, `tests/unit/test_grep_gates_dev.py::test_repository_passes`
 - Mutation: `print("x")` in `src/`: killed (`test_repository_passes`). Stdout handler detection off: killed (`test_stdout_handlers_removed_and_nothing_on_stdout`).
-- (M6.1) `cli/emit.py` is the one file the gate lets call `sys.stdout.write`, for the operator commands only; see SR-43 and finding T192-1. Tests: `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`.
+- (M6.1) `cli/emit.py` is the one file the gate lets call `sys.stdout.write`, for the operator commands only; see SR-43. T192-1 is fixed (T-193): the exception covers `sys.stdout.write(` alone. Tests: `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`.
 - Proof: strong, with the subprocess stdio smoke tests.
 
 ### SR-35 Minimum privileges per tier (path-split roles)
@@ -499,7 +505,10 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/__main__.py::CLI_COMMANDS`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/emit.py::emit`, `src/proxmox_mcp/server.py::server_path_entered`, `scripts/grep_gates.sh::cli/emit.py`
 - Tests: `tests/unit/test_cli_dev.py::test_server_never_imports_the_cli`, `tests/unit/test_cli_dev.py::test_the_import_check_sees_the_cli`, `tests/unit/test_cli_dev.py::test_no_tool_mentions_the_commands`, `tests/unit/test_cli_dev.py::test_emit_refuses_after_server_start_up`, `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`
 - Mutation (T-192, re-run by Security): `cli` imported at the top of `__main__` or inside `startup`; server path not marked, or marked late; `emit` guard off; `emit.py` exception removed or widened to the other patterns: all killed. Dispatch on a command word in any position: **SURVIVED** (T192-2).
-- Proof: strong for what exists. No dependency was added and no golden changed. Partial until the commands are written (T-193 to T-198).
+- Code: (T-193) `scripts/grep_gates.sh::SR-43`
+- Tests: (T-193) `tests/unit/test_cli_dev.py::test_a_command_word_after_the_first_argument_is_the_servers`, `tests/unit/test_grep_gates_dev.py::test_the_server_may_not_import_the_command_line`, `tests/unit/test_grep_gates_dev.py::test_allowed_command_line_imports`, `tests/unit/test_cli_doctor_dev.py::test_emit_stays_closed_after_a_server_start`, `tests/unit/test_cli_doctor_dev.py::test_startup_marks_the_server_path_but_the_helpers_do_not`
+- Mutation (T-193): dispatch on a command word anywhere (T192-2, now killed); each gate alternative for the stdout forms and for importing `proxmox_mcp.cli` removed: all killed (T192-1 fixed).
+- Proof: strong for what exists. No dependency was added and no golden changed. Partial until the remaining commands are written (T-195 to T-198).
 
 ### SR-44 No secret on argv, in the environment or in an error
 
@@ -507,5 +516,22 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/server.py::StderrArgumentParser`, `src/proxmox_mcp/cli/__init__.py::main`
 - Tests: `tests/unit/test_cli_dev.py::test_bad_arguments_are_refused_without_showing_them`, `tests/unit/test_cli_dev.py::test_command_removes_the_secret_variable_without_showing_it`, `tests/unit/test_cli_dev.py::test_command_disables_core_dumps_before_parsing`
 - Mutation (T-192, re-run by Security): abbreviations allowed; argparse's message printed; sub-parsers built from plain `argparse`; secret variable read and left, or echoed in the notice; core-dump limit not set: all killed.
+- Tests: (T-193) `tests/unit/test_cli_doctor_dev.py::test_the_variable_is_handed_to_the_loader_once_and_nowhere_else`, `tests/unit/test_cli_doctor_dev.py::test_other_commands_do_not_keep_the_variable`, `tests/unit/test_cli_doctor_dev.py::test_logging_is_redacted_before_the_secret_is_loaded`
+- Mutation (T-193): another command keeping the variable; variable left in the environment; variable not handed to `doctor`; its value echoed by D-06; no log set-up: all killed.
 - Proof: strong for the parser, the variable and `RLIMIT_CORE` (E-1 closed). The secret intake paths (hidden `/dev/tty` prompt, bounded stdin) and their pty test do not exist yet (T-196, T-197).
 
+### SR-46 No command prints a secret or a derived value beyond 32 bits
+
+- Status: partial
+- Code: `src/proxmox_mcp/auth.py::secret_fingerprint`, `src/proxmox_mcp/auth.py::_unwrap`, `src/proxmox_mcp/cli/doctor.py::render`, `src/proxmox_mcp/cli/doctor.py::_clean`, `src/proxmox_mcp/cli/intent.py::read_intent`
+- Tests: `tests/unit/test_cli_doctor_dev.py::test_canary_in_no_sink`, `tests/unit/test_cli_doctor_dev.py::test_every_line_is_redacted_and_cannot_be_forged`, `tests/unit/test_cli_doctor_dev.py::test_no_failure_prints_a_traceback`, `tests/unit/test_auth_dev.py::test_secret_fingerprint_is_the_documented_32_bits`, `tests/unit/test_auth.py::test_secret_unwrapped_in_one_place_only`, `tests/unit/test_cli_intent_dev.py::test_a_pasted_secret_is_never_in_the_error`
+- Mutation (T-193): 16 hex digits; secret added to the report; redactor off; intent file echoed; a value added to an intent error: all killed.
+- Proof: strong for `doctor`. Partial until the other commands exist and T-201 sweeps them all.
+
+### SR-47 `doctor` reproduces the server's decisions and is read-only
+
+- Status: partial
+- Code: `src/proxmox_mcp/server.py::load_start_settings`, `src/proxmox_mcp/server.py::load_start_token`, `src/proxmox_mcp/server.py::build_start_client`, `src/proxmox_mcp/server.py::nothing_configured`, `src/proxmox_mcp/audit.py::check_audit_path`, `src/proxmox_mcp/cli/doctor.py::diagnose`
+- Tests: `tests/unit/test_cli_doctor_parity_dev.py::test_doctor_exits_as_the_server_would`, `tests/unit/test_cli_doctor_parity_dev.py::test_the_corpus_reaches_every_start_up_status`, `tests/unit/test_audit_path_dev.py::test_check_agrees_with_the_server_and_creates_nothing`, `tests/unit/test_cli_doctor_dev.py::test_nothing_is_written_and_nothing_is_sent`, `tests/unit/test_cli_doctor_dev.py::test_no_option_changes_what_the_server_would_use`
+- Mutation (T-193): a server refusal mapped to another status, only warned or reworded; client construction or audit check skipped; last failure deciding; audit file created: all killed.
+- Proof: strong for steps 3 to 6 offline. The audit log is predicted from its permissions, not opened. Two verdicts are `doctor`'s own: an expired CA bundle and an unusable audit path. The requests of step 7 and the pool read do not exist yet (T-194).
