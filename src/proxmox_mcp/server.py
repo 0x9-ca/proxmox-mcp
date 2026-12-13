@@ -30,10 +30,12 @@ reserved for MCP frames (SR-34): nothing here writes to it.
 stdio, so tests (and the T-028 smoke test) can drive it with a fake
 transport and environment.
 
-Steps 3, 5 and the client construction of step 6 are `load_start_settings`,
-`load_start_token` and `build_start_client`. The operator's ``doctor`` command
-calls the same three, and `nothing_configured`, so there is one implementation
-(SR-47). None of them marks the server path, writes to stdout or creates a file.
+Steps 3, 5, 6 and 7 are `load_start_settings`, `load_start_token`,
+`build_start_client`, `fetch_start_version`, `check_start_privileges` and
+`enforce_start_privileges`. The operator's ``doctor`` command calls the same
+ones (the last three only with ``--online``), and `nothing_configured`, so there
+is one implementation (SR-47). None of them marks the server path, writes to
+stdout or creates a file.
 """
 
 from __future__ import annotations
@@ -72,7 +74,7 @@ from proxmox_mcp.errors import (
 from proxmox_mcp.guards import MutationGuard, mutation_cap
 from proxmox_mcp.policy import Policy, create_server, register_enabled
 from proxmox_mcp.pools import GuestSnapshot
-from proxmox_mcp.privcheck import check_privileges
+from proxmox_mcp.privcheck import PrivilegeReport, check_privileges
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
 
@@ -82,6 +84,9 @@ __all__ = [
     "Started",
     "StartupError",
     "build_start_client",
+    "check_start_privileges",
+    "enforce_start_privileges",
+    "fetch_start_version",
     "load_start_settings",
     "load_start_token",
     "main",
@@ -283,6 +288,49 @@ def build_start_client(
         _fail(code, "client", exc)
 
 
+async def fetch_start_version(client: ProxmoxClient) -> Mapping[str, object]:
+    """Step 6, the connectivity check: ``GET /version``. Raises `StartupError`."""
+    try:
+        return await client.get_version()
+    except ProxmoxMCPError as exc:
+        _fail(_upstream_code(exc), "connect", exc)
+
+
+async def check_start_privileges(
+    client: ProxmoxClient, settings: Settings, token_id: str, version: Mapping[str, object]
+) -> tuple[PrivilegeReport, Mapping[str, object]]:
+    """Step 7 up to the verdict: ``GET /access/permissions`` and `check_privileges`.
+
+    Returns the report and the answer it was made from. `enforce_start_privileges`
+    gives the verdict, after the report's lines have been shown. Raises `StartupError`.
+    """
+    try:
+        permissions = await client.get_permissions()
+        report = check_privileges(
+            permissions,
+            tier=settings.tier.value,
+            token_id=token_id,
+            allow_overprivileged_token=settings.allow_overprivileged_token,
+            pve_version=version,
+            allowed_pools=settings.allowed_pools,
+        )
+    except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
+        _fail(_upstream_code(exc), "privileges", exc)
+    except ProxmoxMCPError as exc:
+        # D-10: a malformed or unusable permissions answer refuses start-up
+        # (fail closed); it is reported as a token refusal.
+        _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+    return report, permissions
+
+
+def enforce_start_privileges(report: PrivilegeReport) -> None:
+    """The verdict of step 7. Raises `StartupError` if the server must not start."""
+    try:
+        report.enforce()
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+
+
 async def startup(
     *,
     config_path: Path | None = None,
@@ -323,34 +371,13 @@ async def startup(
     client = build_start_client(settings, token, transport=transport)
     audit: AuditLogger | None = None
     try:
-        try:
-            version = await client.get_version()
-        except ProxmoxMCPError as exc:
-            _fail(_upstream_code(exc), "connect", exc)
+        version = await fetch_start_version(client)
 
         # 7. privilege check (SR-37, D-10/D-11)
-        try:
-            permissions = await client.get_permissions()
-            report = check_privileges(
-                permissions,
-                tier=settings.tier.value,
-                token_id=str(token.token_id),
-                allow_overprivileged_token=settings.allow_overprivileged_token,
-                pve_version=version,
-                allowed_pools=settings.allowed_pools,
-            )
-        except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
-            _fail(_upstream_code(exc), "privileges", exc)
-        except ProxmoxMCPError as exc:
-            # D-10: a malformed or unusable permissions answer refuses start-up
-            # (fail closed); it is reported as a token refusal.
-            _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+        report, _ = await check_start_privileges(client, settings, str(token.token_id), version)
         for line in report.log_lines():
             _say(err_stream, line)
-        try:
-            report.enforce()
-        except ProxmoxMCPError as exc:
-            _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+        enforce_start_privileges(report)
         _say(err_stream, f"connected: Proxmox VE {report.pve_version or 'unknown version'}")
 
         # 8. MCP server and tools
