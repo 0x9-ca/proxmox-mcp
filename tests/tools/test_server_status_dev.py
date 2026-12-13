@@ -30,6 +30,8 @@ async def test_defaults(harness: HarnessFactory, fake_pve: FakePVE) -> None:
             "node_count": 0,
             "vmids_restricted": False,
             "vmid_range_count": 0,
+            "pools_restricted": False,
+            "pool_count": 0,
         },
         "rate_limits": {
             "mutations_enabled": True,
@@ -53,6 +55,8 @@ async def test_restricted_lifecycle_server_reports_what_it_enforces(
         "node_count": 1,
         "vmids_restricted": True,
         "vmid_range_count": 2,
+        "pools_restricted": False,
+        "pool_count": 0,
     }
     assert "pve_stop_vm" in await h.tool_names()
     refused = await h.call("pve_stop_vm", {"node": "pve1", "vmid": 101})

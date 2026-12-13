@@ -41,6 +41,15 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
 * ``allowed_nodes`` (list of node names, unset = all visible): SR-12. Non-empty if set.
 * ``allowed_vmids`` (list of ints or ``"N-M"`` strings, unset = all visible):
   inclusive ranges (SR-12). Non-empty if set.
+* ``allowed_pools`` (list of pool IDs, unset = no pool restriction; env
+  ``PROXMOX_MCP_ALLOWED_POOLS``, comma separated): SR-41. A guest is in scope only if
+  it passes **every** list that is set (nodes and VMIDs and pools); a pool name is
+  matched exactly (case-sensitive, no nested ``a/b`` parent matching) against the
+  ``pool`` of the guest's ``/cluster/resources`` row, read afresh on every call and
+  never cached. A guest with no pool, or one whose pool cannot be shown, is refused.
+  Each entry is a pool ID (1-64 of ``[A-Za-z0-9_.-]``, no ``/``); at most 1024;
+  duplicates collapse; non-empty if set. Pool scoping is not node scoping: nodes,
+  storages and cluster status stay governed by ``allowed_nodes``.
 * ``ca_bundle`` (absolute path, unset): PEM CA bundle, e.g.
   ``/etc/pve/pve-root-ca.pem`` (SR-26). Must exist. File only; the path in
   effect is in `Settings.startup_summary`.
@@ -100,7 +109,7 @@ from pydantic import (
 from proxmox_mcp.auth import SECRET_ENV_VAR, TokenId
 from proxmox_mcp.errors import ConfigError
 from proxmox_mcp.output import LIST_ITEMS_HARD_MAX
-from proxmox_mcp.validation import VMID, NodeName
+from proxmox_mcp.validation import VMID, NodeName, PoolId
 
 __all__ = [
     "CONFIG_ENV_VAR",
@@ -317,6 +326,24 @@ def _node_list(value: object) -> frozenset[NodeName] | None:
     return frozenset(out)
 
 
+def _pool_list(value: object) -> frozenset[PoolId] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple | frozenset | set):
+        raise _Rule("must be a list of pool IDs")
+    if not value:
+        raise _Rule("must not be empty (omit the key to allow all pools)")
+    if len(value) > _ALLOWLIST_MAX:
+        raise _Rule(f"must have at most {_ALLOWLIST_MAX} entries")
+    out: set[PoolId] = set()
+    for item in value:
+        try:
+            out.add(PoolId(item))
+        except ValueError:
+            raise _Rule("each entry must be a valid pool ID") from None
+    return frozenset(out)
+
+
 @dataclass(frozen=True, slots=True, order=True)
 class VmidRange:
     """An inclusive VMID range from the allowlist; a single VMID has ``first == last``."""
@@ -419,6 +446,7 @@ class Settings(BaseModel):
     tier: Annotated[Tier, BeforeValidator(_tier)] = Tier.READ
     allowed_nodes: Annotated[frozenset[NodeName] | None, BeforeValidator(_node_list)] = None
     allowed_vmids: Annotated[tuple[VmidRange, ...] | None, BeforeValidator(_vmid_list)] = None
+    allowed_pools: Annotated[frozenset[PoolId] | None, BeforeValidator(_pool_list)] = None
 
     ca_bundle: Annotated[AbsPath, AfterValidator(_existing_file)] | None = None
     proxy: Annotated[str, BeforeValidator(_check_proxy)] | None = None
@@ -505,6 +533,22 @@ class Settings(BaseModel):
         """True if *vmid* passes the VMID allowlist (no allowlist = all visible guests)."""
         return self.allowed_vmids is None or any(vmid in r for r in self.allowed_vmids)
 
+    def pool_allowed(self, pool: object) -> bool:
+        """True if *pool* passes the pool allowlist (SR-41; no allowlist = every pool).
+
+        Exact, case-sensitive match against the configured set. Anything that is not a
+        valid `PoolId` string (``None`` for a guest with no pool, a nested pool ``a/b``)
+        is not in any allowed pool. Does not look the guest up: see `proxmox_mcp.pools`.
+        """
+        if self.allowed_pools is None:
+            return True
+        if not isinstance(pool, str):
+            return False
+        try:
+            return PoolId(pool) in self.allowed_pools
+        except ValueError:
+            return False
+
     @property
     def effective_tier(self) -> Tier:
         """The capability tier in effect (for the startup summary, D-09 C-3)."""
@@ -525,12 +569,13 @@ class Settings(BaseModel):
         """
         nodes = "all" if self.allowed_nodes is None else str(len(self.allowed_nodes))
         vmids = "all" if self.allowed_vmids is None else str(len(self.allowed_vmids))
+        pools = "all" if self.allowed_pools is None else str(len(self.allowed_pools))
         return (
             f"tier = {self.effective_tier.value}",
             f"proxmox = {self.base_url}",
             f"tls trust = {self.trust_anchor}",
             f"proxy = {self.proxy or 'none'}",
-            f"allowlists: nodes = {nodes}, vmid ranges = {vmids}",
+            f"allowlists: nodes = {nodes}, vmid ranges = {vmids}, pools = {pools}",
             f"mutations: {self.mutations_per_minute}/minute, {self.mutations_per_session}/session",
             f"confirm_destructive = {self.confirm_destructive.value}",
             f"audit log = {self.audit_log_path or 'stderr'}",
@@ -599,7 +644,7 @@ _INT_KEYS: Final = frozenset(
         "mutations_per_session",
     }
 )
-_LIST_KEYS: Final = frozenset({"allowed_nodes", "allowed_vmids"})
+_LIST_KEYS: Final = frozenset({"allowed_nodes", "allowed_vmids", "allowed_pools"})
 _INT_RE: Final = re.compile(r"[0-9]{1,12}", re.ASCII)
 _FLOAT_RE: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6})?", re.ASCII)
 

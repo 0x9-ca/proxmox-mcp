@@ -76,7 +76,7 @@ Environment values override the file.
 | Booleans | `true`, `false`, `1` or `0` (case-insensitive). Anything else (`yes`, `on`) is an error. |
 | Integers | Plain digits, e.g. `4194304`. |
 | Seconds | Plain decimal, e.g. `30` or `2.5` (up to 6 digits each side). |
-| Lists | Comma-separated: `PROXMOX_MCP_ALLOWED_NODES=pve1,pve2`, `PROXMOX_MCP_ALLOWED_VMIDS=100-109,200`. Spaces around entries are trimmed; an empty entry is an error. |
+| Lists | Comma-separated: `PROXMOX_MCP_ALLOWED_NODES=pve1,pve2`, `PROXMOX_MCP_ALLOWED_VMIDS=100-109,200`, `PROXMOX_MCP_ALLOWED_POOLS=prod,web`. Spaces around entries are trimmed; an empty entry is an error. |
 | Empty values | Rejected. Unset the variable instead. |
 | Enum values | Exact lower case: `PROXMOX_MCP_TIER=read`, not `Read`. |
 
@@ -102,6 +102,7 @@ is active.
 | `tier` | `read` \| `lifecycle` \| `destructive` | `read` | Tools above the tier are not registered at all (SR-10). Use the token made for the same tier (PROXMOX_SETUP.md). | yes | no |
 | `allowed_nodes` | list of node names | unset (all nodes the token can see) | Non-empty if set; at most 1024 entries; each a valid node name. | yes | no |
 | `allowed_vmids` | list of VMIDs and `"N-M"` ranges | unset (all guests the token can see) | Non-empty if set; at most 1024 entries. VMIDs 100–999999999; ranges inclusive, start ≤ end. In TOML, single VMIDs may be integers; ranges are strings: `[100, "200-209"]`. | yes | no |
+| `allowed_pools` | list of pool IDs | unset (no pool restriction) | Non-empty if set; at most 1024 entries; duplicates collapse; each a pool ID (1–64 of `A-Z a-z 0-9 . _ -`, no `/`, so a nested pool `a/b` cannot be listed). A guest is in scope only if it is in **one of** the listed pools **and** passes `allowed_nodes` and `allowed_vmids` when those are set (an intersection, never a union). The pool is matched exactly (case-sensitive; `mcp` does not match `mcp2` or a guest in `mcp/web`) against the `pool` of the guest's row in `/cluster/resources`, read again on every call and never cached; a guest in no pool, or one whose pool cannot be read, is refused (`target_not_allowed`). Costs one extra read per read call and two per mutating call (the second runs just before the request). It is not node scoping: nodes, storages and cluster status stay governed by `allowed_nodes`. With it set, the server warns at start if the token holds a guest privilege on `/`, `/vms` or another pool (the allowlist is then the only control). `pve_server_status` shows `pools_restricted` and the count, never the names. | yes | no |
 | `include_untrusted_text` | bool | `false` | Return Proxmox free text (descriptions, notes, snapshot descriptions, comments, task logs, task error text) under `untrusted_text` (SR-24). | yes | **yes** |
 | `confirm_destructive` | `require` \| `client` | `require` | What destructive tools do when the MCP client doesn't support form elicitation. `require` refuses them; `client` relies on the client's own approval prompt (SR-16). | yes | **yes** (`client`) |
 | `allow_overprivileged_token` | bool | `false` | Start even if the token is over-privileged (SR-37); refusals become warnings. A `root@pam` token or a malformed permissions response is refused regardless. See [the startup privilege check](#allow_overprivileged_token--true). | yes | **yes** |

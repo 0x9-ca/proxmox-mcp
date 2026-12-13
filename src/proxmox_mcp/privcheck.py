@@ -7,7 +7,10 @@
   privilege name to its propagate flag (``0``/``1``);
 * the configured tier and token ID;
 * the ``allow_overprivileged_token`` setting;
-* optionally the ``data`` of ``GET /version``, used for the report only.
+* optionally the ``data`` of ``GET /version``, used for the report only;
+* optionally the configured ``allowed_pools`` (SR-41): when set, a guest privilege
+  (``VM.*``) granted on ``/``, ``/vms`` or on a pool outside the list is a
+  `FindingKind.POOL_ACL_BROADER` warning (T-152 P-14).
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
 `PrivilegeReport.log_lines` and calls `PrivilegeReport.enforce`, which raises
@@ -25,6 +28,7 @@ privilege of a higher tier         refuse; warning with the override
 known privilege no tier needs      refuse; warning with the override
 ``Sys.Audit`` on /, /vms, /pool    refuse; warning with the override (D-11, PC-1)
 ``SDN.Audit``, ``Mapping.Audit``   warning (D-11)
+``VM.*`` on /, /vms, other pool    warning, only with ``allowed_pools`` set (P-14)
 tier privilege on another path     warning (e.g. ``Datastore.Audit`` on ``/nodes``)
 unknown privilege name             warning
 malformed response                 `UpstreamDataError` (the server refuses)
@@ -43,7 +47,7 @@ full-match, no normalization) before they appear in any log line.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
@@ -165,6 +169,7 @@ class FindingKind(StrEnum):
     NOT_NEEDED_AUDIT = "not_needed_audit"
     SYS_AUDIT_ON_GUEST_PATH = "sys_audit_on_guest_path"
     MISPLACED = "misplaced"
+    POOL_ACL_BROADER = "pool_acl_broader"
     UNKNOWN_PRIVILEGE = "unknown_privilege"
 
 
@@ -185,6 +190,7 @@ SEVERITY: Final[Mapping[FindingKind, Severity]] = {
     FindingKind.NOT_NEEDED_AUDIT: Severity.WARN,
     FindingKind.SYS_AUDIT_ON_GUEST_PATH: Severity.REFUSE,
     FindingKind.MISPLACED: Severity.WARN,
+    FindingKind.POOL_ACL_BROADER: Severity.WARN,
     FindingKind.UNKNOWN_PRIVILEGE: Severity.WARN,
 }
 """The one place that decides refuse vs warn (D-10, amended by D-11)."""
@@ -198,6 +204,10 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
     FindingKind.NOT_NEEDED_AUDIT: "read-only audit privilege no v1 tool needs",
     FindingKind.SYS_AUDIT_ON_GUEST_PATH: "Sys.Audit on a guest path (allows QEMU monitor info)",
     FindingKind.MISPLACED: "privilege granted on an unexpected path",
+    FindingKind.POOL_ACL_BROADER: (
+        "the Proxmox ACL is broader than the pool allowlist; the allowlist is the only"
+        " control: guest privileges on"
+    ),
     FindingKind.UNKNOWN_PRIVILEGE: "unknown privilege name",
 }
 
@@ -215,6 +225,11 @@ _SYS_AUDIT_GUEST_RE: Final = re.compile(r"/|/(?:vms|pool)(?:/.*)?", re.ASCII)
 
 _MAX_PATHS: Final = 10_000
 _MAX_PRIVS_PER_PATH: Final = 256
+# P-14: where a guest privilege is wider than a pool allowlist. `/vms/<id>` is not listed:
+# PVE 9 reports the members of a pool as `/vms/<id>`, so a start-up check cannot tell a
+# pool member from a direct grant (documented in T-154).
+_POOL_BROAD_RE: Final = re.compile(r"/|/vms", re.ASCII)
+_POOL_PATH_RE: Final = re.compile(r"/pool/([A-Za-z0-9][A-Za-z0-9._/-]*)", re.ASCII)
 _ACL_PATH_RE: Final = re.compile(r"/|(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,127}){1,8}", re.ASCII)
 _PRIV_NAME_RE: Final = re.compile(
     r"[A-Z][A-Za-z]{0,31}(?:\.[A-Za-z][A-Za-z0-9]{0,31}){1,3}", re.ASCII
@@ -379,6 +394,20 @@ def _classify(priv: str, path: str, allowed: frozenset[str]) -> FindingKind | No
     return None if _GUEST_PATH_RE.fullmatch(path) else FindingKind.MISPLACED
 
 
+def _pool_acl_paths(
+    permissions: Mapping[str, frozenset[str]], pools: frozenset[str]
+) -> tuple[str, ...]:
+    """ACL paths that give a guest privilege (``VM.*``) beyond the configured pools (P-14)."""
+    out: list[str] = []
+    for path, privs in sorted(permissions.items()):
+        if not any(p.startswith("VM.") for p in privs):
+            continue
+        pool = _POOL_PATH_RE.fullmatch(path)
+        if _POOL_BROAD_RE.fullmatch(path) or (pool is not None and pool.group(1) not in pools):
+            out.append(path)
+    return tuple(out)
+
+
 def check_privileges(
     permissions: object,
     *,
@@ -386,6 +415,7 @@ def check_privileges(
     token_id: str,
     allow_overprivileged_token: bool = False,
     pve_version: object = None,
+    allowed_pools: Collection[str] | None = None,
 ) -> PrivilegeReport:
     """Compare the token's effective permissions with SR-35 for *tier*.
 
@@ -408,6 +438,10 @@ def check_privileges(
         grouped.items(), key=lambda i: (order.index(i[0][0]), i[0][1])
     ):
         findings.append(Finding(kind, priv, tuple(paths)))
+    if allowed_pools is not None:
+        broad = _pool_acl_paths(parse_permissions(permissions), frozenset(allowed_pools))
+        if broad:
+            findings.append(Finding(FindingKind.POOL_ACL_BROADER, None, broad))
     return PrivilegeReport(
         tier=tier,
         findings=tuple(findings),

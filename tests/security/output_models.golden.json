@@ -5486,6 +5486,15 @@
               "title": "Nodes Restricted",
               "type": "boolean"
             },
+            "pool_count": {
+              "minimum": 0,
+              "title": "Pool Count",
+              "type": "integer"
+            },
+            "pools_restricted": {
+              "title": "Pools Restricted",
+              "type": "boolean"
+            },
             "vmid_range_count": {
               "minimum": 0,
               "title": "Vmid Range Count",
@@ -5500,7 +5509,9 @@
             "nodes_restricted",
             "node_count",
             "vmids_restricted",
-            "vmid_range_count"
+            "vmid_range_count",
+            "pools_restricted",
+            "pool_count"
           ],
           "title": "AllowlistSummary",
           "type": "object"

@@ -163,6 +163,7 @@ from proxmox_mcp.errors import (
     ConfigError,
     Declined,
     InputValidationError,
+    InternalError,
     PolicyDenied,
     ProxmoxMCPError,
     RateLimited,
@@ -171,6 +172,7 @@ from proxmox_mcp.errors import (
     new_correlation_id,
     to_client_error,
 )
+from proxmox_mcp.pools import CallGuests, GuestSnapshot
 from proxmox_mcp.target_guard import (
     CONFIRM_FORMATS,
     CONFIRM_PARAM,
@@ -320,6 +322,14 @@ class PolicyClient(Protocol):
         """
         ...
 
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        """One read of ``GET /cluster/resources?type=vm``: node and pool of every guest.
+
+        Used only when ``allowed_pools`` is set (SR-41). The caller never keeps the
+        result beyond one tool call (`proxmox_mcp.pools`).
+        """
+        ...
+
 
 def _discard_upid(upid: str) -> None:
     """`ToolEnv.record_upid` for a call that is not audited."""
@@ -337,6 +347,10 @@ class ToolEnv:
     record_upid: Callable[[str], None] = field(default=_discard_upid, compare=False, repr=False)
     """Put the task Proxmox started in the audit record. Pass a validated UPID that is
     bound to this call's target, as soon as there is one (`TaskTracker.follow` does)."""
+    guests: CallGuests | None = field(default=None, compare=False, repr=False)
+    """This call's guest snapshot source (SR-41). A list handler passes
+    ``await pool_view(env.guests, env.settings)`` to `build_page` / `filter_by_allowlist`;
+    it lives for this one call and is never kept."""
 
 
 # ---------------------------------------------------------------- specs
@@ -794,13 +808,30 @@ def filter_by_allowlist[T](
     *,
     node_of: Callable[[T], object] | None = None,
     vmid_of: Callable[[T], object] | None = None,
+    guests: GuestSnapshot | None = None,
+    pin_node: bool | None = None,
 ) -> list[T]:
-    """Drop items outside the node/VMID allowlists (SR-13).
+    """Drop items outside the node/VMID/pool allowlists (SR-13, SR-41).
 
     The extracted values come from Proxmox and are re-validated; an item whose
     node or VMID is missing or invalid is dropped while that allowlist is set
     (fail closed). Without allowlists, items pass unchanged.
+
+    **Pools (P-9).** With ``allowed_pools`` set, a guest-bound row (one with a *vmid_of*)
+    is shown only if *guests*, the call's snapshot, puts its guest in an allowed pool; a
+    guest missing from the snapshot, or listed twice, is dropped. If *guests* was not
+    given the helper **raises** `InternalError` (a handler that forgot the pool source
+    fails its first test, it does not leak). *pin_node* (default: when *node_of* is
+    given) also requires the row's node to be the snapshot's node: right for a per-node
+    guest list, wrong for a task or a volume, which may sit on another node than the
+    guest does, so those pass ``pin_node=False``.
     """
+    pools = settings.allowed_pools is not None
+    if pools and vmid_of is not None and guests is None:
+        raise InternalError()
+    pin = (node_of is not None) if pin_node is None else pin_node
+    if pin and node_of is None:
+        raise InternalError()
     out: list[T] = []
     for item in items:
         if node_of is not None and settings.allowed_nodes is not None:
@@ -810,13 +841,19 @@ def filter_by_allowlist[T](
                 continue
             if not settings.node_allowed(node):
                 continue
-        if vmid_of is not None and settings.allowed_vmids is not None:
+        if vmid_of is not None and (settings.allowed_vmids is not None or pools):
             try:
                 vmid = VMID(vmid_of(item))
             except ValueError:
                 continue
             if not settings.vmid_allowed(vmid):
                 continue
+            if pools:
+                if guests is None:  # unreachable: checked above; narrows the type
+                    raise InternalError()
+                row_node = node_of(item) if (pin and node_of is not None) else None
+                if not guests.admits(vmid, settings, node=row_node, pin_node=pin):
+                    continue
         out.append(item)
     return out
 
@@ -950,12 +987,25 @@ class Policy:
         if not self.settings.tier.allows(spec.tier):
             raise TierNotEnabled()
 
-    async def check_targets(self, spec: ToolSpec, args: Mapping[str, object]) -> None:
-        """SR-12: allowlist check for every given target, before any request to it.
+    async def check_targets(
+        self,
+        spec: ToolSpec,
+        args: Mapping[str, object],
+        guests: CallGuests | None = None,
+    ) -> None:
+        """SR-12, SR-41: allowlist check for every given target, before any request to it.
 
         An optional target (D-14) that is absent (``None``) is skipped here; the
         handler filters its list output with `filter_by_allowlist` instead.
+
+        With ``allowed_pools`` set, every guest the call names (a ``vmid`` target or a
+        ``vmid_from`` guest) must be in an allowed pool, shown by *guests*, the call's
+        snapshot (one ``/cluster/resources`` read, shared with the handler). A required
+        ``vmid`` that comes with a ``node`` target must also be on that node. Anything
+        that cannot be shown is `TargetNotAllowed`; nothing falls back to the node and
+        VMID lists alone. A task that names no single guest is refused (P-13).
         """
+        pools = self.settings.allowed_pools is not None
         given = {
             p: k
             for p, k in spec.targets.items()
@@ -963,6 +1013,9 @@ class Policy:
         }
         nodes = [args[p] for p, k in given.items() if k == "node"]
         vmids = [args[p] for p, k in given.items() if k == "vmid"]
+        pinned = {
+            args[p] for p, k in given.items() if k == "vmid" and p not in spec.optional_targets
+        }
         for param, extract in spec.derived_vmids.items():
             try:
                 derived = extract(args[param])
@@ -970,9 +1023,10 @@ class Policy:
                 raise TargetNotAllowed() from exc
             if derived is not None:
                 vmids.append(derived)
-            elif self.settings.allowed_vmids is not None:
+            elif self.settings.allowed_vmids is not None or pools:
                 # Not tied to exactly one guest (node-level or multi-guest task): with a
-                # VMID allowlist it could reveal other guests, so refuse (T65-1, SR-12/13).
+                # VMID or pool allowlist it could reveal other guests, so refuse
+                # (T65-1, SR-12/13; a task with no guest has no pool, P-13).
                 raise TargetNotAllowed()
         for node in nodes:
             if not isinstance(node, str) or not self.settings.node_allowed(node):
@@ -980,7 +1034,17 @@ class Policy:
         for vmid in vmids:
             if not isinstance(vmid, int) or not self.settings.vmid_allowed(vmid):
                 raise TargetNotAllowed()
-        if vmids and not nodes and self.settings.allowed_nodes is not None:
+        if pools:
+            if vmids:
+                snapshot = await (guests or CallGuests(self.client)).snapshot()
+                node_arg = nodes[0] if len(nodes) == 1 else None
+                for vmid in vmids:
+                    snapshot.require(
+                        int(typing.cast(int, vmid)),
+                        self.settings,
+                        node=node_arg if vmid in pinned and isinstance(node_arg, str) else None,
+                    )
+        elif vmids and not nodes and self.settings.allowed_nodes is not None:
             for vmid in vmids:
                 located = NodeName(await self.client.locate_guest(VMID(vmid)))
                 if not self.settings.node_allowed(located):
@@ -1022,6 +1086,7 @@ class Policy:
             audit_args["changed"] = changed  # names only, on every record of the call
         target = _target_label(spec, kwargs) if spec.targets else None
         tier = spec.tier.value
+        guests = CallGuests(self.client, cid)  # this call's guest snapshot (SR-41), never kept
         # Steps 1-4: refusals before any request.
         confirming = False
         confirmation: Confirmation | None = None
@@ -1030,7 +1095,7 @@ class Policy:
                 # The names are the client's text: never echoed, logged or audited.
                 raise InputValidationError("Unknown argument.", correlation_id=cid)  # noqa: TRY301
             self.check_tier(spec)
-            await self.check_targets(spec, kwargs)
+            await self.check_targets(spec, kwargs, guests)
             if CONFIRM_PARAM in spec.signature.parameters:
                 check_confirm(spec.name, audit_args, kwargs.get(CONFIRM_PARAM), correlation_id=cid)
             if changed == ():
@@ -1065,6 +1130,13 @@ class Policy:
                         )
                         return decision
                     confirmation = decision
+                if self.settings.allowed_pools is not None:
+                    # P-10: the pool was read before the guard, the confirmation (up to
+                    # 120 s) and the audit write. Ask again, with a new read, as the last
+                    # step before the request: a guest that left the pool meanwhile is
+                    # refused here, with no `attempt` record and no request to it.
+                    guests.renew()
+                    await self.check_targets(spec, kwargs, guests)
         except asyncio.CancelledError:
             if confirming:
                 self._audit_abandoned(spec, audit_args, target, cid)
@@ -1089,7 +1161,11 @@ class Policy:
             return _error_result(err)
 
         env = ToolEnv(
-            client=self.client, settings=self.settings, tool=spec.name, correlation_id=cid
+            client=self.client,
+            settings=self.settings,
+            tool=spec.name,
+            correlation_id=cid,
+            guests=guests,
         )
         if not spec.mutating:
             try:

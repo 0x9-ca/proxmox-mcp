@@ -444,6 +444,8 @@ class Guest:
     config: dict[str, Any] = field(default_factory=dict)
     snapshots: list[dict[str, Any]] = field(default_factory=list)
     runtime: dict[str, Any] = field(default_factory=dict)
+    pool: str | None = None
+    """The resource pool of the guest (T-154): the ``pool`` of its ``/cluster/resources`` row."""
 
     @property
     def name(self) -> str:
@@ -1198,6 +1200,8 @@ class FakePVE:
                 for g in s.guests.values():
                     rec = g.list_record()
                     rec.update({"id": f"{g.kind}/{g.vmid}", "type": g.kind, "node": g.node})
+                    if g.pool is not None:
+                        rec["pool"] = g.pool
                     rec.pop("pid", None)
                     out.append(rec)
             if rtype in (None, "node"):

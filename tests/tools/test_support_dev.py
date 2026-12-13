@@ -10,6 +10,7 @@ from proxmox_mcp.config import Settings
 from proxmox_mcp.errors import InternalError, UpstreamDataError
 from proxmox_mcp.output import NameStr, UntrustedRecord
 from proxmox_mcp.policy import ToolEnv
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.tools._support import api_client, build_page, cached_pve_version
 
 
@@ -26,6 +27,9 @@ def settings(**overrides: Any) -> Settings:
 
 
 class NoApi:
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        raise NotImplementedError
+
     async def locate_guest(self, vmid: Any) -> Any:  # pragma: no cover - never called
         raise NotImplementedError
 

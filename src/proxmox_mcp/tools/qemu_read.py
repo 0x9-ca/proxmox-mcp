@@ -47,6 +47,7 @@ from proxmox_mcp.tools._support import (
     api_client,
     build_page,
     not_implemented,
+    pool_snapshot,
     upstream_mapping,
     upstream_records,
 )
@@ -182,7 +183,14 @@ async def list_vms(env: ToolEnv, node: NodeName | None = None) -> VmList:
             correlation_id=env.correlation_id,
         )
         rows = [summary_row(r) for r in upstream_records(data) if r.get("type") == "qemu"]
-    page = build_page(rows, VmSummary, env.settings, node_key="node", vmid_key="vmid")
+    page = build_page(
+        rows,
+        VmSummary,
+        env.settings,
+        node_key="node",
+        vmid_key="vmid",
+        guests=await pool_snapshot(env),
+    )
     return VmList(vms=page.items, total=page.total, truncated=page.truncated)
 
 
