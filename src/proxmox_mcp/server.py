@@ -29,6 +29,11 @@ reserved for MCP frames (SR-34): nothing here writes to it.
 `startup` runs steps 3-8 and returns a `Started` object without touching
 stdio, so tests (and the T-028 smoke test) can drive it with a fake
 transport and environment.
+
+Steps 3, 5 and the client construction of step 6 are `load_start_settings`,
+`load_start_token` and `build_start_client`. The operator's ``doctor`` command
+calls the same three, and `nothing_configured`, so there is one implementation
+(SR-47). None of them marks the server path, writes to stdout or creates a file.
 """
 
 from __future__ import annotations
@@ -41,7 +46,7 @@ import re
 import resource
 import sys
 import threading
-from collections.abc import MutableMapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -76,7 +81,11 @@ __all__ = [
     "ServerClient",
     "Started",
     "StartupError",
+    "build_start_client",
+    "load_start_settings",
+    "load_start_token",
     "main",
+    "nothing_configured",
     "server_path_entered",
     "startup",
 ]
@@ -222,6 +231,58 @@ def _upstream_code(err: ProxmoxMCPError) -> ExitCode:
     return ExitCode.UNREACHABLE
 
 
+# ---------------------------------------------------------------- loading, shared with doctor
+
+
+def nothing_configured(
+    config_path: Path | None, env_secret: str | None, environ: Mapping[str, str]
+) -> bool:
+    """True if there is no config file, secret or ``PROXMOX_MCP_*`` variable at all."""
+    return (
+        config_path is None
+        and env_secret is None
+        and not any(k.startswith(ENV_PREFIX) for k in environ)
+    )
+
+
+def load_start_settings(config_path: Path | None, environ: Mapping[str, str]) -> Settings:
+    """Step 3. Raises `StartupError`."""
+    try:
+        return load_settings(config_path, environ=environ)
+    except TokenRefused as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "config", exc)
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.CONFIG, "config", exc)
+
+
+def load_start_token(
+    settings: Settings, environ: MutableMapping[str, str], env_secret: str | None
+) -> ApiToken:
+    """Step 5. Raises `StartupError`."""
+    try:
+        return load_api_token(
+            settings.token_id,
+            settings.token_secret_file,
+            environ=environ,
+            env_secret=env_secret,
+        )
+    except TokenRefused as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "token", exc)
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.SECRET, "token", exc)
+
+
+def build_start_client(
+    settings: Settings, token: ApiToken, *, transport: object = None
+) -> ProxmoxClient:
+    """The client of step 6: loads the TLS trust and sends nothing. Raises `StartupError`."""
+    try:
+        return ProxmoxClient(settings, token, transport=cast(Any, transport))
+    except ProxmoxMCPError as exc:
+        code = ExitCode.TLS if isinstance(exc, TLSError) else ExitCode.CONFIG
+        _fail(code, "client", exc)
+
+
 async def startup(
     *,
     config_path: Path | None = None,
@@ -247,12 +308,7 @@ async def startup(
     err_stream = sys.stderr if stderr is None else stderr
 
     # 3. settings
-    try:
-        settings = load_settings(config_path, environ=env)
-    except TokenRefused as exc:
-        _fail(ExitCode.TOKEN_REFUSED, "config", exc)
-    except ProxmoxMCPError as exc:
-        _fail(ExitCode.CONFIG, "config", exc)
+    settings = load_start_settings(config_path, env)
 
     # 4. posture, straight to stderr (D-08)
     for line in settings.startup_summary():
@@ -261,21 +317,10 @@ async def startup(
         _say(err_stream, f"SECURITY WARNING: {warning}")
 
     # 5. token
-    try:
-        token = load_api_token(
-            settings.token_id, settings.token_secret_file, environ=env, env_secret=env_secret
-        )
-    except TokenRefused as exc:
-        _fail(ExitCode.TOKEN_REFUSED, "token", exc)
-    except ProxmoxMCPError as exc:
-        _fail(ExitCode.SECRET, "token", exc)
+    token = load_start_token(settings, env, env_secret)
 
     # 6. client + connectivity
-    try:
-        client = ProxmoxClient(settings, token, transport=cast(Any, transport))
-    except ProxmoxMCPError as exc:
-        code = ExitCode.TLS if isinstance(exc, TLSError) else ExitCode.CONFIG
-        _fail(code, "client", exc)
+    client = build_start_client(settings, token, transport=transport)
     audit: AuditLogger | None = None
     try:
         try:
@@ -433,11 +478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = _parse_args(argv)
     except SystemExit as exc:  # argparse: usage error, --help or --version
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.USAGE
-    if (
-        args.config is None
-        and env_secret is None
-        and not any(k.startswith(ENV_PREFIX) for k in os.environ)
-    ):
+    if nothing_configured(args.config, env_secret, os.environ):
         # Nothing configured at all: show usage instead of a config error. Inert:
         # no logging set-up, no environment change, no network.
         StderrArgumentParser(prog="proxmox-mcp").print_usage()
