@@ -90,6 +90,13 @@ A pool is easiest to maintain: adding a guest to the pool brings it into
 scope, and removing it takes it out. Only an account with `Pool.Allocate`
 can change pool membership, and `mcp@pve` never gets that.
 
+You can also restrict the server to pools with `allowed_pools` (see
+[CONFIGURATION.md](CONFIGURATION.md)). It applies on top of the ACLs and refuses
+guests that are in no listed pool. It needs one more privilege: `Pool.Audit` on
+`/pool/<pool>` for **every** listed pool, for the user and for each token
+(section 6). Without it Proxmox does not say which pool a guest is in, and the
+server refuses to start.
+
 ```sh
 pveum pool add mcp --comment "Guests managed by proxmox-mcp"
 pveum pool modify mcp --vms 101,102,103
@@ -134,6 +141,9 @@ pveum role add MCPGuestLifecycle \
   --privs "VM.Audit,VM.PowerMgmt,VM.Snapshot"
 pveum role add MCPGuestDestructive \
   --privs "VM.Audit,VM.PowerMgmt,VM.Snapshot,VM.Snapshot.Rollback,VM.Allocate,VM.Config.Options,VM.Config.CPU,VM.Config.Memory"
+
+# Only if the server configuration sets allowed_pools
+pveum role add MCPPoolAudit --privs "Pool.Audit"
 ```
 
 Per tier, this adds up to exactly the SR-35 privileges:
@@ -160,9 +170,15 @@ the holder can read that, but can't change anything with it. We accept
 this because node status and the task list need it; it is one more reason
 to keep token expiry short.
 
+The new tools of version 1.1 need **no new privilege**: suspend and resume use
+`VM.PowerMgmt`, the new read tools use `VM.Audit` (and the ACL filtering above),
+and `pve_stop_task` only aborts the token's own tasks, so never grant
+`Sys.Modify` for it (on PVE 9.2 a token stopped its own task without it). The one
+addition is `Pool.Audit`, and only with `allowed_pools`.
+
 Notes:
 
-- `Pool.Audit` is optional for `read`. The v1 tools don't need it.
+- `Pool.Audit` is needed only with `allowed_pools` (role `MCPPoolAudit`).
 - `MCPGuestDestructive` has no `VM.Config.Disk`, `VM.Config.Network`,
   `Datastore.AllocateSpace` or `SDN.Use`, because v1 has no disk or NIC
   tools.
@@ -253,6 +269,20 @@ pveum acl modify /pool/mcp --users mcp@pve --roles MCPGuestLifecycle
 pveum acl delete /pool/mcp --users mcp@pve --roles MCPGuestRead
 ```
 
+```sh
+# Only with allowed_pools. Repeat for every listed pool; skip tokens you did not create.
+pveum acl modify /pool/mcp --users  mcp@pve               --roles MCPPoolAudit
+pveum acl modify /pool/mcp --tokens 'mcp@pve!read'        --roles MCPPoolAudit
+pveum acl modify /pool/mcp --tokens 'mcp@pve!lifecycle'   --roles MCPPoolAudit
+pveum acl modify /pool/mcp --tokens 'mcp@pve!destructive' --roles MCPPoolAudit
+```
+
+> This adds a role beside the guest role on the same path and replaces nothing. The user needs it
+> too: a token never has more than its user. Grant it on the listed pools only, not on `/pool` or
+> `/`, which would show the token every pool. With `Pool.Audit` a token can also read the pool's
+> comment and member list (`GET /pools`); the server never does, but a stolen token could, so keep
+> secrets out of pool comments.
+
 ### Protect guests from deletion
 
 The server never lets the model change a guest's `protection` flag. Set it
@@ -292,12 +322,15 @@ pool, node and storage paths you chose, and on the `/vms/<vmid>` paths of
 the pool's members. `Sys.Audit` should appear only on `/nodes/<node>`.
 Nothing should appear on `/`, `/vms`, `/storage` or `/access`.
 
+With `allowed_pools`, `pveum user token permissions mcp@pve read --path /pool/mcp` must list
+`Pool.Audit`, for each listed pool.
+
 The server runs the same check at startup (`GET /access/permissions`,
 SR-37). The outcomes are listed in [section 12](#12-what-never-to-grant):
 it refuses to start for over-privileged tokens (including `Sys.Audit` on
 `/`, `/vms` or `/pool`) unless `allow_overprivileged_token = true`, always
-refuses a `root@pam` token or a malformed response, and only warns for the
-minor findings.
+refuses a `root@pam` token, a malformed response or a listed pool in
+`allowed_pools` without `Pool.Audit`, and only warns for the minor findings.
 
 ## 8. Accepted risk: `VM.Snapshot` allows rollback and delete
 
@@ -551,7 +584,7 @@ What the startup check does with other findings:
 | `SDN.Audit`, `Mapping.Audit` (the built-in `PVEAuditor` role carries them) | Warning |
 | Tier privilege granted on the wrong path | Warning |
 | Privilege name the server doesn't recognise | Warning |
-| `Pool.Audit` | Allowed silently |
+| `Pool.Audit` | Allowed silently. **Missing on a pool in `allowed_pools`: refuse, no override** |
 | Token of `root@pam`, or a malformed permissions response | Refuse, no override |
 
 Use the custom roles from [section 4](#4-create-the-roles) rather than

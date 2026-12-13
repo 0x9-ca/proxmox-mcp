@@ -31,6 +31,7 @@ from proxmox_mcp.policy import (
     create_server,
     register_enabled,
 )
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.validation import VMID, NodeName, build_path
 
 TOKEN_ID = "mcp@pve!qa"  # noqa: S105 - token ID, not a secret
@@ -141,6 +142,9 @@ def test_default_settings_give_ten_per_minute_and_one_hundred_per_session() -> N
 class _Client:
     def __init__(self, http: httpx2.AsyncClient) -> None:
         self.http = http
+
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        raise NotImplementedError
 
     async def locate_guest(self, vmid: VMID) -> NodeName:
         raise NotFound()

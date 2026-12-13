@@ -1,6 +1,7 @@
 """Task read tools (T-054, T-080; SR-06, SR-07, SR-13, SR-24, SR-29, SR-30).
 
-* ``pve_list_tasks``: recent tasks on one node (``limit`` at most 500). Tasks of
+* ``pve_list_tasks``: tasks on one node, running ones too (``limit`` at most 500;
+  with ``errors_only`` finished ones only). A running row shows ``running``. Tasks of
   guests outside the VMID allowlist are dropped before the cap; node-level
   tasks (no guest ID) are dropped too while a VMID allowlist is set. Every UPID
   Proxmox returns is re-validated raw, and its node must be the requested node.
@@ -28,11 +29,12 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
-from proxmox_mcp.config import Tier
+from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import UpstreamDataError
+from proxmox_mcp.errors import PolicyDenied, UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    SHORT_TEXT_MAX,
     FreeTextStr,
     NameStr,
     ShortStr,
@@ -44,12 +46,19 @@ from proxmox_mcp.output import (
 from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
 from proxmox_mcp.task_tracker import (
     DEFAULT_TIMEOUT_S,
+    TaskHandle,
     TaskRef,
     TaskStatusRecord,
     WaitSeconds,
     classify_exit_text,
 )
-from proxmox_mcp.tools._support import api_client, build_page, tracker_for, upstream_records
+from proxmox_mcp.tools._support import (
+    api_client,
+    build_page,
+    pool_snapshot,
+    tracker_for,
+    upstream_records,
+)
 from proxmox_mcp.validation import (
     UPID,
     VMID,
@@ -63,11 +72,13 @@ from proxmox_mcp.validation import (
 )
 
 __all__ = [
+    "STOPPABLE_TASK_TYPES",
     "TaskList",
     "TaskLog",
     "TaskLogLine",
     "TaskStatus",
     "TaskStatusRecord",
+    "TaskStopRequested",
     "TaskSummary",
     "TaskWaitResult",
 ]
@@ -152,9 +163,9 @@ def _guest_id_valid(record: Mapping[str, object]) -> bool:
     "pve_list_tasks",
     tier=Tier.READ,
     description=(
-        "List recent tasks on one node, newest first, optionally only failed tasks or the "
-        "tasks of one guest. At most 500 tasks per call. Tasks of guests outside the "
-        "server's allowlist are not returned."
+        "List tasks on one node: running tasks first, then finished tasks, newest first. "
+        "Optionally only finished tasks that failed, or the tasks of one guest. At most 500 "
+        "tasks per call. Tasks of guests outside the server's allowlist are not returned."
     ),
     read_only=True,
     destructive=False,
@@ -174,7 +185,11 @@ async def list_tasks(
     if vmid is not None:
         params["vmid"] = int(vmid)
     if errors_only:
+        # No `source`: a running task has no exit status yet, so Proxmox would count it as
+        # failed and return it with the finished ones (T-162).
         params["errors"] = True
+    else:
+        params["source"] = "all"  # running tasks too, so a hung one can be found (SR-42 7)
     data = await api_client(env).request(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
@@ -186,6 +201,11 @@ async def list_tasks(
         env.settings,
         node_of=lambda r: r.get("node"),
         vmid_of=_task_vmid,
+        guests=await pool_snapshot(env),
+        # A task ran on the node it is listed on, which need not be the guest's node now, so
+        # the two are not compared. Under pools the guest's current node must still pass
+        # allowed_nodes (T-160): pve_get_task_status refuses such a task, so it is not listed.
+        pin_node=False,
     )
     # A task the by-ID tools would refuse is not listed either, with or without an
     # allowlist: whatever the list shows can be fetched (T65-1).
@@ -197,14 +217,22 @@ async def list_tasks(
         if str(record.get("node")) != str(node):
             raise UpstreamDataError()
         ref = TaskRef.from_upstream(record.get("upid"), node=node, vmid=None)
-        exit_text = classify_exit_text(record.get("status"))
+        # A running task has no end time and no exit status (Proxmox writes "RUNNING" there).
+        # The word shown is the server's own; with an end time, "RUNNING" is an error text.
+        shown: str | None
+        raw: str | None
+        if record.get("endtime") is None and record.get("status") in (None, "RUNNING"):
+            shown, raw = "running", None
+        else:
+            exit_text = classify_exit_text(record.get("status"))
+            shown, raw = exit_text.shown, exit_text.raw
         rows.append(
             {
                 **record,
                 "upid": ref.upid.raw,
-                "status": exit_text.shown,
+                "status": shown,
                 # Always replaces any upstream key of this name (T65-3).
-                "untrusted_text": None if exit_text.raw is None else {"status": exit_text.raw},
+                "untrusted_text": None if raw is None else {"status": raw},
             }
         )
     page = build_page(rows, TaskSummary, env.settings)
@@ -347,3 +375,85 @@ async def get_task_log(
         text_disabled=None if include else LOG_DISABLED_NOTICE,
         lines=lines if include else [],
     )
+
+
+# ---------------------------------------------------------------- pve_stop_task
+
+STOPPABLE_TASK_TYPES: Final = frozenset(
+    {
+        "qmstart",
+        "qmshutdown",
+        "qmreboot",
+        "qmpause",
+        "qmresume",
+        "vzstart",
+        "vzshutdown",
+        "vzreboot",
+    }
+)
+"""The only task types `pve_stop_task` aborts (K-3): an exact lookup of the UPID's raw type, no
+prefix, no pattern. Everything else is refused: stop, snapshot, rollback, delete, backup,
+clone, restore, migrate, HA and every node task. Widening it needs a Security review.
+A suspend with ``todisk=0`` is a ``qmpause`` task; ``qmsuspend`` (the to-disk hibernate) is
+never started by this server, so it is refused (T-162)."""
+
+
+def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
+    """The step-2 rules of `pve_stop_task` on a parsed UPID: refuse with `PolicyDenied`.
+
+    The task must be on *node* (K-6), be one of this server's own token (K-5), be of an allowed
+    type (K-3) and fit an output string (K-7). Messages never repeat the UPID.
+    """
+    if upid.node != node:
+        raise PolicyDenied("The task belongs to a different node.")  # noqa: TRY003
+    if upid.task_id.startswith("0"):  # "0100" is not the canonical name of guest 100
+        raise PolicyDenied("The task ID names no valid guest.")  # noqa: TRY003
+    if upid.user != str(settings.token_id):
+        raise PolicyDenied("Only tasks started by this server's own API token can be stopped.")  # noqa: TRY003
+    if upid.task_type not in STOPPABLE_TASK_TYPES:
+        raise PolicyDenied("This type of task cannot be stopped by this server.")  # noqa: TRY003
+    if len(upid.raw) > SHORT_TEXT_MAX:
+        raise PolicyDenied("The task ID is too long.")  # noqa: TRY003
+
+
+def _precheck_stop_task(settings: Settings, args: Mapping[str, object]) -> None:
+    _check_stoppable(settings, parse_upid(args["upid"]), args["node"])
+
+
+class TaskStopRequested(ToolOutput):
+    """Proxmox accepted the request to abort a task. The task can still be running."""
+
+    task: TaskHandle
+    stop_requested: Literal[True]
+
+
+@REGISTRY.tool(
+    "pve_stop_task",
+    tier=Tier.LIFECYCLE,
+    description=(
+        "Ask Proxmox to abort one running task that this server's own API token started: a "
+        "start, shutdown, reboot, suspend or resume of one guest on the given node. Tasks of "
+        "other users, tasks without a single guest, and other task types (backups, deletions, "
+        "rollbacks, snapshots) are refused. The task can still be running when this call "
+        "returns; read its status to confirm. Returns the task ID."
+    ),
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node"},
+    vmid_from={"upid": upid_guest_vmid},
+    guest_required=True,  # a node-level task is refused even with no allowlist (K-4)
+    precheck=_precheck_stop_task,
+)
+async def stop_task(env: ToolEnv, node: NodeName, upid: UPID) -> TaskStopRequested:
+    ref = TaskRef.from_argument(upid, node=node)  # first: a foreign node sends nothing
+    _check_stoppable(env.settings, ref.upid, node)
+    env.record_upid(ref.upid.raw)  # the aborted task, on every record from here on
+    # One DELETE, never retried, no query or body. The answer (null) is not read: any 2xx
+    # means only that Proxmox accepted the request. A failure that may have been applied is
+    # marked outcome_unknown by the call scope (K-11).
+    await api_client(env).request(
+        EndpointId.TASK_STOP, correlation_id=env.correlation_id, node=ref.node, upid=ref.upid
+    )
+    return TaskStopRequested(task=TaskHandle(upid=ref.upid.raw, node=ref.node), stop_requested=True)

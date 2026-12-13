@@ -1,7 +1,7 @@
 """QEMU power tools (T-081; SR-09, SR-15, SR-18).
 
-``pve_{action}_vm`` for start, shutdown, stop and reboot. See `_power` for what
-they share.
+``pve_{action}_vm`` for start, shutdown, stop, reboot, suspend and resume. See `_power`
+for what they share.
 """
 
 from __future__ import annotations
@@ -56,4 +56,35 @@ declare_power_tool(
     ),
     destructive=False,
     idempotent=False,
+)
+
+# T-155 (T-152 section 2): pause in host RAM and resume. `todisk` is pinned to 0 by the
+# endpoint registry (nothing is written to storage); resume sends no parameter at all.
+# `statestorage`, `skiplock` and `nocheck` are never sent. VM only: there is no container
+# variant, and the LXC suspend and resume paths stay on the denylist.
+declare_power_tool(
+    "pve_suspend_vm",
+    EndpointId.QEMU_SUSPEND,
+    description=(
+        "Ask Proxmox to pause one QEMU virtual machine in memory. The guest stops running but "
+        "stays in host RAM: its memory is not written to storage and it is not hibernated. "
+        "Network connections of the guest can time out. Returns the task ID. With wait true, "
+        "also waits up to timeout_s seconds for the task to stop and returns its status. "
+        "Containers are not supported."
+    ),
+    destructive=False,
+    idempotent=True,
+)
+
+declare_power_tool(
+    "pve_resume_vm",
+    EndpointId.QEMU_RESUME,
+    description=(
+        "Ask Proxmox to resume one paused QEMU virtual machine. Proxmox refuses a guest that "
+        "holds a lock, such as a backup or a migration. Returns the task ID. With wait true, "
+        "also waits up to timeout_s seconds for the task to stop and returns its status. "
+        "Containers are not supported."
+    ),
+    destructive=False,
+    idempotent=True,
 )

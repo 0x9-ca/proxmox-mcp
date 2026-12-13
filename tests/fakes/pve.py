@@ -444,6 +444,8 @@ class Guest:
     config: dict[str, Any] = field(default_factory=dict)
     snapshots: list[dict[str, Any]] = field(default_factory=list)
     runtime: dict[str, Any] = field(default_factory=dict)
+    pool: str | None = None
+    """The resource pool of the guest (T-154): the ``pool`` of its ``/cluster/resources`` row."""
 
     @property
     def name(self) -> str:
@@ -515,6 +517,46 @@ class Guest:
         rec["digest"] = _digest(self.config)
         return rec
 
+    def rrddata_records(self, points: int = 70) -> list[dict[str, Any]]:
+        """Metrics points, oldest first, as ``rrddata`` returns them (a gap has no keys)."""
+        maxmem = self._maxmem()
+        return [
+            {
+                "time": 1_700_000_000 + 60 * i,
+                "cpu": 0.01 * (i % 10),
+                "maxcpu": int(self.config.get("cores", 1)),
+                "mem": maxmem // 2,
+                "maxmem": maxmem,
+                "disk": 0,
+                "maxdisk": self.runtime.get("maxdisk", 8 * 1024**3),
+                "diskread": 1000.0 * i,
+                "diskwrite": 500.0 * i,
+                "netin": 2000.0 * i,
+                "netout": 100.0 * i,
+            }
+            for i in range(points)
+        ]
+
+    def pending_records(self) -> list[dict[str, Any]]:
+        """``/pending`` rows: one per config key, plus the entries of ``pending_changes``.
+
+        ``runtime["pending"]`` maps a key to its pending value; ``runtime["pending_delete"]``
+        lists keys with a queued delete (marker ``1``).
+        """
+        pend: dict[str, Any] = self.runtime.get("pending", {})
+        gone: list[str] = self.runtime.get("pending_delete", [])
+        rows: list[dict[str, Any]] = []
+        for key in sorted({*self.config, *pend, *gone}):
+            row: dict[str, Any] = {"key": key}
+            if key in self.config:
+                row["value"] = copy.deepcopy(self.config[key])
+            if key in pend:
+                row["pending"] = copy.deepcopy(pend[key])
+            if key in gone:
+                row["delete"] = 1
+            rows.append(row)
+        return rows
+
     def snapshot_records(self) -> list[dict[str, Any]]:
         recs = copy.deepcopy(self.snapshots)
         current: dict[str, Any] = {"name": "current", "description": "You are here!"}
@@ -567,7 +609,9 @@ class Task:
     def list_record(self) -> dict[str, Any]:
         rec = {k: v for k, v in self.status_record().items() if k not in {"exitstatus"}}
         rec["user"] = self.user
-        if not self.running:
+        if self.running:
+            rec["status"] = "RUNNING"  # what Proxmox writes for an active task (Tasks.pm)
+        else:
             rec["endtime"] = self.starttime + 3
             rec["status"] = self.exitstatus
         return rec
@@ -962,6 +1006,25 @@ class FakePVE:
         self.state.tasks[upid] = task
         return task
 
+    def adopt_task(self, upid: str, *, running: bool = True) -> Task:
+        """Register a task under this exact *upid* (a `make_upid` string), running by default."""
+        parts = upid.split(":")
+        assert parts[0] == "UPID", upid
+        assert len(parts) == 9, upid
+        task = Task(
+            upid,
+            parts[1],
+            parts[5],
+            parts[6],
+            parts[7],
+            int(parts[4], 16),
+            int(parts[2], 16),
+            int(parts[3], 16),
+            polls_until_done=10**6 if running else 0,
+        )
+        self.state.tasks[upid] = task
+        return task
+
     # ------------------------------------------------------------ assertions
 
     @property
@@ -1058,6 +1121,24 @@ class FakePVE:
         return None
 
     # ------------------------------------------------------------ PVE-like validation
+
+    def _pool_visible(self, pool: object) -> bool:
+        """Whether the token has ``Pool.Audit`` on ``/pool/<pool>`` (``state.permissions``).
+
+        Without it Proxmox deletes ``pool`` from the guest's ``/cluster/resources`` row
+        (``PVE/API2/Cluster.pm``, T-162). An ACL entry on the path itself decides; else the
+        nearest parent entry counts, if it propagates.
+        """
+        path = f"/pool/{pool}"
+        entry = self.state.permissions.get(path)
+        if entry is not None:
+            return "Pool.Audit" in entry
+        while path != "/":
+            path = path.rsplit("/", 1)[0] or "/"
+            entry = self.state.permissions.get(path)
+            if entry is not None:
+                return bool(entry.get("Pool.Audit"))
+        return False
 
     def _check_node(self, node: str) -> httpx2.Response | None:
         if not _PVE_NODE_RE.fullmatch(node):
@@ -1198,6 +1279,8 @@ class FakePVE:
                 for g in s.guests.values():
                     rec = g.list_record()
                     rec.update({"id": f"{g.kind}/{g.vmid}", "type": g.kind, "node": g.node})
+                    if g.pool is not None and self._pool_visible(g.pool):
+                        rec["pool"] = g.pool
                     rec.pop("pid", None)
                     out.append(rec)
             if rtype in (None, "node"):
@@ -1253,12 +1336,19 @@ class FakePVE:
             if (err := self._check_node(p["node"])) is not None:
                 return err
             q = rq.url.params
+            if (source := q.get("source", "archive")) not in ("archive", "active", "all"):
+                return _param_error("source", f"value '{source}' is not allowed")
             tasks = [t for t in s.tasks.values() if t.node == p["node"]]
             if (vmid := q.get("vmid")) is not None:
                 tasks = [t for t in tasks if t.id == vmid]
             if q.get("errors") in ("1", "true"):
-                tasks = [t for t in tasks if not t.running and t.exitstatus != "OK"]
-            tasks.sort(key=lambda t: t.starttime, reverse=True)
+                # A running task has no status at filter time, so it counts as not OK.
+                tasks = [t for t in tasks if t.running or t.exitstatus != "OK"]
+            # Running tasks first, in no promised order; then finished ones, newest first.
+            running = [t for t in tasks if t.running] if source != "archive" else []
+            done = [t for t in tasks if not t.running] if source != "active" else []
+            done.sort(key=lambda t: t.starttime, reverse=True)
+            tasks = running + done
             start, limit = int(q.get("start", "0")), int(q.get("limit", "50"))
             return pve_response([t.list_record() for t in tasks[start : start + limit]])
 
@@ -1300,6 +1390,26 @@ class FakePVE:
 
         add("GET", "/nodes/{node}/tasks/{upid}/log", task_log)
 
+        def task_stop(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``DELETE /nodes/{node}/tasks/{upid}`` (T-156): abort a running task.
+
+            PVE answers ``{"data": null}``. A task that is not running (finished, or never
+            existed) is a 500 ``no such task`` / ``not running``, as the real one is."""
+            task, err = find_task(p)
+            if task is None:
+                assert err is not None
+                return err
+            if rq.url.query or rq.content:
+                return _error(400, "parameter verification failed")
+            if not task.running:
+                return _error(500, "task not running")
+            task.polls_until_done = 0
+            task.exitstatus = "unexpected status"
+            task.log.append("TASK ERROR: aborted")
+            return pve_response(None)
+
+        add("DELETE", "/nodes/{node}/tasks/{upid}", task_stop)
+
         add("GET", "/access/permissions", lambda rq, p: pve_response(copy.deepcopy(s.permissions)))
 
     def _install_guest_routes(self, kind: GuestKind) -> None:
@@ -1335,6 +1445,8 @@ class FakePVE:
         add("GET", f"{base}/{{vmid}}/status/current", getter("status_record"))
         add("GET", f"{base}/{{vmid}}/config", getter("config_record"))
         add("GET", f"{base}/{{vmid}}/snapshot", getter("snapshot_records"))
+        add("GET", f"{base}/{{vmid}}/rrddata", getter("rrddata_records"))
+        add("GET", f"{base}/{{vmid}}/pending", getter("pending_records"))
 
         def power(action: str) -> RouteHandler:
             def handler(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
@@ -1354,6 +1466,36 @@ class FakePVE:
 
         for action in ("start", "stop", "shutdown", "reboot"):
             add("POST", f"{base}/{{vmid}}/status/{action}", power(action))
+
+        def pause(action: str) -> RouteHandler:
+            """QEMU suspend (RAM only) and resume (T-155). Like PVE's schema, it refuses any
+            parameter but ``todisk=0`` on suspend and every parameter on resume."""
+
+            def handler(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+                guest, err = self._lookup_guest(kind, p)
+                if guest is None:
+                    assert err is not None
+                    return err
+                body = {**self._body_params(rq), **dict(rq.url.params)}
+                allowed = {"todisk": "0"} if action == "suspend" else {}
+                if body != allowed:
+                    return _error(400, f"parameter verification failed: {sorted(body)}")
+                if "lock" in guest.config:
+                    return _error(500, f"VM is locked ({guest.config['lock']})")
+                # PVE's `cont` is a no-op on a running guest; only a stopped one is refused.
+                ok = ("running",) if action == "suspend" else ("paused", "running")
+                if guest.status not in ok:
+                    return _error(500, f"VM {guest.vmid} not running")
+                guest.status = "paused" if action == "suspend" else "running"
+                # Qemu.pm: `$todisk ? 'qmsuspend' : 'qmpause'`; only todisk=0 is accepted here.
+                ttype = "qmpause" if action == "suspend" else "qmresume"
+                return self._new_task(guest.node, ttype, str(guest.vmid), rq)
+
+            return handler
+
+        if kind == "qemu":
+            for action in ("suspend", "resume"):
+                add("POST", f"{base}/{{vmid}}/status/{action}", pause(action))
 
         def snap_create(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
             guest, err = self._lookup_guest(kind, p)

@@ -6,8 +6,10 @@ Tool handlers receive a `policy.ToolEnv` whose ``client`` is the narrow
 applies the order every list tool must follow:
 
 1. the upstream value must be a list of objects (`upstream_records`);
-2. the node/VMID allowlists drop items first (SR-13, `filter_by_allowlist`), so
-   neither ``total`` nor the items reveal what the allowlist hides;
+2. the node/VMID/pool allowlists drop items first (SR-13, SR-41, `filter_by_allowlist`),
+   so neither ``total`` nor the items reveal what the allowlist hides. With
+   ``allowed_pools`` set a list of guest rows (``vmid_key``) needs the call's guest
+   snapshot (``guests=``, from `pool_view`); without it `build_page` raises;
 3. the list is capped at ``settings.max_list_items`` and ``truncated`` is set
    (SR-29);
 4. each returned item has its node/VMID re-validated in **raw** form, before any
@@ -26,6 +28,7 @@ from proxmox_mcp.config import Settings
 from proxmox_mcp.errors import InternalError, UpstreamDataError
 from proxmox_mcp.output import UntrustedRecord, cap_list
 from proxmox_mcp.policy import ToolEnv, filter_by_allowlist
+from proxmox_mcp.pools import GuestSnapshot, pool_view
 from proxmox_mcp.task_tracker import TaskTracker
 from proxmox_mcp.validation import VMID, NodeName, revalidate_upstream
 
@@ -34,6 +37,7 @@ __all__ = [
     "api_client",
     "build_page",
     "cached_pve_version",
+    "pool_snapshot",
     "tracker_for",
     "upstream_mapping",
     "upstream_records",
@@ -41,6 +45,16 @@ __all__ = [
 
 _API_ATTR: Final = "api"
 _PVE_VERSION_ATTR: Final = "pve_version"
+
+
+async def pool_snapshot(env: ToolEnv) -> GuestSnapshot | None:
+    """This call's guest snapshot when ``allowed_pools`` is set, else ``None`` (SR-41).
+
+    The one read of ``/cluster/resources`` that every pool decision of the call shares.
+    A list of guest rows passes the result to `build_page` / `filter_by_allowlist`
+    as ``guests=``; those raise if it is missing while pools are set.
+    """
+    return await pool_view(env.guests, env.settings)
 
 
 def api_client(env: ToolEnv) -> ProxmoxClient:
@@ -107,6 +121,7 @@ def build_page[R: UntrustedRecord](
     *,
     node_key: str | None = None,
     vmid_key: str | None = None,
+    guests: GuestSnapshot | None = None,
 ) -> RecordPage[R]:
     """Turn an upstream list into a `RecordPage` of *model* records.
 
@@ -115,6 +130,11 @@ def build_page[R: UntrustedRecord](
     re-validated raw (`UpstreamDataError` on failure, a security event) and put
     back unchanged. With no allowlist set the value is still validated, so a
     malformed identifier is never passed on.
+
+    *guests* is the call's snapshot (`pool_snapshot`). It is required whenever
+    ``allowed_pools`` is set and *vmid_key* is given: the row is then kept only if its
+    guest is in an allowed pool and, with *node_key*, on the node the row says
+    (SR-41, P-9).
     """
     records = upstream_records(data)
     kept = filter_by_allowlist(
@@ -122,6 +142,7 @@ def build_page[R: UntrustedRecord](
         settings,
         node_of=(lambda r: r.get(node_key)) if node_key is not None else None,
         vmid_of=(lambda r: r.get(vmid_key)) if vmid_key is not None else None,
+        guests=guests,
     )
     capped = cap_list(kept, settings.max_list_items)
     items: list[R] = []

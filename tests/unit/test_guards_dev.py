@@ -12,10 +12,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import httpx2
 import pytest
+from mcp.client.client import Client
 from mcp_types import CallToolResult
 from tests.fakes.canary import SecretCanary
-from tests.fakes.pve import FakePVE
+from tests.fakes.pve import FakePVE, make_upid
 
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.config import Settings, Tier
@@ -29,6 +31,7 @@ from proxmox_mcp.policy import (
     ToolEnv,
     ToolRegistry,
 )
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.server import startup
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.tools import REGISTRY
@@ -38,6 +41,9 @@ TOKEN = "mcp@pve!qa"  # noqa: S105 - token ID, not a secret
 
 
 class NoClient:
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        raise NotImplementedError
+
     async def locate_guest(self, vmid: VMID) -> NodeName:
         raise AssertionError("not needed without a node allowlist")
 
@@ -337,5 +343,53 @@ async def test_server_installs_guard_after_rate_limiter(
         hooks = started.policy.pre_mutation
         assert hooks[0] is started.policy.rate_limiter
         assert isinstance(hooks[1], MutationGuard)
+    finally:
+        await started.aclose()
+
+
+async def test_the_wired_server_locks_the_guest_against_suspend_resume_and_stop_task(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    """Through `startup`, with no hand-appended guard: a reboot of guest 100 that is still
+    being waited for refuses the three other ways of acting on that guest."""
+    held = asyncio.Event()
+
+    class HeldStatus:
+        async def respond(self, request: httpx2.Request) -> None:
+            held.set()
+            await asyncio.Event().wait()
+
+    env = {
+        "PROXMOX_MCP_BASE_URL": "https://pve.test:8006",
+        "PROXMOX_MCP_TOKEN_ID": "mcp@pve!read",
+        "PROXMOX_MCP_TOKEN_SECRET": secret_canary.secret,
+        "PROXMOX_MCP_TIER": "lifecycle",
+        "PROXMOX_MCP_AUDIT_LOG_PATH": str(tmp_path / "audit.jsonl"),
+    }
+    fake_pve.guest(100).status = "running"
+    upid = make_upid("pve1", "qmstart", "100", "mcp@pve!read")
+    fake_pve.adopt_task(upid)
+    fake_pve.inject(HeldStatus(), method="GET", path="/nodes/{node}/tasks/{upid}/status")
+    started = await startup(environ=env, transport=fake_pve.transport, stderr=io.StringIO())
+    try:
+        async with Client(started.server) as client:
+            vm = {"node": "pve1", "vmid": 100}
+            reboot = asyncio.create_task(client.call_tool("pve_reboot_vm", {**vm, "wait": True}))
+            async with asyncio.timeout(5):
+                await held.wait()
+            sent = len(fake_pve.requests)
+            for tool, args in (
+                ("pve_suspend_vm", vm),
+                ("pve_resume_vm", vm),
+                ("pve_stop_task", {"node": "pve1", "upid": upid}),
+            ):
+                result = await client.call_tool(tool, args)
+                assert result.is_error, tool
+                assert result.structured_content is not None
+                assert result.structured_content["error"]["code"] == "policy_denied", tool
+                assert len(fake_pve.requests) == sent, tool
+            reboot.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await reboot
     finally:
         await started.aclose()

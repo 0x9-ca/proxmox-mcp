@@ -33,7 +33,7 @@ that does not depend on this code is the Proxmox ACL on your API token.
   needs a second acknowledgement flag.
 - **Tiers:** `read` (default), `lifecycle`, `destructive`. Tools above the
   configured tier are not registered, and the tier is checked again per call.
-- **Allowlists:** `allowed_nodes` and `allowed_vmids` apply to reads and
+- **Allowlists:** `allowed_nodes`, `allowed_vmids` and `allowed_pools` apply to reads and
   changes. Without them, everything the token can see is in scope.
 - **Fixed API surface:** no generic API call, guest-agent exec, shell or
   console. Inputs are validated and endpoints come from a static registry.

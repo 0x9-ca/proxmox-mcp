@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+Checked against a live PVE 9.2 node; the fixes made after that check have not yet
+run against one.
+
+### Added
+- `allowed_pools` allowlist: only guests in a listed Proxmox pool, read on every
+  call; combines with `allowed_nodes` and `allowed_vmids` as an intersection.
+  `pve_server_status` reports `pools_restricted` and `pool_count`.
+- Read tools: `pve_list_cluster_resources`, `pve_get_vm_metrics`,
+  `pve_get_container_metrics`, `pve_get_vm_pending`,
+  `pve_get_container_pending`.
+- Lifecycle tools: `pve_suspend_vm`, `pve_resume_vm` (VMs only, memory stays in
+  host RAM) and `pve_stop_task` (only this token's own start, shutdown, reboot,
+  suspend and resume tasks).
+- 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
+
+### Notes
+- The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`
+  on every listed pool, for the user and each token (role `MCPPoolAudit`, see
+  docs/PROXMOX_SETUP.md); without it the server refuses to start, with no
+  override.
+- `pve_stop_task` accepts `qmpause` (what a suspend creates), not `qmsuspend`.
+- `pve_list_tasks` also lists running tasks, except with `errors_only`.
+- Metrics over the point cap are an evenly spaced sample of the whole time frame,
+  so short peaks can be missed.
+- Aborting a container shutdown or reboot may not stop it: the task can end `OK`
+  and the container still shut down.
+- LXC suspend is not offered.
+
 ## 1.0.0
 
 First release. Licence: Apache-2.0.

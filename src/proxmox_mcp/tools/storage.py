@@ -20,8 +20,9 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
-from proxmox_mcp.config import Tier
+from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.errors import InternalError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     UNTRUSTED_KEY,
@@ -35,7 +36,8 @@ from proxmox_mcp.output import (
     cap_list,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
-from proxmox_mcp.tools._support import api_client, build_page, upstream_records
+from proxmox_mcp.pools import GuestSnapshot
+from proxmox_mcp.tools._support import api_client, build_page, pool_snapshot, upstream_records
 from proxmox_mcp.validation import VMID, NodeName, StorageId, revalidate_upstream
 
 __all__ = [
@@ -166,7 +168,8 @@ async def list_storage_content(
         node=node,
         storage=storage,
     )
-    records = [r for r in upstream_records(data) if _vmid_visible(r, env)]
+    guests = await pool_snapshot(env)
+    records = [r for r in upstream_records(data) if _vmid_visible(r, env.settings, guests)]
     capped = cap_list(records, env.settings.max_list_items)
     rows: list[dict[str, object]] = []
     for record in capped["items"]:
@@ -195,15 +198,29 @@ def _with_text(record: Mapping[str, object], key: str) -> dict[str, object]:
     return out
 
 
-def _vmid_visible(record: Mapping[str, object], env: ToolEnv) -> bool:
-    """SR-13: under a VMID allowlist drop other guests' volumes (fail closed on bad data)."""
-    settings = env.settings
-    if settings.allowed_vmids is None:
+def _vmid_visible(
+    record: Mapping[str, object], settings: Settings, guests: GuestSnapshot | None
+) -> bool:
+    """SR-13, SR-41: under a VMID or pool allowlist drop other guests' volumes (fail closed).
+
+    A volume with a ``vmid`` is checked like a guest row. A volume of a guest-owned
+    content type without one is dropped. ISO, template and snippet volumes pass. With
+    ``allowed_pools`` set, *guests* (the call's snapshot) is required; the storage's node
+    is not compared with the guest's, because backups of a guest may sit on another node's
+    storage, but the guest's current node must pass ``allowed_nodes`` (T-160).
+    """
+    pools = settings.allowed_pools is not None
+    if pools and guests is None:
+        raise InternalError()
+    if settings.allowed_vmids is None and not pools:
         return True
     if "vmid" not in record:
         kind = record.get("content")
         return isinstance(kind, str) and kind not in _GUEST_CONTENT
     try:
-        return settings.vmid_allowed(int(VMID(record["vmid"])))
+        vmid = int(VMID(record["vmid"]))
     except ValueError:
         return False
+    if not settings.vmid_allowed(vmid):
+        return False
+    return guests is None or guests.admits(vmid, settings)

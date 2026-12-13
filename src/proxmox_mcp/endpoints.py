@@ -114,7 +114,10 @@ _ANY_METHOD_PATTERNS: Final = (
     r"/certificates(?:/|$)",
     r"/(?:dns|hosts|time|network|services|subscription|disks|ceph|sdn)(?:/|$)",
     r"/(?:migrate|clone|template|resize|move_disk|move_volume|remote_migrate)(?:/|$)",
-    r"/(?:suspend|resume)(?:/|$)",
+    # M6 (T-153, C-1): suspend and resume stay denied except the two exact QEMU
+    # templates, which `_QEMU_PAUSE_PATTERNS` then allows for POST only. LXC (CRIU)
+    # suspend and resume, and every near miss, stay refused for every method.
+    r"^(?!/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)\Z).*/(?:suspend|resume)(?:/|$)",
     r"\{(?!(?:node|vmid|storage|snapname|upid|type)\})",  # unexpected placeholders
     # T-031 E-3: bulk actions
     r"/(?:startall|stopall|migrateall|suspendall)(?:/|$)",
@@ -138,9 +141,14 @@ _WRITE_PATTERNS: Final = (
     r"^/cluster(?:/|$)",  # no cluster-wide writes in v1
 )
 
+# M6 (C-1): the two QEMU pause templates are allowed for POST and nothing else.
+_QEMU_PAUSE_PATTERNS: Final = (r"^/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)\Z",)
+_NOT_POST: Final = frozenset({Method.GET, Method.PUT, Method.DELETE})
+
 FORBIDDEN_PATH_PATTERNS: Final[tuple[tuple[re.Pattern[str], frozenset[Method]], ...]] = (
     *((re.compile(p, re.ASCII), _ANY_METHOD) for p in _ANY_METHOD_PATTERNS),
     *((re.compile(p, re.ASCII), _WRITES) for p in _WRITE_PATTERNS),
+    *((re.compile(p, re.ASCII), _NOT_POST) for p in _QEMU_PAUSE_PATTERNS),
 )
 """SR-19 denylist plus the PLAN.md v1 non-goals: ``(pattern, methods it forbids)``.
 
@@ -286,6 +294,12 @@ _PARAM_RULES: Final[Mapping[str, ParamRule]] = MappingProxyType(
         # enums
         "content": _enum("images", "rootdir", "vztmpl", "iso", "backup", "snippets", "import"),
         "type": _enum("vm", "storage", "node"),
+        # T-162: finished and running tasks. `archive` (Proxmox's default) is sent by leaving
+        # the key out, and `active` is not used, so neither is accepted.
+        "source": _enum("all"),
+        # M6 rrddata: no `decade` (PVE 9 may add it) and no other value
+        "timeframe": _enum("hour", "day", "week", "month", "year"),
+        "cf": _enum("AVERAGE", "MAX"),
         # integers (an endpoint's `bounds` overrides the range)
         "timeout": _int_range(1, 300),
         "limit": _int_range(1, 500),
@@ -440,6 +454,10 @@ class EndpointId(StrEnum):
     LXC_STATUS = "lxc_status"
     LXC_CONFIG = "lxc_config"
     SNAPSHOT_LIST = "snapshot_list"
+    QEMU_RRDDATA = "qemu_rrddata"
+    LXC_RRDDATA = "lxc_rrddata"
+    QEMU_PENDING = "qemu_pending"
+    LXC_PENDING = "lxc_pending"
     # Read tier, storage and tasks
     STORAGE_LIST = "storage_list"
     STORAGE_CONTENT = "storage_content"
@@ -456,6 +474,9 @@ class EndpointId(StrEnum):
     LXC_STOP = "lxc_stop"
     LXC_REBOOT = "lxc_reboot"
     SNAPSHOT_CREATE = "snapshot_create"
+    QEMU_SUSPEND = "qemu_suspend"
+    QEMU_RESUME = "qemu_resume"
+    TASK_STOP = "task_stop"
     # destructive
     SNAPSHOT_ROLLBACK = "snapshot_rollback"
     SNAPSHOT_DELETE = "snapshot_delete"
@@ -513,6 +534,22 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
         EndpointId.SNAPSHOT_LIST: _E(
             _G, "/nodes/{node}/{type}/{vmid}/snapshot", "read", "VM.Audit"
         ),
+        EndpointId.QEMU_RRDDATA: _E(
+            _G,
+            "/nodes/{node}/qemu/{vmid}/rrddata",
+            "read",
+            "VM.Audit",
+            _keys("timeframe", "cf"),
+        ),
+        EndpointId.LXC_RRDDATA: _E(
+            _G,
+            "/nodes/{node}/lxc/{vmid}/rrddata",
+            "read",
+            "VM.Audit",
+            _keys("timeframe", "cf"),
+        ),
+        EndpointId.QEMU_PENDING: _E(_G, "/nodes/{node}/qemu/{vmid}/pending", "read", "VM.Audit"),
+        EndpointId.LXC_PENDING: _E(_G, "/nodes/{node}/lxc/{vmid}/pending", "read", "VM.Audit"),
         EndpointId.STORAGE_LIST: _E(_G, "/nodes/{node}/storage", "read", "Datastore.Audit"),
         EndpointId.STORAGE_CONTENT: _E(
             _G,
@@ -526,7 +563,7 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "/nodes/{node}/tasks",
             "read",
             "(own tasks; Sys.Audit for all)",
-            _keys("start", "limit", "vmid", "errors"),
+            _keys("start", "limit", "vmid", "errors", "source"),
         ),
         EndpointId.TASK_STATUS: _E(
             _G, "/nodes/{node}/tasks/{upid}/status", "read", "(own tasks; Sys.Audit for all)"
@@ -591,6 +628,27 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "VM.Snapshot",
             _keys("snapname", "description"),  # no vmstate: no RAM snapshots in v1 (SR-35)
         ),
+        # M6 (T-153, SR-42): `todisk` is pinned to 0, so nothing is written to storage;
+        # skiplock, nocheck and statestorage are not parameters (S-3).
+        EndpointId.QEMU_SUSPEND: _E(
+            _P,
+            "/nodes/{node}/qemu/{vmid}/status/suspend",
+            "lifecycle",
+            "VM.PowerMgmt",
+            _keys("todisk"),
+            pinned={"todisk": 0},
+        ),
+        EndpointId.QEMU_RESUME: _E(
+            _P, "/nodes/{node}/qemu/{vmid}/status/resume", "lifecycle", "VM.PowerMgmt"
+        ),
+        # The only DELETE below the destructive tier (SR-42, K-1); the golden test
+        # names this one entry as the single exemption. No parameters, no body.
+        EndpointId.TASK_STOP: _E(
+            _D,
+            "/nodes/{node}/tasks/{upid}",
+            "lifecycle",
+            "(own tasks; Sys.Modify for others, never granted)",
+        ),
         # ---------------------------------------------------- destructive
         EndpointId.SNAPSHOT_ROLLBACK: _E(
             _P,
@@ -643,6 +701,7 @@ _NEVER_PARAMS: Final = frozenset(
         "skiplock", "force", "revert", "hookscript", "args", "protection", "lock",
         "unprivileged", "vmstate", "keepActive", "migratedfrom", "stateuri",
         "hostname", "nameserver", "searchdomain", "download",
+        "statestorage", "nocheck",
     }
 )  # fmt: skip
 

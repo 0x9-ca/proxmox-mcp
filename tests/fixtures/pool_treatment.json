@@ -1,0 +1,53 @@
+{
+  "_comment": "T-152 P-12 / T-154: how SR-41 treats each tool, kept by hand. A new tool needs a row; tests/tools/test_pools.py asserts the union is the registry and that each declaration fits its group.",
+  "guest_target": [
+    "pve_get_container_config",
+    "pve_get_container_metrics",
+    "pve_get_container_pending",
+    "pve_get_container_status",
+    "pve_get_vm_config",
+    "pve_get_vm_metrics",
+    "pve_get_vm_pending",
+    "pve_get_vm_status",
+    "pve_list_snapshots"
+  ],
+  "task_by_id": [
+    "pve_get_task_log",
+    "pve_get_task_status",
+    "pve_stop_task",
+    "pve_wait_for_task"
+  ],
+  "guest_target_recheck": [
+    "pve_create_snapshot",
+    "pve_delete_container",
+    "pve_delete_snapshot",
+    "pve_delete_vm",
+    "pve_reboot_container",
+    "pve_reboot_vm",
+    "pve_resume_vm",
+    "pve_rollback_snapshot",
+    "pve_shutdown_container",
+    "pve_shutdown_vm",
+    "pve_start_container",
+    "pve_start_vm",
+    "pve_stop_container",
+    "pve_stop_vm",
+    "pve_suspend_vm",
+    "pve_update_container_config",
+    "pve_update_vm_config"
+  ],
+  "list_filtered": [
+    "pve_list_cluster_resources",
+    "pve_list_containers",
+    "pve_list_storage_content",
+    "pve_list_tasks",
+    "pve_list_vms"
+  ],
+  "not_guest_bound": [
+    "pve_get_cluster_status",
+    "pve_get_node_status",
+    "pve_list_nodes",
+    "pve_list_storage",
+    "pve_server_status"
+  ]
+}

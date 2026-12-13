@@ -320,6 +320,91 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Get recent CPU, memory, disk and network figures of one LXC container from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the time frame holds more, an evenly spaced sample across all of it is returned, so short peaks can be missed. Numbers only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cf": {
+            "default": "AVERAGE",
+            "enum": [
+              "AVERAGE",
+              "MAX"
+            ],
+            "title": "Cf",
+            "type": "string"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "hour",
+            "enum": [
+              "hour",
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_container_metricsArguments",
+        "type": "object"
+      },
+      "name": "pve_get_container_metrics"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the settings of one LXC container and the changes waiting for a restart: current holds every shown setting with its current value, pending only those with a waiting value, and pending_delete the names queued for removal. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments (raw lxc.* keys and environment values) are never returned. The description is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_container_pendingArguments",
+        "type": "object"
+      },
+      "name": "pve_get_container_pending"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Get the current runtime status of one LXC container: power state, CPU, memory, swap, disk and network counters, and uptime.",
       "inputSchema": {
         "additionalProperties": false,
@@ -485,6 +570,91 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the time frame holds more, an evenly spaced sample across all of it is returned, so short peaks can be missed. Numbers only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cf": {
+            "default": "AVERAGE",
+            "enum": [
+              "AVERAGE",
+              "MAX"
+            ],
+            "title": "Cf",
+            "type": "string"
+          },
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "hour",
+            "enum": [
+              "hour",
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_vm_metricsArguments",
+        "type": "object"
+      },
+      "name": "pve_get_vm_metrics"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get the settings of one QEMU virtual machine and the changes waiting for a restart: current holds every shown setting with its current value, pending only those with a waiting value, and pending_delete the names queued for removal. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments are never returned. The description is returned only when free-text output is enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "get_vm_pendingArguments",
+        "type": "object"
+      },
+      "name": "pve_get_vm_pending"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Get the current runtime status of one QEMU virtual machine: power state, CPU, memory, disk and network counters, and uptime.",
       "inputSchema": {
         "additionalProperties": false,
@@ -509,6 +679,48 @@
         "type": "object"
       },
       "name": "pve_get_vm_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List guests, storages or nodes from the Proxmox cluster resources, one kind per call (type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools permitted by the server's allowlists are returned. The number of entries is capped by the server's list limit (500 by default).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "anyOf": [
+              {
+                "maxLength": 63,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node"
+          },
+          "type": {
+            "enum": [
+              "vm",
+              "storage",
+              "node"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "list_cluster_resourcesArguments",
+        "type": "object"
+      },
+      "name": "pve_list_cluster_resources"
     },
     {
       "annotations": {
@@ -701,7 +913,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List recent tasks on one node, newest first, optionally only failed tasks or the tasks of one guest. At most 500 tasks per call. Tasks of guests outside the server's allowlist are not returned.",
+      "description": "List tasks on one node: running tasks first, then finished tasks, newest first. Optionally only finished tasks that failed, or the tasks of one guest. At most 500 tasks per call. Tasks of guests outside the server's allowlist are not returned.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -869,6 +1081,50 @@
         "type": "object"
       },
       "name": "pve_reboot_vm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to resume one paused QEMU virtual machine. Proxmox refuses a guest that holds a lock, such as a backup or a migration. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status. Containers are not supported.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "resume_vmArguments",
+        "type": "object"
+      },
+      "name": "pve_resume_vm"
     },
     {
       "annotations": {
@@ -1185,6 +1441,37 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
+      "description": "Ask Proxmox to abort one running task that this server's own API token started: a start, shutdown, reboot, suspend or resume of one guest on the given node. Tasks of other users, tasks without a single guest, and other task types (backups, deletions, rollbacks, snapshots) are refused. The task can still be running when this call returns; read its status to confirm. Returns the task ID.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "upid": {
+            "maxLength": 512,
+            "title": "Upid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "upid"
+        ],
+        "title": "stop_taskArguments",
+        "type": "object"
+      },
+      "name": "pve_stop_task"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
       "description": "Ask Proxmox to hard stop one QEMU virtual machine: immediate power off without a guest shutdown. Unsaved data in the guest can be lost. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status.",
       "inputSchema": {
         "additionalProperties": false,
@@ -1221,6 +1508,50 @@
         "type": "object"
       },
       "name": "pve_stop_vm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask Proxmox to pause one QEMU virtual machine in memory. The guest stops running but stays in host RAM: its memory is not written to storage and it is not hibernated. Network connections of the guest can time out. Returns the task ID. With wait true, also waits up to timeout_s seconds for the task to stop and returns its status. Containers are not supported.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "maxLength": 63,
+            "title": "Node",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Timeout S",
+            "type": "integer"
+          },
+          "vmid": {
+            "maximum": 999999999,
+            "minimum": 100,
+            "title": "Vmid",
+            "type": "integer"
+          },
+          "wait": {
+            "default": false,
+            "title": "Wait",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node",
+          "vmid"
+        ],
+        "title": "suspend_vmArguments",
+        "type": "object"
+      },
+      "name": "pve_suspend_vm"
     },
     {
       "annotations": {

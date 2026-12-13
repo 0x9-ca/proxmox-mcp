@@ -43,10 +43,12 @@ typecheck:
 	$(RUN) mypy
 
 # Per-module coverage gates (D-03 F-05) run on the data pytest just wrote.
+# Set PYTEST_WORKERS (e.g. 4) when other test runs share the machine.
+PYTEST_WORKERS ?= logical
 # Tests run in parallel (pytest-xdist, T-078); pytest-cov combines the worker data
 # into .coverage, so the gate reads the same data as a serial run.
 test:
-	$(RUN) pytest -n logical
+	$(RUN) pytest -n $(PYTEST_WORKERS)
 	$(RUN) python scripts/coverage_gate.py
 
 bandit:

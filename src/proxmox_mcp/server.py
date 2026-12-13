@@ -40,7 +40,7 @@ import os
 import re
 import resource
 import sys
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -60,15 +60,15 @@ from proxmox_mcp.errors import (
     ProxmoxMCPError,
     TLSError,
     TokenRefused,
-    UpstreamDataError,
     UpstreamTimeout,
     to_client_error,
 )
 from proxmox_mcp.guards import MutationGuard, mutation_cap
 from proxmox_mcp.policy import Policy, create_server, register_enabled
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.privcheck import check_privileges
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
-from proxmox_mcp.validation import VMID, NodeName, revalidate_upstream
+from proxmox_mcp.validation import VMID, NodeName
 
 __all__ = [
     "ExitCode",
@@ -147,27 +147,26 @@ class ServerClient:
         self.api = api
         self.pve_version = pve_version
 
-    async def locate_guest(self, vmid: VMID) -> NodeName:
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        """One ``GET /cluster/resources?type=vm``: node and pool of every guest (SR-41).
+
+        The read is of the call that asked and is never kept (`proxmox_mcp.pools`).
+        """
+        data = await self.api.request(
+            EndpointId.CLUSTER_RESOURCES, params={"type": "vm"}, correlation_id=correlation_id
+        )
+        return GuestSnapshot.from_upstream(data)
+
+    async def locate_guest(self, vmid: VMID, *, correlation_id: str | None = None) -> NodeName:
         """Find the node of guest *vmid* via ``GET /cluster/resources?type=vm`` (SR-06).
 
         A VMID is unique in a healthy cluster. More than one row for it is ambiguous, so
         it fails closed with `UpstreamDataError` rather than picking one (T65-7, SR-12).
         """
-        data = await self.api.request(EndpointId.CLUSTER_RESOURCES, params={"type": "vm"})
-        if not isinstance(data, list):
-            raise UpstreamDataError()
-        matches: list[Mapping[object, object]] = []
-        for item in data:
-            if not isinstance(item, Mapping):
-                continue
-            found = item.get("vmid")
-            if isinstance(found, int) and not isinstance(found, bool) and found == int(vmid):
-                matches.append(item)
-        if not matches:
+        entry = (await self.guest_snapshot(correlation_id=correlation_id)).lookup(int(vmid))
+        if entry is None:
             raise NotFound()
-        if len(matches) > 1:
-            raise UpstreamDataError()
-        return revalidate_upstream(NodeName, matches[0].get("node"))
+        return entry.node
 
 
 # ---------------------------------------------------------------- start-up
@@ -282,6 +281,7 @@ async def startup(
                 token_id=str(token.token_id),
                 allow_overprivileged_token=settings.allow_overprivileged_token,
                 pve_version=version,
+                allowed_pools=settings.allowed_pools,
             )
         except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
             _fail(_upstream_code(exc), "privileges", exc)

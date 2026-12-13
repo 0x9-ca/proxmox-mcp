@@ -31,6 +31,7 @@ from proxmox_mcp.policy import (
     filter_by_allowlist,
     register_enabled,
 )
+from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.validation import VMID, NodeName, build_path
 
@@ -52,6 +53,10 @@ class FakeClient:
 
     def __init__(self, http: httpx2.AsyncClient) -> None:
         self.http = http
+
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        resp = await self.http.get("/cluster/resources", params={"type": "vm"})
+        return GuestSnapshot.from_upstream(resp.json()["data"])
 
     async def locate_guest(self, vmid: VMID) -> NodeName:
         resp = await self.http.get("/cluster/resources", params={"type": "vm"})

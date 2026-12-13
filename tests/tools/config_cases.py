@@ -26,6 +26,7 @@ from mcp.client.client import Client
 from mcp_types import CallToolResult, ElicitRequestFormParams, ElicitResult, TextContent
 from pydantic import SecretStr
 from tests.fakes.canary import SecretCanary
+from tests.fakes.fastbuild import fast_build
 from tests.fakes.pve import FakePVE, Raise, Status, Timeout
 
 from proxmox_mcp.audit import AuditLogger
@@ -129,24 +130,25 @@ async def build(
         token = ApiToken(
             token_id=TokenId(secret_canary.token_id), secret=SecretStr(secret_canary.secret)
         )
-        api = ProxmoxClient(settings, token, transport=fake_pve.transport)
-        clients.append(api)
-        server = create_server()
-        audit_path = tmp_path / "audit.jsonl"
-        register_enabled(
-            server,
-            settings,
-            client=ServerClient(api, pve_version=None),
-            audit=AuditLogger(
-                tls_verify=True,
-                token_id=secret_canary.token_id,
-                path=audit_path,
-                to_stderr=False,
-            ),
-            registry=REGISTRY,
-            pre_mutation=[MutationGuard()],
-            confirmer=ElicitationConfirmer(),
-        )
+        with fast_build():
+            api = ProxmoxClient(settings, token, transport=fake_pve.transport)
+            clients.append(api)
+            server = create_server()
+            audit_path = tmp_path / "audit.jsonl"
+            register_enabled(
+                server,
+                settings,
+                client=ServerClient(api, pve_version=None),
+                audit=AuditLogger(
+                    tls_verify=True,
+                    token_id=secret_canary.token_id,
+                    path=audit_path,
+                    to_stderr=False,
+                ),
+                registry=REGISTRY,
+                pre_mutation=[MutationGuard()],
+                confirmer=ElicitationConfirmer(),
+            )
         return Rig(server, fake_pve, audit_path)
 
     yield make

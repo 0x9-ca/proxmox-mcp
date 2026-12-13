@@ -67,7 +67,7 @@ async def test_list_tasks(harness: HarnessFactory, fake_pve: FakePVE) -> None:
     assert all(set(t) <= LIST_FIELDS for t in out["tasks"])
     assert {t["type"] for t in out["tasks"]} == {"qmstart", "vzstart", "aptupdate"}
     assert fake_pve.request_paths == ["/nodes/pve1/tasks"]
-    assert fake_pve.calls("GET")[0].params == {"limit": "50", "start": "0"}
+    assert fake_pve.calls("GET")[0].params == {"limit": "50", "start": "0", "source": "all"}
 
 
 async def test_list_tasks_params(harness: HarnessFactory, fake_pve: FakePVE) -> None:
@@ -145,6 +145,104 @@ async def test_list_tasks_malformed(
     assert h.error_code(await h.call("pve_list_tasks", {"node": "pve1"})) == (
         "upstream_invalid_data"
     )
+
+
+# ---------------------------------------------------------------- running tasks, T-162
+
+
+@pytest.mark.parametrize("args", [{}, {"errors_only": False}, {"vmid": 100}], ids=str)
+async def test_list_tasks_asks_for_running_tasks(
+    harness: HarnessFactory, fake_pve: FakePVE, args: dict[str, Any]
+) -> None:
+    h = harness()
+    h.ok(await h.call("pve_list_tasks", {"node": "pve1", **args}))
+    assert fake_pve.calls("GET")[0].params["source"] == "all"
+
+
+async def test_list_tasks_with_errors_only_returns_no_running_task(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """A running task passes Proxmox's `errors` filter, so `source` must not go with it."""
+    fake_pve.add_task("pve1", "qmstart", "100", polls_until_done=10**6)
+    failed = fake_pve.add_task("pve1", "qmstop", "100", exitstatus="boom", polls_until_done=0)
+    h = harness()
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1", "errors_only": True}))
+    assert "source" not in fake_pve.calls("GET")[0].params
+    assert [(t["upid"], t["status"]) for t in out["tasks"]] == [(failed.upid, "error")]
+
+
+async def test_list_tasks_shows_running_tasks_first_as_running(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    running = fake_pve.add_task("pve1", "qmreboot", "100", polls_until_done=10**6)
+    fake_pve.add_task("pve1", "qmstart", "101", polls_until_done=0)  # newer, but finished
+    h = harness()
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))
+    first = out["tasks"][0]
+    assert (first["upid"], first["status"]) == (running.upid, "running")
+    assert first["endtime"] is None
+    assert first["untrusted_text"] is None
+    assert "RUNNING" not in str(out)
+    assert [t["status"] for t in out["tasks"][1:]] == ["OK"] * (len(out["tasks"]) - 1)
+
+
+@pytest.mark.parametrize(
+    ("extra", "status", "raw"),
+    [
+        ({}, "running", None),
+        ({"status": "RUNNING"}, "running", None),
+        ({"status": None, "endtime": None}, "running", None),
+        ({"status": "RUNNING", "endtime": 5}, "error", "RUNNING"),
+        ({"status": "running"}, "error", "running"),
+        ({"status": "stopped: boom"}, "error", "stopped: boom"),
+        ({"status": "OK"}, "OK", None),
+        ({"endtime": 5}, None, None),
+    ],
+    ids=str,
+)
+async def test_list_tasks_running_word_only_for_a_row_that_has_not_ended(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    extra: dict[str, Any],
+    status: str | None,
+    raw: str | None,
+) -> None:
+    fake_pve.set_json(
+        "GET", "/nodes/pve1/tasks", [_row(make_upid("pve1", "qmstart", "100"), **extra)]
+    )
+    h = harness(include_untrusted_text=True)
+    (task,) = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))["tasks"]
+    assert task["status"] == status
+    assert task["untrusted_text"] == (None if raw is None else {"status": raw})
+
+
+async def test_list_tasks_running_rows_pass_the_vmid_allowlist(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    kept = fake_pve.add_task("pve1", "qmreboot", "100", polls_until_done=10**6)
+    fake_pve.add_task("pve1", "qmreboot", "102", polls_until_done=10**6)
+    fake_pve.add_task("pve1", "aptupdate", "", polls_until_done=10**6)
+    h = harness(allowed_vmids=["100"])
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))
+    running = [t for t in out["tasks"] if t["status"] == "running"]
+    assert [t["upid"] for t in running] == [kept.upid]
+    assert {t["id"] for t in out["tasks"]} == {"100"}
+    assert out["total"] == len(out["tasks"])
+
+
+async def test_a_listed_running_task_can_be_stopped(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T162-4: the UPID of a hung task is now found without the call that started it."""
+    hung = fake_pve.add_task(
+        "pve1", "qmreboot", "100", user="mcp@pve!qa-canary", polls_until_done=10**6
+    )
+    h = harness(tier="lifecycle")
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1", "vmid": 100}))
+    (upid,) = [t["upid"] for t in out["tasks"] if t["status"] == "running"]
+    assert upid == hung.upid
+    h.ok(await h.call("pve_stop_task", {"node": "pve1", "upid": upid}))
+    assert not hung.running
 
 
 # ---------------------------------------------------------------- pve_get_task_status
@@ -678,13 +776,14 @@ async def test_status_invalid_shape_never_echoes_upstream(
 @pytest.mark.parametrize(
     ("extra", "shown", "raw"),
     [
-        ({}, None, None),
-        ({"status": None}, None, None),
+        ({}, "running", None),  # no end time and no status: still running (T-162)
+        ({"status": None}, "running", None),
+        ({"endtime": 5}, None, None),
         ({"status": "OK"}, "OK", None),
         ({"status": "WARNINGS: 1"}, "WARNINGS: 1", None),
         ({"status": _RAW}, "error", _RAW),
         ({"status": "running"}, "error", "running"),
-        ({"untrusted_text": {"status": _RAW}}, None, None),
+        ({"untrusted_text": {"status": _RAW}}, "running", None),
     ],
 )
 async def test_list_exit_text(

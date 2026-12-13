@@ -90,6 +90,12 @@ READ_TOOLS = frozenset(
         "pve_get_task_status",
         "pve_get_task_log",
         "pve_wait_for_task",
+        # M6 (stubs until their stories land)
+        "pve_get_vm_metrics",
+        "pve_get_container_metrics",
+        "pve_get_vm_pending",
+        "pve_get_container_pending",
+        "pve_list_cluster_resources",
     }
 )
 LIFECYCLE_TOOLS = frozenset(
@@ -103,6 +109,9 @@ LIFECYCLE_TOOLS = frozenset(
         "pve_shutdown_container",
         "pve_reboot_container",
         "pve_create_snapshot",
+        "pve_suspend_vm",
+        "pve_resume_vm",
+        "pve_stop_task",
     }
 )
 DESTRUCTIVE_TOOLS = frozenset(
@@ -172,6 +181,9 @@ MUTATING_AT_READ_FORBIDDEN = frozenset(
         "pve_update_vm_config",
         "pve_delete_vm",
         "pve_delete_container",
+        "pve_suspend_vm",
+        "pve_resume_vm",
+        "pve_stop_task",
     }
 )
 

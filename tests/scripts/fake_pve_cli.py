@@ -10,7 +10,8 @@ Environment:
     FAKE_STATE   path of the JSON state file
     FAKE_LOG     path of the call log
     FAKE_SECRET  secret returned by ``user token add`` (default: a fixed UUID)
-    FAKE_BAD     "sysaudit-pool" makes token permissions report Sys.Audit on the pool
+    FAKE_BAD     "sysaudit-pool" makes token permissions report Sys.Audit on the pool;
+                 "no-pool-audit" drops Pool.Audit from the pool path (member guests keep it)
     FAKE_HOOK    JSON {"on": call prefix, "set_tags": {vmid: tags}}: retag guests when that call
                  happens (simulates the world changing between plan and action)
     FAKE_DPKG_ARCH  what ``dpkg --print-architecture`` prints (default amd64)
@@ -244,6 +245,10 @@ def token_permissions(state: State, user: str, token: str) -> dict[str, dict[str
     if os.environ.get("FAKE_BAD") == "sysaudit-pool":
         pool = next(iter(state["pools"]), "")
         result.setdefault(f"/pool/{pool}", {})["Sys.Audit"] = 1
+    if os.environ.get("FAKE_BAD") == "no-pool-audit":
+        for p, v in result.items():
+            if p.startswith("/pool/"):
+                v.pop("Pool.Audit", None)
     return result
 
 

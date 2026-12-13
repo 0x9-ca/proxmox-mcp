@@ -47,14 +47,16 @@ from mcp_types import CallToolResult, ElicitRequestParams, ElicitResult, ErrorDa
 from tests.fakes.canary import AUTH_MARKER, SecretCanary, log_record_text
 from tests.fakes.leakage import PERMISSIONS, Canaries, Poisoner, Rewrite, plant
 from tests.fakes.pve import FakePVE, Json, Raise, RawBody, Redirect, Status
-from tests.security.test_abuse_cases import CALLS, DESTRUCTIVE
+from tests.security.test_abuse_cases import CALLS, DESTRUCTIVE, M6_STUBS
 
 from proxmox_mcp import logsetup
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.config import Settings
 from proxmox_mcp.tools import REGISTRY
 
-TOOLS = sorted(spec.name for spec in REGISTRY.specs)
+# The M6 stubs refuse to run and have nothing to leak yet; each tool story removes its name
+# from `M6_STUBS`, which brings the tool into every phase below.
+TOOLS = sorted(spec.name for spec in REGISTRY.specs if spec.name not in M6_STUBS)
 APPROVE = ElicitResult(action="accept", content={"approve": True})
 
 
@@ -68,10 +70,15 @@ def _read_calls(upids: list[str]) -> dict[str, dict[str, Any]]:
         "pve_get_node_status": {"node": "pve1"},
         "pve_list_vms": {},
         "pve_list_containers": {},
+        "pve_list_cluster_resources": {"type": "vm"},
         "pve_get_vm_status": vm,
         "pve_get_vm_config": vm,
         "pve_get_container_status": ct,
         "pve_get_container_config": ct,
+        "pve_get_vm_pending": vm,
+        "pve_get_container_pending": ct,
+        "pve_get_vm_metrics": {**vm, "timeframe": "day", "cf": "MAX"},
+        "pve_get_container_metrics": {**ct, "timeframe": "day", "cf": "MAX"},
         "pve_list_snapshots": {**vm, "guest_type": "qemu"},
         "pve_list_storage": {"node": "pve1"},
         "pve_list_storage_content": {"node": "pve1", "storage": "local"},
@@ -84,11 +91,22 @@ def _read_calls(upids: list[str]) -> dict[str, dict[str, Any]]:
 
 _DELETES = ("pve_delete_vm", "pve_delete_container")
 
+# `pve_list_cluster_resources` is one tool in the table above (type vm); its other two kinds
+# read other rows of the same route. They run in the two phases where data decides the answer
+# (every call fine, and every string hostile), not in the failure phases, where the kind makes
+# no difference and every tool must be called the same number of times (T-159 F-3).
+_OTHER_KINDS = (
+    ("pve_list_cluster_resources", {"type": "storage"}),
+    ("pve_list_cluster_resources", {"type": "node"}),
+)
+
 
 def _all_calls(upids: list[str], *, wait: bool) -> dict[str, dict[str, Any]]:
     calls = _read_calls(upids)
     # Deleting a guest last: later calls on it would fail for a reason that is not the test's.
     for tool, attack in sorted(CALLS.items(), key=lambda kv: kv[0] in _DELETES):
+        if tool in M6_STUBS:
+            continue
         args = dict(attack.args)
         if wait and "wait" in _params(tool):
             args.update(wait=True, timeout_s=2)
@@ -298,6 +316,8 @@ def canaries() -> Canaries:
 
 async def _prepare(run: Run, tool: str, args: dict[str, Any]) -> None:
     """Put the guest in the state the call needs, so no call depends on the order of the others."""
+    if tool == "pve_stop_task":  # an earlier phase may have aborted it
+        run.fake.adopt_task(args["upid"])
     if tool in CALLS and args.get("vmid") in run.fake.state.guests:
         verb = tool.split("_")[1]
         running_now = verb in ("shutdown", "stop", "reboot")
@@ -309,6 +329,8 @@ async def _phase_ok(run: Run, *, wait: bool) -> None:
     upids = run.upids
     for tool, args in _all_calls(upids, wait=wait).items():
         await _prepare(run, tool, args)
+        await run.call("ok", tool, args)
+    for tool, args in _OTHER_KINDS:
         await run.call("ok", tool, args)
     # Every tool answered, and none of them was refused for a reason of ours.
     assert {t for _, t, _ in run.results} == set(TOOLS)
@@ -383,6 +405,8 @@ async def _phase_poison(run: Run, c: Canaries) -> None:
         try:
             for tool, args in _all_calls(run.upids, wait=True).items():
                 await _prepare(run, tool, args)
+                await run.call(f"poison-{name}", tool, args)
+            for tool, args in _OTHER_KINDS:
                 await run.call(f"poison-{name}", tool, args)
         finally:
             run.poisoner.values = run.poisoner.keys = None
@@ -471,7 +495,7 @@ async def test_no_canary_leaks_from_any_tool_at_debug(
         await _phase_poison(run, canaries)
         sinks = _sinks(run, caplog, capfd)
         # The run really did exercise the logging and the audit paths it is meant to.
-        assert sinks["audit file"][0].count('"event":"outcome"') >= len(CALLS)
+        assert sinks["audit file"][0].count('"event":"outcome"') >= len(CALLS.keys() - M6_STUBS)
         assert sinks["log records"], "nothing was logged: the DEBUG run proves nothing"
         _assert_sieve(run, sinks, secret_canary, canaries, free_text=free_text)
     # The canary text reached the client where it is allowed (so the sieve can fail).
@@ -497,7 +521,7 @@ async def test_no_canary_leaks_when_the_audit_log_goes_to_stderr(
         await _phase_poison(run, canaries)
         sinks = _sinks(run, caplog, capfd)
         assert not run.audit_path.exists()
-        assert sinks["stderr"][0].count('"event":"outcome"') >= len(CALLS)
+        assert sinks["stderr"][0].count('"event":"outcome"') >= len(CALLS.keys() - M6_STUBS)
         _assert_sieve(run, sinks, secret_canary, canaries, free_text=True)
 
 

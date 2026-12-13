@@ -22,6 +22,11 @@ refuses the call (the item cannot be shown to be an allowed guest's); without on
 it is allowed. An extractor that raises (malformed or out-of-range ID) refuses the
 call, fail closed: `TargetNotAllowed`, no request.
 
+A *mutating* tool whose guest comes from such a parameter (``pve_stop_task``) also declares
+``guest_required=True``, so a task without one guest is refused even with no allowlist set,
+and may declare a ``precheck`` for rules beyond the allowlists (SR-42). The guest it names
+is part of the audit target and the mutation guard locks it by VMID, as for a ``vmid`` target.
+
 Declaring tools
 ---------------
 Tools are declared on a `ToolRegistry` with `ToolRegistry.tool`. Every hint
@@ -163,6 +168,7 @@ from proxmox_mcp.errors import (
     ConfigError,
     Declined,
     InputValidationError,
+    InternalError,
     PolicyDenied,
     ProxmoxMCPError,
     RateLimited,
@@ -171,6 +177,7 @@ from proxmox_mcp.errors import (
     new_correlation_id,
     to_client_error,
 )
+from proxmox_mcp.pools import CallGuests, GuestSnapshot
 from proxmox_mcp.target_guard import (
     CONFIRM_FORMATS,
     CONFIRM_PARAM,
@@ -233,6 +240,11 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_get_task_status",
         "pve_get_task_log",
         "pve_wait_for_task",
+        "pve_get_vm_metrics",
+        "pve_get_container_metrics",
+        "pve_get_vm_pending",
+        "pve_get_container_pending",
+        "pve_list_cluster_resources",
         # lifecycle
         "pve_start_vm",
         "pve_stop_vm",
@@ -243,6 +255,9 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_shutdown_container",
         "pve_reboot_container",
         "pve_create_snapshot",
+        "pve_suspend_vm",
+        "pve_resume_vm",
+        "pve_stop_task",
         # destructive
         "pve_rollback_snapshot",
         "pve_delete_snapshot",
@@ -312,6 +327,14 @@ class PolicyClient(Protocol):
         """
         ...
 
+    async def guest_snapshot(self, *, correlation_id: str | None = None) -> GuestSnapshot:
+        """One read of ``GET /cluster/resources?type=vm``: node and pool of every guest.
+
+        Used only when ``allowed_pools`` is set (SR-41). The caller never keeps the
+        result beyond one tool call (`proxmox_mcp.pools`).
+        """
+        ...
+
 
 def _discard_upid(upid: str) -> None:
     """`ToolEnv.record_upid` for a call that is not audited."""
@@ -329,6 +352,10 @@ class ToolEnv:
     record_upid: Callable[[str], None] = field(default=_discard_upid, compare=False, repr=False)
     """Put the task Proxmox started in the audit record. Pass a validated UPID that is
     bound to this call's target, as soon as there is one (`TaskTracker.follow` does)."""
+    guests: CallGuests | None = field(default=None, compare=False, repr=False)
+    """This call's guest snapshot source (SR-41). A list handler passes
+    ``await pool_view(env.guests, env.settings)`` to `build_page` / `filter_by_allowlist`;
+    it lives for this one call and is never kept."""
 
 
 # ---------------------------------------------------------------- specs
@@ -354,6 +381,11 @@ class ToolSpec:
     optional_targets: frozenset[str] = frozenset()
     """Targets typed ``X | None`` with default ``None`` (read tier only, D-14). Policy checks
     them only when the argument is given; otherwise the handler filters its output."""
+    guest_required: bool = False
+    """Every ``vmid_from`` extractor must return one guest, with or without allowlists: a
+    call about a node-level or multi-guest item is refused at step 2 (SR-42, K-4)."""
+    precheck: Callable[[Settings, Mapping[str, object]], None] | None = None
+    """Step-2 argument check beyond the allowlists; it raises to refuse (SR-42)."""
 
     @property
     def mutating(self) -> bool:
@@ -542,6 +574,8 @@ class ToolRegistry:
         open_world: bool,
         targets: Mapping[str, TargetKind] | None = None,
         vmid_from: Mapping[str, Callable[[Any], object]] | None = None,
+        guest_required: bool = False,
+        precheck: Callable[[Settings, Mapping[str, object]], None] | None = None,
         title: str | None = None,
     ) -> Callable[[H], H]:
         """Declare a tool; see the module docstring for the rules. Returns the handler unchanged.
@@ -561,6 +595,12 @@ class ToolRegistry:
         (a task ID) to an extractor returning that guest's VMID, or None if it refers to
         none. Policy allowlist-checks the result like a ``vmid`` target; an extractor that
         raises refuses the call (fail closed).
+
+        *guest_required* (needs *vmid_from*) refuses a call whose extractor returns None,
+        even when no VMID or pool allowlist is set (a node-level task is never a guest's).
+        *precheck* is called with the settings and the validated arguments at step 2,
+        with the allowlist checks; whatever it raises refuses the call (`TargetNotAllowed`
+        unless it raised a `PolicyDenied`).
         """
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
@@ -581,6 +621,10 @@ class ToolRegistry:
             _check_description(name, title)
         target_map = dict(targets or {})
         derived = dict(vmid_from or {})
+        if guest_required and not derived:
+            raise ToolDeclarationError(f"{name}: guest_required needs vmid_from")
+        if precheck is not None and not callable(precheck):
+            raise ToolDeclarationError(f"{name}: precheck must be callable")
         for fn in derived.values():
             if not callable(fn):
                 raise ToolDeclarationError(f"{name}: vmid_from extractors must be callable")
@@ -613,6 +657,8 @@ class ToolRegistry:
                 audit_params=audit,
                 derived_vmids=derived,
                 optional_targets=optional,
+                guest_required=guest_required,
+                precheck=precheck,
             )
             return handler
 
@@ -786,13 +832,31 @@ def filter_by_allowlist[T](
     *,
     node_of: Callable[[T], object] | None = None,
     vmid_of: Callable[[T], object] | None = None,
+    guests: GuestSnapshot | None = None,
+    pin_node: bool | None = None,
 ) -> list[T]:
-    """Drop items outside the node/VMID allowlists (SR-13).
+    """Drop items outside the node/VMID/pool allowlists (SR-13, SR-41).
 
     The extracted values come from Proxmox and are re-validated; an item whose
     node or VMID is missing or invalid is dropped while that allowlist is set
     (fail closed). Without allowlists, items pass unchanged.
+
+    **Pools (P-9).** With ``allowed_pools`` set, a guest-bound row (one with a *vmid_of*)
+    is shown only if *guests*, the call's snapshot, puts its guest in an allowed pool; a
+    guest missing from the snapshot, or listed twice, is dropped. If *guests* was not
+    given the helper **raises** `InternalError` (a handler that forgot the pool source
+    fails its first test, it does not leak). *pin_node* (default: when *node_of* is
+    given) also requires the row's node to be the snapshot's node: right for a per-node
+    guest list, wrong for a task or a volume, which may sit on another node than the
+    guest does, so those pass ``pin_node=False``. The guest's current node must still pass
+    ``allowed_nodes`` (T-160), so a list never shows what the matching get would refuse.
     """
+    pools = settings.allowed_pools is not None
+    if pools and vmid_of is not None and guests is None:
+        raise InternalError()
+    pin = (node_of is not None) if pin_node is None else pin_node
+    if pin and node_of is None:
+        raise InternalError()
     out: list[T] = []
     for item in items:
         if node_of is not None and settings.allowed_nodes is not None:
@@ -802,13 +866,19 @@ def filter_by_allowlist[T](
                 continue
             if not settings.node_allowed(node):
                 continue
-        if vmid_of is not None and settings.allowed_vmids is not None:
+        if vmid_of is not None and (settings.allowed_vmids is not None or pools):
             try:
                 vmid = VMID(vmid_of(item))
             except ValueError:
                 continue
             if not settings.vmid_allowed(vmid):
                 continue
+            if pools:
+                if guests is None:  # unreachable: checked above; narrows the type
+                    raise InternalError()
+                row_node = node_of(item) if (pin and node_of is not None) else None
+                if not guests.admits(vmid, settings, node=row_node, pin_node=pin):
+                    continue
         out.append(item)
     return out
 
@@ -906,11 +976,23 @@ def _success_payload(result: object) -> dict[str, object]:
 
 def _target_label(spec: ToolSpec, args: Mapping[str, object]) -> str:
     # Space-separated audit label, not a URL path (SR-05 gate forbids path joins here).
-    return " ".join(
+    parts = [
         f"{kind}={args[p]}"
         for p, kind in spec.targets.items()
         if not (p in spec.optional_targets and args.get(p) is None)
-    )
+    ]
+    if spec.mutating:
+        # The guest a derived argument (a task ID) names is a target too (K-9). An extractor
+        # that fails adds nothing here; `check_targets` refuses the call.
+        for param, extract in spec.derived_vmids.items():
+            vmid: object = None
+            try:
+                vmid = extract(args[param])
+            except Exception:  # noqa: BLE001 - refused at step 2
+                _log.debug("no guest for the audit target", extra={"tool": spec.name})
+            if vmid is not None:
+                parts.append(f"vmid={vmid}")
+    return " ".join(parts)
 
 
 class Policy:
@@ -942,12 +1024,25 @@ class Policy:
         if not self.settings.tier.allows(spec.tier):
             raise TierNotEnabled()
 
-    async def check_targets(self, spec: ToolSpec, args: Mapping[str, object]) -> None:
-        """SR-12: allowlist check for every given target, before any request to it.
+    async def check_targets(
+        self,
+        spec: ToolSpec,
+        args: Mapping[str, object],
+        guests: CallGuests | None = None,
+    ) -> None:
+        """SR-12, SR-41: allowlist check for every given target, before any request to it.
 
         An optional target (D-14) that is absent (``None``) is skipped here; the
         handler filters its list output with `filter_by_allowlist` instead.
+
+        With ``allowed_pools`` set, every guest the call names (a ``vmid`` target or a
+        ``vmid_from`` guest) must be in an allowed pool, shown by *guests*, the call's
+        snapshot (one ``/cluster/resources`` read, shared with the handler). A required
+        ``vmid`` that comes with a ``node`` target must also be on that node. Anything
+        that cannot be shown is `TargetNotAllowed`; nothing falls back to the node and
+        VMID lists alone. A task that names no single guest is refused (P-13).
         """
+        pools = self.settings.allowed_pools is not None
         given = {
             p: k
             for p, k in spec.targets.items()
@@ -955,6 +1050,9 @@ class Policy:
         }
         nodes = [args[p] for p, k in given.items() if k == "node"]
         vmids = [args[p] for p, k in given.items() if k == "vmid"]
+        pinned = {
+            args[p] for p, k in given.items() if k == "vmid" and p not in spec.optional_targets
+        }
         for param, extract in spec.derived_vmids.items():
             try:
                 derived = extract(args[param])
@@ -962,17 +1060,35 @@ class Policy:
                 raise TargetNotAllowed() from exc
             if derived is not None:
                 vmids.append(derived)
-            elif self.settings.allowed_vmids is not None:
+            elif spec.guest_required or self.settings.allowed_vmids is not None or pools:
                 # Not tied to exactly one guest (node-level or multi-guest task): with a
-                # VMID allowlist it could reveal other guests, so refuse (T65-1, SR-12/13).
+                # VMID or pool allowlist it could reveal other guests, so refuse
+                # (T65-1, SR-12/13; a task with no guest has no pool, P-13).
                 raise TargetNotAllowed()
+        if spec.precheck is not None:
+            try:
+                spec.precheck(self.settings, args)
+            except PolicyDenied:
+                raise
+            except Exception as exc:  # any failure refuses (fail closed)
+                raise TargetNotAllowed() from exc
         for node in nodes:
             if not isinstance(node, str) or not self.settings.node_allowed(node):
                 raise TargetNotAllowed()
         for vmid in vmids:
             if not isinstance(vmid, int) or not self.settings.vmid_allowed(vmid):
                 raise TargetNotAllowed()
-        if vmids and not nodes and self.settings.allowed_nodes is not None:
+        if pools:
+            if vmids:
+                snapshot = await (guests or CallGuests(self.client)).snapshot()
+                node_arg = nodes[0] if len(nodes) == 1 else None
+                for vmid in vmids:
+                    snapshot.require(
+                        int(typing.cast(int, vmid)),
+                        self.settings,
+                        node=node_arg if vmid in pinned and isinstance(node_arg, str) else None,
+                    )
+        elif vmids and not nodes and self.settings.allowed_nodes is not None:
             for vmid in vmids:
                 located = NodeName(await self.client.locate_guest(VMID(vmid)))
                 if not self.settings.node_allowed(located):
@@ -1008,12 +1124,17 @@ class Policy:
         scope: CallScope,
     ) -> CallToolResult | InputRequiredResult:
         cid = new_correlation_id()
-        audit_args = {p: kwargs[p] for p in spec.audit_params if p in kwargs}
+        # A task ID is audited as its text (K-9); the dataclass would show as "<UPID>".
+        audit_args = {
+            p: v.raw if isinstance(v, UPID) else v
+            for p, v in ((p, kwargs[p]) for p in spec.audit_params if p in kwargs)
+        }
         changed = changed_keys(kwargs) if spec.name in CONFIG_UPDATE_TOOLS else None
         if changed is not None:
             audit_args["changed"] = changed  # names only, on every record of the call
         target = _target_label(spec, kwargs) if spec.targets else None
         tier = spec.tier.value
+        guests = CallGuests(self.client, cid)  # this call's guest snapshot (SR-41), never kept
         # Steps 1-4: refusals before any request.
         confirming = False
         confirmation: Confirmation | None = None
@@ -1022,7 +1143,7 @@ class Policy:
                 # The names are the client's text: never echoed, logged or audited.
                 raise InputValidationError("Unknown argument.", correlation_id=cid)  # noqa: TRY301
             self.check_tier(spec)
-            await self.check_targets(spec, kwargs)
+            await self.check_targets(spec, kwargs, guests)
             if CONFIRM_PARAM in spec.signature.parameters:
                 check_confirm(spec.name, audit_args, kwargs.get(CONFIRM_PARAM), correlation_id=cid)
             if changed == ():
@@ -1057,6 +1178,13 @@ class Policy:
                         )
                         return decision
                     confirmation = decision
+                if self.settings.allowed_pools is not None:
+                    # P-10: the pool was read before the guard, the confirmation (up to
+                    # 120 s) and the audit write. Ask again, with a new read, as the last
+                    # step before the request: a guest that left the pool meanwhile is
+                    # refused here, with no `attempt` record and no request to it.
+                    guests.renew()
+                    await self.check_targets(spec, kwargs, guests)
         except asyncio.CancelledError:
             if confirming:
                 self._audit_abandoned(spec, audit_args, target, cid)
@@ -1081,7 +1209,11 @@ class Policy:
             return _error_result(err)
 
         env = ToolEnv(
-            client=self.client, settings=self.settings, tool=spec.name, correlation_id=cid
+            client=self.client,
+            settings=self.settings,
+            tool=spec.name,
+            correlation_id=cid,
+            guests=guests,
         )
         if not spec.mutating:
             try:

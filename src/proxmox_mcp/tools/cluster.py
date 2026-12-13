@@ -5,6 +5,8 @@
 * ``pve_get_node_status``: one node's resource status (target = the node).
 * ``pve_get_cluster_status``: cluster identity, quorum and member nodes,
   filtered by the node allowlist.
+* ``pve_list_cluster_resources``: guests, storages or nodes of ``/cluster/resources``, one
+  kind per call, cut by node, VMID and pool (T-159).
 
 None of these return free text, so there is no ``untrusted_text`` here. The
 node identifiers Proxmox returns are re-validated raw before they are returned
@@ -14,7 +16,8 @@ node identifiers Proxmox returns are re-validated raw before they are returned
 
 from __future__ import annotations
 
-from typing import Annotated
+from collections.abc import Mapping
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
@@ -27,26 +30,33 @@ from proxmox_mcp.output import (
     PveBool,
     PveRatio,
     ShortStr,
+    TagList,
     ToolOutput,
     UntrustedRecord,
 )
-from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
 from proxmox_mcp.tools._support import (
+    RecordPage,
     api_client,
     build_page,
+    pool_snapshot,
     upstream_mapping,
     upstream_records,
 )
-from proxmox_mcp.validation import NodeName
+from proxmox_mcp.validation import NodeName, PoolId, StorageId, revalidate_upstream
 
 __all__ = [
     "ClusterInfo",
     "ClusterNode",
+    "ClusterResourceList",
     "ClusterStatus",
     "NodeList",
+    "NodeResource",
     "NodeStatus",
     "NodeStatusRecord",
     "NodeSummary",
+    "StorageResource",
+    "VmResource",
 ]
 
 Count = Annotated[int, Field(ge=0)]
@@ -248,4 +258,174 @@ async def get_cluster_status(env: ToolEnv) -> ClusterStatus:
         nodes=page.items,
         total=page.total,
         truncated=page.truncated,
+    )
+
+
+# ---------------------------------------------------------------- pve_list_cluster_resources
+# T-159 (T-152 section 4, R-4 to R-7). The declaration is the one Security signed in T-153.
+
+
+class VmResource(UntrustedRecord):
+    """A ``qemu`` or ``lxc`` row of ``GET /cluster/resources?type=vm``: numbers and names."""
+
+    kind: Literal["vm"] = "vm"
+    guest_type: Literal["qemu", "lxc"]
+    vmid: int
+    node: NameStr
+    name: NameStr | None = None
+    status: ShortStr | None = None
+    pool: ShortStr | None = None
+    tags: TagList = Field(default_factory=list)
+    template: PveBool | None = None
+    cpu: Ratio | None = None
+    maxcpu: Count | None = None
+    mem: Count | None = None
+    maxmem: Count | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+    uptime: Count | None = None
+
+
+class StorageResource(UntrustedRecord):
+    """A ``storage`` row. Shown for the nodes the allowlist permits; pools do not apply (P-3)."""
+
+    kind: Literal["storage"] = "storage"
+    storage: NameStr
+    node: NameStr
+    status: ShortStr | None = None
+    plugintype: ShortStr | None = None
+    content: ShortStr | None = None
+    shared: PveBool | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+
+
+class NodeResource(UntrustedRecord):
+    """A ``node`` row. Shown for the nodes the allowlist permits; pools do not apply (P-3)."""
+
+    kind: Literal["node"] = "node"
+    node: NameStr
+    status: ShortStr | None = None
+    level: ShortStr | None = None
+    cpu: Ratio | None = None
+    maxcpu: Count | None = None
+    mem: Count | None = None
+    maxmem: Count | None = None
+    disk: Count | None = None
+    maxdisk: Count | None = None
+    uptime: Count | None = None
+
+
+ClusterResource = Annotated[
+    VmResource | StorageResource | NodeResource, Field(discriminator="kind")
+]
+
+
+class ClusterResourceList(ToolOutput):
+    type: Literal["vm", "storage", "node"]
+    resources: Annotated[list[ClusterResource], Field(max_length=LIST_ITEMS_HARD_MAX)]
+    total: int
+    truncated: bool
+
+
+_VM_KEYS: Final = (
+    "vmid", "node", "name", "status", "tags", "template",
+    "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "uptime",
+)  # fmt: skip
+_STORAGE_KEYS: Final = (
+    "storage", "node", "status", "plugintype", "content", "shared", "disk", "maxdisk",
+)  # fmt: skip
+_NODE_KEYS: Final = (
+    "node", "status", "level", "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "uptime",
+)  # fmt: skip
+
+
+def _pick(record: Mapping[str, object], keys: tuple[str, ...]) -> dict[str, object]:
+    """Copy only the listed keys: no ``id`` and no key this tool does not name (R-5)."""
+    return {k: record[k] for k in keys if k in record}
+
+
+def _shown_pool(raw: object) -> str | None:
+    """The row's pool if the raw value is a valid pool id, else ``None`` (R-5)."""
+    try:
+        return str(PoolId(raw))
+    except ValueError:
+        return None
+
+
+def _vm_row(record: Mapping[str, object]) -> dict[str, object]:
+    row = _pick(record, _VM_KEYS)
+    row["guest_type"] = record["type"]
+    row["pool"] = _shown_pool(record.get("pool"))
+    return row
+
+
+def _storage_row(record: Mapping[str, object]) -> dict[str, object]:
+    revalidate_upstream(StorageId, record.get("storage"))  # raw, before any reuse (SR-06)
+    return _pick(record, _STORAGE_KEYS)
+
+
+@REGISTRY.tool(
+    "pve_list_cluster_resources",
+    tier=Tier.READ,
+    description=(
+        "List guests, storages or nodes from the Proxmox cluster resources, one kind per call "
+        "(type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools "
+        "permitted by the server's allowlists are returned. The number of entries is capped by "
+        "the server's list limit (500 by default)."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node"},
+)
+async def list_cluster_resources(
+    env: ToolEnv,
+    type: Literal["vm", "storage", "node"],  # noqa: A002 - the PVE query key
+    node: NodeName | None = None,
+) -> ClusterResourceList:
+    # `type` is always sent: without it Proxmox also returns pool and SDN entries,
+    # including pool comments (F-13, R-5). `node` is a filter here, not a query key.
+    data = await api_client(env).request(
+        EndpointId.CLUSTER_RESOURCES,
+        params={"type": type},
+        correlation_id=env.correlation_id,
+    )
+    records = [r for r in upstream_records(data) if node is None or r.get("node") == str(node)]
+    page: RecordPage[VmResource] | RecordPage[StorageResource] | RecordPage[NodeResource]
+    if type == "vm":
+        # Guest rows are cut by node, VMID and pool through this call's pool snapshot (G-5).
+        page = build_page(
+            [_vm_row(r) for r in records if r.get("type") in ("qemu", "lxc")],
+            VmResource,
+            env.settings,
+            node_key="node",
+            vmid_key="vmid",
+            guests=await pool_snapshot(env),
+        )
+    elif type == "storage":
+        # The node allowlist first, then the storage id of the rows that remain: a malformed
+        # row on a node outside the allowlist is dropped, it does not fail the call (it must
+        # not make the answer depend on data outside the scope; T-159 F-1').
+        in_scope = filter_by_allowlist(
+            [r for r in records if r.get("type") == "storage"],
+            env.settings,
+            node_of=lambda r: r.get("node"),
+        )
+        page = build_page(
+            [_storage_row(r) for r in in_scope],
+            StorageResource,
+            env.settings,
+            node_key="node",
+        )
+    else:
+        page = build_page(
+            [_pick(r, _NODE_KEYS) for r in records if r.get("type") == "node"],
+            NodeResource,
+            env.settings,
+            node_key="node",
+        )
+    return ClusterResourceList(
+        type=type, resources=list(page.items), total=page.total, truncated=page.truncated
     )

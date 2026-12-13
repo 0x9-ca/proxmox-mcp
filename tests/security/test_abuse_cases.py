@@ -22,6 +22,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from mcp.client.client import Client
@@ -63,6 +64,8 @@ CALLS: dict[str, Attack] = {
         ("pve_shutdown_container", "POST", "/status/shutdown", {"node": "pve1", "vmid": 200}),
         ("pve_stop_container", "POST", "/status/stop", {"node": "pve1", "vmid": 200}),
         ("pve_reboot_container", "POST", "/status/reboot", {"node": "pve1", "vmid": 200}),
+        ("pve_suspend_vm", "POST", "/status/suspend", {"node": "pve1", "vmid": 100}),
+        ("pve_resume_vm", "POST", "/status/resume", {"node": "pve1", "vmid": 100}),
         (
             "pve_create_snapshot",
             "POST",
@@ -89,6 +92,25 @@ CALLS: dict[str, Attack] = {
 }
 for _name in ("pve_update_vm_config", "pve_update_container_config"):
     CALLS[_name].args["cores"] = 2
+
+# pve_stop_task (M6, SR-42) has no `vmid` argument: its guest is the one named by the
+# UPID, which must be a task of the configured token (`SecretCanary.new().token_id`).
+_STOP_UPID = make_upid("pve1", "qmstart", "100", user="mcp@pve!qa-canary")
+CALLS["pve_stop_task"] = Attack(
+    {"node": "pve1", "upid": _STOP_UPID},
+    ("DELETE", f"/nodes/pve1/tasks/{quote(_STOP_UPID, safe='')}"),
+)
+
+
+@pytest.fixture(autouse=True)
+def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
+    """The unopposed `pve_stop_task` call needs a running task of the token to abort."""
+    fake_pve.adopt_task(_STOP_UPID)
+
+
+# Tools that are registered but not yet written, which the sweeps that need a working tool
+# skip (the leakage run, the untrusted-output scenarios). None is left after M6.
+M6_STUBS: frozenset[str] = frozenset()
 
 DESTRUCTIVE = sorted(CONFIRM_FORMATS)
 APPROVE = ElicitResult(action="accept", content={"approve": True})

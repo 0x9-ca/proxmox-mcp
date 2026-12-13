@@ -292,3 +292,125 @@ def test_pc1_sys_audit_on_root_refused_then_warned_under_override(flag: int) -> 
     assert not overridden.refuse
     overridden.enforce()
     assert any("WARNING" in ln and "Sys.Audit" in ln for ln in overridden.log_lines())
+
+
+# ---------------------------------------------------------------- pool allowlist ACL (T-154, P-14)
+
+
+def _pool_report(perms: object, pools: object) -> list[tuple[FindingKind, tuple[str, ...]]]:
+    report = check_privileges(
+        perms,
+        tier="read",
+        token_id=TOKEN,
+        pve_version=PVE9,
+        allowed_pools=pools,  # type: ignore[arg-type]
+    )
+    return [(f.kind, f.paths) for f in report.findings if f.kind is FindingKind.POOL_ACL_BROADER]
+
+
+def test_pool_acl_on_the_listed_pool_only_is_quiet() -> None:
+    perms = {"/pool/mcp": {"VM.Audit": 1}, "/nodes/pve1": {"Sys.Audit": 1}}
+    assert _pool_report(perms, ["mcp"]) == []
+
+
+@pytest.mark.parametrize("path", ["/", "/vms", "/pool/other", "/pool/mcp/web"])
+def test_a_guest_privilege_wider_than_the_pools_is_a_warning(path: str) -> None:
+    perms = {"/pool/mcp": {"VM.Audit": 1, "Pool.Audit": 1}, path: {"VM.Audit": 1}}
+    found = _pool_report(perms, ["mcp"])
+    assert found == [(FindingKind.POOL_ACL_BROADER, (path,))]
+    report = check_privileges(
+        perms, tier="read", token_id=TOKEN, pve_version=PVE9, allowed_pools=["mcp"]
+    )
+    assert not report.refuse  # a warning, not a refusal
+    assert any("allowlist is the only control" in line for line in report.log_lines())
+
+
+def test_the_pool_warning_needs_allowed_pools_and_a_guest_privilege() -> None:
+    perms = {"/vms": {"VM.Audit": 1}, "/pool/other": {"Pool.Audit": 1}}
+    assert _pool_report(perms, None) == []  # unset: nothing new
+    assert _pool_report({"/pool/other": {"Pool.Audit": 1}}, ["mcp"]) == []  # not a guest privilege
+    assert SEVERITY[FindingKind.POOL_ACL_BROADER] is Severity.WARN
+
+
+def test_members_listed_as_vms_ids_are_not_flagged() -> None:
+    """PVE 9 lists pool members as /vms/<id>: no way to tell them from a direct grant."""
+    perms = {"/pool/mcp": {"VM.Audit": 1}, "/vms/100": {"VM.Audit": 1}}
+    assert _pool_report(perms, ["mcp"]) == []
+
+
+# ------------------------------------------ Pool.Audit on every listed pool (T-206, SR-41 item 7)
+
+_HELD = {"Pool.Audit": 1}
+_GUEST_ONLY = {"VM.Audit": 1}
+
+
+def _pools_report(perms: object, *, override: bool = False) -> PrivilegeReport:
+    return check_privileges(
+        perms,
+        tier="read",
+        token_id=TOKEN,
+        allow_overprivileged_token=override,
+        pve_version=PVE9,
+        allowed_pools=["a", "b"],
+    )
+
+
+def _lacking(report: PrivilegeReport) -> tuple[str, ...]:
+    found = [f for f in report.findings if f.kind is FindingKind.POOL_AUDIT_MISSING]
+    return found[0].paths if found else ()
+
+
+@pytest.mark.parametrize(
+    ("perms", "lacking"),
+    [
+        # every listed pool, not "at least one"
+        ({"/pool/a": _HELD, "/pool/b": _GUEST_ONLY}, ("/pool/b",)),
+        ({"/pool/a": _HELD}, ("/pool/b",)),
+        ({}, ("/pool/a", "/pool/b")),
+        # /pool counts only with the propagate flag
+        ({"/pool": {"Pool.Audit": 0}}, ("/pool/a", "/pool/b")),
+        # "/" is not looked at: Proxmox computes /pool, which already includes it
+        ({"/": _HELD}, ("/pool/a", "/pool/b")),
+        # an exact entry replaces what is inherited, it is never topped up
+        ({"/pool": _HELD, "/pool/b": _GUEST_ONLY}, ("/pool/b",)),
+        ({"/pool": _HELD, "/pool/b": {}}, ("/pool/b",)),
+        # a nested pool or a longer name is another pool
+        ({"/pool/a": _HELD, "/pool/b/web": _HELD, "/pool/b2": _HELD}, ("/pool/b",)),
+    ],
+)
+def test_a_listed_pool_without_pool_audit_refuses_even_with_the_override(
+    perms: dict[str, object], lacking: tuple[str, ...]
+) -> None:
+    perms = {**perms, "/pool/secretpool": _HELD}  # an unlisted pool is never named
+    for override in (False, True):
+        report = _pools_report(perms, override=override)
+        assert _lacking(report) == lacking
+        with pytest.raises(TokenRefused):
+            report.enforce()
+        refused = [ln for ln in report.log_lines() if "REFUSED" in ln and "Pool.Audit" in ln]
+        assert len(refused) == 1
+        assert refused[0].endswith("Pool.Audit on " + ", ".join(lacking))
+        assert "secretpool" not in refused[0]
+    assert SEVERITY[FindingKind.POOL_AUDIT_MISSING] is Severity.REFUSE_ALWAYS
+
+
+@pytest.mark.parametrize(
+    "perms",
+    [
+        {"/pool/a": _HELD, "/pool/b": _HELD},
+        # held on the path itself, whether or not it propagates
+        {"/pool/a": {"Pool.Audit": 0}, "/pool/b": {"Pool.Audit": 0}},
+        {"/pool": _HELD},
+        {"/pool": _HELD, "/pool/a": _HELD},
+    ],
+)
+def test_pool_audit_on_every_listed_pool_starts_without_a_finding(
+    perms: dict[str, object],
+) -> None:
+    report = _pools_report(perms)
+    assert report.findings == ()
+    report.enforce()
+
+
+def test_pool_audit_is_not_required_without_allowed_pools() -> None:
+    assert _check(READ_PVE9).findings == ()

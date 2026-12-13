@@ -6,6 +6,12 @@
   re-validated raw.
 * ``pve_get_vm_status``: current runtime status of one VM.
 * ``pve_get_vm_config``: an explicit allowlist of configuration fields.
+* ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
+  restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
+* ``pve_get_vm_metrics`` (T-157): the numeric rrddata series of one VM, at most 500 points,
+  thinned evenly over the whole time frame.
+* ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
+  restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
 
 Config shaping (SR-25): only the keys named in ``_CONFIG_*`` below are read from
 the upstream object; everything else is dropped, including ``cipassword``,
@@ -21,13 +27,15 @@ are small helpers shared with ``lxc_read``.
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Mapping
-from typing import Annotated, Final
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
-from proxmox_mcp.config import Tier
+from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
@@ -46,15 +54,23 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
+    pool_snapshot,
     upstream_mapping,
     upstream_records,
 )
 from proxmox_mcp.validation import VMID, NodeName
 
 __all__ = [
+    "METRICS_MAX_POINTS",
+    "MetricPoint",
+    "MetricsOutput",
+    "MetricsTarget",
+    "PendingDelete",
+    "PendingParts",
     "VmConfig",
     "VmConfigOutput",
     "VmList",
+    "VmPendingOutput",
     "VmStatus",
     "VmStatusOutput",
     "VmSummary",
@@ -181,7 +197,14 @@ async def list_vms(env: ToolEnv, node: NodeName | None = None) -> VmList:
             correlation_id=env.correlation_id,
         )
         rows = [summary_row(r) for r in upstream_records(data) if r.get("type") == "qemu"]
-    page = build_page(rows, VmSummary, env.settings, node_key="node", vmid_key="vmid")
+    page = build_page(
+        rows,
+        VmSummary,
+        env.settings,
+        node_key="node",
+        vmid_key="vmid",
+        guests=await pool_snapshot(env),
+    )
     return VmList(vms=page.items, total=page.total, truncated=page.truncated)
 
 
@@ -437,4 +460,240 @@ async def get_vm_config(env: ToolEnv, node: NodeName, vmid: VMID) -> VmConfigOut
         config=VmConfig.from_upstream(
             row, include_untrusted_text=env.settings.include_untrusted_text
         )
+    )
+
+
+# ---------------------------------------------------------------- metrics, T-157
+
+METRICS_MAX_POINTS: Final = 500
+"""At most this many points are returned, a sample of the whole series (SR-29, T-162)."""
+_SERIES: Final = (
+    "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "diskread", "diskwrite", "netin", "netout",
+)  # fmt: skip
+
+
+class MetricPoint(UntrustedRecord):
+    """One rrddata point: numbers only, no text field (T-152 R-2)."""
+
+    time: Count
+    cpu: Ratio | None = None
+    maxcpu: Ratio | None = None
+    mem: Ratio | None = None
+    maxmem: Ratio | None = None
+    disk: Ratio | None = None
+    maxdisk: Ratio | None = None
+    diskread: Ratio | None = None
+    diskwrite: Ratio | None = None
+    netin: Ratio | None = None
+    netout: Ratio | None = None
+
+
+class MetricsTarget(UntrustedRecord):
+    """The validated arguments, echoed from the call and never from Proxmox."""
+
+    node: NameStr
+    vmid: int
+
+
+class MetricsOutput(ToolOutput):
+    target: MetricsTarget
+    timeframe: Literal["hour", "day", "week", "month", "year"]
+    cf: Literal["AVERAGE", "MAX"]
+    points: Annotated[list[MetricPoint], Field(max_length=METRICS_MAX_POINTS)]
+    total: int
+    truncated: bool
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _thin[Row](rows: list[Row], limit: int) -> list[Row]:
+    """At most *limit* (>= 1) rows, evenly spaced, with the first and the newest (T-162).
+
+    Every kept row is one Proxmox sent: no averaging and no buckets. With room for one
+    row only, it is the newest.
+    """
+    count = len(rows)
+    if count <= limit:
+        return rows
+    if limit == 1:
+        return rows[-1:]
+    return [rows[(j * (count - 1)) // (limit - 1)] for j in range(limit)]
+
+
+def metrics_output(
+    data: object,
+    *,
+    node: NodeName,
+    vmid: VMID,
+    timeframe: Literal["hour", "day", "week", "month", "year"],
+    cf: Literal["AVERAGE", "MAX"],
+    settings: Settings,
+) -> MetricsOutput:
+    """Shape an rrddata answer: allowlisted numeric series, oldest first.
+
+    Every record is validated; a series over the cap is then thinned over its whole time
+    frame (`_thin`). ``total`` is the number of points Proxmox sent.
+    """
+    records = upstream_records(data)
+    rows: list[dict[str, object]] = []
+    for record in records:
+        when = record.get("time")
+        if not isinstance(when, int) or isinstance(when, bool):
+            raise UpstreamDataError
+        row: dict[str, object] = {"time": when}
+        for name in _SERIES:
+            value = record.get(name)
+            if value is None:
+                continue
+            if not _number(value):
+                raise UpstreamDataError
+            row[name] = value
+        rows.append(row)
+    rows.sort(key=lambda r: int(str(r["time"])))
+    kept = _thin(rows, min(METRICS_MAX_POINTS, settings.max_list_items))
+    return MetricsOutput(
+        target=MetricsTarget(node=str(node), vmid=int(vmid)),
+        timeframe=timeframe,
+        cf=cf,
+        points=[MetricPoint.from_upstream(r) for r in kept],
+        total=len(rows),
+        truncated=len(rows) > len(kept),
+    )
+
+
+@REGISTRY.tool(
+    "pve_get_vm_metrics",
+    tier=Tier.READ,
+    description=(
+        "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the "
+        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the "
+        "time frame holds more, an evenly spaced sample across all of it is returned, so short "
+        "peaks can be missed. Numbers only."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_vm_metrics(
+    env: ToolEnv,
+    node: NodeName,
+    vmid: VMID,
+    timeframe: Literal["hour", "day", "week", "month", "year"] = "hour",
+    cf: Literal["AVERAGE", "MAX"] = "AVERAGE",
+) -> MetricsOutput:
+    data = await api_client(env).request(
+        EndpointId.QEMU_RRDDATA,
+        params={"timeframe": timeframe, "cf": cf},
+        correlation_id=env.correlation_id,
+        node=node,
+        vmid=vmid,
+    )
+    return metrics_output(
+        data, node=node, vmid=vmid, timeframe=timeframe, cf=cf, settings=env.settings
+    )
+
+
+# ---------------------------------------------------------------- pending, T-158
+
+
+class PendingDelete(UntrustedRecord):
+    """Names (from the config allowlist) of settings with a queued delete; no raw marker."""
+
+    settings: Annotated[list[NameStr], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+
+
+class VmPendingOutput(ToolOutput):
+    current: VmConfig
+    pending: VmConfig
+    pending_delete: PendingDelete
+    other_pending_changes: Count
+
+
+type ConfigInput = Callable[[Mapping[str, object], NodeName, VMID], dict[str, object]]
+
+
+@dataclass(frozen=True)
+class PendingParts:
+    """The pieces of a pending answer, all produced by the tool's own ``config_input``."""
+
+    current: dict[str, object]
+    pending: dict[str, object]
+    delete: list[str]
+    other: int
+
+
+_DELETE_MARKERS: Final = (1, 2, "1", "2")
+
+
+def pending_parts(
+    data: object, config_input_fn: ConfigInput, node: NodeName, vmid: VMID
+) -> PendingParts:
+    """Run the config tool's ``config_input`` on the current and on the pending values (F-9).
+
+    No second allowlist: a key is shown exactly when ``config_input`` produces something
+    for it, so a key added to (or dropped from) the config allowlist changes pending too.
+    A raw ``delete`` marker is never copied; it only decides which shown names are listed.
+    The descriptions stay where ``config_input`` puts them (``untrusted_text`` of the
+    current and of the pending record), so they appear only when free text is enabled.
+    """
+    current: dict[str, object] = {}
+    pending: dict[str, object] = {}
+    delete: set[str] = set()
+    for row in upstream_records(data):
+        key = row.get("key")
+        if not isinstance(key, str):
+            raise UpstreamDataError
+        if row.get("value") is not None:
+            current[key] = row["value"]
+        if row.get("pending") is not None:
+            pending[key] = row["pending"]
+        marker = row.get("delete")
+        if not isinstance(marker, bool) and marker in _DELETE_MARKERS:
+            delete.add(key)
+    baseline = config_input_fn({}, node, vmid)
+    shown = {k for k in (*pending, *delete) if config_input_fn({k: ""}, node, vmid) != baseline}
+    cur_row = config_input_fn(current, node, vmid)
+    pend_row = config_input_fn(pending, node, vmid)
+    return PendingParts(
+        current=cur_row,
+        pending=pend_row,
+        delete=sorted(delete & shown),
+        other=len((set(pending) | delete) - shown),
+    )
+
+
+@REGISTRY.tool(
+    "pve_get_vm_pending",
+    tier=Tier.READ,
+    description=(
+        "Get the settings of one QEMU virtual machine and the changes waiting for a restart: "
+        "current holds every shown setting with its current value, pending only those with a "
+        "waiting value, and pending_delete the names queued for removal. "
+        "Only fields the configuration tool shows are "
+        "returned; credentials, SSH keys, hook scripts and raw arguments are never "
+        "returned. The description is returned only when free-text output is enabled."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_vm_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> VmPendingOutput:
+    data = await api_client(env).request(
+        EndpointId.QEMU_PENDING, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    parts = pending_parts(data, config_input, node, vmid)
+    include = env.settings.include_untrusted_text
+    return VmPendingOutput(
+        current=VmConfig.from_upstream(parts.current, include_untrusted_text=include),
+        pending=VmConfig.from_upstream(parts.pending, include_untrusted_text=include),
+        pending_delete=PendingDelete.from_upstream({"settings": parts.delete}),
+        other_pending_changes=parts.other,
     )

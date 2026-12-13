@@ -44,6 +44,7 @@ from mcp_types import CallToolResult
 from tests.fakes.harness import HarnessFactory
 from tests.fakes.pve import FakePVE, make_upid
 from tests.fixtures import hostile as h
+from tests.security.test_abuse_cases import M6_STUBS
 
 from proxmox_mcp.output import (
     FREE_TEXT_MAX,
@@ -223,6 +224,25 @@ def _vm_config(ps: Sequence[Plant]) -> Any:
     )
 
 
+def _metrics(ps: Sequence[Plant]) -> Any:
+    """One point per plant: hostile text only in keys the model does not know (T-157)."""
+    return [
+        _x(
+            {
+                "time": 1_700_000_000 + p.index,
+                "cpu": 0.5,
+                "mem": 10,
+                "name": p.short,
+                "status": p.short,
+                "node": f"{ECHO}/../node",
+                "vmid": f"../../{ECHO}",
+                "timeframe": p.short,
+            }
+        )
+        for p in ps
+    ]
+
+
 def _ct_status(ps: Sequence[Plant]) -> Any:
     p = ps[0]
     return _x({"name": p.short, "status": p.short, "tags": p.short, "lock": p.short, "cpus": 1})
@@ -242,6 +262,20 @@ def _ct_config(ps: Sequence[Plant]) -> Any:
             "cores": 2,
         }
     )
+
+
+def _pending_rows(build: Callable[[Sequence[Plant]], Any]) -> Callable[[Sequence[Plant]], Any]:
+    """The config data of *build* as ``/pending`` rows: every key with a value and a pending value,
+    and a delete marker for a hostile and a real key (T-158)."""
+
+    def rows(ps: Sequence[Plant]) -> Any:
+        conf = build(ps)
+        out = [{"key": k, "value": v, "pending": v} for k, v in conf.items()]
+        out.append({"key": ps[0].short, "delete": 1, "value": ps[0].short})
+        out.append({"key": "tags", "delete": ps[0].short})
+        return out
+
+    return rows
 
 
 def _snapshots(ps: Sequence[Plant]) -> Any:
@@ -327,11 +361,20 @@ SCENARIOS: dict[str, Scenario] = {
     "pve_get_node_status": Scenario({"node": NODE}, f"/nodes/{NODE}/status", _node_status),
     "pve_get_cluster_status": Scenario({}, "/cluster/status", _cluster, out_key="nodes"),
     "pve_list_vms": Scenario({}, "/cluster/resources", _guest_rows("qemu"), out_key="vms"),
+    "pve_list_cluster_resources": Scenario(
+        {"type": "vm"}, "/cluster/resources", _guest_rows("qemu"), out_key="resources"
+    ),
     "pve_get_vm_status": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("qemu", "status/current"), _vm_status
     ),
     "pve_get_vm_config": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("qemu", "config"), _vm_config, has_free=True
+    ),
+    "pve_get_vm_metrics": Scenario(
+        {"node": NODE, "vmid": VMID}, _vm_path("qemu", "rrddata"), _metrics, out_key="points"
+    ),
+    "pve_get_container_metrics": Scenario(
+        {"node": NODE, "vmid": VMID}, _vm_path("lxc", "rrddata"), _metrics, out_key="points"
     ),
     "pve_list_containers": Scenario(
         {}, "/cluster/resources", _guest_rows("lxc"), out_key="containers"
@@ -341,6 +384,18 @@ SCENARIOS: dict[str, Scenario] = {
     ),
     "pve_get_container_config": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("lxc", "config"), _ct_config, has_free=True
+    ),
+    "pve_get_vm_pending": Scenario(
+        {"node": NODE, "vmid": VMID},
+        _vm_path("qemu", "pending"),
+        _pending_rows(_vm_config),
+        has_free=True,
+    ),
+    "pve_get_container_pending": Scenario(
+        {"node": NODE, "vmid": VMID},
+        _vm_path("lxc", "pending"),
+        _pending_rows(_ct_config),
+        has_free=True,
     ),
     "pve_list_snapshots": Scenario(
         {"node": NODE, "guest_type": "qemu", "vmid": VMID},
@@ -408,8 +463,25 @@ def _power(kind: str, action: str) -> Scenario:
 
 
 for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
-    for _action in ("start", "shutdown", "stop", "reboot"):
+    _actions = ["start", "shutdown", "stop", "reboot"]
+    if _kind == "qemu":
+        _actions += ["suspend", "resume"]  # T-155: VM only
+    for _action in _actions:
         SCENARIOS[f"pve_{_action}_{_suffix}"] = _power(_kind, _action)
+
+
+# T-156: the answer to the DELETE is ignored (K-2), so what is planted there never surfaces; the
+# output is the validated task handle and a flag, no Proxmox text at all. The task is the
+# token's own, as the tool requires.
+_OWN_UPID = make_upid(NODE, "qmstart", str(VMID), user="mcp@pve!qa-canary")
+SCENARIOS["pve_stop_task"] = Scenario(
+    {"node": NODE, "upid": _OWN_UPID},
+    None,
+    lambda ps: None,
+    settings=SCENARIOS["pve_create_snapshot"].settings,
+    task_post=f"/nodes/{NODE}/tasks/{quote(_OWN_UPID, safe='')}",
+    task_method="DELETE",
+)
 
 
 def _config_update(kind: str, noun: str) -> Scenario:
@@ -499,6 +571,47 @@ SCENARIOS["pve_delete_snapshot"] = _destructive(
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def _resource_storage(ps: Sequence[Plant]) -> Any:
+    return [
+        _x(
+            {
+                "type": "storage",
+                "id": f"{LEAK}/{p.short}",
+                "storage": "local",
+                "node": NODE,
+                "status": p.short,
+                "plugintype": p.short,
+                "content": p.short,
+                "shared": 1,
+                "disk": 1,
+                "maxdisk": 9,
+            }
+        )
+        for p in ps
+    ]
+
+
+def _resource_node(ps: Sequence[Plant]) -> Any:
+    return [
+        _x({"type": "node", "id": f"{LEAK}/{p.short}", "node": NODE, "status": p.short,
+            "level": p.short, "cpu": 0.5, "maxcpu": 4})
+        for p in ps
+    ]  # fmt: skip
+
+
+EXTRA_KINDS: dict[str, Scenario] = {
+    # `pve_list_cluster_resources` has one scenario above (type vm); its other two kinds read
+    # other rows of the same route and are swept here (T-159 F-3).
+    "pve_list_cluster_resources[storage]": Scenario(
+        {"type": "storage"}, "/cluster/resources", _resource_storage, out_key="resources"
+    ),
+    "pve_list_cluster_resources[node]": Scenario(
+        {"type": "node"}, "/cluster/resources", _resource_node, out_key="resources"
+    ),
+}
+EXTRA_TOOL = "pve_list_cluster_resources"
 
 
 def _plant(fake: FakePVE, sc: Scenario, plants: Sequence[Plant]) -> None:
@@ -614,10 +727,12 @@ async def _run(
     fake: FakePVE,
     tool: str,
     groups: Sequence[Sequence[Plant]],
+    *,
+    scenario: Scenario | None = None,
     **settings: Any,
 ) -> list[tuple[Sequence[Plant], CallToolResult]]:
     """Call *tool* once per group of plants, over one MCP session (it is the slow part)."""
-    sc = SCENARIOS[tool]
+    sc = scenario or SCENARIOS[tool]
     settings = {**sc.settings, **settings}
     out: list[tuple[Sequence[Plant], CallToolResult]] = []
     if sc.harness_kw is not None:  # the plant is a server setting: one server per plant
@@ -642,7 +757,8 @@ def _groups(sc: Scenario) -> list[list[Plant]]:
 
 
 def test_every_registered_tool_has_a_scenario() -> None:
-    registered = {s.name for s in REGISTRY.specs}
+    # The M6 stubs return nothing yet; each tool story adds its scenario and leaves M6_STUBS.
+    registered = {s.name for s in REGISTRY.specs} - M6_STUBS
     assert registered - SCENARIOS.keys() == set(), "tool(s) without an untrusted-output scenario"
     assert SCENARIOS.keys() - registered == set(), "scenario(s) for tools that no longer exist"
 
@@ -710,6 +826,39 @@ async def test_tools_without_free_text_never_emit_untrusted_text(
 ) -> None:
     [(_, result)] = await _run(harness, fake_pve, tool, [PLANTS[:1]], include_untrusted_text=True)
     assert UNTRUSTED_KEY not in set(_keys(result.structured_content))
+
+
+@pytest.mark.parametrize("variant", sorted(EXTRA_KINDS))
+@pytest.mark.parametrize("free_text", [False, True], ids=["free-text-off", "free-text-on"])
+async def test_the_other_kinds_of_cluster_resources_hold_the_same_invariants(
+    harness: HarnessFactory, fake_pve: FakePVE, variant: str, free_text: bool
+) -> None:
+    sc = EXTRA_KINDS[variant]
+    problems: list[str] = []
+    for _, result in await _run(
+        harness,
+        fake_pve,
+        EXTRA_TOOL,
+        _groups(sc),
+        scenario=sc,
+        include_untrusted_text=free_text,
+    ):
+        problems += _invariants(result, include_text=free_text)
+        assert UNTRUSTED_KEY not in set(_keys(result.structured_content))  # no free text here
+    assert not problems, problems[:10]
+
+
+@pytest.mark.parametrize("variant", sorted(EXTRA_KINDS))
+async def test_the_other_kinds_of_cluster_resources_are_capped_and_flagged(
+    harness: HarnessFactory, fake_pve: FakePVE, variant: str
+) -> None:
+    sc = EXTRA_KINDS[variant]
+    hn = harness(include_untrusted_text=True, max_list_items=5)
+    _plant(fake_pve, sc, PLANTS[:12])
+    out = hn.ok(await hn.call(EXTRA_TOOL, sc.args))
+    assert len(out["resources"]) == 5
+    assert out["truncated"] is True
+    assert out["total"] > 5
 
 
 # --------------------------------------------------------------------------- SR-29
@@ -780,6 +929,29 @@ POISONS = [
     Poison("pve_get_cluster_status", "name", "node", _cluster_poison, {}),
     _poison("pve_list_vms", "node", "node", _guest_rows("qemu")),
     _poison("pve_list_vms", "vmid", "vmid", _guest_rows("qemu")),
+    _poison("pve_list_cluster_resources", "node", "node", _guest_rows("qemu")),
+    _poison("pve_list_cluster_resources", "vmid", "vmid", _guest_rows("qemu")),
+    Poison(
+        EXTRA_TOOL,
+        "storage",
+        "storage",
+        lambda bad: _poison_rows(_resource_storage, lambda row: {**row, "storage": bad}),
+        {"type": "storage"},
+    ),
+    Poison(
+        EXTRA_TOOL,
+        "node",
+        "node",
+        lambda bad: _poison_rows(_resource_storage, lambda row: {**row, "node": bad}),
+        {"type": "storage"},
+    ),
+    Poison(
+        EXTRA_TOOL,
+        "node",
+        "node",
+        lambda bad: _poison_rows(_resource_node, lambda row: {**row, "node": bad}),
+        {"type": "node"},
+    ),
     _poison("pve_list_containers", "node", "node", _guest_rows("lxc")),
     _poison("pve_list_containers", "vmid", "vmid", _guest_rows("lxc")),
     _poison("pve_list_snapshots", "name", "snapshot", _snapshots),
@@ -804,7 +976,11 @@ def _fragments(value: Any) -> list[str]:
     return out
 
 
-@pytest.mark.parametrize("poison", POISONS, ids=lambda p: f"{p.tool}.{p.key}")
+@pytest.mark.parametrize(
+    "poison",
+    POISONS,
+    ids=lambda p: f"{p.tool}.{p.key}" + (f"[{p.args['type']}]" if p.tool == EXTRA_TOOL else ""),
+)
 async def test_invalid_upstream_identifier_fails_closed_without_follow_up(
     harness: HarnessFactory, fake_pve: FakePVE, poison: Poison
 ) -> None:
@@ -865,7 +1041,7 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
     out = result.structured_content
     assert out is not None
     body = next(v for v in out.values() if isinstance(v, dict))
-    for key, expected in (("node", NODE), ("vmid", VMID), ("upid", UPID)):
+    for key, expected in (("node", NODE), ("vmid", VMID), ("upid", sc.args.get("upid", UPID))):
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)

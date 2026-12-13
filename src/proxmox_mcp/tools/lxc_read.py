@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
@@ -39,12 +39,17 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
+    pool_snapshot,
     upstream_mapping,
     upstream_records,
 )
 from proxmox_mcp.tools.qemu_read import (
     DiskRecord,
+    MetricsOutput,
+    PendingDelete,
+    metrics_output,
     parse_options,
+    pending_parts,
     slot_values,
     summary_row,
     upstream_mapping_text,
@@ -114,7 +119,14 @@ async def list_containers(env: ToolEnv, node: NodeName | None = None) -> Contain
             correlation_id=env.correlation_id,
         )
         rows = [summary_row(r) for r in upstream_records(data) if r.get("type") == "lxc"]
-    page = build_page(rows, ContainerSummary, env.settings, node_key="node", vmid_key="vmid")
+    page = build_page(
+        rows,
+        ContainerSummary,
+        env.settings,
+        node_key="node",
+        vmid_key="vmid",
+        guests=await pool_snapshot(env),
+    )
     return ContainerList(containers=page.items, total=page.total, truncated=page.truncated)
 
 
@@ -295,4 +307,83 @@ async def get_container_config(env: ToolEnv, node: NodeName, vmid: VMID) -> Cont
         config=ContainerConfig.from_upstream(
             row, include_untrusted_text=env.settings.include_untrusted_text
         )
+    )
+
+
+# ---------------------------------------------------------------- metrics, T-157
+
+
+@REGISTRY.tool(
+    "pve_get_container_metrics",
+    tier=Tier.READ,
+    description=(
+        "Get recent CPU, memory, disk and network figures of one LXC container from the "
+        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the "
+        "time frame holds more, an evenly spaced sample across all of it is returned, so short "
+        "peaks can be missed. Numbers only."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_container_metrics(
+    env: ToolEnv,
+    node: NodeName,
+    vmid: VMID,
+    timeframe: Literal["hour", "day", "week", "month", "year"] = "hour",
+    cf: Literal["AVERAGE", "MAX"] = "AVERAGE",
+) -> MetricsOutput:
+    data = await api_client(env).request(
+        EndpointId.LXC_RRDDATA,
+        params={"timeframe": timeframe, "cf": cf},
+        correlation_id=env.correlation_id,
+        node=node,
+        vmid=vmid,
+    )
+    return metrics_output(
+        data, node=node, vmid=vmid, timeframe=timeframe, cf=cf, settings=env.settings
+    )
+
+
+# ---------------------------------------------------------------- pending, T-158
+
+
+class ContainerPendingOutput(ToolOutput):
+    current: ContainerConfig
+    pending: ContainerConfig
+    pending_delete: PendingDelete
+    other_pending_changes: Count
+
+
+@REGISTRY.tool(
+    "pve_get_container_pending",
+    tier=Tier.READ,
+    description=(
+        "Get the settings of one LXC container and the changes waiting for a restart: "
+        "current holds every shown setting with its current value, pending only those with a "
+        "waiting value, and pending_delete the names queued for removal. "
+        "Only fields the configuration tool shows are "
+        "returned; credentials, SSH keys, hook scripts and raw arguments (raw lxc.* keys and "
+        "environment values) are never returned. The description is returned only when "
+        "free-text output is enabled."
+    ),
+    read_only=True,
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+    targets={"node": "node", "vmid": "vmid"},
+)
+async def get_container_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> ContainerPendingOutput:
+    data = await api_client(env).request(
+        EndpointId.LXC_PENDING, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    parts = pending_parts(data, config_input, node, vmid)
+    include = env.settings.include_untrusted_text
+    return ContainerPendingOutput(
+        current=ContainerConfig.from_upstream(parts.current, include_untrusted_text=include),
+        pending=ContainerConfig.from_upstream(parts.pending, include_untrusted_text=include),
+        pending_delete=PendingDelete.from_upstream({"settings": parts.delete}),
+        other_pending_changes=parts.other,
     )

@@ -7,12 +7,15 @@ hypervisor is a bounded risk rather than an open door.
 ## Status
 
 Version 1.0.0. Licence: Apache-2.0. The **read**,
-**lifecycle** (start, shutdown, stop, reboot, create snapshot) and
+**lifecycle** (start, shutdown, stop, reboot, suspend and resume of VMs, create snapshot, stop
+own task) and
 **destructive** (rollback, delete snapshot, delete guest, config update) tools
 are implemented. Destructive tools ask for confirmation through MCP elicitation;
 lifecycle tools, including hard stop, do not. Tested live against Proxmox VE
 9.2 only; PVE 8 is untested ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). The
-tools are listed in [docs/TOOLS.md](docs/TOOLS.md). See [CHANGELOG.md](CHANGELOG.md).
+40 tools (22 at `read`, 34 at `lifecycle`,
+40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). The additions
+since 1.0.0 are not yet verified against a live node. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Security posture
 
@@ -29,8 +32,8 @@ tools are listed in [docs/TOOLS.md](docs/TOOLS.md). See [CHANGELOG.md](CHANGELOG
 - **No passthrough.** There is no generic "call this API path" tool. Each
   tool calls fixed endpoints from a static registry, with validated
   parameters.
-- **Allowlists.** `allowed_nodes` and `allowed_vmids` restrict which nodes and
-  guests the tools can touch or even list.
+- **Allowlists.** `allowed_nodes`, `allowed_vmids` and `allowed_pools` restrict
+  which nodes and guests the tools can touch or even list.
 - **Untrusted output handling.** Everything from Proxmox is treated as
   untrusted: output is projected onto explicit per-tool field lists,
   sanitized, capped, and labelled. Free text (descriptions, notes, task
