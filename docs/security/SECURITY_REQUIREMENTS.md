@@ -733,9 +733,8 @@ These requirements bind the `doctor`, `init`, `token import` and `print-client-c
 subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
 tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
-requirement binds from the story that builds it. After T-192, SR-43 and SR-44 are partly
-implemented (dispatch, the stdout exception, the parser rules); SR-45 to SR-50 have no code
-yet. `TRACEABILITY.md` records what exists.
+requirement binds from the story that builds it, and `TRACEABILITY.md` records, per
+requirement, what exists and what is still missing.
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 The subcommands `doctor`, `init`, `token import` and `print-client-config` live in
@@ -788,7 +787,10 @@ the same exit code and the same server-authored message, and a green result mean
 starts (up to races). It performs no write (disk or Proxmox); its only requests are `GET
 /version`, `GET /access/permissions` and `GET /cluster/resources?type=vm` through the
 registry; it has no flag that changes URL, tier, TLS settings or secret source; it prints no
-Proxmox free text.
+Proxmox free text. Offline, two verdicts are `doctor`'s own prediction of a failure the server
+would meet later, with the server's exit status: a `ca_bundle` whose certificates have all
+expired (exit 5 on the first connection) and an audit log path the server could not open
+(exit 3 at registration), judged read-only (`reviews/T-193.md`).
 - Verify: a differential test runs every config in the existing config-loading test corpus through
   both and compares exit codes; the fake-PVE records only the three GETs; a mutation
   that makes doctor skip one server check fails the differential test.

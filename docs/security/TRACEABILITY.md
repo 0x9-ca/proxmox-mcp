@@ -24,8 +24,8 @@ rules exist, the commands do not. The mutation lines of these records were re-ru
 (`reviews/T-192.md`).
 
 **M6.1 (T-193).** `doctor`, offline, exists: SR-46 and SR-47 are added as `partial`. The mutation
-lines marked `(T-193)` were run by the developer, not yet re-run by Security. Not implemented
-yet, so no record and not counted: SR-45 (T-196), SR-48 (T-198), SR-49 (T-195), SR-50 (T-197,
+lines marked `(T-193)` are the developer's; Security re-ran a sample (`reviews/T-193.md`). Not
+implemented yet, so no record and not counted: SR-45 (T-196), SR-48 (T-198), SR-49 (T-195), SR-50 (T-197,
 T-199).
 
 ## 1. Summary
@@ -534,4 +534,4 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/server.py::load_start_settings`, `src/proxmox_mcp/server.py::load_start_token`, `src/proxmox_mcp/server.py::build_start_client`, `src/proxmox_mcp/server.py::nothing_configured`, `src/proxmox_mcp/audit.py::check_audit_path`, `src/proxmox_mcp/cli/doctor.py::diagnose`
 - Tests: `tests/unit/test_cli_doctor_parity_dev.py::test_doctor_exits_as_the_server_would`, `tests/unit/test_cli_doctor_parity_dev.py::test_the_corpus_reaches_every_start_up_status`, `tests/unit/test_audit_path_dev.py::test_check_agrees_with_the_server_and_creates_nothing`, `tests/unit/test_cli_doctor_dev.py::test_nothing_is_written_and_nothing_is_sent`, `tests/unit/test_cli_doctor_dev.py::test_no_option_changes_what_the_server_would_use`
 - Mutation (T-193): a server refusal mapped to another status, only warned or reworded; client construction or audit check skipped; last failure deciding; audit file created: all killed.
-- Proof: strong for steps 3 to 6 offline. The audit log is predicted from its permissions, not opened. Two verdicts are `doctor`'s own: an expired CA bundle and an unusable audit path. The requests of step 7 and the pool read do not exist yet (T-194).
+- Proof: strong for steps 3 to 6 offline, except an expired CA on the current UTC day (T193-1, open). The audit log is predicted from its permissions, not opened. Two verdicts are `doctor`'s own: an expired CA bundle and an unusable audit path. The requests of step 7 and the pool read do not exist yet (T-194).
