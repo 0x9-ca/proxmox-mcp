@@ -33,7 +33,13 @@ from typing import Final
 
 from proxmox_mcp.cli.refusal import RefusedError
 
-__all__ = ["SecretDir", "open_secret_dir", "secret_file_name", "validate_name"]
+__all__ = [
+    "SecretDir",
+    "chmod_would_harm",
+    "open_secret_dir",
+    "secret_file_name",
+    "validate_name",
+]
 
 _NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", re.ASCII)
 _FILE_NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", re.ASCII)
@@ -81,6 +87,21 @@ def _inodes_never_used() -> set[tuple[int, int]]:
     return found
 
 
+def chmod_would_harm(st: os.stat_result) -> bool:
+    """True for a directory whose mode nobody should be told to change (T196-2).
+
+    ``/``, the temporary and home directories, anything owned by root (system
+    directories, and every directory when the command runs as root) and sticky
+    or world-writable ones: other users or the system depend on their mode, so
+    the advice is a dedicated directory instead.
+    """
+    return (
+        (st.st_dev, st.st_ino) in _inodes_never_used()
+        or st.st_uid == 0
+        or bool(st.st_mode & (stat.S_ISVTX | stat.S_IWOTH))
+    )
+
+
 def _check_ancestor(fd: int, path: Path) -> None:
     mode = os.fstat(fd).st_mode
     if mode & stat.S_IWOTH and not mode & stat.S_ISVTX:
@@ -115,6 +136,12 @@ def _check_leaf(fd: int, path: Path, *, created: bool) -> None:
     if created:
         os.fchmod(fd, _DIR_MODE)  # also clears a setgid bit inherited from the parent
     elif stat.S_IMODE(st.st_mode) & 0o777 != _DIR_MODE:
+        if chmod_would_harm(st):
+            raise RefusedError(
+                f"secret directory {_shown(path)} must have mode 0700, but it is a system "
+                "or shared directory: do not change its mode, give a directory of its own "
+                "(--dir)"
+            )
         # Never changed here: a directory this command did not make is the operator's.
         raise RefusedError(
             f"secret directory {_shown(path)} must have mode 0700; run: "
@@ -267,7 +294,7 @@ def open_secret_dir(path: Path) -> Iterator[SecretDir]:
     ``/tmp``, ``/var/tmp`` or the home directory itself, a parent that is
     world-writable without the sticky bit, a directory of another user, and an
     existing directory whose mode is not 0700 (the message gives the ``chmod``
-    line). Only the last component is created.
+    line, except where `chmod_would_harm`). Only the last component is created.
     """
     fd = _open_dir(path)
     try:

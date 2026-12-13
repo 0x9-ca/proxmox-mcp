@@ -196,7 +196,9 @@ def test_the_handlers_are_restored_after_a_command(handlers: dict[signal.Signals
     assert {s: signal.getsignal(s) for s in handlers} == handlers
 
 
-def test_a_second_signal_cannot_cut_the_clean_up_short(handlers: dict[signal.Signals, object]) -> None:
+def test_a_second_signal_cannot_cut_the_clean_up_short(
+    handlers: dict[signal.Signals, object],
+) -> None:
     with cli._signals_interrupt():
         with pytest.raises(KeyboardInterrupt):
             signal.raise_signal(signal.SIGTERM)
