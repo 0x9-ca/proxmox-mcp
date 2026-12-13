@@ -16,10 +16,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from tests.fakes.canary import SecretCanary, assert_no_leak
+from tests.fakes.canary import LeakChecker, SecretCanary, assert_no_leak
 
+from proxmox_mcp.auth import read_secret_file
 from proxmox_mcp.cli.files import open_secret_dir, secret_file_name, validate_name
-from proxmox_mcp.cli.intake import secret_from_input
+from proxmox_mcp.cli.intake import read_stdin, secret_from_input
+from proxmox_mcp.cli.intent_writer import Intent, write_intent
 from proxmox_mcp.cli.refusal import RefusedError
 
 NAME = "token-lab.secret"
@@ -490,3 +492,24 @@ def test_a_failed_secret_write_shows_and_leaves_nothing_of_the_secret(
         path = opened.write(secret_file_name("lab"), secret.view())
     assert path.read_bytes() == secret_canary.secret.encode()
     assert list(secrets_dir.iterdir()) == [path]
+
+
+def test_from_pipe_to_files_only_the_secret_file_holds_the_secret(
+    tmp_path: Path, leak_check: LeakChecker
+) -> None:
+    canary = leak_check.canary
+    read_end, write_end = os.pipe()
+    os.write(write_end, canary.secret.encode() + b"\n")
+    os.close(write_end)
+    try:
+        raw = read_stdin(read_end)
+    finally:
+        os.close(read_end)
+    with secret_from_input(raw) as secret, open_secret_dir(tmp_path / "secrets") as directory:
+        path = directory.write(secret_file_name("lab"), secret.view())
+        intent = write_intent(directory, "lab", Intent(token_id=canary.token_id))
+        with pytest.raises(RefusedError) as again:
+            directory.write(secret_file_name("lab"), secret.view())
+    assert read_secret_file(path).get_secret_value() == canary.secret
+    assert names(tmp_path / "secrets") == [intent.name, path.name]
+    leak_check.check(secret, again.value, path, files=[intent])

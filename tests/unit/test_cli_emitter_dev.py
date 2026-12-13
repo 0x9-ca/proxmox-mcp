@@ -298,6 +298,15 @@ def test_an_invalid_intent_is_refused_by_key(change: dict[str, Any]) -> None:
         render_intent(dataclasses.replace(FULL, **change))
 
 
+def test_intent_allowlists_are_bounded() -> None:
+    assert render_intent(Intent(allowed_vmids=[100] * 1024))
+    with pytest.raises(RefusedError, match="'allowed_vmids'"):
+        render_intent(Intent(allowed_vmids=[100] * 1025))
+    pools = ["p" * 64] * 1024  # each list is allowed, the file as a whole is not
+    with pytest.raises(RefusedError, match="too long to record"):
+        render_intent(Intent(allowed_pools=pools))
+
+
 def test_intent_issuer_cannot_add_a_line() -> None:
     with pytest.raises(RefusedError, match="non-printable"):
         render_intent(Intent(issued_by='x"\ntier = "destructive'))

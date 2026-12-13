@@ -32,6 +32,8 @@ __all__ = ["Intent", "intent_file_name", "render_intent", "write_intent"]
 # SR-46: a fingerprint is 8 hex characters; anything longer is never written.
 _FINGERPRINT_RE: Final = re.compile(r"[0-9a-f]{8}", re.ASCII)
 _ISSUED_BY_MAX: Final = 128
+_LIST_MAX: Final = 1024  # entries in one allowlist, as in a configuration
+_FILE_MAX: Final = 64 * 1024  # a larger file would be ignored
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -60,7 +62,7 @@ def _require(ok: bool, key: str) -> None:
 
 def _each(key: str, items: Sequence[object], rule: Callable[[object], object]) -> None:
     """Every item of a non-empty list must pass the server's own *rule*."""
-    _require(not isinstance(items, str) and len(items) > 0, key)
+    _require(not isinstance(items, str) and 0 < len(items) <= _LIST_MAX, key)
     try:
         for item in items:
             rule(item)
@@ -95,7 +97,10 @@ def render_intent(intent: Intent) -> str:
         value = getattr(intent, field.name)
         if value is not None:
             values[field.name] = value.isoformat() if isinstance(value, date) else value
-    return render_toml(values)
+    text = render_toml(values)
+    if len(text.encode("utf-8")) > _FILE_MAX:
+        raise RefusedError("intent file: the allowlists are too long to record")
+    return text
 
 
 def write_intent(directory: SecretDir, name: str, intent: Intent, *, replace: bool = False) -> Path:
