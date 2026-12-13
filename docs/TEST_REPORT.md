@@ -91,3 +91,143 @@ SR-36 on a clean node; D-04 `pveum` items; PVE 8; `PVEAuditor` with `VM.GuestAge
 unusual ACL paths; HA-managed guests; unreferenced disks, backups, replication; disks removed
 after delete; an MCP client with elicitation shown to a person; the over-privileged token test
 (set `PVE_LIVE_OVERPRIV_*`).
+
+## M6 live check (T-162, 2026-12-13)
+
+Same lab (PVE 9.2, one node, 11 lab guests in pool `mcp-lab`, VMIDs 9100-9199), new tokens, roles
+as in `docs/PROXMOX_SETUP.md`. Code under test: `m6` at 57aefe2 (the later T-163 merge changes docs
+only). TLS verified against the cluster root CA; every config had `allowed_nodes` and
+`allowed_vmids = ["9100-9199"]`; `PVE_LIVE_ALLOW_DELETE` unset. The five check groups were driven
+with the Python MCP client against the server in process, recording every request (method, path,
+body, status; never headers). The existing live suite ran over stdio afterwards.
+
+### Verdicts
+
+| Group | Verdict | Findings |
+|---|---|---|
+| 1 Pools | **FAIL**: with `allowed_pools` set, every guest is refused (fail closed, no leak) | T162-1 |
+| 2 Suspend and resume | pass | T162-3, T162-9 |
+| 3 Stop a task | pass | T162-4, T162-5 |
+| 4 Five read tools | pass | T162-2 |
+| 5 UPID VMID extraction | pass for 7 of the 8 stoppable types; `qmsuspend` is never produced | T162-3 |
+
+### 1. Pools
+
+Real Proxmox, `allowed_pools = ["mcp-lab"]`, token with the documented roles. The
+`/cluster/resources?type=vm` rows carry **no `pool` field** for any of the three tokens (11 rows,
+0 with `pool`).
+
+| Call (guest in pool `mcp-lab`) | Requests | Result and audit record |
+|---|---|---|
+| `pve_get_vm_status`, `_config`, `_metrics` on 9101; `pve_get_container_status`, `_pending` on 9111; `pve_get_task_status` of a 9101 task; `pve_get_vm_status` 9199 (no such guest) | 1 (`cluster/resources`), 0 to the guest or task path | `target_not_allowed` |
+| `pve_start_vm` 9100, `pve_suspend_vm` 9101 | 1, 0 to the guest path | `target_not_allowed`; one `denied` record, no attempt record |
+| `pve_list_vms`, `pve_list_containers` (both forms), `pve_list_cluster_resources` `vm`, `pve_list_tasks`, `pve_list_storage_content` | 2 (list and pool snapshot) | empty, `total: 0` |
+| `pve_list_cluster_resources` `storage`, `node` | 1 | shown (pools do not apply) |
+| `pve_server_status` | 0 | `pools_restricted: true`, `pool_count: 1`, no name |
+
+No start-up warning says that the pool list will refuse everything.
+
+**Not testable live:** moving a guest between pools (no server tool can, and nothing else may
+change the node) and a second guest outside the pool (the token cannot see one). **Simulated, not
+a live result:** the same real rows with a `pool` value added on the client side. In-pool guest
+allowed (2 requests); out-of-pool, no-pool and unknown VMID refused (1 request); lists and
+`total` cut accordingly; moving 9101 out and 9102 in took effect on the next call in the same
+session; a guest leaving the pool between the check and the mutation was refused at the re-check
+(2 reads, no POST, one `denied` record, guest stayed stopped).
+
+### 2. Suspend and resume (VM 9101, lifecycle token)
+
+| Call | Requests | State and audit record |
+|---|---|---|
+| `pve_suspend_vm` (`wait`) | `POST .../status/suspend` body `todisk=0`, then task status | task `OK`; `qmpstatus` `paused`, `status` `running`, no lock; attempt and `success` with UPID (type `qmpause`) |
+| `pve_suspend_vm` again | same | task `OK`, stays paused (no-op) |
+| `pve_start_vm` while paused | POST and status | task error `VM 9101 already running`, stays paused |
+| `pve_resume_vm` | POST (empty body) and status | task `OK`, `running`, type `qmresume` |
+| `pve_resume_vm` on a running VM | same | task `OK` (no-op) |
+| both tools on stopped VM 9100 and on container VMID 9111 | 1 POST, HTTP 500 | `upstream_error`, `outcome_unknown`; `error` record; nothing changed |
+| `pve_suspend_vm` with `todisk=1` | 0 | `invalid_input`; `denied` |
+| both tools with the read token at tier `lifecycle` | 1 POST, HTTP 403 | `permission_denied`; `error` record |
+
+No container suspend or resume tool exists at any tier. Tool counts: 22 / 34 / 40.
+
+### 3. Stop a task
+
+| Call | Requests | Result |
+|---|---|---|
+| `pve_stop_task` of a running `qmshutdown` and `qmreboot` (VM without OS) | 1 `DELETE`, 200 (about 1 s) | task `error: received interrupt`, VM still running, no lock; audit attempt and `success` carry the UPID |
+| running `vzshutdown` (9111) | 1 `DELETE`, 200 (3 s) | task ends **`OK`**; the container ended **stopped** (T162-5) |
+| running `vzreboot` (9111) | 1 `DELETE`, 200 (4 s) | task ends `OK`; container running |
+| ended task (`qmshutdown`, `qmstart`, `vzstart`, `qmresume`) | 1 `DELETE`, 200 | `stop_requested: true` (no-op) |
+| foreign-node UPID (`node=pve`); node-level task; `qmpause`, `qmstop`, `vzstop`, `qmsnapshot`; `root@pam` task; VMID `09101`; VMID 100; foreign node in both arguments; extra `wait` | **0** each | `policy_denied`, `target_not_allowed` or `invalid_input`; one `denied` record each |
+| read tier | - | tool not registered |
+| during a waiting `pve_reboot_vm` of the same guest | 0 | refused (operation in progress); `denied` |
+| running task of the destructive token, lifecycle token | 0 | refused (own tasks only); `denied` |
+| same with the server's own-user pre-check switched off in process (lifecycle token, then read token) | 1 `DELETE`, **403** `Permission check failed (/nodes/pve, Sys.Modify)` | `permission_denied`; task kept running |
+
+**V-3 (IMP-002): yes.** A token without `Sys.Modify` stops its own task (200) and is refused (403)
+for another token's task. `qmstart`, `vzstart`, `qmresume` and `qmpause` end too quickly to be
+aborted in flight.
+
+### 4. Read tools under the read token
+
+No call in this group or in the suite run returned `upstream_invalid_data`: the models rejected no
+real field.
+
+- **Metrics** (VM 9101 and 9100, container 9111 and 9110, all five time frames, both `cf`):
+  1 request each, values unchanged for every returned point. Points returned by PVE: hour 60,
+  week 336, **day, month and year 1440** (T162-2). Dropped by the model (by design):
+  `memhost`, `pressurecpufull`, `pressurecpusome`, `pressureiofull`, `pressureiosome`,
+  `pressurememoryfull`, `pressurememorysome`. A stopped guest and empty slots give `null`.
+  `maxcpu`, `maxmem`, `maxdisk` come back as floats (`1.0`).
+- **Pending:** with `cores` and `memory` changed on running VM 9101 (destructive token,
+  `pve_update_vm_config`, then restored): raw rows `{key, value, pending}` with `pending` as a
+  number (`cores`) and a string (`memory`); the tool showed `current` 1 / 64 and `pending`
+  2 / 96, `pending_delete` empty, `other_pending_changes` 0. `meta`, `vmgenid`, `smbios1` and
+  `parent` were never shown; `description` only with `include_untrusted_text`. No delete marker
+  and no container pending change can be produced with the server's tools. The lab guests hold no
+  `cipassword`, `sshkeys`, `args` or `hookscript`, so secret redaction was **not** exercised live
+  (covered by the fake-PVE tests).
+- **Cluster resources:** `vm` 11 rows (only lab guests), `storage` 1, `node` 1; each 1 request.
+  Dropped: `vm` `id`, `type` (shown as `guest_type`), `netin`, `netout`, `diskread`, `diskwrite`,
+  `memhost`; `storage` `id`, `type`; `node` `id`, `type`, `cgroup-mode`. Out-of-allowlist node,
+  `type=sdn` and `timeframe=decade`: 0 requests.
+- Task status: the raw `tokenid` is dropped, so `user` shows without the token name (the UPID has
+  it).
+
+### 5. UPID VMID extraction
+
+500 task rows: every guest task has `id` equal to the VMID (no leading zeros) and the UPID's user
+field is the full token ID. Observed for `qmstart`, `qmshutdown`, `qmreboot`, `qmresume`,
+`vzstart`, `vzshutdown`, `vzreboot` (and `qmpause`, `qmstop`, `vzstop`, snapshot, rollback,
+create and destroy types). Node-level tasks have an empty or non-numeric `id`. **`qmsuspend` never
+appears:** a suspend with `todisk=0` is a `qmpause` task.
+
+### Findings (no product code changed)
+
+| ID | Sev | Observed | Reproduce / note |
+|---|---|---|---|
+| T162-1 | **High** | `allowed_pools` refuses every guest and empties every guest list at the documented privileges, without a start-up warning. Proxmox removes `pool` from a row unless the caller has `Pool.Audit` on `/pool/<pool>` (read in upstream `pve-manager` `PVE/API2/Cluster.pm`, current head). `PROXMOX_SETUP.md` ("needs no extra privilege", "`Pool.Audit` is optional... don't need it") and T-152 section 1.4 are wrong | read tier, `allowed_pools` = the guests' pool, `pve_get_vm_status`. Likely fix: grant `Pool.Audit` on the pool to user and token (SR-37 already accepts it) and warn or refuse at start without it. **That fix is untested**: it needs an ACL change by a person, then group 1 again |
+| T162-2 | Medium | `day`, `month` and `year` return 1440 points; the 500-point cap keeps the newest only: about 8 h of a day, 10 days of a month, 125 days of a year. `truncated: true` is set but no argument reaches the older points (T-152 R-8 assumed about 70 per frame) | `pve_get_vm_metrics`, `timeframe=day` |
+| T162-3 | Low | The suspend task type is `qmpause`, not `qmsuspend`: `pve_stop_task` refuses it, and its `qmsuspend` entry (hibernate) is never created by this server | suspend, then `pve_stop_task` with the returned UPID |
+| T162-4 | Low | `pve_list_tasks` does not list running tasks (Proxmox lists finished ones by default), so a hung task's UPID is known only from the result of the call that started it | start a reboot of 9101 with `wait=false`, list tasks for 9101 |
+| T162-5 | Low | Aborting `vzshutdown`/`vzreboot` interrupts only the waiting command: the task ends `OK` and the container can still shut down. `stop_requested: true` is also returned for an ended task | `pve_shutdown_container`, then `pve_stop_task` at once. Docs note |
+| T162-6 | Low (tests) | The live suite still expects 17 / 26 / 32 tools (3 failures; `READ_TOOLS`, `LIFECYCLE_TOOLS`, `DESTRUCTIVE_TOOLS` in `test_t1/t2/t3`). Its config tests also clear `description` of 9100, 9102 and 9110 and do not restore it, against its README | run the suite |
+| T162-7 | Info | Under `allowed_pools`, cluster-wide `pve_list_vms` / `pve_list_containers` and `pve_list_cluster_resources` `vm` read `cluster/resources` twice (T-152 P-6 says once) | request record of group 1 |
+| T162-8 | Info | On a running VM `pve_get_vm_config` shows the queued values as if current; `pve_get_vm_pending` `current` has the running ones. Worth a line in `TOOLS.md` | group 4, pending |
+| T162-9 | Info | Suspend or resume of a stopped VM (or a container VMID) is HTTP 500, reported as `outcome_unknown` although nothing happened. A config update while a task holds the guest lock is reported the same way (seen once, nothing applied) | group 2 |
+
+### Existing live suite on M6
+
+`tests/integration/live`, serial, delete tests off: **40 passed, 3 failed (T162-6), 7 skipped,
+1 xfailed (F-2), 9 min 12 s**.
+
+### Mutations and lab state
+
+Through the server's tools only, on lab guests only: power actions, suspend/resume, task stops,
+snapshot create, rollback and delete, and config updates (audit records kept by the tester; none
+for a delete succeeded). One tester error left a `qmreboot` of 9101 (no OS) running for about two
+minutes, which blocked its config lock; it was stopped with `pve_stop_task`.
+
+Final state: power states and snapshots as found; `description` of 9100, 9102 and 9110 restored.
+Residue that no tool can undo: 9100 now has explicit `sockets: 1` and `balloon: 64` (the
+defaults), and `vmgenid` of 9100 and 9102-9105 changed with the rollbacks.
