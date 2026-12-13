@@ -39,10 +39,10 @@ not repeat what you typed, because MCP clients keep the server's stderr in
 their logs. No option takes the token secret; see
 [The token secret](#the-token-secret).
 
-The operator command `doctor` is described below. `init`, `token import` and
-`print-client-config` are reserved but **not implemented yet**: each says so and
-exits with status 2. They remove `PROXMOX_MCP_TOKEN_SECRET` from their
-environment and do not use it.
+The operator commands `doctor` and `token import` are described below. `init`
+and `print-client-config` are reserved but **not implemented yet**: each says so
+and exits with status 2. Every command except `doctor` removes
+`PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it.
 
 ### `doctor`
 
@@ -141,6 +141,72 @@ The whole file is ignored, with a D-13 warning, if it is not a regular file (a
 symlink included), is not owned by you or root, is group- or world-writable, is
 larger than 64 KiB, is not valid TOML, or holds an unknown key or an invalid
 value.
+
+### `token import`
+
+```
+proxmox-mcp token import --name NAME [--from prompt|stdin|pveum-json]
+    [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL]
+    [--replace] [--allow-nonstandard-secret]
+```
+
+It stores a token secret that Proxmox VE has already issued. Nothing is sent to
+Proxmox. No option takes the secret itself.
+
+| Option | Meaning |
+|---|---|
+| `--name NAME` | Names the files: 1-64 ASCII letters, digits, `.`, `_`, `-`, starting with a letter or digit. |
+| `--from prompt` | Default. A hidden prompt on the terminal, asked twice. |
+| `--from stdin` | The secret alone, piped in (one trailing newline is ignored). |
+| `--from pveum-json` | The piped output of `pveum user token add ... --output-format json`. The token ID and expiry come from it. |
+| `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json`. |
+| `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
+| `--base-url URL` | Also write `<name>.toml`. |
+| `--replace` | Overwrite the files this run writes. |
+| `--allow-nonstandard-secret` | Accept a secret that is not 36 characters of `0-9`, `a-f` and `-`. |
+
+Files written, each with mode 0600:
+
+| File | Content |
+|---|---|
+| `token-<name>.secret` | The secret, without a newline. |
+| `<name>.intent` | The token ID, the secret's fingerprint and, from `pveum-json`, the expiry ([intent file](#the-intent-file)). |
+| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`. No allowlist and no `ca_bundle`: add them by hand. |
+
+For a `lifecycle` or `destructive` token, set `tier` and the allowlists in the
+config yourself; the server refuses a token that holds more than its tier.
+`--replace` writes the files afresh and merges nothing: with `--base-url` it
+drops what you added to the config, without `--base-url` it leaves the config
+alone.
+
+The directory is created with mode 0700. An existing one must be yours, mode
+0700 and free of symlinks in its path; the command never changes the mode of a
+directory it did not create. Only the last component is created, except that
+for the default directory a missing `~/.config` is created too. The file system
+must support hard links (without them a file is only written with `--replace`;
+the failure is reported as `cannot write`).
+
+Every target is checked before the first is written, and the secret is written
+first. If a later write fails or is interrupted, the command says which files
+were written. An interrupted write (Ctrl-C, SIGTERM, SIGHUP) removes its
+temporary file; after SIGKILL or a power cut a `.<file>.<hex>.tmp` file can
+stay behind, and the next write of that file removes it.
+
+With a pipe, the secret is consumed even if the command then refuses (for
+example because a file exists). If Proxmox has just created the token,
+regenerate or recreate it.
+
+| Status | Meaning |
+|---|---|
+| 0 | The files are written. |
+| 2 | Bad command line or option value; no secret was read. |
+| 3 | A file or the directory was refused or could not be written. |
+| 4 | The secret or the `pveum` JSON was rejected. |
+| 8 | A `root@pam` token. |
+| 70 | Internal error. |
+| 130 | Interrupted. |
+
+On success it prints the files, the fingerprint and the `doctor` command to run.
 
 ## Sources and precedence
 
