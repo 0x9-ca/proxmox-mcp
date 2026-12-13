@@ -36,6 +36,8 @@ from proxmox_mcp.cli.refusal import RefusedError
 __all__ = [
     "SecretDir",
     "chmod_would_harm",
+    "default_secret_dir",
+    "make_default_parent",
     "open_secret_dir",
     "secret_file_name",
     "validate_name",
@@ -191,6 +193,54 @@ def _open_dir(path: Path) -> int:
         raise RefusedError(f"cannot open or create secret directory {_shown(path)}") from None
 
 
+# ---------------------------------------------------------------- the default directory
+
+
+def default_secret_dir() -> Path:
+    """``.config/proxmox-mcp`` below the account's home; nothing is created.
+
+    The home comes from the password database, not ``$HOME``, and is resolved
+    once, so a home reached through a symlink (``/home`` to ``/var/home``) works.
+    """
+    home: Path | None = None
+    with suppress(KeyError, OSError, RuntimeError):
+        entry = pwd.getpwuid(os.geteuid()).pw_dir
+        if os.path.isabs(entry):  # noqa: PTH117 - "" would mean the current directory
+            home = Path(entry).resolve(strict=True)
+    if home is None:
+        raise RefusedError("this account has no usable home directory; give --dir")
+    return home / ".config" / "proxmox-mcp"
+
+
+def make_default_parent(directory: Path) -> None:
+    """Create ``.config`` (0700) for `default_secret_dir` if it is not there.
+
+    An existing one is never changed, and a symlink or a file in its place is
+    refused. Only for the default directory: ``--dir`` needs an existing parent.
+    """
+    parent = directory.parent
+    try:
+        home = os.open(parent.parent, _TRAVERSE)
+        try:
+            if os.fstat(home).st_uid != os.geteuid():
+                raise RefusedError("the home directory belongs to another user; give --dir")
+            if _make_private(home, parent.name):
+                fd = os.open(parent.name, _OPEN_DIR, dir_fd=home)
+                try:
+                    os.fchmod(fd, _DIR_MODE)
+                finally:
+                    os.close(fd)
+            elif not stat.S_ISDIR(os.stat(parent.name, dir_fd=home, follow_symlinks=False).st_mode):
+                raise RefusedError(
+                    f"{_shown(parent)} is a symlink or not a directory; give --dir with a "
+                    "directory of its own"
+                )
+        finally:
+            os.close(home)
+    except OSError:
+        raise RefusedError(f"cannot create {_shown(parent)}; give --dir") from None
+
+
 # ---------------------------------------------------------------- the writer
 
 
@@ -294,7 +344,8 @@ def open_secret_dir(path: Path) -> Iterator[SecretDir]:
     ``/tmp``, ``/var/tmp`` or the home directory itself, a parent that is
     world-writable without the sticky bit, a directory of another user, and an
     existing directory whose mode is not 0700 (the message gives the ``chmod``
-    line, except where `chmod_would_harm`). Only the last component is created.
+    line, except where `chmod_would_harm`). Only the last component is created
+    (see `make_default_parent` for the one exception).
     """
     fd = _open_dir(path)
     try:

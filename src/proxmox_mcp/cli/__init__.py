@@ -3,7 +3,8 @@
 ``proxmox-mcp doctor``, ``init``, ``token import`` and ``print-client-config``.
 `proxmox_mcp.__main__` imports this package only when the first argument is one
 of these commands; the server start-up path never does (SR-43). ``doctor``
-(`proxmox_mcp.cli.doctor`) runs offline checks; the other three are not
+(`proxmox_mcp.cli.doctor`) runs offline checks and ``token import``
+(`proxmox_mcp.cli.token_import`) stores a token secret; the other two are not
 implemented yet, say so on stderr and exit with the usage status.
 
 No command takes a secret as an argument. The token secret variable is removed
@@ -30,7 +31,7 @@ from types import FrameType
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.auth import SECRET_ENV_VAR
-from proxmox_mcp.cli import doctor
+from proxmox_mcp.cli import doctor, token_import
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX
 from proxmox_mcp.errors import to_client_error
 from proxmox_mcp.server import (
@@ -68,7 +69,11 @@ def _signals_interrupt() -> Iterator[None]:
 
 
 def _say(text: str) -> None:
-    """One server-authored line on stderr. Never pass it anything the operator typed."""
+    """One server-authored line on stderr.
+
+    Never pass it anything the operator typed, except a path or name that has
+    passed its rules and holds no secret.
+    """
     sys.stderr.write(f"proxmox-mcp: {text}\n")
 
 
@@ -99,7 +104,11 @@ def _parser() -> StderrArgumentParser:
     check.set_defaults(command=check.prog)
     command(commands, "init")
     token = commands.add_parser("token")
-    command(token.add_subparsers(required=True, metavar="ACTION"), "import")
+    importer = token.add_subparsers(required=True, metavar="ACTION").add_parser(
+        "import", description=token_import.DESCRIPTION
+    )
+    token_import.add_arguments(importer)
+    importer.set_defaults(command=importer.prog)
     command(commands, "print-client-config")
     return parser
 
@@ -119,6 +128,8 @@ def _run(argv: Sequence[str], env_secret: str | None) -> int:
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.USAGE
     if args.command == "proxmox-mcp doctor":
         return _doctor(args, env_secret)
+    if args.command == "proxmox-mcp token import":
+        return token_import.run(args, _say)
     _say(f"'{args.command}' is not implemented yet")
     return ExitCode.USAGE
 
