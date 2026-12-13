@@ -112,3 +112,14 @@ Open impediments carried in: IMP-003.
 6. Is "not tested on PVE 8" acceptable for V-1 if no PVE 8 node is available?
 7. Keep `--allow-nonstandard-secret` (design 4.2) in scope?
 8. Who confirms T-200's acceptance criteria, and do the carried items get points?
+
+## RA-07 answers (2026-12-13, run by the user on the lab node, PVE 9.2)
+
+- **V-1 answered (PVE 9 only):** the JSON has `full-tokenid`, `value` and `info` with `expire` and
+  `privsep`; both `info` values are **strings** (epoch seconds, `"1"`). T-197 parses them as such.
+- **V-6 answered:** the node's root CA verifies the served certificate; its SAN covers the node's
+  address and names. No custom `pveproxy-ssl.pem` was reported.
+- **V-4 partly answered:** with `BatchMode=yes` root ssh from the workstation is refused
+  (`publickey,password`), so no key is installed. Ruling (PO): the printed transfer command must
+  work with a password prompt, so it does not set `BatchMode=yes`; a restricted key is documented
+  as optional. The `-T` no-terminal check over a password login is still to be confirmed.
