@@ -92,3 +92,7 @@ The PO rates a sprint's deliveries together, not one by one. Meets baseline is
 the default. Exceeds is allowed for at most 15 % of the sprint's ratings. Below
 needs a written note of the fix expected. Ratings go to `docs/team/PERFORMANCE.md`;
 the SM only records the outcome in `review.md`.
+
+## Diaries
+
+Agents keep personal diaries in the separate `agent-diaries` repo; it is outside the project record and never contains project secrets.
