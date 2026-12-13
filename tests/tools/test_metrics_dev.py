@@ -5,6 +5,7 @@ T-152 sections R-1, R-2, R-7 and the read-tool mutation list of 6.2 (lines 1, 2 
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 import pytest
@@ -207,40 +208,83 @@ async def test_metrics_cap_is_500_and_total_is_exact(
     assert (out["total"], out["truncated"]) == (count, truncated)
 
 
-@BY_TOOL
-async def test_metrics_5000_points_cut_to_the_newest_500_oldest_first(
-    harness: HarnessFactory, fake_pve: FakePVE, tool: str, kind: str, vmid: int
-) -> None:
-    points = _points(5000)
+async def _times(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tool: str,
+    kind: str,
+    vmid: int,
+    points: list[dict[str, Any]],
+    **settings: Any,
+) -> tuple[list[int], int, bool]:
+    """The returned times, as seconds after the series start, with total and truncated."""
     fake_pve.set_json("GET", f"/nodes/pve1/{kind}/{vmid}/rrddata", points)
-    h = harness(max_list_items=10000)
+    h = harness(**settings)
     out = h.ok(await h.call(tool, _args(vmid)))
-    times = [p["time"] for p in out["points"]]
-    assert times == [p["time"] for p in points[-500:]]
-    assert times == sorted(times)
-    assert (out["total"], out["truncated"]) == (5000, True)
+    times = [p["time"] - 1_700_000_000 for p in out["points"]]
+    return times, out["total"], out["truncated"]
 
 
 @BY_TOOL
-async def test_metrics_unsorted_answer_is_sorted_before_the_newest_are_kept(
+@pytest.mark.parametrize(("count", "steps"), [(501, {1, 2}), (1440, {2, 3}), (5000, {10, 11})])
+async def test_metrics_over_the_cap_are_thinned_over_the_whole_series(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tool: str,
+    kind: str,
+    vmid: int,
+    count: int,
+    steps: set[int],
+) -> None:
+    """T162-2: 500 points from the first to the newest, evenly spaced, not the newest 500."""
+    times, total, truncated = await _times(
+        harness, fake_pve, tool, kind, vmid, _points(count), max_list_items=10000
+    )
+    assert len(times) == 500
+    assert (times[0], times[-1]) == (0, count - 1)
+    gaps = {later - earlier for earlier, later in itertools.pairwise(times)}
+    assert gaps <= steps  # strictly increasing, and no two gaps differ by more than one
+    assert (total, truncated) == (count, True)
+
+
+@BY_TOOL
+@pytest.mark.parametrize("count", [0, 1, 499, 500])
+async def test_metrics_within_the_cap_are_all_returned(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, kind: str, vmid: int, count: int
+) -> None:
+    times, total, truncated = await _times(harness, fake_pve, tool, kind, vmid, _points(count))
+    assert times == list(range(count))
+    assert (total, truncated) == (count, False)
+
+
+@BY_TOOL
+async def test_metrics_unsorted_answer_is_sorted_before_it_is_thinned(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str, kind: str, vmid: int
 ) -> None:
     points = list(reversed(_points(600)))
-    fake_pve.set_json("GET", f"/nodes/pve1/{kind}/{vmid}/rrddata", points)
-    h = harness()
-    out = h.ok(await h.call(tool, _args(vmid)))
-    assert [p["time"] for p in out["points"]] == [1_700_000_000 + i for i in range(100, 600)]
+    times, _total, _truncated = await _times(harness, fake_pve, tool, kind, vmid, points)
+    assert times == sorted(times)
+    assert (len(times), times[0], times[-1]) == (500, 0, 599)
 
 
 @BY_TOOL
+@pytest.mark.parametrize(
+    ("cap", "expected"), [(1, [69]), (2, [0, 69]), (5, [0, 17, 34, 51, 69])], ids=str
+)
 async def test_metrics_operator_list_cap_below_500_applies(
-    harness: HarnessFactory, fake_pve: FakePVE, tool: str, kind: str, vmid: int
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tool: str,
+    kind: str,
+    vmid: int,
+    cap: int,
+    expected: list[int],
 ) -> None:
-    h = harness(max_list_items=5)
-    out = h.ok(await h.call(tool, _args(vmid)))
-    assert len(out["points"]) == 5
-    assert (out["total"], out["truncated"]) == (70, True)
-    assert out["points"][-1]["time"] == 1_700_000_000 + 60 * 69
+    times, total, truncated = await _times(
+        harness, fake_pve, tool, kind, vmid, _points(70), max_list_items=cap
+    )
+    assert times == expected
+    assert (total, truncated) == (70, True)
 
 
 @BY_TOOL

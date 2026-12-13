@@ -371,7 +371,8 @@ def _storage_row(record: Mapping[str, object]) -> dict[str, object]:
     description=(
         "List guests, storages or nodes from the Proxmox cluster resources, one kind per call "
         "(type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools "
-        "permitted by the server's allowlists are returned. At most 500 entries."
+        "permitted by the server's allowlists are returned. The number of entries is capped by "
+        "the server's list limit (500 by default)."
     ),
     read_only=True,
     destructive=False,

@@ -8,7 +8,8 @@
 * ``pve_get_vm_config``: an explicit allowlist of configuration fields.
 * ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
   restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
-* ``pve_get_vm_metrics`` (T-157): the numeric rrddata series of one VM, newest 500 points.
+* ``pve_get_vm_metrics`` (T-157): the numeric rrddata series of one VM, at most 500 points,
+  thinned evenly over the whole time frame.
 * ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
   restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
 
@@ -465,7 +466,7 @@ async def get_vm_config(env: ToolEnv, node: NodeName, vmid: VMID) -> VmConfigOut
 # ---------------------------------------------------------------- metrics, T-157
 
 METRICS_MAX_POINTS: Final = 500
-"""At most this many points are returned, the newest ones (T-152 R-2, SR-29)."""
+"""At most this many points are returned, a sample of the whole series (SR-29, T-162)."""
 _SERIES: Final = (
     "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "diskread", "diskwrite", "netin", "netout",
 )  # fmt: skip
@@ -507,6 +508,20 @@ def _number(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _thin[Row](rows: list[Row], limit: int) -> list[Row]:
+    """At most *limit* (>= 1) rows, evenly spaced, with the first and the newest (T-162).
+
+    Every kept row is one Proxmox sent: no averaging and no buckets. With room for one
+    row only, it is the newest.
+    """
+    count = len(rows)
+    if count <= limit:
+        return rows
+    if limit == 1:
+        return rows[-1:]
+    return [rows[(j * (count - 1)) // (limit - 1)] for j in range(limit)]
+
+
 def metrics_output(
     data: object,
     *,
@@ -516,7 +531,11 @@ def metrics_output(
     cf: Literal["AVERAGE", "MAX"],
     settings: Settings,
 ) -> MetricsOutput:
-    """Shape an rrddata answer: allowlisted numeric series, oldest first, newest 500 kept."""
+    """Shape an rrddata answer: allowlisted numeric series, oldest first.
+
+    Every record is validated; a series over the cap is then thinned over its whole time
+    frame (`_thin`). ``total`` is the number of points Proxmox sent.
+    """
     records = upstream_records(data)
     rows: list[dict[str, object]] = []
     for record in records:
@@ -533,8 +552,7 @@ def metrics_output(
             row[name] = value
         rows.append(row)
     rows.sort(key=lambda r: int(str(r["time"])))
-    limit = min(METRICS_MAX_POINTS, settings.max_list_items)
-    kept = rows[-limit:] if limit else []
+    kept = _thin(rows, min(METRICS_MAX_POINTS, settings.max_list_items))
     return MetricsOutput(
         target=MetricsTarget(node=str(node), vmid=int(vmid)),
         timeframe=timeframe,
@@ -550,8 +568,9 @@ def metrics_output(
     tier=Tier.READ,
     description=(
         "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the "
-        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers "
-        "only."
+        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the "
+        "time frame holds more, an evenly spaced sample across all of it is returned, so short "
+        "peaks can be missed. Numbers only."
     ),
     read_only=True,
     destructive=False,
@@ -653,8 +672,10 @@ def pending_parts(
     "pve_get_vm_pending",
     tier=Tier.READ,
     description=(
-        "Get the settings of one QEMU virtual machine that have a change waiting for a restart, "
-        "with the current and the pending value. Only fields the configuration tool shows are "
+        "Get the settings of one QEMU virtual machine and the changes waiting for a restart: "
+        "current holds every shown setting with its current value, pending only those with a "
+        "waiting value, and pending_delete the names queued for removal. "
+        "Only fields the configuration tool shows are "
         "returned; credentials, SSH keys, hook scripts and raw arguments are never "
         "returned. The description is returned only when free-text output is enabled."
     ),

@@ -504,6 +504,12 @@ def test_e2_snapshot_create_values() -> None:
         (EndpointId.TASK_LIST, {"node": "pve1"}, {"vmid": 99}, False),
         (EndpointId.TASK_LIST, {"node": "pve1"}, {"start": -1}, False),
         (EndpointId.TASK_LIST, {"node": "pve1"}, {"errors": "yes"}, False),
+        (EndpointId.TASK_LIST, {"node": "pve1"}, {"source": "all"}, True),
+        (EndpointId.TASK_LIST, {"node": "pve1"}, {"source": "active"}, False),
+        (EndpointId.TASK_LIST, {"node": "pve1"}, {"source": "archive"}, False),
+        (EndpointId.TASK_LIST, {"node": "pve1"}, {"source": "ALL"}, False),
+        (EndpointId.TASK_LIST, {"node": "pve1"}, {"source": ""}, False),
+        (EndpointId.TASK_LIST, {"node": "pve1"}, {"source": True}, False),
         (
             EndpointId.STORAGE_CONTENT,
             {"node": "pve1", "storage": "local"},

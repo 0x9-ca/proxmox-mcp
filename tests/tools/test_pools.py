@@ -708,6 +708,19 @@ async def test_task_list_keeps_only_tasks_of_pool_guests(
     assert reads(fake_pve) == 1  # target check and row filter share one read
 
 
+async def test_running_tasks_are_cut_by_pool_too(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    pooled(fake_pve)
+    kept = fake_pve.add_task("pve1", "qmreboot", "101", polls_until_done=10**6).upid
+    fake_pve.add_task("pve1", "qmreboot", "102", polls_until_done=10**6)  # guest in "dev"
+    h = harness(allowed_pools=["prod"])
+    out = h.ok(await h.call("pve_list_tasks", {"node": "pve1"}))
+    assert [t["upid"] for t in out["tasks"] if t["status"] == "running"] == [kept]
+    assert "102" not in [t["id"] for t in out["tasks"]]
+    assert out["total"] == len(out["tasks"])
+
+
 async def test_a_task_of_a_guest_that_moved_node_is_still_listed(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
