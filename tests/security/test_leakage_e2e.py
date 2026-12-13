@@ -87,6 +87,15 @@ def _read_calls(upids: list[str]) -> dict[str, dict[str, Any]]:
 
 _DELETES = ("pve_delete_vm", "pve_delete_container")
 
+# `pve_list_cluster_resources` is one tool in the table above (type vm); its other two kinds
+# read other rows of the same route. They run in the two phases where data decides the answer
+# (every call fine, and every string hostile), not in the failure phases, where the kind makes
+# no difference and every tool must be called the same number of times (T-159 F-3).
+_OTHER_KINDS = (
+    ("pve_list_cluster_resources", {"type": "storage"}),
+    ("pve_list_cluster_resources", {"type": "node"}),
+)
+
 
 def _all_calls(upids: list[str], *, wait: bool) -> dict[str, dict[str, Any]]:
     calls = _read_calls(upids)
@@ -315,6 +324,8 @@ async def _phase_ok(run: Run, *, wait: bool) -> None:
     for tool, args in _all_calls(upids, wait=wait).items():
         await _prepare(run, tool, args)
         await run.call("ok", tool, args)
+    for tool, args in _OTHER_KINDS:
+        await run.call("ok", tool, args)
     # Every tool answered, and none of them was refused for a reason of ours.
     assert {t for _, t, _ in run.results} == set(TOOLS)
 
@@ -388,6 +399,8 @@ async def _phase_poison(run: Run, c: Canaries) -> None:
         try:
             for tool, args in _all_calls(run.upids, wait=True).items():
                 await _prepare(run, tool, args)
+                await run.call(f"poison-{name}", tool, args)
+            for tool, args in _OTHER_KINDS:
                 await run.call(f"poison-{name}", tool, args)
         finally:
             run.poisoner.values = run.poisoner.keys = None

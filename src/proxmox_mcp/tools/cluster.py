@@ -34,7 +34,7 @@ from proxmox_mcp.output import (
     ToolOutput,
     UntrustedRecord,
 )
-from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
 from proxmox_mcp.tools._support import (
     RecordPage,
     api_client,
@@ -404,8 +404,16 @@ async def list_cluster_resources(
             guests=await pool_snapshot(env),
         )
     elif type == "storage":
+        # The node allowlist first, then the storage id of the rows that remain: a malformed
+        # row on a node outside the allowlist is dropped, it does not fail the call (it must
+        # not make the answer depend on data outside the scope; T-159 F-1').
+        in_scope = filter_by_allowlist(
+            [r for r in records if r.get("type") == "storage"],
+            env.settings,
+            node_of=lambda r: r.get("node"),
+        )
         page = build_page(
-            [_storage_row(r) for r in records if r.get("type") == "storage"],
+            [_storage_row(r) for r in in_scope],
             StorageResource,
             env.settings,
             node_key="node",

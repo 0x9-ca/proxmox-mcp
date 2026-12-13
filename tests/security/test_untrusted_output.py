@@ -505,6 +505,47 @@ SCENARIOS["pve_delete_snapshot"] = _destructive(
 # --------------------------------------------------------------------------- helpers
 
 
+def _resource_storage(ps: Sequence[Plant]) -> Any:
+    return [
+        _x(
+            {
+                "type": "storage",
+                "id": f"{LEAK}/{p.short}",
+                "storage": "local",
+                "node": NODE,
+                "status": p.short,
+                "plugintype": p.short,
+                "content": p.short,
+                "shared": 1,
+                "disk": 1,
+                "maxdisk": 9,
+            }
+        )
+        for p in ps
+    ]
+
+
+def _resource_node(ps: Sequence[Plant]) -> Any:
+    return [
+        _x({"type": "node", "id": f"{LEAK}/{p.short}", "node": NODE, "status": p.short,
+            "level": p.short, "cpu": 0.5, "maxcpu": 4})
+        for p in ps
+    ]  # fmt: skip
+
+
+EXTRA_KINDS: dict[str, Scenario] = {
+    # `pve_list_cluster_resources` has one scenario above (type vm); its other two kinds read
+    # other rows of the same route and are swept here (T-159 F-3).
+    "pve_list_cluster_resources[storage]": Scenario(
+        {"type": "storage"}, "/cluster/resources", _resource_storage, out_key="resources"
+    ),
+    "pve_list_cluster_resources[node]": Scenario(
+        {"type": "node"}, "/cluster/resources", _resource_node, out_key="resources"
+    ),
+}
+EXTRA_TOOL = "pve_list_cluster_resources"
+
+
 def _plant(fake: FakePVE, sc: Scenario, plants: Sequence[Plant]) -> None:
     fake.clear_injections()  # the first matching injection wins, so never stack them
     if sc.path is not None:
@@ -618,10 +659,12 @@ async def _run(
     fake: FakePVE,
     tool: str,
     groups: Sequence[Sequence[Plant]],
+    *,
+    scenario: Scenario | None = None,
     **settings: Any,
 ) -> list[tuple[Sequence[Plant], CallToolResult]]:
     """Call *tool* once per group of plants, over one MCP session (it is the slow part)."""
-    sc = SCENARIOS[tool]
+    sc = scenario or SCENARIOS[tool]
     settings = {**sc.settings, **settings}
     out: list[tuple[Sequence[Plant], CallToolResult]] = []
     if sc.harness_kw is not None:  # the plant is a server setting: one server per plant
@@ -717,6 +760,39 @@ async def test_tools_without_free_text_never_emit_untrusted_text(
     assert UNTRUSTED_KEY not in set(_keys(result.structured_content))
 
 
+@pytest.mark.parametrize("variant", sorted(EXTRA_KINDS))
+@pytest.mark.parametrize("free_text", [False, True], ids=["free-text-off", "free-text-on"])
+async def test_the_other_kinds_of_cluster_resources_hold_the_same_invariants(
+    harness: HarnessFactory, fake_pve: FakePVE, variant: str, free_text: bool
+) -> None:
+    sc = EXTRA_KINDS[variant]
+    problems: list[str] = []
+    for _, result in await _run(
+        harness,
+        fake_pve,
+        EXTRA_TOOL,
+        _groups(sc),
+        scenario=sc,
+        include_untrusted_text=free_text,
+    ):
+        problems += _invariants(result, include_text=free_text)
+        assert UNTRUSTED_KEY not in set(_keys(result.structured_content))  # no free text here
+    assert not problems, problems[:10]
+
+
+@pytest.mark.parametrize("variant", sorted(EXTRA_KINDS))
+async def test_the_other_kinds_of_cluster_resources_are_capped_and_flagged(
+    harness: HarnessFactory, fake_pve: FakePVE, variant: str
+) -> None:
+    sc = EXTRA_KINDS[variant]
+    hn = harness(include_untrusted_text=True, max_list_items=5)
+    _plant(fake_pve, sc, PLANTS[:12])
+    out = hn.ok(await hn.call(EXTRA_TOOL, sc.args))
+    assert len(out["resources"]) == 5
+    assert out["truncated"] is True
+    assert out["total"] > 5
+
+
 # --------------------------------------------------------------------------- SR-29
 
 
@@ -787,6 +863,27 @@ POISONS = [
     _poison("pve_list_vms", "vmid", "vmid", _guest_rows("qemu")),
     _poison("pve_list_cluster_resources", "node", "node", _guest_rows("qemu")),
     _poison("pve_list_cluster_resources", "vmid", "vmid", _guest_rows("qemu")),
+    Poison(
+        EXTRA_TOOL,
+        "storage",
+        "storage",
+        lambda bad: _poison_rows(_resource_storage, lambda row: {**row, "storage": bad}),
+        {"type": "storage"},
+    ),
+    Poison(
+        EXTRA_TOOL,
+        "node",
+        "node",
+        lambda bad: _poison_rows(_resource_storage, lambda row: {**row, "node": bad}),
+        {"type": "storage"},
+    ),
+    Poison(
+        EXTRA_TOOL,
+        "node",
+        "node",
+        lambda bad: _poison_rows(_resource_node, lambda row: {**row, "node": bad}),
+        {"type": "node"},
+    ),
     _poison("pve_list_containers", "node", "node", _guest_rows("lxc")),
     _poison("pve_list_containers", "vmid", "vmid", _guest_rows("lxc")),
     _poison("pve_list_snapshots", "name", "snapshot", _snapshots),
@@ -811,7 +908,11 @@ def _fragments(value: Any) -> list[str]:
     return out
 
 
-@pytest.mark.parametrize("poison", POISONS, ids=lambda p: f"{p.tool}.{p.key}")
+@pytest.mark.parametrize(
+    "poison",
+    POISONS,
+    ids=lambda p: f"{p.tool}.{p.key}" + (f"[{p.args['type']}]" if p.tool == EXTRA_TOOL else ""),
+)
 async def test_invalid_upstream_identifier_fails_closed_without_follow_up(
     harness: HarnessFactory, fake_pve: FakePVE, poison: Poison
 ) -> None:
