@@ -137,7 +137,7 @@ def test_load_from_file_redacts_secret_in_later_logs(
 # ---------------------------------------------------------------- secret hygiene (SR-20)
 
 
-# ---------------------------------------------------------------- fingerprint (SR-46)
+# ---------------------------------------------------------------- secret_fingerprint, SR-46
 
 
 def test_secret_fingerprint_is_the_documented_32_bits() -> None:

@@ -192,9 +192,7 @@ def test_the_server_may_not_import_the_command_line(tree: Path, module: str, cod
     (tree / "src" / "proxmox_mcp" / module).write_text(code, encoding="utf-8")
     result = _run(tree)
     assert result.returncode == 1
-    assert any(
-        line.startswith("SR-43:") for line in result.stderr.splitlines()
-    ), result.stderr
+    assert any(line.startswith("SR-43:") for line in result.stderr.splitlines()), result.stderr
     assert f"proxmox_mcp/{module}:" in result.stderr
 
 
@@ -202,7 +200,7 @@ def test_the_server_may_not_import_the_command_line(tree: Path, module: str, cod
     ("module", "code"),
     [
         ("cli/zz_ok.py", "from proxmox_mcp.cli.emit import emit\n"),
-        ("zz_ok.py", "from proxmox_mcp.client import ProxmoxClient\nfrom proxmox_mcp import client\n"),
+        ("zz_ok.py", "from proxmox_mcp import client\nfrom proxmox_mcp.client import X\n"),
     ],
 )
 def test_allowed_command_line_imports(tree: Path, module: str, code: str) -> None:

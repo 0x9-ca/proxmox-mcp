@@ -113,9 +113,7 @@ def test_check_agrees_with_the_server_and_creates_nothing(
     assert (actual is None) == (case in (_absent, _good))
 
 
-def test_check_refuses_another_users_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_check_refuses_another_users_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = _good(tmp_path)
     uid = os.geteuid()
     monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
