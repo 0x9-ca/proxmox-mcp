@@ -3,8 +3,10 @@
 The corpus is the one the server's own tests use: the config cases of
 ``test_config.py`` and the secret-file cases of ``test_auth.py``, plus the
 cases of the client and audit steps. Each is run through `server.main`
-(FakePVE behind the client, the stdio loop replaced) and through ``doctor``;
-the exit status must be the same, and a refusal must carry the server's words.
+(FakePVE behind the client, the stdio loop replaced) and through ``doctor``,
+offline and ``--online`` (T-194); the exit status must be the same, and a
+refusal must carry the server's words. Cases where Proxmox decides are
+compared with ``--online`` only: offline, ``doctor`` cannot know.
 """
 
 from __future__ import annotations
@@ -12,16 +14,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from tests.fakes.canary import SecretCanary
 from tests.fakes.fastbuild import fast_build
-from tests.fakes.pve import FakePVE
+from tests.fakes.pve import FakePVE, Json, Raise, Status, Timeout, unauthorized
 from tests.unit import test_auth as auth_tests
 from tests.unit import test_config as config_tests
 from tests.unit.test_cli_doctor_dev import make_cert
@@ -45,6 +49,7 @@ class Case:
     mode: int = 0o600
     prepare: Callable[[Path, str], None] | None = None
     argv: tuple[str, ...] | None = None  # None: --config <the file>, if there is one
+    upstream: Callable[[FakePVE], None] | None = None  # what Proxmox does differently
 
 
 def _values(test: Any) -> list[Any]:
@@ -240,7 +245,54 @@ def _later_step_corpus() -> Iterator[Case]:
     yield Case("audit-and-secret", with_audit, env_secret="short", prepare=link)  # noqa: S106
 
 
-CORPUS = [*_config_corpus(), *_secret_corpus(), *_later_step_corpus()]
+def _upstream_corpus() -> Iterator[Case]:
+    """Steps 6 and 7: what only Proxmox can decide."""
+    base = config_tests.BASE
+
+    def fault(behaviour: Any, path: str) -> Callable[[FakePVE], None]:
+        def change(fake: FakePVE) -> None:
+            fake.inject(behaviour, path=path)
+
+        return change
+
+    def acl(permissions: dict[str, dict[str, int]]) -> Callable[[FakePVE], None]:
+        def change(fake: FakePVE) -> None:
+            fake.state.permissions = permissions
+
+        return change
+
+    tls_error = httpx2.ConnectError("handshake")
+    tls_error.__cause__ = ssl.SSLCertVerificationError("bad certificate")
+    for label, behaviour, path in (
+        ("connect", Raise(httpx2.ConnectError("refused")), "/version"),
+        ("timeout", Timeout("connect"), "/version"),
+        ("tls", Raise(tls_error), "/version"),
+        ("redirect-like", Status(302, "Found"), "/version"),
+        ("500", Status(500, "internal"), "/version"),
+        ("bad-version", Json([]), "/version"),
+        ("401", unauthorized(), "/version"),
+        ("403", Status(403, "Permission check failed"), "/version"),
+        ("401-permissions", unauthorized(), "/access/permissions"),
+        ("403-permissions", Status(403, "no"), "/access/permissions"),
+        ("500-permissions", Status(500, "internal"), "/access/permissions"),
+        ("timeout-permissions", Timeout("read"), "/access/permissions"),
+        ("tls-permissions", Raise(tls_error), "/access/permissions"),
+        ("bad-permissions", Json({"/": "x"}), "/access/permissions"),
+        ("500-guests", Status(500, "internal"), "/cluster/resources"),
+    ):
+        yield Case(f"upstream-{label}", base, upstream=fault(behaviour, path))
+
+    above = acl({"/vms": {"VM.Audit": 1, "VM.PowerMgmt": 1}})
+    yield Case("upstream-above-tier", base, upstream=above)
+    override = base + "allow_overprivileged_token = true\n"
+    yield Case("upstream-above-tier-override", override, upstream=above)
+    yield Case("upstream-sys-audit-on-root", base, upstream=acl({"/": {"Sys.Audit": 1}}))
+    yield Case("upstream-no-permissions", base, upstream=acl({}))
+    pools = base + 'allowed_pools = ["mcp-lab"]\n'
+    yield Case("upstream-pool-audit-missing", pools, upstream=acl({"/vms": {"VM.Audit": 1}}))
+
+
+CORPUS = [*_config_corpus(), *_secret_corpus(), *_later_step_corpus(), *_upstream_corpus()]
 
 # One case per start-up status, pinned so that the corpus cannot drift into one outcome.
 PINNED = {
@@ -252,6 +304,12 @@ PINNED = {
     "audit-and-secret": ExitCode.SECRET,
     "ca-junk": ExitCode.TLS,
     "root-from-env": ExitCode.TOKEN_REFUSED,
+    "upstream-connect": ExitCode.UNREACHABLE,
+    "upstream-401": ExitCode.AUTH,
+    "upstream-tls": ExitCode.TLS,
+    "upstream-above-tier": ExitCode.TOKEN_REFUSED,
+    "upstream-above-tier-override": ExitCode.OK,
+    "upstream-500-guests": ExitCode.OK,
 }
 
 _REFUSAL = re.compile(r"proxmox-mcp: startup failed \([a-z]+\): (.*) \[code=\S+, correlation_id=")
@@ -321,18 +379,33 @@ def test_doctor_exits_as_the_server_would(
         out, err = capfd.readouterr()
         return code, out, err
 
+    if case.upstream is not None:
+        case.upstream(server_fake)
     with fast_build():
-        doctor_code, report, _ = run("doctor", "--json")
+        offline_code, offline, _ = run("doctor", "--json")
+        server_fake.assert_no_requests()
+        online_code, online, _ = run("doctor", "--online", "--json")
+        asked = {(r.method, r.path) for r in server_fake.requests}
         server_code, _, log = run()
 
-    assert doctor_code == server_code, f"server: {log}\ndoctor: {report}"
+    assert asked <= {
+        ("GET", "/version"),
+        ("GET", "/access/permissions"),
+        ("GET", "/cluster/resources"),
+    }
+    reports = [(online_code, online)]
+    if case.upstream is None:
+        reports.append((offline_code, offline))
     assert server_code == PINNED.get(case.label, server_code), log
     refusal = _REFUSAL.search(log)
     assert (refusal is None) == (server_code in (ExitCode.OK, ExitCode.USAGE))
-    if refusal is not None:
-        failures = [c["message"] for c in json.loads(report)["checks"] if c["severity"] == "fail"]
-        assert failures, report
-        assert failures[0].startswith(refusal.group(1)), (refusal.group(1), failures[0])
+    for doctor_code, report in reports:
+        assert doctor_code == server_code, f"server: {log}\ndoctor: {report}"
+        if refusal is not None:
+            checks = json.loads(report)["checks"]
+            failures = [c["message"] for c in checks if c["severity"] == "fail"]
+            assert failures, report
+            assert failures[0].startswith(refusal.group(1)), (refusal.group(1), failures[0])
 
 
 def test_the_corpus_reaches_every_start_up_status() -> None:
@@ -345,5 +418,7 @@ def test_the_corpus_reaches_every_start_up_status() -> None:
         ExitCode.CONFIG,
         ExitCode.SECRET,
         ExitCode.TLS,
+        ExitCode.UNREACHABLE,
+        ExitCode.AUTH,
         ExitCode.TOKEN_REFUSED,
     }
