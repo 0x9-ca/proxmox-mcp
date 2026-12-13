@@ -12,7 +12,7 @@ from pathlib import Path
 from tests.integration.live import _support as sup
 from tests.integration.live._support import CT, VM, err, err_code
 
-LIFECYCLE_TOOLS = 26
+LIFECYCLE_TOOLS = 34
 TMP_SNAP = "livetmp"
 LONG_TMP_SNAP = ("livetmp-" + "0123456789abcdefghijklmnopqrstuvwxyz")[:40]
 

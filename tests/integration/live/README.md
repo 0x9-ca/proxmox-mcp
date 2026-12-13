@@ -44,7 +44,7 @@ PROXMOX_MCP_LIVE=1 PVE_LIVE_BASE_URL=... uv run pytest tests/integration/live -n
 | Module | Covers |
 |---|---|
 | `test_t0_preflight.py` | the lab matches the README; a failure stops everything else |
-| `test_t1_read.py` | read tier: all 17 tools, allowlists, shapes; `/cluster/status` privilege (F-1), storage content (F-2) |
+| `test_t1_read.py` | read tier: all 22 tools, allowlists, shapes; `/cluster/status` privilege (F-1), storage content (F-2) |
 | `test_t2_lifecycle.py` | lifecycle tier: power tools on VM and LXC, shutdown without an OS, stop during shutdown, snapshots (40-character name), audit log, read token refused (SR-35) |
 | `test_t3_destructive.py` | destructive tier: rollback (RAM state, plain, LXC `start=0`), snapshot delete, confirmation (approve, decline, no elicitation, wrong echo), every config key, digests, running and protected guests |
 | `test_t4_checklist.py` | `HTTPS_PROXY` ignored (SR-26), start-up privilege check (SR-37), lower-tier tokens get 403 (SR-35), lifecycle token and snapshots (D-01.3), protected rollback (S-2); with `PVE_LIVE_ALLOW_DELETE=1`: Proxmox refuses DELETE of running and protected guests |
