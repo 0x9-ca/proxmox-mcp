@@ -14,7 +14,8 @@
 #   SR-05  SafePath( and SafePath._TOKEN appear only in validation.py (V-2)
 #   SR-34  no print(, sys.stdout writes or handlers on stdout in src/ (stdout is
 #          the MCP transport); comparing a stream against sys.stdout is allowed.
-#          SR-43: cli/emit.py alone may call sys.stdout.write (operator command line)
+#          SR-43: cli/emit.py alone may call sys.stdout.write (operator command line), and
+#          no other form; proxmox_mcp.cli is imported only by cli/ and __main__.py
 #   D-03   no httpx / httpcore / respx imports (httpx2 is the only HTTP stack)
 #   SEC-CODING 4  no eval / exec / pickle / marshal / yaml.load / shell=True /
 #          dynamic imports in src/
@@ -102,10 +103,19 @@ fail_on_matches SR-26 "certificate checks disabled outside tls.py" "$SRC/tls.py"
     < <(search 'CERT_NONE|check_hostname[[:space:]]*=[[:space:]]*False' "$SRC")
 
 # ---------------------------------------------------------------- SR-34
+fail_on_matches SR-34 "write to stdout (reserved for the MCP transport)" \
+    < <(search 'sys\.__stdout__\.(write|writelines|buffer|fileno)|sys\.stdout\.(writelines|buffer|fileno)' "$SRC")
 fail_on_matches SR-34 "write to stdout (reserved for the MCP transport)" "$SRC/cli/emit.py" \
-    < <(search 'sys\.(__)?stdout\.(write|writelines|buffer|fileno)' "$SRC")
+    < <(search 'sys\.stdout\.write([^A-Za-z0-9_]|$)' "$SRC")
 fail_on_matches SR-34 "write to stdout (reserved for the MCP transport)" \
     < <(search '(^|[^A-Za-z0-9_.])print[[:space:]]*\(|StreamHandler\([[:space:]]*sys\.(__)?stdout|(stream|file)[[:space:]]*=[[:space:]]*sys\.(__)?stdout|redirect_stdout|os\.write\([[:space:]]*1[[:space:]]*,' "$SRC")
+
+# ---------------------------------------------------------------- SR-43 (T192-1)
+# A server module that imports the command line could reach cli/emit.py. The last
+# alternative catches a name on its own line inside a parenthesised import.
+fail_on_matches SR-43 "command line imported outside cli/ and __main__.py" "$SRC/__main__.py" \
+    < <(search 'proxmox_mcp\.cli([^A-Za-z0-9_]|$)|from[[:space:]]+\.+cli([[:space:].]|$)|from[[:space:]]+(proxmox_mcp|\.+)[[:space:]]+import[[:space:]]+([^#]*[^A-Za-z0-9_])?cli([^A-Za-z0-9_]|$)|^[[:space:]]+cli([[:space:]]+as[[:space:]]+[A-Za-z0-9_]+)?,?[[:space:]]*$' "$SRC" \
+        | grep -v "^$SRC/cli/" || true)
 
 # ---------------------------------------------------------------- SR-05 (V-2)
 fail_on_matches SR-05 "SafePath constructed / _TOKEN used outside validation.py" \

@@ -113,6 +113,7 @@ __all__ = [
     "Confirmation",
     "Outcome",
     "RedactionHook",
+    "check_audit_path",
 ]
 
 VALUE_MAX: Final = 256
@@ -557,6 +558,44 @@ def _write_banner(stream: TextIO, banner: str) -> bool:
 # ---------------------------------------------------------------- file I/O
 
 
+_CANNOT_OPEN: Final = "Audit log file could not be opened safely."
+
+
+def _audit_file_problem(st: os.stat_result) -> str | None:
+    """Why the server refuses an existing audit file with status *st*, or None."""
+    if not stat.S_ISREG(st.st_mode):
+        return "Audit log path is not a regular file."
+    if st.st_uid != os.geteuid():
+        return "Audit log file is not owned by this user."
+    if st.st_mode & 0o077:
+        return "Audit log file must not be group/other accessible (use 0600)."
+    return None
+
+
+def check_audit_path(path: Path) -> None:
+    """Raise `ConfigError` if the server could not use *path* for its audit log.
+
+    Read-only, for ``doctor``: nothing is created, opened or written, so this is
+    a prediction from the file's and directory's status, with the messages the
+    server uses.
+    """
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if os.access(path.parent, os.W_OK | os.X_OK):
+            return  # the server creates it, mode 0600
+        raise ConfigError(_CANNOT_OPEN) from None
+    except OSError:
+        raise ConfigError(_CANNOT_OPEN) from None
+    if stat.S_ISLNK(st.st_mode) or stat.S_ISDIR(st.st_mode):
+        raise ConfigError(_CANNOT_OPEN)
+    problem = _audit_file_problem(st)
+    if problem is not None:
+        raise ConfigError(problem)
+    if not os.access(path, os.W_OK):
+        raise ConfigError(_CANNOT_OPEN)
+
+
 def _open_audit_file(path: Path) -> int:
     # O_NONBLOCK: opening a FIFO with no reader fails at once (ENXIO) instead of
     # hanging startup; it is cleared again once the file is known to be regular.
@@ -565,15 +604,11 @@ def _open_audit_file(path: Path) -> int:
         fd = os.open(path, flags, 0o600)
     except OSError:
         # Covers ELOOP (symlink), EACCES, ENOENT (missing parent), EISDIR.
-        raise ConfigError("Audit log file could not be opened safely.") from None  # noqa: TRY003
+        raise ConfigError(_CANNOT_OPEN) from None
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise ConfigError("Audit log path is not a regular file.")  # noqa: TRY003, TRY301
-        if st.st_uid != os.geteuid():
-            raise ConfigError("Audit log file is not owned by this user.")  # noqa: TRY003, TRY301
-        if st.st_mode & 0o077:
-            raise ConfigError("Audit log file must not be group/other accessible (use 0600).")  # noqa: TRY003, TRY301
+        problem = _audit_file_problem(os.fstat(fd))
+        if problem is not None:
+            raise ConfigError(problem)  # noqa: TRY301
         os.set_blocking(fd, True)
     except BaseException:
         os.close(fd)

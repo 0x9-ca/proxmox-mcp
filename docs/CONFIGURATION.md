@@ -39,10 +39,108 @@ not repeat what you typed, because MCP clients keep the server's stderr in
 their logs. No option takes the token secret; see
 [The token secret](#the-token-secret).
 
-The operator commands `doctor`, `init`, `token import` and
-`print-client-config` are reserved but **not implemented yet**: each says so
-and exits with status 2. They remove `PROXMOX_MCP_TOKEN_SECRET` from their
-environment without reading it.
+The operator command `doctor` is described below. `init`, `token import` and
+`print-client-config` are reserved but **not implemented yet**: each says so and
+exits with status 2. They remove `PROXMOX_MCP_TOKEN_SECRET` from their
+environment and do not use it.
+
+### `doctor`
+
+```
+proxmox-mcp doctor [--config PATH] [--json] [--strict]
+```
+
+It reports what the server would do at start-up with this shell's files and
+environment, and what is weaker than it should be. It is **offline**: nothing
+is sent to Proxmox, so it does not check reachability, the certificate the node
+presents, whether the token works or what privileges it has. It changes and
+creates no file.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | As for the server: absolute path; without it, `PROXMOX_MCP_CONFIG`. |
+| `--json` | One JSON object on stdout: `{"format": 1, "checks": [{"id", "severity", "message", "fix"}]}`. The exit status is not repeated inside it. |
+| `--strict` | Exit 9 instead of 0 when there is at least one warning. |
+
+The settings, the secret and the TLS client are loaded by the same functions the
+server uses, so a refusal has the server's message and exit status. The first
+failure in start-up order decides the status. `doctor` sees its own shell, not
+the `env` block of your MCP client's config: a variable set only there is
+invisible to it. The result is a snapshot.
+
+`doctor` removes `PROXMOX_MCP_TOKEN_SECRET` from its environment before anything
+else and uses the value only as the server would (to validate it) and to compute
+the fingerprint. The secret is never printed.
+
+| Status | Meaning |
+|---|---|
+| 0 | The server's offline start-up steps pass. There may be warnings. |
+| 2 | Bad command line, or nothing is configured (no config file, secret or `PROXMOX_MCP_*` variable). |
+| 3 | Configuration error, including an audit log that could not be opened. |
+| 4 | Secret source problem. |
+| 5 | TLS trust cannot be loaded, or every certificate in `ca_bundle` has expired. |
+| 8 | The token is refused (`root@pam`). |
+| 9 | Warnings only, with `--strict`. |
+| 70 | Internal error (no details, a correlation id only). |
+| 130 | Interrupted. |
+
+Each line of the report is `[OK]`, `[INFO]`, `[WARN]` or `[FAIL]`, a check
+number and a message. Two verdicts are `doctor`'s own, not the server's: an
+expired `ca_bundle` (the server would fail on the first connection, not while
+loading it), and the audit log, which is judged from its permissions without
+opening it.
+
+| Check | What it looks at |
+|---|---|
+| D-01 | The config file and variables pass the server's checks. |
+| D-02 | The secret file passes the server's checks. |
+| D-03 | The secret file's directory is yours and mode 0700 (warning). |
+| D-04 | The secret file is inside a git working tree or a sync folder (Dropbox, Nextcloud, OneDrive, iCloud, Syncthing) (warning). |
+| D-05 | Exactly one secret source. |
+| D-06 | `PROXMOX_MCP_TOKEN_SECRET` is set in this shell (warning). |
+| D-07 | `token_id` is well formed and not `root@pam`. |
+| D-08 | The token name ends in another tier's name (warning). |
+| D-09 | `ca_bundle` loads; a certificate has expired or expires within 30 days (warning). |
+| D-10 | Every weakening setting the server warns about. |
+| D-11 | Above `read`, no allowlist at all; or a VMID range wider than 1000 IDs (warning). |
+| D-12 | Summary of the settings in effect (nodes and pools are counted, not listed), and the audit log path. |
+| D-13 | The config compared with the intent file (warning). |
+| D-14 | Token expiry from the intent file: past or within 14 days (warning). |
+| D-15 | The secret's fingerprint, compared with the intent file (warning). |
+
+#### Fingerprint
+
+The fingerprint is the first 8 hex digits of SHA-256 over `proxmox-mcp fp v1`,
+a newline and the secret. It lets you see whether two machines hold the same
+secret. To compute it for a secret file, without putting the secret on a command
+line:
+
+```sh
+{ printf 'proxmox-mcp fp v1\n'; tr -d '\r\n' < token-read.secret; } | sha256sum | cut -c1-8
+```
+
+#### The intent file
+
+`<name>.intent` sits beside `<name>.toml` and records what was meant when the
+token was issued. It is optional and **advisory**: whoever can write the config
+can write it too, so it catches mistakes, not an attacker. The server never
+reads it. It is TOML, and every key is optional:
+
+```toml
+token_id = "mcp@pve!read"
+tier = "read"
+allowed_nodes = ["pve1"]
+allowed_vmids = [100, "200-209"]
+allowed_pools = ["mcp-lab"]
+expires = "2027-03-01"
+secret_fp = "0123abcd"
+issued_by = "lab script"
+```
+
+The whole file is ignored, with a D-13 warning, if it is not a regular file (a
+symlink included), is not owned by you or root, is group- or world-writable, is
+larger than 64 KiB, is not valid TOML, or holds an unknown key or an invalid
+value.
 
 ## Sources and precedence
 
