@@ -1,27 +1,27 @@
 # Sprint 1 review
 
-Goal met: **yes, pending the T-164 gate** (pool delegation, suspend/resume, task stop, five read
+Goal met: **yes** (pool delegation, suspend/resume, task stop, five read
 tools; 40 tools, 22 / 34 / 40).
 
 | Story | Committed | Done (DoD met) | Evidence (commit, gate, QA) |
 |-------|-----------|----------------|------------------------------|
 | T-152 pre-review | 3 | delivered | 49e9824, `reviews/T-152-prereview.md` |
-| T-153 registry, golden-first | 3 | delivered, gate pending | 1c5c4df, 1c23abb, `reviews/T-153.md` |
-| T-154 pools | 5 | delivered, gate pending | c78bc77, `reviews/T-154.md`; fixes 5cd9c14, 1d1b20c, 7c61d22 |
-| T-155 suspend/resume | 3 | delivered, gate pending | b49189a, `reviews/T-155.md` |
-| T-156 stop task | 5 (8 for the record) | delivered, gate pending | 6a083de, `reviews/T-156.md`; fix 33551d2 |
-| T-157 metrics | 3 | delivered, gate pending | 40f7ce4, `reviews/T-157-T-158.md`; fix c194556 |
-| T-158 pending config | 3 | delivered, gate pending | 80a4c13, `reviews/T-157-T-158.md` |
-| T-159 cluster resources | 3 | delivered, gate pending | 6b4d690, `reviews/T-159.md` |
+| T-153 registry, golden-first | 3 | delivered | 1c5c4df, 1c23abb, `reviews/T-153.md` |
+| T-154 pools | 5 | delivered | c78bc77, `reviews/T-154.md`; fixes 5cd9c14, 1d1b20c, 7c61d22 |
+| T-155 suspend/resume | 3 | delivered | b49189a, `reviews/T-155.md` |
+| T-156 stop task | 5 (8 for the record) | delivered | 6a083de, `reviews/T-156.md`; fix 33551d2 |
+| T-157 metrics | 3 | delivered | 40f7ce4, `reviews/T-157-T-158.md`; fix c194556 |
+| T-158 pending config | 3 | delivered | 80a4c13, `reviews/T-157-T-158.md` |
+| T-159 cluster resources | 3 | delivered | 6b4d690, `reviews/T-159.md` |
 | T-160 QA pools and reads | 5 | delivered | e322383 |
 | T-161 QA lifecycle | 3 | delivered | 0627c03 |
 | T-162 live check | 2 | delivered; rerun passed | a181197, 8e2a55a, TEST_REPORT |
 | T-163 docs | 3 | delivered | 219066b; live rulings cef8766 |
-| T-164 security gate | 3 | **pending** | to be filled by PO |
+| T-164 security gate | 3 | delivered | 083ef41, `reviews/T-164.md` |
 
-Committed pts: 44 | Completed pts: 41 delivered and merged, provisional until the gate (44 on
-PASS). The SM has not re-run `make check` on the head.
-Security gate result: **pending** (T-164; fill in verdict, review file, date).
+Committed pts: 44 | Completed pts: 44. `make check` on 3113b9f: 9725 passed, 54 skipped.
+Security gate result: **PASS**, 2026-12-13, `docs/security/reviews/T-164.md`; no open P0, P1, High or
+Medium.
 
 ## What the increment showed
 
@@ -37,7 +37,7 @@ Security gate result: **pending** (T-164; fill in verdict, review file, date).
 
 ## Not done and why
 
-T-164 is running. No story was descoped; the descope order (T-159, then T-156) was not used.
+No story was descoped; the descope order (T-159, then T-156) was not used.
 DoD gap (inferred): no QA Lead duplicate audit for M6 is recorded in the repo; the PO should
 confirm it happened or ask for it before closing.
 

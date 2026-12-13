@@ -7,4 +7,4 @@
 | IMP-003 | 2026-12-13 | team diaries | Usage limits pause agents; one worktree was gone after a pause | PO | open (recurring, RA-13) |
 | IMP-004 | 2026-12-13 | stakeholder, D-26 | Full test runs by several agents oversubscribed the machine | QA Lead (T-204) | mitigated by D-26 rules; T-204 open (RA-08) |
 | IMP-005 | 2026-12-13 | D-25, D-27 | A user-level hook rewrote shell commands after the permission check | PO | closed: hook removed (D-28) |
-| IMP-006 | 2026-12-13 | PO | Push block. Details are not recorded in the repo; PO to add cause and resolution | PO | open (details pending) |
+| IMP-006 | 2026-12-13 | PO | A diary push by one agent was refused by the permission classifier (stale auto-mode setting on the stakeholder machine). Surfaced to the stakeholder, not worked around | PO | closed: stakeholder removed the setting; the retry succeeded |
