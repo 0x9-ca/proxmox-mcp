@@ -25,7 +25,7 @@ from tests.tools.conftest import HarnessFactory, ToolHarness
 from tests.tools.test_destroy_dev import APPROVE, DELETE_VM, audit, destructive
 
 from proxmox_mcp.config import Settings
-from proxmox_mcp.errors import InternalError, TargetNotAllowed
+from proxmox_mcp.errors import InternalError, TargetNotAllowed, UpstreamDataError
 from proxmox_mcp.policy import MutationRequest, ToolEnv, filter_by_allowlist
 from proxmox_mcp.pools import CallGuests, GuestSnapshot
 from proxmox_mcp.tools import REGISTRY
@@ -824,3 +824,136 @@ def test_a_vmid_only_target_must_also_pass_the_node_allowlist() -> None:
         snap.require(101, settings)  # in the pool, but on a node outside allowed_nodes
     with pytest.raises(TargetNotAllowed):
         snap.require(102, settings)  # no such guest
+
+
+# ---- T-154 F-1: the pool is decided before duplicates and malformed rows
+
+
+def _rows(*extra: dict[str, Any]) -> list[dict[str, Any]]:
+    base = {"type": "qemu", "vmid": 100, "node": "pve1", "pool": "prod"}
+    return [base, *extra]
+
+
+OUT_OF_SCOPE_ROWS: list[tuple[str, list[dict[str, Any]]]] = [
+    (
+        "plain",
+        [{"type": "qemu", "vmid": 102, "node": "pve2", "pool": "dev"}],
+    ),
+    (
+        "duplicated",
+        [
+            {"type": "qemu", "vmid": 102, "node": "pve2", "pool": "dev"},
+            {"type": "qemu", "vmid": 102, "node": "pve1", "pool": "dev"},
+        ],
+    ),
+    (
+        "duplicated-one-without-pool",
+        [
+            {"type": "qemu", "vmid": 102, "node": "pve2", "pool": "dev"},
+            {"type": "qemu", "vmid": 102, "node": "pve1"},
+        ],
+    ),
+    ("bad-node", [{"type": "qemu", "vmid": 102, "node": "pve2/../x", "pool": "dev"}]),
+    ("no-node", [{"type": "qemu", "vmid": 102, "pool": "dev"}]),
+    ("no-pool-bad-node", [{"type": "qemu", "vmid": 102, "node": "a b"}]),
+    (
+        "duplicated-bad-node-nested-pool",
+        [
+            {"type": "qemu", "vmid": 102, "node": "x y", "pool": "prod/web"},
+            {"type": "qemu", "vmid": 102, "node": "x y", "pool": "prod/web"},
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "rows"), OUT_OF_SCOPE_ROWS, ids=[n for n, _ in OUT_OF_SCOPE_ROWS])
+async def test_an_out_of_scope_guest_answers_the_same_whatever_is_wrong_with_its_rows(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    caplog: pytest.LogCaptureFixture,
+    name: str,
+    rows: list[dict[str, Any]],
+) -> None:
+    """F-1: a hidden guest must not turn into `upstream_invalid_data` (existence oracle)."""
+    fake_pve.set_json("GET", RES, _rows(*rows))
+    h = harness(allowed_pools=["prod"])
+    caplog.clear()
+    result = await h.call("pve_get_vm_status", VM_DEV)
+    refused(h, result)
+    assert guest_requests(fake_pve) == []
+    # the log says the same as for a guest that is simply not there: no invalid-data event
+    assert {getattr(r, "error_code", None) for r in caplog.records} == {"target_not_allowed"}
+    plain = await h.call("pve_get_vm_status", {"node": "pve1", "vmid": 4242})  # no row at all
+    a, b = err(result), err(plain)
+    assert {k: v for k, v in a.items() if k != "correlation_id"} == {
+        k: v for k, v in b.items() if k != "correlation_id"
+    }
+
+
+@pytest.mark.parametrize(("name", "rows"), OUT_OF_SCOPE_ROWS, ids=[n for n, _ in OUT_OF_SCOPE_ROWS])
+async def test_a_mutation_of_such_a_guest_is_denied_not_an_upstream_error(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tmp_path: Path,
+    name: str,
+    rows: list[dict[str, Any]],
+) -> None:
+    fake_pve.set_json("GET", RES, _rows(*rows))
+    h = harness(tier="lifecycle", allowed_pools=["prod"])
+    refused(h, await h.call("pve_reboot_vm", VM_DEV))
+    assert guest_requests(fake_pve) == []
+    assert [(r["event"], r["outcome"]) for r in audit(tmp_path)] == [("outcome", "denied")]
+
+
+@pytest.mark.parametrize(("name", "rows"), OUT_OF_SCOPE_ROWS, ids=[n for n, _ in OUT_OF_SCOPE_ROWS])
+async def test_such_a_guest_is_dropped_from_lists_without_an_error(
+    harness: HarnessFactory, fake_pve: FakePVE, name: str, rows: list[dict[str, Any]]
+) -> None:
+    fake_pve.set_json("GET", RES, _rows(*rows))
+    h = harness(allowed_pools=["prod"])
+    out = h.ok(await h.call("pve_list_vms"))
+    assert [v["vmid"] for v in out["vms"]] == [100]  # only the in-scope row of the base list
+    assert out["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # in scope twice: ambiguous
+        [
+            {"type": "qemu", "vmid": 102, "node": "pve2", "pool": "prod"},
+            {"type": "qemu", "vmid": 102, "node": "pve1", "pool": "prod"},
+        ],
+        # one row in scope, one outside: still two rows for an in-scope guest
+        [
+            {"type": "qemu", "vmid": 102, "node": "pve2", "pool": "prod"},
+            {"type": "qemu", "vmid": 102, "node": "pve1", "pool": "dev"},
+        ],
+        # in scope, malformed node
+        [{"type": "qemu", "vmid": 102, "node": "pve2/../x", "pool": "prod"}],
+    ],
+    ids=["twice", "one-in-one-out", "bad-node"],
+)
+async def test_a_guest_in_scope_with_bad_rows_is_still_invalid_data(
+    harness: HarnessFactory, fake_pve: FakePVE, rows: list[dict[str, Any]]
+) -> None:
+    fake_pve.set_json("GET", RES, rows)
+    h = harness(allowed_pools=["prod"])
+    assert h.error_code(await h.call("pve_get_vm_status", VM_DEV)) == "upstream_invalid_data"
+    assert guest_requests(fake_pve) == []
+
+
+def test_scoped_decides_the_pool_before_the_rest() -> None:
+    settings = Settings.model_validate(
+        {"base_url": "https://pve.test:8006", "token_id": "mcp@pve!read", "allowed_pools": ["prod"]}
+    )
+    hidden = GuestSnapshot.from_upstream(
+        [{"vmid": 101, "node": "bad node", "pool": "dev"}, {"vmid": 101, "pool": "dev"}]
+    )
+    assert hidden.scoped(101, settings) is None
+    with pytest.raises(TargetNotAllowed):
+        hidden.require(101, settings)
+    assert hidden.admits(101, settings) is False
+    shown = GuestSnapshot.from_upstream([{"vmid": 101, "node": "bad node", "pool": "prod"}])
+    with pytest.raises(UpstreamDataError):
+        shown.scoped(101, settings)
