@@ -23,6 +23,10 @@ run against one.
   and the secret with an optional `<name>.intent` file.
 - Command names `init`, `token import` and `print-client-config` are reserved.
   None is implemented yet: each says so and exits with status 2.
+- Internal groundwork for `token import` and `init`, not reachable from any
+  command yet: a hidden terminal prompt and a bounded pipe reader for the token
+  secret, an atomic writer for 0600 files in a 0700 directory, and writers for
+  the configuration and intent files.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on

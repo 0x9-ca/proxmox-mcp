@@ -733,8 +733,9 @@ These requirements bind the `doctor`, `init`, `token import` and `print-client-c
 subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
 tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
-requirement binds from the story that builds it, and `TRACEABILITY.md` records, per
-requirement, what exists and what is still missing.
+requirement binds from the story that builds it. T-196 added the secret intake, the file
+writer and the TOML emitter as library code that no command uses yet. `TRACEABILITY.md`
+records, per requirement, what exists and what is still missing.
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 The subcommands `doctor`, `init`, `token import` and `print-client-config` live in
