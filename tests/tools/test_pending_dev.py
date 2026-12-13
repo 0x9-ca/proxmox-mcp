@@ -436,3 +436,29 @@ async def test_pending_forbidden_is_permission_denied(
     fake_pve.inject(forbidden(), method="GET", path=_path(kind, vmid))
     h = harness()
     assert h.error_code(await h.call(tool, _args(vmid))) == "permission_denied"
+
+
+@BY_TOOL
+async def test_a_null_pending_value_is_not_a_change(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tool: str,
+    config_tool: str,
+    kind: str,
+    vmid: int,
+    rich_vmid: int,
+) -> None:
+    """A row whose ``pending`` is null has no pending value, for a shown and a hidden key."""
+    _set(
+        fake_pve,
+        kind,
+        vmid,
+        [
+            {"key": "cores", "value": 2, "pending": None},
+            {"key": "future_key", "value": "a", "pending": None},
+        ],
+    )
+    h = harness(include_untrusted_text=True)
+    out = h.ok(await h.call(tool, _args(vmid)))
+    assert out["pending"]["cores"] is None
+    assert out["other_pending_changes"] == 0

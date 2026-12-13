@@ -115,7 +115,7 @@ async def test_two_calls_on_one_guest_do_not_overlap(
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
-    assert h.error_code(second) == "target_busy" or second.is_error
+    assert h.error_code(second) == "policy_denied"
     assert [r.method for r in fake_pve.requests] == ["POST", "GET"]  # the second sent nothing
 
 
@@ -123,18 +123,21 @@ async def test_two_calls_on_one_guest_do_not_overlap(
 async def test_no_container_variant_and_the_lxc_path_is_refused(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str
 ) -> None:
-    """S-2: a container is not a valid target: the tool only ever builds the qemu path."""
+    """S-2: there is no container tool, and a container's VMID still builds only the qemu path.
+
+    Proxmox refuses that. That the LXC suspend and resume paths cannot be sent at all is
+    proved by the endpoint denylist (tests/unit/test_endpoints_dev.py).
+    """
     h = harness(tier="lifecycle")
     names = await h.tool_names()
     assert {SUSPEND, RESUME} <= set(names)
     assert not {n for n in names if "container" in n and ("suspend" in n or "resume" in n)}
     result = await h.call(tool, {"node": "pve1", "vmid": 200})  # a container's VMID
     assert result.is_error
-    assert [r.path for r in fake_pve.requests if r.method == "POST"] in (
-        [],
-        [f"/nodes/pve1/qemu/200/status/{'suspend' if tool == SUSPEND else 'resume'}"],
-    )
-    assert not any("/lxc/" in r.path and r.method == "POST" for r in fake_pve.requests)
+    action = "suspend" if tool == SUSPEND else "resume"
+    assert [(r.method, r.path) for r in fake_pve.requests] == [
+        ("POST", f"/nodes/pve1/qemu/200/status/{action}")
+    ]
 
 
 @pytest.mark.parametrize("tool", [SUSPEND, RESUME])

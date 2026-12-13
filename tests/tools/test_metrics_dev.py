@@ -11,7 +11,10 @@ import pytest
 from tests.fakes.pve import FakePVE
 from tests.tools.conftest import HarnessFactory
 
+from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import UNTRUSTED_NOTICE
+from proxmox_mcp.tools.qemu_read import metrics_output
+from proxmox_mcp.validation import VMID, NodeName
 
 TOOLS = (
     ("pve_get_vm_metrics", "qemu", 100),
@@ -337,3 +340,19 @@ async def test_metrics_input_schema_has_the_two_enums_and_defaults(
     from proxmox_mcp.tools.qemu_read import MetricsOutput
 
     assert MetricsOutput.model_json_schema()["properties"]["points"]["maxItems"] == 500
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")], ids=str)
+def test_metrics_non_finite_values_are_upstream_invalid(
+    harness: HarnessFactory, value: float
+) -> None:
+    """JSON from Proxmox cannot say these, but a decoder can: the shaper refuses them."""
+    with pytest.raises(UpstreamDataError):
+        metrics_output(
+            [{"time": 1, "cpu": value}],
+            node=NodeName("pve1"),
+            vmid=VMID(100),
+            timeframe="hour",
+            cf="AVERAGE",
+            settings=harness().settings,
+        )

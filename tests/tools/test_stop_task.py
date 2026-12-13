@@ -21,11 +21,12 @@ from tests.fakes.pve import FakePVE, Json, Raise, Status, Timeout, make_upid
 from tests.tools.conftest import HarnessFactory, ToolHarness
 from tests.tools.power_cases import HeldPoll
 
+from proxmox_mcp import guards
 from proxmox_mcp.errors import PolicyDenied
 from proxmox_mcp.guards import MutationGuard
-from proxmox_mcp.tools import REGISTRY
+from proxmox_mcp.tools import REGISTRY, tasks
 from proxmox_mcp.tools.tasks import STOPPABLE_TASK_TYPES, _check_stoppable
-from proxmox_mcp.validation import parse_upid
+from proxmox_mcp.validation import NodeName, parse_upid
 
 TOOL = "pve_stop_task"
 TOKEN = "mcp@pve!qa-canary"  # noqa: S105 - the harness's token ID, not a secret
@@ -224,6 +225,20 @@ async def test_a_task_without_one_guest_is_refused_with_no_allowlist_set(
     h = lifecycle(harness)
     assert h.policy.settings.allowed_vmids is None
     await refused_with_nothing_sent(h, fake_pve, tmp_path, {"node": "pve1", "upid": upid})
+
+
+async def test_a_guest_id_with_a_leading_zero_is_refused_with_nothing_sent(
+    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
+) -> None:
+    """``0100`` would be read as guest 100: only the canonical number is accepted."""
+    upid = own(vmid="0100")
+    fake_pve.adopt_task(upid)
+    h = lifecycle(harness)
+    assert h.error_code(await h.call(TOOL, {"node": "pve1", "upid": upid})) == "policy_denied"
+    fake_pve.assert_no_requests()
+    assert h.policy.rate_limiter.used == 0
+    [rec] = records(tmp_path)
+    assert (rec["event"], rec["outcome"]) == ("outcome", "denied")
 
 
 # ---------------------------------------------------------------- allowlists - K-6
@@ -493,9 +508,33 @@ async def test_absent_at_read_and_direct_call_denied(
     assert spec is not None
     upid = own()
     fake_pve.adopt_task(upid)
-    from proxmox_mcp.validation import UPID, NodeName
+    from proxmox_mcp.validation import UPID
 
     result = await h.policy.call(spec, {"node": NodeName("pve1"), "upid": UPID.parse(upid)}, None)
     assert h.error_code(result) == "tier_not_enabled"  # type: ignore[arg-type]
     fake_pve.assert_no_requests()
     assert h.policy.rate_limiter.used == 0
+
+
+# ---------------------------------------------------------------- the second walls
+
+
+async def test_the_handler_checks_the_task_again_by_itself() -> None:
+    """A caller that skips policy still cannot stop another user's task."""
+    env = SimpleNamespace(settings=SimpleNamespace(token_id=TOKEN))
+    upid = parse_upid(make_upid("pve1", "qmstart", "100", "root@pam"))
+    with pytest.raises(PolicyDenied):
+        await tasks.stop_task(env, NodeName("pve1"), upid)  # type: ignore[arg-type]
+
+
+async def test_the_guard_refuses_when_the_guest_cannot_be_derived() -> None:
+    def fails(value: object) -> object:
+        raise ValueError(value)
+
+    request = SimpleNamespace(
+        spec=SimpleNamespace(targets={"node": "node"}, derived_vmids={"upid": fails}),
+        args={"node": "pve1"},
+        arguments={"upid": "x"},
+    )
+    with pytest.raises(PolicyDenied):
+        guards._lock_keys(request)  # type: ignore[arg-type]
