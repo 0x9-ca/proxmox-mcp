@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from tests.fakes.canary import LeakChecker, SecretCanary
 
+from proxmox_mcp import __main__ as entry
 from proxmox_mcp import cli
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.__main__ import CLI_COMMANDS, main
@@ -117,6 +118,28 @@ def test_command_help_goes_to_stderr(capfd: pytest.CaptureFixture[str], command:
     out, err = capfd.readouterr()
     assert out == ""
     assert f"usage: proxmox-mcp {' '.join(command)}" in err
+
+
+@pytest.mark.parametrize(
+    "argv", [["--config", "doctor"], ["--log-level", "init"], ["--config", "token", "import"]]
+)
+def test_a_command_word_after_the_first_argument_is_the_servers(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    """T192-2: only the first argument selects the command line."""
+    seen: list[list[str]] = []
+
+    def server(args: list[str]) -> int:
+        seen.append(args)
+        return 0
+
+    def command(_args: list[str]) -> int:
+        raise AssertionError
+
+    monkeypatch.setattr(entry, "server_main", server)
+    monkeypatch.setattr(cli, "main", command)
+    assert main(argv) == 0
+    assert seen == [argv]
 
 
 def test_dispatcher_and_parser_know_the_same_commands() -> None:

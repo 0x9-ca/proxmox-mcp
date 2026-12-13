@@ -157,6 +157,12 @@ def test_comparing_against_stdout_is_allowed(tree: Path) -> None:
         ("cli/emit.py", "os.write(1, data)\n", True),
         ("cli/__init__.py", "sys.stdout.write(text)\n", True),  # one file, not the package
         ("emit.py", "sys.stdout.write(text)\n", True),
+        # T192-1: in emit.py too, only sys.stdout.write( itself.
+        ("cli/emit.py", "sys.stdout.flush()\n", False),
+        ("cli/emit.py", "sys.__stdout__.write(text)\n", True),
+        ("cli/emit.py", "sys.stdout.buffer.write(data)\n", True),
+        ("cli/emit.py", "os.write(sys.stdout.fileno(), data)\n", True),
+        ("cli/emit.py", "sys.stdout.writelines(lines)\n", True),
     ],
 )
 def test_emit_is_the_only_stdout_exception(
@@ -165,3 +171,41 @@ def test_emit_is_the_only_stdout_exception(
     (tree / "src" / "proxmox_mcp" / module).write_text(code, encoding="utf-8")
     result = _run(tree)
     assert _flagged(result, f"proxmox_mcp/{module}:") is flagged, result.stderr
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from proxmox_mcp import cli\n",
+        "from proxmox_mcp import server, cli as operator\n",
+        "from proxmox_mcp import (\n    server,\n    cli,\n)\n",
+        "from proxmox_mcp.cli.emit import emit\n",
+        "from proxmox_mcp.cli import main\n",
+        "import proxmox_mcp.cli\n",
+        "from . import cli\n",
+        "from .cli.emit import emit\n",
+        "from ..cli import emit\n",
+    ],
+)
+@pytest.mark.parametrize("module", ["zz_planted.py", "tools/zz_planted.py"])
+def test_the_server_may_not_import_the_command_line(tree: Path, module: str, code: str) -> None:
+    (tree / "src" / "proxmox_mcp" / module).write_text(code, encoding="utf-8")
+    result = _run(tree)
+    assert result.returncode == 1
+    assert any(
+        line.startswith("SR-43:") for line in result.stderr.splitlines()
+    ), result.stderr
+    assert f"proxmox_mcp/{module}:" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("module", "code"),
+    [
+        ("cli/zz_ok.py", "from proxmox_mcp.cli.emit import emit\n"),
+        ("zz_ok.py", "from proxmox_mcp.client import ProxmoxClient\nfrom proxmox_mcp import client\n"),
+    ],
+)
+def test_allowed_command_line_imports(tree: Path, module: str, code: str) -> None:
+    (tree / "src" / "proxmox_mcp" / module).write_text(code, encoding="utf-8")
+    result = _run(tree)
+    assert not _flagged(result, f"proxmox_mcp/{module}:"), result.stderr
