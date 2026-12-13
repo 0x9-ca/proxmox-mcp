@@ -61,7 +61,7 @@ from typing import Final
 
 from proxmox_mcp.errors import ConfigError, TLSError
 
-__all__ = ["INSECURE_WARNING", "MINIMUM_TLS_VERSION", "build_ssl_context"]
+__all__ = ["INSECURE_WARNING", "MINIMUM_TLS_VERSION", "build_ssl_context", "ca_certificates"]
 
 MINIMUM_TLS_VERSION: Final = ssl.TLSVersion.TLSv1_2
 
@@ -116,6 +116,23 @@ def build_ssl_context(ca_bundle: Path | None, insecure: bool) -> ssl.SSLContext:
     else:
         _load_system_store(ctx)
     return ctx
+
+
+def ca_certificates(ca_bundle: Path) -> tuple[tuple[str, float], ...]:
+    """``(common name, notAfter as epoch seconds)`` of each CA certificate in *ca_bundle*.
+
+    For ``doctor``'s report; the context built here is never used for a
+    connection. The common name is certificate content, so treat it as untrusted.
+    Raises `TLSError` like `build_ssl_context`.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    _load_ca_bundle(ctx, ca_bundle)
+    out: list[tuple[str, float]] = []
+    for cert in ctx.get_ca_certs():
+        subject = dict(pair for rdn in cert["subject"] for pair in rdn)  # type: ignore[misc]
+        name = str(subject.get("commonName", ""))
+        out.append((name, ssl.cert_time_to_seconds(str(cert["notAfter"]))))
+    return tuple(out)
 
 
 def _warn_insecure() -> None:

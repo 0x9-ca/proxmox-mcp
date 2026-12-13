@@ -101,7 +101,7 @@ COMMANDS = [["doctor"], ["init"], ["token", "import"], ["print-client-config"]]
 
 
 @pytest.mark.usefixtures("unconfigured", "core_calls")
-@pytest.mark.parametrize("command", COMMANDS, ids=" ".join)
+@pytest.mark.parametrize("command", COMMANDS[1:], ids=" ".join)
 def test_command_says_it_is_not_implemented(
     capfd: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
@@ -152,7 +152,7 @@ def test_console_script_reads_sys_argv(
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["proxmox-mcp", "doctor"])
     assert main() == ExitCode.USAGE
-    assert "not implemented" in capfd.readouterr().err
+    assert "not configured" in capfd.readouterr().err
 
 
 @pytest.mark.usefixtures("core_calls")
@@ -161,7 +161,8 @@ def test_command_removes_the_secret_variable_without_showing_it(
     monkeypatch: pytest.MonkeyPatch, leak_check: LeakChecker, command: list[str]
 ) -> None:
     monkeypatch.setenv("PROXMOX_MCP_TOKEN_SECRET", leak_check.canary.secret)
-    assert main(command) == ExitCode.USAGE
+    # doctor goes on to check the configuration, which is absent here.
+    assert main(command) == (ExitCode.CONFIG if command == ["doctor"] else ExitCode.USAGE)
     assert "PROXMOX_MCP_TOKEN_SECRET" not in os.environ
     leak_check.check()
     assert "PROXMOX_MCP_TOKEN_SECRET is set" in leak_check.stderr
@@ -255,7 +256,7 @@ def test_server_never_imports_the_cli(secret_canary: SecretCanary) -> None:
 
 def test_the_import_check_sees_the_cli() -> None:
     result = _child(["doctor"], {})
-    assert "child: exit=2 cli=['proxmox_mcp.cli']" in result.stderr, result.stderr
+    assert "child: exit=2 cli=['proxmox_mcp.cli', " in result.stderr, result.stderr
 
 
 def test_no_tool_mentions_the_commands() -> None:
