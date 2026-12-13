@@ -320,7 +320,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get recent CPU, memory, disk and network figures of one LXC container from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers only.",
+      "description": "Get recent CPU, memory, disk and network figures of one LXC container from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the time frame holds more, an evenly spaced sample across all of it is returned, so short peaks can be missed. Numbers only.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -373,7 +373,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get the settings of one LXC container that have a change waiting for a restart, with the current and the pending value. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments (raw lxc.* keys and environment values) are never returned. The description is returned only when free-text output is enabled.",
+      "description": "Get the settings of one LXC container and the changes waiting for a restart: current holds every shown setting with its current value, pending only those with a waiting value, and pending_delete the names queued for removal. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments (raw lxc.* keys and environment values) are never returned. The description is returned only when free-text output is enabled.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -570,7 +570,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers only.",
+      "description": "Get recent CPU, memory, disk and network figures of one QEMU virtual machine from the Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the time frame holds more, an evenly spaced sample across all of it is returned, so short peaks can be missed. Numbers only.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -623,7 +623,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Get the settings of one QEMU virtual machine that have a change waiting for a restart, with the current and the pending value. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments are never returned. The description is returned only when free-text output is enabled.",
+      "description": "Get the settings of one QEMU virtual machine and the changes waiting for a restart: current holds every shown setting with its current value, pending only those with a waiting value, and pending_delete the names queued for removal. Only fields the configuration tool shows are returned; credentials, SSH keys, hook scripts and raw arguments are never returned. The description is returned only when free-text output is enabled.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -687,7 +687,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List guests, storages or nodes from the Proxmox cluster resources, one kind per call (type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools permitted by the server's allowlists are returned. At most 500 entries.",
+      "description": "List guests, storages or nodes from the Proxmox cluster resources, one kind per call (type vm, storage or node), optionally for one node. Only nodes, VM IDs and pools permitted by the server's allowlists are returned. The number of entries is capped by the server's list limit (500 by default).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -913,7 +913,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List recent tasks on one node, newest first, optionally only failed tasks or the tasks of one guest. At most 500 tasks per call. Tasks of guests outside the server's allowlist are not returned.",
+      "description": "List tasks on one node: running tasks first, then finished tasks, newest first. Optionally only finished tasks that failed, or the tasks of one guest. At most 500 tasks per call. Tasks of guests outside the server's allowlist are not returned.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

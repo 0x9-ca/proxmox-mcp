@@ -45,7 +45,8 @@ async def test_the_post_is_exact_and_needs_no_confirmation_or_read(
     assert (request.method, request.path) == ("POST", f"/nodes/pve1/qemu/100/status/{action}")
     assert not request.url.query
     assert request.body == (b"todisk=0" if tool == SUSPEND else b"")
-    [upid] = [u for u in fake_pve.state.tasks if f":qm{action}:" in u]
+    ttype = "qmpause" if tool == SUSPEND else "qmresume"
+    [upid] = [u for u in fake_pve.state.tasks if f":{ttype}:" in u]
     assert out["task"] == {"upid": upid, "node": "pve1"}
     records = [json.loads(x) for x in (tmp_path / "audit.jsonl").read_text().splitlines()]
     assert records[-1]["upid"] == upid
