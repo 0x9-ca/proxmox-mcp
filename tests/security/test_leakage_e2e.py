@@ -70,6 +70,7 @@ def _read_calls(upids: list[str]) -> dict[str, dict[str, Any]]:
         "pve_get_node_status": {"node": "pve1"},
         "pve_list_vms": {},
         "pve_list_containers": {},
+        "pve_list_cluster_resources": {"type": "vm"},
         "pve_get_vm_status": vm,
         "pve_get_vm_config": vm,
         "pve_get_container_status": ct,

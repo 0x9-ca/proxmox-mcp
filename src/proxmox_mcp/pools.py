@@ -29,7 +29,10 @@ Nothing here ever turns "cannot tell" into "allowed":
   pool), or one that is not in the set -> `TargetNotAllowed` (one answer for all of
   them, so the reply does not say whether a guest exists outside the scope), with the
   fixed message: never the pool, the configured pools or any other attribute;
-* two rows for one VMID -> `UpstreamDataError` for a target, dropped from a list.
+* the pool is decided first (T-154 F-1): a guest with no row in an allowed pool is
+  `TargetNotAllowed` whatever else is wrong with its rows (duplicate rows, a malformed
+  node); only for a guest that is in scope do two rows for one VMID, or a malformed
+  node, give `UpstreamDataError` (a target) or drop the row (a list).
 
 A pool value that fails `PoolId` is **not** flagged as a security event (P-4).
 """
@@ -66,6 +69,19 @@ class GuestEntry:
     """``None``: the row has no pool, or a value that is not a valid pool ID."""
 
 
+def _pool_of(row: Mapping[object, object]) -> PoolId | None:
+    """The pool of a row: ``None`` if it has none or one that is not a valid pool ID (P-4)."""
+    raw = row.get(_POOL_FIELD)
+    try:
+        return PoolId(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+
+
+def _entry(row: Mapping[object, object]) -> GuestEntry:
+    return GuestEntry(node=revalidate_upstream(NodeName, row.get(_NODE_FIELD)), pool=_pool_of(row))
+
+
 class GuestSnapshot:
     """The ``type=vm`` rows of one ``/cluster/resources`` answer, by VMID (never kept)."""
 
@@ -95,24 +111,33 @@ class GuestSnapshot:
     def lookup(self, vmid: int) -> GuestEntry | None:
         """The entry of guest *vmid*; ``None`` if the token sees no such guest.
 
-        More than one row for the VMID is ambiguous: `UpstreamDataError` (T65-7). The node
-        is re-validated raw (SR-06, `UpstreamDataError` on failure); the pool is not an
-        error when it is invalid (P-4), it is just no allowed pool.
+        For `ServerClient.locate_guest` only (no pool decision). More than one row for the
+        VMID is ambiguous: `UpstreamDataError` (T65-7). The node is re-validated raw (SR-06).
+        Pool decisions go through `scoped`, which looks at the pool first.
         """
         rows = self._rows.get(int(vmid), ())
         if not rows:
             return None
         if len(rows) > 1:
             raise UpstreamDataError()
-        row = rows[0]
-        node = revalidate_upstream(NodeName, row.get(_NODE_FIELD))
-        raw_pool = row.get(_POOL_FIELD)
-        pool: PoolId | None
-        try:
-            pool = PoolId(raw_pool) if isinstance(raw_pool, str) else None
-        except ValueError:
-            pool = None
-        return GuestEntry(node=node, pool=pool)
+        return _entry(rows[0])
+
+    def scoped(self, vmid: int, settings: Settings) -> GuestEntry | None:
+        """The entry of guest *vmid* if a row of it is in an allowed pool, else ``None``.
+
+        The pool is decided **first** (T-154 F-1): a guest with no row, or none in an
+        allowed pool, is ``None`` whatever else is wrong with its rows, so a duplicated or
+        malformed row of an out-of-scope guest answers like any other out-of-scope guest and
+        the error never says that it exists. Only when a row is in scope does a second row
+        for the VMID make the answer `UpstreamDataError` (T65-7), and only then is the node
+        re-validated raw (SR-06).
+        """
+        rows = self._rows.get(int(vmid), ())
+        if not any(settings.pool_allowed(_pool_of(row)) for row in rows):
+            return None
+        if len(rows) > 1:
+            raise UpstreamDataError()
+        return _entry(rows[0])
 
     def require(self, vmid: int, settings: Settings, *, node: str | None = None) -> GuestEntry:
         """The entry of *vmid* if the guest is in scope, else `TargetNotAllowed`.
@@ -122,8 +147,8 @@ class GuestSnapshot:
         node allowlist is checked on the row's node too, so a VMID-only target is located
         with this same read.
         """
-        entry = self.lookup(vmid)
-        if entry is None or not settings.pool_allowed(entry.pool):
+        entry = self.scoped(vmid, settings)
+        if entry is None:
             raise TargetNotAllowed()
         if node is not None and entry.node != node:
             raise TargetNotAllowed()
@@ -142,8 +167,8 @@ class GuestSnapshot:
         drops the row, it never raises.
         """
         try:
-            entry = self.lookup(int(VMID(vmid)))
-            if entry is None or not settings.pool_allowed(entry.pool):
+            entry = self.scoped(int(VMID(vmid)), settings)
+            if entry is None:
                 return False
             if pin_node and entry.node != NodeName(node):
                 return False
