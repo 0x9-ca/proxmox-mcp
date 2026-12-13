@@ -618,7 +618,8 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
    (`target_not_allowed`), so the answer does not reveal what exists outside the scope.
    Messages, logs and audit records never contain a guest's pool or the configured
    pool names; `pve_server_status` and the start-up summary show only the number of
-   pools. The one exception is item 7.
+   pools. The exceptions are on the start-up stderr only: the refusal of item 7, and the
+   item 6 warning, which names the token's own ACL paths as SR-37 logs every finding.
 4. **Every guest path.** Every tool that targets a guest (a `vmid` target or a guest
    named by a task ID) is checked before any request to the guest (SR-12); a task ID
    that names no single guest is refused when pools are set. Every list that contains

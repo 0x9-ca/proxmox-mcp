@@ -69,3 +69,58 @@ that: the task list tools deliberately treat `0100` as guest 100 (`test_tasks.py
 and two of those tests fail with that change. Confine it to `pve_stop_task` (S-8).
 
 A change to S-8 alters no golden. Run only the touched test files (D-26).
+
+## 3. After the live-check fixes (T-209, fix F9 of T-162), 2026-12-13
+
+Base: `m6` @ `cf42e5d` (T-206, T-207, T-208). **Verdict: pass, no change required.** It replaces the
+registry and surface hashes of `T-153.md` section 4.
+
+**SIGNED** (sha256 of the `git show cf42e5d:<path>` bytes; any later change needs a new signature):
+
+| File | sha256 | Since the last signature |
+|---|---|---|
+| `tests/security/registry.golden.json` | `ae20c414677f19cf903e9357414da16c8defbc02c0b4e78afd0841520ec3bb46` | `task_list` gains the param `source` |
+| `tests/security/mcp_surface.golden.json` | `086a73f66621db0a12ba57587d7d8a384b003a831d16cbe8a579bb5a76cf7b48` | six descriptions |
+| `tests/security/mcp_surface_lifecycle.golden.json` | `4ab95d028de6657e9e958799cc407e8a8e325dc017ed649a4ecb3119e68014db` | the same six |
+| `tests/security/mcp_surface_destructive.golden.json` | `9415f4e292823bff018198bf35569da3e2e83e50f482bf8ae31a4fda40c9d6da` | the same six |
+
+**Recorded, unchanged since their signatures:** `output_models.golden.json`
+`bb42e05d90a8883140cd81434293716445afaa802604819b537c0528db955074` (section 1; the final merged hash for
+M6) and `tests/fixtures/tier_tools.json`
+`e4eb07dce6c05383c05b0e671f6262d6e0804df626f1e2d77f0243d57acdf6d9`.
+
+A structural comparison of the three surfaces with the previous ones shows that only the descriptions of
+the two metrics tools, the two pending tools, `pve_list_cluster_resources` and `pve_list_tasks` differ, and
+they are the wording ruled in `T-162-rulings.md`.
+
+### Checked
+
+F1 to F6, the lab script and the docs against the rulings. 1855 tests passed, 1 skipped (no shellcheck) in
+the golden, privilege, start-up, registry, pool, task, stop, pause, metrics, abuse-case and lab-script
+files; grep gates, ruff and mypy clean. 17 mutants of my own, all killed: any one pool is enough, the
+propagate flag ignored, `/pool` topping up an exact entry, `/` counted, the override downgrading the
+refusal, `source` sent with `errors_only`, two loosenings of the `running` rule, `active` accepted,
+`qmsuspend` back, three wrong thinnings, validation after thinning, and the three lab-script guards for
+`MCPPoolAudit` removed.
+
+### The developer's four questions
+
+1. **The P-14 warning names unlisted pool paths: keep.** They are the token's own ACL paths, which SR-37
+   logs for every finding, on the operator's stderr only, and the operator needs them to fix the ACL. The
+   "listed pools only" rule belongs to the refusal. SR-41 item 3 now says so.
+2. **`_POOL_ACL_ROOT` and the SR-05 grep: accepted.** It is a key into the permissions mapping. A string
+   cannot reach the client, which takes an `EndpointId`. This beats exempting `privcheck.py` from the gate.
+   The same trick for a string that is sent anywhere is not accepted.
+3. **The harness grants `Pool.Audit` on `/pool`: accepted, and it is the stronger test.** With the narrow
+   grant the fake would hide the pool of an unlisted guest, and a filter that admitted any pool would pass.
+   The documented narrow grant is tested in `test_pools.py` and `test_server_dev.py`.
+4. **Lab teardown removes an unused `MCPPoolAudit` with exactly `Pool.Audit`: accepted (Info).** A role
+   without an ACL entry grants nothing, the plan lists it before the confirmation, the README says so, and
+   one command recreates it. One in use outside the lab, or with other privileges, is kept.
+
+### Left over
+
+* Info, cosmetic (writer, any time): in `PROXMOX_SETUP.md` section 6 the `MCPPoolAudit` explanation is a
+  block quote, copied from the quoting in my ruling.
+* **Not covered by this signature: a real Proxmox.** F8 (a person adds the ACL, then QA repeats the live
+  groups) is still open, so `allowed_pools` is not yet shown to work live.
