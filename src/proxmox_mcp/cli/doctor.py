@@ -59,7 +59,6 @@ _EXPIRY_WARN_DAYS: Final = 14
 _CA_WARN_DAYS: Final = 30
 _WIDE_RANGE: Final = 1000
 _SHOWN: Final = 20
-_DAY_SECONDS: Final = 86400
 _SYNC_PREFIXES: Final = ("dropbox", "nextcloud", "onedrive", "icloud", "mobile documents")
 _TOKEN_NAME_SPLIT_RE: Final = re.compile(r"[-._]", re.ASCII)
 _UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
@@ -136,7 +135,7 @@ def diagnose(
     env_secret: str | None,
     environ: MutableMapping[str, str],
     *,
-    today: datetime.date | None = None,
+    now: datetime.datetime | None = None,
 ) -> Report:
     """Run the offline checks in the server's start-up order.
 
@@ -144,7 +143,8 @@ def diagnose(
     already removed from *environ*; None if it was not set.
     """
     report = Report()
-    today = today or datetime.datetime.now(datetime.UTC).date()
+    now = now or datetime.datetime.now(datetime.UTC)
+    today = now.date()
     if env_secret is None:
         report.ok("D-06", f"{SECRET_ENV_VAR} is not set in this shell")
     else:
@@ -166,7 +166,7 @@ def diagnose(
     _token_name(report, settings)
     if settings.token_secret_file is not None:
         _secret_location(report, settings.token_secret_file, loaded=token is not None)
-    _trust(report, settings, token, today)
+    _trust(report, settings, token, now)
     _warnings(report, settings)
     _width(report, settings)
     _summary(report, settings)
@@ -259,6 +259,24 @@ def _secret_location(report: Report, path: Path, *, loaded: bool) -> None:
         report.ok("D-04", "the secret file is not in a git working tree or a known sync folder")
 
 
+def _is_shared(directory: Path, st: os.stat_result) -> bool:
+    """True for a directory whose mode must not be changed to make one file private.
+
+    ``/``, the home directory, sticky or world-writable directories (``/tmp``) and
+    directories of root (``/etc``) are used by others: ``chmod 700`` on one of
+    them breaks the host or other programs.
+    """
+    if st.st_uid == 0 or st.st_mode & (stat.S_IWOTH | stat.S_ISVTX):
+        return True
+    for other in (Path("/"), Path(os.path.expanduser("~"))):
+        try:
+            if os.path.samestat(st, other.stat()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _secret_directory(report: Report, directory: Path, *, loaded: bool) -> None:
     try:
         st = directory.stat()
@@ -280,7 +298,11 @@ def _secret_directory(report: Report, directory: Path, *, loaded: bool) -> None:
         if loaded:
             text += ". The server does not check the directory; the secret file itself is "
             text += "still protected by its own mode and owner checks"
-        report.warn("D-03", text, f"chmod 700 {shlex.quote(str(directory))}")
+        if _is_shared(directory, st):
+            fix = "move the secret file into its own directory with mode 0700"
+        else:
+            fix = f"chmod 700 {shlex.quote(str(directory))}"
+        report.warn("D-03", text, fix)
     else:
         report.ok("D-03", f"the secret directory is private: {directory}")
 
@@ -306,7 +328,7 @@ def _shared_locations(path: Path) -> list[tuple[str, Path]]:
 
 
 def _trust(
-    report: Report, settings: Settings, token: ApiToken | None, today: datetime.date
+    report: Report, settings: Settings, token: ApiToken | None, now: datetime.datetime
 ) -> None:
     """D-09: the server's client construction, then the CA certificates' dates."""
     try:
@@ -326,29 +348,34 @@ def _trust(
     elif settings.ca_bundle is None:
         report.info("D-09", "no ca_bundle: the operating system's CA store is trusted")
     else:
-        _ca_dates(report, settings.ca_bundle, today)
+        _ca_dates(report, settings.ca_bundle, now)
 
 
-def _ca_dates(report: Report, bundle: Path, today: datetime.date) -> None:
-    now = datetime.datetime.combine(today, datetime.time(), datetime.UTC).timestamp()
+def _ca_dates(report: Report, bundle: Path, now: datetime.datetime) -> None:
+    """Validity is judged at *now*, as the TLS handshake would, not by calendar day."""
     certs = ca_certificates(bundle)
-    expired = 0
-    for name, not_after in certs:
+    valid = 0
+    for name, not_before, not_after in certs:
+        starts = datetime.datetime.fromtimestamp(not_before, datetime.UTC).date()
         ends = datetime.datetime.fromtimestamp(not_after, datetime.UTC).date()
         label = f"CA certificate '{_NAME_UNSAFE_RE.sub('?', name)[:64]}'"
-        if not_after <= now:
-            expired += 1
+        if not_after <= now.timestamp():
             report.warn("D-09", f"{label} expired on {ends}")
-        elif not_after - now < _CA_WARN_DAYS * _DAY_SECONDS:
+            continue
+        if not_before > now.timestamp():
+            report.warn("D-09", f"{label} is not valid before {starts}")
+            continue
+        valid += 1
+        if (ends - now.date()).days < _CA_WARN_DAYS:
             report.warn("D-09", f"{label} expires on {ends}, in under {_CA_WARN_DAYS} days")
         else:
             report.ok("D-09", f"{label} is valid until {ends}")
-    if expired == len(certs):
+    if not valid:
         report.fail(
             ExitCode.TLS,
             "D-09",
-            "every CA certificate in ca_bundle has expired: TLS verification will fail",
-            "copy the current /etc/pve/pve-root-ca.pem from a node",
+            "no CA certificate in ca_bundle is valid now: TLS verification will fail",
+            "check this machine's clock, or copy the current /etc/pve/pve-root-ca.pem from a node",
         )
 
 
