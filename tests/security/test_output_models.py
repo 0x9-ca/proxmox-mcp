@@ -73,7 +73,6 @@ FREE_TEXT_NAMES = frozenset(
 # fails the moment a tool here has a model, or a tool without a model is not listed.
 NO_MODEL_YET = frozenset(
     {
-        "pve_stop_task",
     }
 )
 

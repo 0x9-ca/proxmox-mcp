@@ -470,6 +470,20 @@ for _kind, _suffix in (("qemu", "vm"), ("lxc", "container")):
         SCENARIOS[f"pve_{_action}_{_suffix}"] = _power(_kind, _action)
 
 
+# T-156: the answer to the DELETE is ignored (K-2), so what is planted there never surfaces; the
+# output is the validated task handle and a flag, no Proxmox text at all. The task is the
+# token's own, as the tool requires.
+_OWN_UPID = make_upid(NODE, "qmstart", str(VMID), user="mcp@pve!qa-canary")
+SCENARIOS["pve_stop_task"] = Scenario(
+    {"node": NODE, "upid": _OWN_UPID},
+    None,
+    lambda ps: None,
+    settings=SCENARIOS["pve_create_snapshot"].settings,
+    task_post=f"/nodes/{NODE}/tasks/{quote(_OWN_UPID, safe='')}",
+    task_method="DELETE",
+)
+
+
 def _config_update(kind: str, noun: str) -> Scenario:
     """A synchronous change: whatever Proxmox answers, none of it may be returned."""
     return Scenario(
@@ -1027,7 +1041,7 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
     out = result.structured_content
     assert out is not None
     body = next(v for v in out.values() if isinstance(v, dict))
-    for key, expected in (("node", NODE), ("vmid", VMID), ("upid", UPID)):
+    for key, expected in (("node", NODE), ("vmid", VMID), ("upid", sc.args.get("upid", UPID))):
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)

@@ -316,6 +316,8 @@ def canaries() -> Canaries:
 
 async def _prepare(run: Run, tool: str, args: dict[str, Any]) -> None:
     """Put the guest in the state the call needs, so no call depends on the order of the others."""
+    if tool == "pve_stop_task":  # an earlier phase may have aborted it
+        run.fake.adopt_task(args["upid"])
     if tool in CALLS and args.get("vmid") in run.fake.state.guests:
         verb = tool.split("_")[1]
         running_now = verb in ("shutdown", "stop", "reboot")

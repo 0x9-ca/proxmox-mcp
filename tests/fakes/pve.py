@@ -1004,6 +1004,25 @@ class FakePVE:
         self.state.tasks[upid] = task
         return task
 
+    def adopt_task(self, upid: str, *, running: bool = True) -> Task:
+        """Register a task under this exact *upid* (a `make_upid` string), running by default."""
+        parts = upid.split(":")
+        assert parts[0] == "UPID", upid
+        assert len(parts) == 9, upid
+        task = Task(
+            upid,
+            parts[1],
+            parts[5],
+            parts[6],
+            parts[7],
+            int(parts[4], 16),
+            int(parts[2], 16),
+            int(parts[3], 16),
+            polls_until_done=10**6 if running else 0,
+        )
+        self.state.tasks[upid] = task
+        return task
+
     # ------------------------------------------------------------ assertions
 
     @property
@@ -1343,6 +1362,26 @@ class FakePVE:
             return pve_response(lines, extra={"total": len(task.log)})
 
         add("GET", "/nodes/{node}/tasks/{upid}/log", task_log)
+
+        def task_stop(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``DELETE /nodes/{node}/tasks/{upid}`` (T-156): abort a running task.
+
+            PVE answers ``{"data": null}``. A task that is not running (finished, or never
+            existed) is a 500 ``no such task`` / ``not running``, as the real one is."""
+            task, err = find_task(p)
+            if task is None:
+                assert err is not None
+                return err
+            if rq.url.query or rq.content:
+                return _error(400, "parameter verification failed")
+            if not task.running:
+                return _error(500, "task not running")
+            task.polls_until_done = 0
+            task.exitstatus = "unexpected status"
+            task.log.append("TASK ERROR: aborted")
+            return pve_response(None)
+
+        add("DELETE", "/nodes/{node}/tasks/{upid}", task_stop)
 
         add("GET", "/access/permissions", lambda rq, p: pve_response(copy.deepcopy(s.permissions)))
 

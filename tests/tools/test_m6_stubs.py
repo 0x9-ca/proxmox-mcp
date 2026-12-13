@@ -21,13 +21,12 @@ from typing import Any
 
 import pytest
 from tests.fakes.harness import HarnessFactory
-from tests.fakes.pve import FakePVE, make_upid
+from tests.fakes.pve import FakePVE
 from tests.security.test_abuse_cases import M6_STUBS
 
 from proxmox_mcp.config import Tier
 from proxmox_mcp.tools import REGISTRY
 
-_TOKEN_ID = "mcp@pve!qa-canary"  # noqa: S105 - the harness's token ID, not a secret
 _VM = {"node": "pve1", "vmid": 100}
 
 
@@ -42,9 +41,6 @@ class Stub:
 
 
 STUBS = (
-    Stub("pve_stop_task", Tier.LIFECYCLE, (False, True, True),
-         {"node": "pve1", "upid": make_upid("pve1", "qmstart", "100", _TOKEN_ID)},
-         ("node", "upid")),
 )  # fmt: skip
 BY_NAME = {s.tool: s for s in STUBS}
 IDS = [s.tool for s in STUBS]

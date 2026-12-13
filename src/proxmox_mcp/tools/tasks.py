@@ -24,15 +24,16 @@ foreign-node UPID is refused before any request is sent.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Final, Literal, NoReturn
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
-from proxmox_mcp.config import Tier
+from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import UpstreamDataError
+from proxmox_mcp.errors import PolicyDenied, UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    SHORT_TEXT_MAX,
     FreeTextStr,
     NameStr,
     ShortStr,
@@ -44,6 +45,7 @@ from proxmox_mcp.output import (
 from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
 from proxmox_mcp.task_tracker import (
     DEFAULT_TIMEOUT_S,
+    TaskHandle,
     TaskRef,
     TaskStatusRecord,
     WaitSeconds,
@@ -52,7 +54,6 @@ from proxmox_mcp.task_tracker import (
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
-    not_implemented,
     pool_snapshot,
     tracker_for,
     upstream_records,
@@ -70,11 +71,13 @@ from proxmox_mcp.validation import (
 )
 
 __all__ = [
+    "STOPPABLE_TASK_TYPES",
     "TaskList",
     "TaskLog",
     "TaskLogLine",
     "TaskStatus",
     "TaskStatusRecord",
+    "TaskStopRequested",
     "TaskSummary",
     "TaskWaitResult",
 ]
@@ -359,10 +362,50 @@ async def get_task_log(
     )
 
 
-# ---------------------------------------------------------------- pve_stop_task (M6 stub, T-153)
-# Declared with its final signature, tier, hints and description (T-152 section 5.4)
-# and nothing else: the body raises before any request. T-156 writes the body, the
-# output model and the guest-required flag; it must not change the declaration.
+# ---------------------------------------------------------------- pve_stop_task
+
+STOPPABLE_TASK_TYPES: Final = frozenset(
+    {
+        "qmstart",
+        "qmshutdown",
+        "qmreboot",
+        "qmsuspend",
+        "qmresume",
+        "vzstart",
+        "vzshutdown",
+        "vzreboot",
+    }
+)
+"""The only task types `pve_stop_task` aborts (K-3): an exact lookup of the UPID's raw type, no
+prefix, no pattern. Everything else is refused: stop, snapshot, rollback, delete, backup,
+clone, restore, migrate, HA and every node task. Widening it needs a Security review."""
+
+
+def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
+    """The step-2 rules of `pve_stop_task` on a parsed UPID: refuse with `PolicyDenied`.
+
+    The task must be on *node* (K-6), be one of this server's own token (K-5), be of an allowed
+    type (K-3) and fit an output string (K-7). Messages never repeat the UPID.
+    """
+    if upid.node != node:
+        raise PolicyDenied("The task belongs to a different node.")  # noqa: TRY003
+    if upid.user != str(settings.token_id):
+        raise PolicyDenied("Only tasks started by this server's own API token can be stopped.")  # noqa: TRY003
+    if upid.task_type not in STOPPABLE_TASK_TYPES:
+        raise PolicyDenied("This type of task cannot be stopped by this server.")  # noqa: TRY003
+    if len(upid.raw) > SHORT_TEXT_MAX:
+        raise PolicyDenied("The task ID is too long.")  # noqa: TRY003
+
+
+def _precheck_stop_task(settings: Settings, args: Mapping[str, object]) -> None:
+    _check_stoppable(settings, parse_upid(args["upid"]), args["node"])
+
+
+class TaskStopRequested(ToolOutput):
+    """Proxmox accepted the request to abort a task. The task can still be running."""
+
+    task: TaskHandle
+    stop_requested: Literal[True]
 
 
 @REGISTRY.tool(
@@ -381,6 +424,17 @@ async def get_task_log(
     open_world=False,
     targets={"node": "node"},
     vmid_from={"upid": upid_guest_vmid},
+    guest_required=True,  # a node-level task is refused even with no allowlist (K-4)
+    precheck=_precheck_stop_task,
 )
-async def stop_task(env: ToolEnv, node: NodeName, upid: UPID) -> NoReturn:
-    raise not_implemented("pve_stop_task")
+async def stop_task(env: ToolEnv, node: NodeName, upid: UPID) -> TaskStopRequested:
+    ref = TaskRef.from_argument(upid, node=node)  # first: a foreign node sends nothing
+    _check_stoppable(env.settings, ref.upid, node)
+    env.record_upid(ref.upid.raw)  # the aborted task, on every record from here on
+    # One DELETE, never retried, no query or body. The answer (null) is not read: any 2xx
+    # means only that Proxmox accepted the request. A failure that may have been applied is
+    # marked outcome_unknown by the call scope (K-11).
+    await api_client(env).request(
+        EndpointId.TASK_STOP, correlation_id=env.correlation_id, node=ref.node, upid=ref.upid
+    )
+    return TaskStopRequested(task=TaskHandle(upid=ref.upid.raw, node=ref.node), stop_requested=True)

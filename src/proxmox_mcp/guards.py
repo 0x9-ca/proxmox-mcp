@@ -60,8 +60,19 @@ def _lock_keys(request: MutationRequest) -> frozenset[str]:
     # Mutating tools declare required targets only (policy declaration rules), so
     # every target is in ``args``; a missing one raises and the call is refused.
     targets = request.spec.targets.items()
-    keys = frozenset(f"vmid={request.args[p]}" for p, kind in targets if kind == "vmid")
-    return keys or frozenset(f"node={request.args[p]}" for p, _ in targets)
+    keys = {f"vmid={request.args[p]}" for p, kind in targets if kind == "vmid"}
+    # A guest named by a derived argument (a task ID, SR-42 K-8) is locked under the
+    # same key as every other tool uses for it, not under its node.
+    for param, extract in request.spec.derived_vmids.items():
+        try:
+            vmid = extract(request.arguments[param])
+        except Exception as exc:  # already refused at step 2; never lock on a guess
+            raise PolicyDenied() from exc
+        if vmid is not None:
+            keys.add(f"vmid={vmid}")
+    return frozenset(keys) or frozenset(
+        f"node={request.args[p]}" for p, kind in targets if kind == "node"
+    )
 
 
 class MutationGuard:
