@@ -91,7 +91,8 @@ def test_lab_script_roles_match_tier_privileges() -> None:
         m["role"]: _csv(m["privs"])
         for m in re.finditer(r"\"\$ROLE_(?P<role>\w+)\"\)\s*\n?\s*printf '(?P<privs>[^']+)'", body)
     }
-    assert set(privs) == {"NODE", "STORAGE", "READ", "LIFECYCLE", "DESTRUCTIVE"}
+    assert set(privs) == {"NODE", "STORAGE", "READ", "LIFECYCLE", "DESTRUCTIVE", "POOL"}
+    assert privs["POOL"] == {"Pool.Audit"}  # beside the tier roles, never inside one (T-162)
     base = privs["NODE"] | privs["STORAGE"]
     for tier, role in (
         ("read", "READ"),

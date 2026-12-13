@@ -350,6 +350,7 @@ def test_setup_issues_the_documented_access_control_commands(lab: Lab) -> None:
     setup_ok(lab)
     calls = lab.mutating()
     roles = {
+        "MCPPoolAudit": "Pool.Audit",
         "MCPLabNodeAudit": "Sys.Audit",
         "MCPLabStorageAudit": "Datastore.Audit",
         "MCPLabGuestRead": "VM.Audit",
@@ -377,6 +378,7 @@ def test_setup_issues_the_documented_access_control_commands(lab: Lab) -> None:
     user = "mcp-lab@pve"
     want: set[tuple[str, ...]] = {
         ("/pool/mcp-lab", "--users", user, "--roles", "MCPLabGuestDestructive"),
+        ("/pool/mcp-lab", "--users", user, "--roles", "MCPPoolAudit"),
         ("/nodes/pve1", "--users", user, "--roles", "MCPLabNodeAudit"),
         ("/storage/local-lvm", "--users", user, "--roles", "MCPLabStorageAudit"),
     }
@@ -386,6 +388,7 @@ def test_setup_issues_the_documented_access_control_commands(lab: Lab) -> None:
         tid = f"{user}!{tier}"
         want |= {
             ("/pool/mcp-lab", "--tokens", tid, "--roles", role),
+            ("/pool/mcp-lab", "--tokens", tid, "--roles", "MCPPoolAudit"),
             ("/nodes/pve1", "--tokens", tid, "--roles", "MCPLabNodeAudit"),
             ("/storage/local-lvm", "--tokens", tid, "--roles", "MCPLabStorageAudit"),
         }
@@ -656,7 +659,7 @@ def test_effective_permissions_are_exactly_the_tier(lab: Lab) -> None:
     perms = json.loads(out)
     assert perms["/nodes/pve1"] == {"Sys.Audit": 1}
     assert perms["/storage/local-lvm"] == {"Datastore.Audit": 1}
-    assert perms["/pool/mcp-lab"] == {"VM.Audit": 1}
+    assert perms["/pool/mcp-lab"] == {"VM.Audit": 1, "Pool.Audit": 1}
     assert "/" not in perms
     assert "/vms" not in perms
 
@@ -738,6 +741,67 @@ def test_lab_role_with_wrong_privileges_is_reset_not_trusted(lab: Lab) -> None:
     lab.update(roles={"MCPLabGuestRead": "VM.Audit,Sys.Modify"})
     setup_ok(lab)
     assert lab.state()["roles"]["MCPLabGuestRead"] == "VM.Audit"
+
+
+# ------------------------------------------------------- MCPPoolAudit (T-206, SR-41 item 7)
+def test_verification_needs_pool_audit_on_the_pool_itself(lab: Lab) -> None:
+    r = lab.run("setup", "--yes", env={"FAKE_BAD": "no-pool-audit"})
+    assert r.code != 0
+    assert "Pool.Audit is missing on /pool/mcp-lab" in r.err
+    assert "Lab ready" not in r.out
+
+
+def test_setup_refuses_a_pool_audit_role_that_differs(lab: Lab) -> None:
+    """The name is the setup guide's, not the lab's: never reset somebody's role."""
+    lab.update(roles={"MCPPoolAudit": "Pool.Audit,VM.Audit"})
+    assert_refused_untouched(lab, lab.run("setup", "--yes"), "role MCPPoolAudit exists")
+
+
+def test_teardown_removes_the_pool_audit_acls_and_role(lab: Lab) -> None:
+    setup_ok(lab)
+    lab.reset_log()
+    r = lab.run("teardown", "--yes")
+    assert r.code == 0, r.err + r.out
+    deleted = {
+        c[3:6]
+        for c in lab.mutating()
+        if c[:3] == ("pveum", "acl", "delete") and c[-1] == "MCPPoolAudit"
+    }
+    assert deleted == {
+        ("/pool/mcp-lab", "--users", "mcp-lab@pve"),
+        *{("/pool/mcp-lab", "--tokens", f"mcp-lab@pve!{t}") for t in TIERS},
+    }
+    assert "MCPPoolAudit" not in lab.state()["roles"]
+
+
+def test_a_pool_audit_role_from_the_setup_guide_is_kept(lab: Lab) -> None:
+    lab.update(
+        roles={"MCPPoolAudit": "Pool.Audit"},
+        acls=[
+            {
+                "path": "/pool/mcp",
+                "type": "user",
+                "ugid": "mcp@pve",
+                "roleid": "MCPPoolAudit",
+                "propagate": 1,
+            }
+        ],
+    )
+    setup_ok(lab)
+    assert not [c for c in lab.mutating() if c[:2] == ("pveum", "role") and c[3] == "MCPPoolAudit"]
+    r = lab.run("teardown", "--yes")
+    assert r.code == 0, r.err + r.out
+    assert lab.state()["roles"] == {"MCPPoolAudit": "Pool.Audit"}
+    assert [a["ugid"] for a in lab.state()["acls"]] == ["mcp@pve"]
+    assert "KEPT role MCPPoolAudit" in r.out
+
+
+def test_teardown_keeps_a_pool_audit_role_that_differs(lab: Lab) -> None:
+    lab.update(roles={"MCPPoolAudit": "Pool.Audit,VM.Audit"})
+    r = lab.run("teardown", "--yes")
+    assert r.code == 0, r.err + r.out
+    assert lab.state()["roles"] == {"MCPPoolAudit": "Pool.Audit,VM.Audit"}
+    assert lab.mutating() == []
 
 
 def test_setup_declined_confirmation_changes_nothing(lab: Lab) -> None:
@@ -882,7 +946,7 @@ def test_teardown_everything_it_created_and_nothing_else(lab: Lab) -> None:
     # every lab-specific object mentioned by a mutating command is lab-owned
     for c in lab.mutating():
         if c[:2] == ("pveum", "role"):
-            assert c[3].startswith("MCPLab")
+            assert c[3].startswith("MCPLab") or c[3] == "MCPPoolAudit"
         if c[:3] == ("pveum", "user", "delete"):
             assert c[3] == "mcp-lab@pve"
 

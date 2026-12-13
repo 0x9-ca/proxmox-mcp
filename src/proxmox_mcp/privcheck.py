@@ -8,8 +8,12 @@
 * the configured tier and token ID;
 * the ``allow_overprivileged_token`` setting;
 * optionally the ``data`` of ``GET /version``, used for the report only;
-* optionally the configured ``allowed_pools`` (SR-41): when set, a guest privilege
-  (``VM.*``) granted on ``/``, ``/vms`` or on a pool outside the list is a
+* optionally the configured ``allowed_pools`` (SR-41): when set, the token must
+  hold ``Pool.Audit`` on every listed pool, or `FindingKind.POOL_AUDIT_MISSING`
+  refuses with no override (item 7, T-162): Proxmox does not say which pool a guest
+  is in without it. For pool ``p``, an entry for ``/pool/p`` decides; with no such
+  entry ``/pool`` counts only if it propagates. A guest privilege (``VM.*``) granted
+  on ``/``, ``/vms`` or on a pool outside the list is a
   `FindingKind.POOL_ACL_BROADER` warning (T-152 P-14).
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
@@ -28,6 +32,7 @@ privilege of a higher tier         refuse; warning with the override
 known privilege no tier needs      refuse; warning with the override
 ``Sys.Audit`` on /, /vms, /pool    refuse; warning with the override (D-11, PC-1)
 ``SDN.Audit``, ``Mapping.Audit``   warning (D-11)
+``Pool.Audit`` not on listed pool  refuse, always (``allowed_pools`` set)
 ``VM.*`` on /, /vms, other pool    warning, only with ``allowed_pools`` set (P-14)
 tier privilege on another path     warning (e.g. ``Datastore.Audit`` on ``/nodes``)
 unknown privilege name             warning
@@ -89,9 +94,9 @@ TIER_PRIVILEGES: Final[Mapping[TierName, frozenset[str]]] = {
 """Privileges each tier *adds* (cumulative upwards)."""
 
 OPTIONAL_PRIVILEGES: Final = frozenset({"Pool.Audit"})
+"""Allowed at every tier without a finding (SR-35: needed only with ``allowed_pools``)."""
 _UNNEEDED_AUDIT_PRIVILEGES: Final = frozenset({"SDN.Audit", "Mapping.Audit"})
 """Read-only and unneeded: a warning only (D-11)."""
-"""Allowed at every tier without a finding (SR-35: optional, no v1 tool needs it)."""
 
 CRITICAL_PRIVILEGES: Final = frozenset(
     {"Permissions.Modify", "User.Modify", "Sys.Modify", "Sys.Console"}
@@ -168,6 +173,7 @@ class FindingKind(StrEnum):
     NOT_NEEDED = "not_needed"
     NOT_NEEDED_AUDIT = "not_needed_audit"
     SYS_AUDIT_ON_GUEST_PATH = "sys_audit_on_guest_path"
+    POOL_AUDIT_MISSING = "pool_audit_missing"
     MISPLACED = "misplaced"
     POOL_ACL_BROADER = "pool_acl_broader"
     UNKNOWN_PRIVILEGE = "unknown_privilege"
@@ -189,6 +195,7 @@ SEVERITY: Final[Mapping[FindingKind, Severity]] = {
     FindingKind.NOT_NEEDED: Severity.REFUSE,
     FindingKind.NOT_NEEDED_AUDIT: Severity.WARN,
     FindingKind.SYS_AUDIT_ON_GUEST_PATH: Severity.REFUSE,
+    FindingKind.POOL_AUDIT_MISSING: Severity.REFUSE_ALWAYS,
     FindingKind.MISPLACED: Severity.WARN,
     FindingKind.POOL_ACL_BROADER: Severity.WARN,
     FindingKind.UNKNOWN_PRIVILEGE: Severity.WARN,
@@ -203,6 +210,10 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
     FindingKind.NOT_NEEDED: "privilege no v1 tool needs",
     FindingKind.NOT_NEEDED_AUDIT: "read-only audit privilege no v1 tool needs",
     FindingKind.SYS_AUDIT_ON_GUEST_PATH: "Sys.Audit on a guest path (allows QEMU monitor info)",
+    FindingKind.POOL_AUDIT_MISSING: (
+        "allowed_pools is set and Proxmox will not say which guests are in a listed pool;"
+        " missing privilege (no override)"
+    ),
     FindingKind.MISPLACED: "privilege granted on an unexpected path",
     FindingKind.POOL_ACL_BROADER: (
         "the Proxmox ACL is broader than the pool allowlist; the allowlist is the only"
@@ -230,6 +241,8 @@ _MAX_PRIVS_PER_PATH: Final = 256
 # pool member from a direct grant (documented in T-154).
 _POOL_BROAD_RE: Final = re.compile(r"/|/vms", re.ASCII)
 _POOL_PATH_RE: Final = re.compile(r"/pool/([A-Za-z0-9][A-Za-z0-9._/-]*)", re.ASCII)
+_POOL_ACL_ROOT: Final = "/pool"
+"""Root of the pool ACL paths: keys of ``/access/permissions``, never a request path."""
 _ACL_PATH_RE: Final = re.compile(r"/|(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,127}){1,8}", re.ASCII)
 _PRIV_NAME_RE: Final = re.compile(
     r"[A-Z][A-Za-z]{0,31}(?:\.[A-Za-z][A-Za-z0-9]{0,31}){1,3}", re.ASCII
@@ -248,9 +261,14 @@ def parse_permissions(data: object) -> dict[str, frozenset[str]]:
     size limits are exceeded. Privileges with a value of ``0`` are held, just
     not propagated, so they count.
     """
+    return {path: frozenset(flags) for path, flags in _parse_flags(data).items()}
+
+
+def _parse_flags(data: object) -> dict[str, dict[str, bool]]:
+    """`parse_permissions` with each privilege's propagate flag (same checks)."""
     if not isinstance(data, Mapping) or len(data) > _MAX_PATHS:
         raise UpstreamDataError()
-    result: dict[str, frozenset[str]] = {}
+    result: dict[str, dict[str, bool]] = {}
     for path, privs in data.items():
         if (
             not isinstance(path, str)
@@ -261,14 +279,14 @@ def parse_permissions(data: object) -> dict[str, frozenset[str]]:
             raise UpstreamDataError()
         if not isinstance(privs, Mapping) or len(privs) > _MAX_PRIVS_PER_PATH:
             raise UpstreamDataError()
-        names: set[str] = set()
+        names: dict[str, bool] = {}
         for name, flag in privs.items():
             if not isinstance(name, str) or len(name) > 100 or not _PRIV_NAME_RE.fullmatch(name):
                 raise UpstreamDataError()
             if not (isinstance(flag, bool) or (isinstance(flag, int) and flag in (0, 1))):
                 raise UpstreamDataError()
-            names.add(name)
-        result[path] = frozenset(names)
+            names[name] = bool(flag)
+        result[path] = names
     return result
 
 
@@ -408,6 +426,24 @@ def _pool_acl_paths(
     return tuple(out)
 
 
+def _pools_without_audit(
+    flags: Mapping[str, Mapping[str, bool]], pools: frozenset[str]
+) -> tuple[str, ...]:
+    """The listed pools, as ``/pool/<p>``, on which the token lacks ``Pool.Audit``.
+
+    SR-41 item 7: an entry for ``/pool/<p>`` decides (an ACL there replaces what is
+    inherited); with no such entry, ``/pool`` counts only if it propagates.
+    """
+    inherited = flags.get(_POOL_ACL_ROOT, {}).get("Pool.Audit", False)
+    out: list[str] = []
+    for pool in sorted(pools):
+        path = f"{_POOL_ACL_ROOT}/{pool}"
+        entry = flags.get(path)
+        if not (inherited if entry is None else "Pool.Audit" in entry):
+            out.append(path)
+    return tuple(out)
+
+
 def check_privileges(
     permissions: object,
     *,
@@ -427,8 +463,10 @@ def check_privileges(
     findings: list[Finding] = []
     if not isinstance(token_id, str) or token_id.lower().startswith("root@pam"):
         findings.append(Finding(FindingKind.ROOT_PAM, None))
+    flags = _parse_flags(permissions)
+    parsed = {path: frozenset(privs) for path, privs in flags.items()}
     grouped: dict[tuple[FindingKind, str], list[str]] = {}
-    for path, privs in sorted(parse_permissions(permissions).items()):
+    for path, privs in sorted(parsed.items()):
         for priv in sorted(privs):
             kind = _classify(priv, path, allowed)
             if kind is not None:
@@ -439,7 +477,11 @@ def check_privileges(
     ):
         findings.append(Finding(kind, priv, tuple(paths)))
     if allowed_pools is not None:
-        broad = _pool_acl_paths(parse_permissions(permissions), frozenset(allowed_pools))
+        pools = frozenset(allowed_pools)
+        blind = _pools_without_audit(flags, pools)
+        if blind:
+            findings.append(Finding(FindingKind.POOL_AUDIT_MISSING, "Pool.Audit", blind))
+        broad = _pool_acl_paths(parsed, pools)
         if broad:
             findings.append(Finding(FindingKind.POOL_ACL_BROADER, None, broad))
     return PrivilegeReport(

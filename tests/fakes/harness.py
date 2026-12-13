@@ -7,6 +7,11 @@ registered at the configured tier, and ``call(tool, args)`` which goes through t
 MCP client, so input validation, policy and output serialization are all
 exercised. Settings overrides are `Settings` keys (``allowed_nodes=["pve1"]``,
 ``max_list_items=2``).
+
+With ``allowed_pools`` the fixture gives the fake token ``Pool.Audit`` on ``/pool``, so
+every guest's ``pool`` is visible and a refusal is the server's own filter, not a hidden
+pool. That is wider than the setup guide; delete ``fake.state.permissions["/pool"]`` to
+test a token without the grant.
 """
 
 from __future__ import annotations
