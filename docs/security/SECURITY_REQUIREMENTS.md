@@ -727,13 +727,15 @@ endpoint below `destructive` that uses `DELETE`.
   prefix-match the type list, drop the owner, node or guest check, lock on the node,
   retry the DELETE, report success on a timeout, drop the UPID from the audit record.
 
-## M. Operator command line (T-191, design; stories not yet scheduled)
+## M. Operator command line (T-191; milestone M6.1)
 
 These requirements bind the `doctor`, `init`, `token import` and `print-client-config`
 subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
-tools. They take effect when the PO schedules the stories; until then no code exists to
-check against and `TRACEABILITY.md` does not list them.
+tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
+requirement binds from the story that builds it. After T-192, SR-43 and SR-44 are partly
+implemented (dispatch, the stdout exception, the parser rules); SR-45 to SR-50 have no code
+yet. `TRACEABILITY.md` records what exists.
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 The subcommands `doctor`, `init`, `token import` and `print-client-config` live in
@@ -751,6 +753,10 @@ for intake (it pops it and says so); argument-parsing errors never print an argu
 abbreviations are off (this also covers the server parser, E-1). Secret intake is by (1) a
 hidden prompt on `/dev/tty` that refuses to continue if echo cannot be disabled, or (2)
 stdin when it is not a terminal, bounded to 16 KiB. `RLIMIT_CORE` is 0 in every subcommand.
+"Intake" means obtaining a secret in order to store it (`token import`, `init`). `doctor` may
+use the value of the popped variable for one thing: to reproduce the server's own token
+loading (SR-47, `reviews/T-192.md` section 5). It prints nothing about it beyond presence,
+the server's rule message and the SR-46 fingerprint.
 - Verify: a table-driven test passes every plausible option spelling (`--secret`, `--password`,
   `--token`, `--secret=`, abbreviations) and asserts a value-free usage error and exit 2
   with the canary absent from stdout, stderr and the log; a pty test proves echo is off
@@ -812,7 +818,10 @@ never edits a client file; the output is produced by a serializer, not text temp
 builtin to stdout; the bundle grammar is fixed, at most 16 KiB, with a SHA-256 trailer; the
 importer accepts nothing it cannot validate, writes nothing on any error, and the commands
 the scripts and docs print contain no secret and no `StrictHostKeyChecking=no`,
-`UserKnownHostsFile=/dev/null` or `-t`.
+`UserKnownHostsFile=/dev/null` or `-t`. The printed command does not set `BatchMode=yes`:
+it must work with ssh's password prompt, which ssh reads from the controlling terminal and
+not from the pipe (PO ruling on V-4). No password is ever put in a command, a variable or a
+helper such as `sshpass`.
 - Verify: truncated, oversized, duplicate-key, bad digest and bad-CA inputs each produce no files;
   the printed command strings are scanned for the forbidden options and for the canary.
 
