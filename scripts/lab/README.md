@@ -81,17 +81,25 @@ Access control (`docs/PROXMOX_SETUP.md` sections 3 to 6, all three tiers):
 - user `mcp-lab@pve`, no password;
 - roles `MCPLabNodeAudit` (`Sys.Audit`), `MCPLabStorageAudit`
   (`Datastore.Audit`), `MCPLabGuestRead`, `MCPLabGuestLifecycle`,
-  `MCPLabGuestDestructive` with the privilege lists of that guide;
+  `MCPLabGuestDestructive` with the privilege lists of that guide, and
+  `MCPPoolAudit` (`Pool.Audit`), without which a server configured with
+  `allowed_pools` refuses to start;
 - tokens `mcp-lab@pve!read`, `!lifecycle`, `!destructive`, each
   `--privsep 1` with an expiry;
 - ACLs on the user (ceiling: `MCPLabGuestDestructive` on the pool) and on each
-  token: the tier's guest role on `/pool/<pool>`, `MCPLabNodeAudit` on
-  `/nodes/<node>`, `MCPLabStorageAudit` on `/storage/<storage>`. `Sys.Audit`
-  is never granted on `/vms` or `/pool`.
+  token: the tier's guest role and `MCPPoolAudit` on `/pool/<pool>`,
+  `MCPLabNodeAudit` on `/nodes/<node>`, `MCPLabStorageAudit` on
+  `/storage/<storage>`; the user gets `MCPPoolAudit` on `/pool/<pool>` too.
+  `Sys.Audit` is never granted on `/vms` or `/pool`.
 
 Deliberate difference from the guide: the roles carry a `Lab` in their names,
 so a lab never collides with, modifies or deletes roles you created by
-following the guide for real use. The privileges are identical.
+following the guide for real use. The privileges are identical. The exception
+is `MCPPoolAudit`, which keeps the guide's name: `setup` uses an existing one
+only if it holds exactly `Pool.Audit` (otherwise it refuses and changes
+nothing), and `teardown` keeps it if an ACL entry outside the lab uses it or
+its privileges differ. An unused `MCPPoolAudit` with exactly `Pool.Audit` is
+removed, also if you created it.
 
 After the ACLs, `setup` runs `pveum user token permissions` for each token
 and fails if the privileges differ from the tier's set, or sit on a path other
@@ -155,7 +163,8 @@ Be careful when testing `pve_shutdown_*`:
   of the guest and its own disks only; never `--force`, `--skiplock`, `--purge` or
   `--destroy-unreferenced-disks`), the
   pool (only if empty), the user (only if created by the script), the roles
-  (not those still used by an ACL entry of someone else), and the secret
+  (not those still used by an ACL entry of someone else; see above for
+  `MCPPoolAudit`), and the secret
   files by exact name. The secrets directory is removed only if that leaves it
   empty. A failed command is reported and the rest continues; the exit status
   is then non-zero.

@@ -61,6 +61,10 @@ readonly ROLE_STORAGE="MCPLabStorageAudit"
 readonly ROLE_READ="MCPLabGuestRead"
 readonly ROLE_LIFECYCLE="MCPLabGuestLifecycle"
 readonly ROLE_DESTRUCTIVE="MCPLabGuestDestructive"
+# Without Pool.Audit Proxmox does not say which pool a guest is in, and a server
+# with allowed_pools refuses to start (T-162). Unlike the roles above this is the
+# setup guide's own name, so one that differs is never modified or deleted here.
+readonly ROLE_POOL="MCPPoolAudit"
 readonly TIERS=(read lifecycle destructive)
 # PVE caps snapshot names at 40 characters; this one is exactly 40.
 readonly LONG_SNAP="longsnap-0123456789abcdefghijklmnopqrstu"
@@ -466,6 +470,7 @@ load_access_state() {
 
 role_privs() {
     case $1 in
+    "$ROLE_POOL") printf 'Pool.Audit' ;;
     "$ROLE_NODE") printf 'Sys.Audit' ;;
     "$ROLE_STORAGE") printf 'Datastore.Audit' ;;
     "$ROLE_READ") printf 'VM.Audit' ;;
@@ -477,7 +482,7 @@ role_privs() {
     esac
 }
 
-ALL_ROLES=("$ROLE_NODE" "$ROLE_STORAGE" "$ROLE_READ" "$ROLE_LIFECYCLE" "$ROLE_DESTRUCTIVE")
+ALL_ROLES=("$ROLE_POOL" "$ROLE_NODE" "$ROLE_STORAGE" "$ROLE_READ" "$ROLE_LIFECYCLE" "$ROLE_DESTRUCTIVE")
 
 tier_role() {
     case $1 in
@@ -490,25 +495,28 @@ tier_role() {
 
 tier_privs() {
     case $1 in
-    read) printf 'VM.Audit Sys.Audit Datastore.Audit' ;;
-    lifecycle) printf 'VM.Audit Sys.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot' ;;
+    read) printf 'VM.Audit Pool.Audit Sys.Audit Datastore.Audit' ;;
+    lifecycle) printf 'VM.Audit Pool.Audit Sys.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot' ;;
     destructive)
-        printf 'VM.Audit Sys.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback VM.Allocate VM.Config.Options VM.Config.CPU VM.Config.Memory'
+        printf 'VM.Audit Pool.Audit Sys.Audit Datastore.Audit VM.PowerMgmt VM.Snapshot VM.Snapshot.Rollback VM.Allocate VM.Config.Options VM.Config.CPU VM.Config.Memory'
         ;;
     *) return 1 ;;
     esac
 }
 
 # acl_plan: one line per ACL, "path|--users or --tokens|ugid|role". Exactly the
-# layout of docs/PROXMOX_SETUP.md section 6: guest role on the pool, Sys.Audit
-# only on the node, Datastore.Audit only on the storage; never on /vms or /pool.
+# layout of docs/PROXMOX_SETUP.md section 6: guest role and MCPPoolAudit on the
+# pool, Sys.Audit only on the node, Datastore.Audit only on the storage; never on
+# /vms or /pool.
 acl_plan() {
     local tier
     printf '%s\n' "/pool/${POOL}|--users|${LAB_USER}|${ROLE_DESTRUCTIVE}"
+    printf '%s\n' "/pool/${POOL}|--users|${LAB_USER}|${ROLE_POOL}"
     printf '%s\n' "/nodes/${NODE}|--users|${LAB_USER}|${ROLE_NODE}"
     printf '%s\n' "/storage/${STORAGE}|--users|${LAB_USER}|${ROLE_STORAGE}"
     for tier in "${TIERS[@]}"; do
         printf '%s\n' "/pool/${POOL}|--tokens|${LAB_USER}!${tier}|$(tier_role "$tier")"
+        printf '%s\n' "/pool/${POOL}|--tokens|${LAB_USER}!${tier}|${ROLE_POOL}"
         printf '%s\n' "/nodes/${NODE}|--tokens|${LAB_USER}!${tier}|${ROLE_NODE}"
         printf '%s\n' "/storage/${STORAGE}|--tokens|${LAB_USER}!${tier}|${ROLE_STORAGE}"
     done
@@ -747,6 +755,20 @@ check_range_free() {
     fi
 }
 
+# shared_role_differs: true if MCPPoolAudit exists with other privileges than ours,
+# so it is somebody else's.
+shared_role_differs() {
+    local out rows rid rp
+    out=$(pveum role list --output-format json) || die "cannot list roles"
+    rows=$(printf '%s' "$out" | json_rows roleid privs)
+    while IFS='|' read -r rid rp; do
+        if [[ $rid == "$ROLE_POOL" && $rp != "$(role_privs "$ROLE_POOL")" ]]; then
+            return 0
+        fi
+    done <<<"$rows"
+    return 1
+}
+
 # ----------------------------------------------------------------- setup steps
 setup_roles() {
     local out rows role privs have_privs want_sorted have_sorted found rid rp
@@ -881,7 +903,7 @@ setup_acls() {
 # verify_tier TIER: effective privileges of the token must be exactly the SR-35
 # set, on exactly the lab paths. Prints problems; returns non-zero on any.
 verify_tier() {
-    local tier=$1 perms rows path priv expected bad=0 seen=" " p
+    local tier=$1 perms rows path priv expected bad=0 seen=" " p pool_audit=0
     local -a want=()
     expected=$(tier_privs "$tier")
     perms=$(pveum user token permissions "$LAB_USER" "$tier" --output-format json) ||
@@ -911,6 +933,7 @@ verify_tier() {
             bad=1
             continue
         fi
+        if [[ $priv == Pool.Audit && $path == "/pool/${POOL}" ]]; then pool_audit=1; fi
         case $priv in
         Sys.Audit)
             [[ $path == "/nodes/${NODE}" ]] || {
@@ -944,6 +967,11 @@ verify_tier() {
             bad=1
         fi
     done
+    # On a member guest (/vms/<id>) alone it would not make Proxmox show the pool.
+    if ((!pool_audit)); then
+        printf 'FAIL %s: privilege Pool.Audit is missing on /pool/%s\n' "$tier" "$POOL" >&2
+        bad=1
+    fi
     if ((bad == 0)); then log "verified ${tier}: exactly ${expected// /, }"; fi
     return "$bad"
 }
@@ -998,6 +1026,9 @@ cmd_setup() {
     fi
     if ((POOL_EXISTS && !POOL_IS_LAB)); then
         die "pool ${POOL} exists but was not created by this script; use --pool for another name"
+    fi
+    if shared_role_differs; then
+        die "role ${ROLE_POOL} exists with privileges other than $(role_privs "$ROLE_POOL"); it is not changed by this script, fix or remove it first; nothing was changed"
     fi
     resolve_template
 
@@ -1115,7 +1146,8 @@ teardown_plan() {
             fi
         done <<<"$rows"
     fi
-    # Lab roles, unless an ACL entry of someone else uses them.
+    # Lab roles, unless an ACL entry of someone else uses them (or, for the
+    # shared MCPPoolAudit name, unless its privileges are not the ones we set).
     out=$(pveum role list --output-format json) || die "cannot list roles"
     rows=$(printf '%s' "$out" | json_rows roleid)
     local acls
@@ -1136,6 +1168,7 @@ teardown_plan() {
                 keep=1
             fi
         done <<<"$acls"
+        if [[ $role == "$ROLE_POOL" ]] && shared_role_differs; then keep=1; fi
         if ((keep)); then TD_ROLES_KEPT+=("$role"); else TD_ROLES+=("$role"); fi
     done
     local tier f
@@ -1221,7 +1254,7 @@ cmd_teardown() {
         log "  secret file ${f} (and the directory ${SECRETS_DIR} if it is then empty)"
     done
     for t in "${TD_ROLES_KEPT[@]}"; do
-        log "KEPT role ${t}: an ACL entry outside the lab uses it"
+        log "KEPT role ${t}: an ACL entry outside the lab uses it, or it is not the lab's"
     done
     for t in "${TD_SKIPPED[@]}"; do
         log "LEFT ALONE guest ${t}"
