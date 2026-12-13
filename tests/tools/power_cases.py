@@ -48,7 +48,8 @@ class Case:
 
 def prepare(fake: FakePVE, power: Case) -> None:
     """Put the guest in the state the fake needs to accept the action."""
-    fake.guest(power.vmid).status = "stopped" if power.action == "start" else "running"
+    needs = {"start": "stopped", "resume": "paused"}
+    fake.guest(power.vmid).status = needs.get(power.action, "running")
 
 
 def lifecycle(harness: HarnessFactory, **settings: Any) -> ToolHarness:

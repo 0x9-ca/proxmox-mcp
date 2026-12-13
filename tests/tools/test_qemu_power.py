@@ -1,4 +1,4 @@
-"""QA tests for the four QEMU power tools (T-086; SR-07, SR-09, SR-11, SR-12, SR-31).
+"""QA tests for the six QEMU power tools (T-086; SR-07, SR-09, SR-11, SR-12, SR-31).
 
 The cases are in ``power_cases.py``; this module only says which tools they run on.
 """
@@ -34,7 +34,7 @@ __all__ = [
 ]
 
 
-@pytest.fixture(params=["start", "shutdown", "stop", "reboot"])
+@pytest.fixture(params=["start", "shutdown", "stop", "reboot", "suspend", "resume"])
 def power(request: pytest.FixtureRequest) -> Case:
     action: str = request.param
     return Case(f"pve_{action}_vm", "qemu", action, vmid=100, other_vmid=102)

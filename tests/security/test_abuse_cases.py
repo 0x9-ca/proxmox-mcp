@@ -108,8 +108,6 @@ CALLS["pve_stop_task"] = Attack(
 # cannot keep its name in the set, and a stub cannot be left out of it.
 M6_STUBS = frozenset(
     {
-        "pve_suspend_vm",
-        "pve_resume_vm",
         "pve_stop_task",
         "pve_get_vm_metrics",
         "pve_get_container_metrics",

@@ -1,4 +1,4 @@
-"""The eight M6 stub tools (T-153; T-152 sections 5.4 and C-9; SR-09, SR-10, SR-15, SR-32).
+"""The M6 stub tools (T-153; T-152 sections 5.4 and C-9; SR-09, SR-10, SR-15, SR-32).
 
 T-153 registers `pve_suspend_vm`, `pve_resume_vm`, `pve_stop_task`, the two metrics tools,
 the two pending tools and `pve_list_cluster_resources` with their **final** declarations
@@ -42,10 +42,6 @@ class Stub:
 
 
 STUBS = (
-    Stub("pve_suspend_vm", Tier.LIFECYCLE, (False, False, True), _VM,
-         ("node", "vmid", "wait", "timeout_s")),
-    Stub("pve_resume_vm", Tier.LIFECYCLE, (False, False, True), _VM,
-         ("node", "vmid", "wait", "timeout_s")),
     Stub("pve_stop_task", Tier.LIFECYCLE, (False, True, True),
          {"node": "pve1", "upid": make_upid("pve1", "qmstart", "100", _TOKEN_ID)},
          ("node", "upid")),
@@ -63,7 +59,7 @@ IDS = [s.tool for s in STUBS]
 
 def test_the_stub_table_is_the_set_the_other_suites_skip() -> None:
     assert {s.tool for s in STUBS} == M6_STUBS
-    assert len(STUBS) == len(M6_STUBS) == 7
+    assert len(STUBS) == len(M6_STUBS)
 
 
 @pytest.mark.parametrize("stub", STUBS, ids=IDS)
