@@ -389,6 +389,8 @@ def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
     """
     if upid.node != node:
         raise PolicyDenied("The task belongs to a different node.")  # noqa: TRY003
+    if upid.task_id.startswith("0"):  # "0100" is not the canonical name of guest 100
+        raise PolicyDenied("The task ID names no valid guest.")  # noqa: TRY003
     if upid.user != str(settings.token_id):
         raise PolicyDenied("Only tasks started by this server's own API token can be stopped.")  # noqa: TRY003
     if upid.task_type not in STOPPABLE_TASK_TYPES:

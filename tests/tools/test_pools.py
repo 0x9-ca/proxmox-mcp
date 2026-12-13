@@ -82,6 +82,10 @@ GUEST_READS: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
         {**VM100, "guest_type": "qemu"},
         {**VM_DEV, "guest_type": "qemu"},
     ),
+    ("pve_get_vm_metrics", VM100, VM_DEV),
+    ("pve_get_vm_pending", VM100, VM_DEV),
+    ("pve_get_container_metrics", {"node": "pve1", "vmid": 200}, CT_NOPOOL),
+    ("pve_get_container_pending", {"node": "pve1", "vmid": 200}, CT_NOPOOL),
 ]
 LIFECYCLE: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
     ("pve_start_vm", {"node": "pve1", "vmid": 101}, VM_DEV),
@@ -97,6 +101,8 @@ LIFECYCLE: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
         {**VM100, "guest_type": "qemu", "snapname": "pool_t"},
         {**VM_DEV, "guest_type": "qemu", "snapname": "pool_t"},
     ),
+    ("pve_suspend_vm", VM100, VM_DEV),
+    ("pve_resume_vm", VM100, VM_DEV),
 ]
 
 
@@ -138,6 +144,8 @@ async def test_mutation_outside_the_pools_is_denied_and_audited_once(
     h = harness(tier="lifecycle", allowed_pools=["prod"])
     pooled(fake_pve)
     fake_pve.guest(200).status = "stopped" if tool == "pve_start_container" else "running"
+    if tool == "pve_resume_vm":
+        fake_pve.guest(100).status = "paused"
     refused(h, await h.call(tool, bad_args))
     assert guest_requests(fake_pve) == []
     records = audit(tmp_path)
@@ -155,6 +163,8 @@ async def test_a_mutation_reads_the_pool_twice_before_the_one_request(
     h = harness(tier="lifecycle", allowed_pools=["prod"])
     pooled(fake_pve)
     fake_pve.guest(200).status = "stopped" if tool == "pve_start_container" else "running"
+    if tool == "pve_resume_vm":
+        fake_pve.guest(100).status = "paused"
     h.ok(await h.call(tool, ok_args))
     paths = [r.path for r in fake_pve.requests]
     assert paths[:2] == [RES, RES]

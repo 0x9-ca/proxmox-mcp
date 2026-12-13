@@ -108,11 +108,8 @@ def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
     fake_pve.adopt_task(_STOP_UPID)
 
 
-# M6 (T-153): these eight tools are registered as stubs that refuse to run (T-152 C-9), so
-# the sweeps that need a working tool skip them (the control below, the leakage run, the
-# untrusted-output scenarios). Each tool story deletes its names from this hand-kept set.
-# `tests/tools/test_m6_stubs.py` proves every name here is still a stub, so a finished tool
-# cannot keep its name in the set, and a stub cannot be left out of it.
+# Tools that are registered but not yet written, which the sweeps that need a working tool
+# skip (the leakage run, the untrusted-output scenarios). None is left after M6.
 M6_STUBS: frozenset[str] = frozenset()
 
 DESTRUCTIVE = sorted(CONFIRM_FORMATS)
@@ -163,18 +160,7 @@ def test_every_mutating_tool_has_an_attack_row() -> None:
     assert set(CALLS) == {s.name for s in REGISTRY.specs if s.mutating}
 
 
-@pytest.mark.parametrize(
-    "tool",
-    [
-        pytest.param(
-            tool,
-            marks=pytest.mark.xfail(strict=True, reason="M6 stub: the tool story removes this"),
-        )
-        if tool in M6_STUBS
-        else tool
-        for tool in sorted(CALLS)
-    ],
-)
+@pytest.mark.parametrize("tool", sorted(CALLS))
 async def test_control_the_unopposed_call_makes_its_one_change(
     harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, tool: str
 ) -> None:

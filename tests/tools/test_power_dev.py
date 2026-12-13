@@ -43,6 +43,8 @@ TOOLS = [
     Power("pve_shutdown_container", "lxc", "shutdown", SHUTDOWN, False, True),
     Power("pve_stop_container", "lxc", "stop", {}, True, True),
     Power("pve_reboot_container", "lxc", "reboot", REBOOT, False, False),
+    Power("pve_suspend_vm", "qemu", "suspend", {"todisk": "0"}, False, True),
+    Power("pve_resume_vm", "qemu", "resume", {}, False, True),
 ]
 EVERY = pytest.mark.parametrize("power", TOOLS, ids=lambda p: p.tool)
 
@@ -50,7 +52,7 @@ EVERY = pytest.mark.parametrize("power", TOOLS, ids=lambda p: p.tool)
 def _guest(fake: FakePVE, power: Power) -> Guest:
     """A guest of the right kind, in the state the action needs."""
     guest = next(g for g in fake.state.guests.values() if g.kind == power.kind and g.node == "pve1")
-    guest.status = "stopped" if power.action == "start" else "running"
+    guest.status = {"start": "stopped", "resume": "paused"}.get(power.action, "running")
     return guest
 
 
