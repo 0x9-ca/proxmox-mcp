@@ -318,8 +318,9 @@ async def get_container_config(env: ToolEnv, node: NodeName, vmid: VMID) -> Cont
     tier=Tier.READ,
     description=(
         "Get recent CPU, memory, disk and network figures of one LXC container from the "
-        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. Numbers "
-        "only."
+        "Proxmox round-robin data for a time frame: at most 500 points, oldest first. When the "
+        "time frame holds more, an evenly spaced sample across all of it is returned, so short "
+        "peaks can be missed. Numbers only."
     ),
     read_only=True,
     destructive=False,
@@ -360,8 +361,10 @@ class ContainerPendingOutput(ToolOutput):
     "pve_get_container_pending",
     tier=Tier.READ,
     description=(
-        "Get the settings of one LXC container that have a change waiting for a restart, "
-        "with the current and the pending value. Only fields the configuration tool shows are "
+        "Get the settings of one LXC container and the changes waiting for a restart: "
+        "current holds every shown setting with its current value, pending only those with a "
+        "waiting value, and pending_delete the names queued for removal. "
+        "Only fields the configuration tool shows are "
         "returned; credentials, SSH keys, hook scripts and raw arguments (raw lxc.* keys and "
         "environment values) are never returned. The description is returned only when "
         "free-text output is enabled."

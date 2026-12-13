@@ -163,9 +163,9 @@ def _guest_id_valid(record: Mapping[str, object]) -> bool:
     "pve_list_tasks",
     tier=Tier.READ,
     description=(
-        "List recent tasks on one node, newest first, optionally only failed tasks or the "
-        "tasks of one guest. At most 500 tasks per call. Tasks of guests outside the "
-        "server's allowlist are not returned."
+        "List tasks on one node: running tasks first, then finished tasks, newest first. "
+        "Optionally only finished tasks that failed, or the tasks of one guest. At most 500 "
+        "tasks per call. Tasks of guests outside the server's allowlist are not returned."
     ),
     read_only=True,
     destructive=False,
