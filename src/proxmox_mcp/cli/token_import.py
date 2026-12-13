@@ -69,7 +69,13 @@ SOURCES: Final = ("prompt", "stdin", "pveum-json")
 _ISSUED_BY: Final = "proxmox-mcp token import"
 _EPOCH_RE: Final = re.compile(r"[0-9]{1,11}", re.ASCII)  # eleven digits still make a date
 _NOT_PVEUM: Final = (
-    "input rejected: not the JSON that 'pveum user token add ... --output-format json' prints"
+    "input rejected: not the JSON that 'pveum user token add' or "
+    "'pveum user token modify --regenerate 1' prints with --output-format json"
+)
+_CONSUMED: Final = (
+    "the piped input was used up and no secret is confirmed as stored. If Proxmox has just "
+    "created or regenerated the token, that secret cannot be read again: regenerate it "
+    "(pveum user token modify USERID TOKENID --regenerate 1) and import the new one"
 )
 
 Say = Callable[[str], None]
@@ -186,7 +192,8 @@ def _json_object(raw: bytearray) -> dict[str, object] | None:
 
 def _from_pveum(raw: bytearray, say: Say, *, allow_nonstandard: bool) -> _Received:
     data = _json_object(raw) or {}
-    value, token_id, info = data.get("value"), data.get("full-tokenid"), data.get("info")
+    value, token_id = data.get("value"), data.get("full-tokenid")
+    info = data.get("info", data)  # 'token add' nests expire and privsep, 'modify' does not
     if not isinstance(value, str) or not isinstance(token_id, str) or not isinstance(info, dict):
         raise RefusedError(_NOT_PVEUM)
     checked = TokenId(token_id)
@@ -283,10 +290,10 @@ def _plan(
     return fingerprint, files
 
 
-def _write(directory: Path, files: Files, say: Say, *, default: bool) -> list[Path]:
+def _write(directory: Path, files: Files, say: Say, written: list[Path], *, default: bool) -> None:
+    """Write *files* and add each path to *written*, also when a later one fails."""
     if default:
         make_default_parent(directory)
-    written: list[Path] = []
     with open_secret_dir(directory) as opened:
         for file_name, _, replace in files:
             opened.check_target(file_name, replace=replace)
@@ -298,7 +305,6 @@ def _write(directory: Path, files: Files, say: Say, *, default: bool) -> list[Pa
             left = ", ".join(name for name, _, _ in files[len(written) :])
             say(f"stopped in {opened.path}. Written: {done}. Not completed: {left}")
             raise
-    return written
 
 
 def _report(
@@ -328,6 +334,9 @@ def _report(
 
 def run(args: argparse.Namespace, say: Say) -> int:
     """Run ``token import``; *say* writes one line to stderr. Returns an `ExitCode`."""
+    # A pipe cannot be read again, and what fed it may have just made the secret.
+    piped = args.source != "prompt" and not os.isatty(0)
+    written: list[Path] = []
     stage = ExitCode.USAGE
     try:
         directory = _directory(args)
@@ -339,12 +348,15 @@ def run(args: argparse.Namespace, say: Say) -> int:
         with received.secret:
             fingerprint, files = _plan(args, directory, received, say)
             stage = ExitCode.CONFIG
-            written = _write(directory, files, say, default=args.dir is None)
+            _write(directory, files, say, written, default=args.dir is None)
     except RefusedError as exc:
         say(str(exc))
         return stage
     except ProxmoxMCPError as exc:  # the token ID rules; the message holds no value
         say(exc.safe_message())
         return ExitCode.TOKEN_REFUSED if isinstance(exc, TokenRefused) else stage
+    finally:  # an interrupt or an internal error too; the secret file is written first
+        if piped and not written:
+            say(_CONSUMED)
     _report(args, directory, received, fingerprint, written)
     return ExitCode.OK

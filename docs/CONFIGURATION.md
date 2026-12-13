@@ -192,7 +192,7 @@ Proxmox. No option takes the secret itself.
 | `--name NAME` | Names the files: 1-64 ASCII letters, digits, `.`, `_`, `-`, starting with a letter or digit. |
 | `--from prompt` | Default. A hidden prompt on the terminal, asked twice. |
 | `--from stdin` | The secret alone, piped in (one trailing newline is ignored). |
-| `--from pveum-json` | The piped output of `pveum user token add ... --output-format json`. The token ID and expiry come from it. |
+| `--from pveum-json` | The piped output of `pveum user token add ...` or `pveum user token modify ... --regenerate 1`, with `--output-format json`. The token ID and expiry come from it. |
 | `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
 | `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
@@ -233,8 +233,8 @@ temporary file; after SIGKILL or a power cut a `.<file>.<hex>.tmp` file can
 stay behind, and the next write of that file removes it.
 
 With a pipe, the secret is consumed even if the command then refuses (for
-example because a file exists). If Proxmox has just created the token,
-regenerate or recreate it.
+example because a file exists). The command then says so: if Proxmox has just
+created or regenerated the token, regenerate it and import the new secret.
 
 | Status | Meaning |
 |---|---|

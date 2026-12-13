@@ -34,7 +34,8 @@ so no record and not counted: SR-49 (T-195), SR-50 (T-199).
 **M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
 lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
 are addressed. The grep gate G-1 gained a rule for `auth._unwrap`. Security re-ran a sample of the
-`(T-197)` mutations (`reviews/T-197.md`); T197-1 (`--replace --base-url` rewrites a config) is open.
+`(T-197)` mutations (`reviews/T-197.md`). T197-1 to T197-3 are addressed, awaiting Security's
+re-check; T197-4 to T197-6 (Info) are open.
 
 **M6.1 (T-194).** `doctor --online` exists and SR-47 is `covered`. The mutation lines marked
 `(T-194)` are the developer's; Security re-ran a sample (`reviews/T-194.md`).
@@ -563,7 +564,15 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation (T-197): leftover sweep removed or widened; `O_EXCL` dropped; signal handlers removed;
   chmod advised for a shared directory; targets not all checked first; secret written second;
   default parent chmodded, made before validation or through a symlink: all killed.
-- Missing (T197-1): `token import --replace --base-url` still rewrites an existing config.
+- Tests: (T197-1) `tests/unit/test_cli_token_import_dev.py::test_an_existing_config_is_never_rewritten_and_no_secret_is_read`
+- Mutation (T197-1): no early check; check skipped with `--replace`; check follows symlinks; config
+  replaced with `--replace`: all killed.
+- Tests: (T197-2) `tests/unit/test_cli_token_import_dev.py::test_replace_keeps_the_recorded_tier_and_allowlists`, `tests/unit/test_cli_token_import_dev.py::test_doctor_still_sees_a_widened_config_after_a_rotation`, `tests/unit/test_cli_token_import_dev.py::test_replace_says_what_it_cannot_keep`, `tests/unit/test_cli_token_import_dev.py::test_an_intent_file_is_not_read_without_replace`
+- Mutation (T197-2): nothing or no VMIDs carried; another token's scope carried; missing warning;
+  intent read without `--replace`: all killed.
+- Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
+- Mutation (T197-3): only `info` accepted; note never said, or only after a refusal; note after a
+  stored secret, for the prompt or for a terminal: all killed.
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 

@@ -214,7 +214,8 @@ BAD_JSON: dict[str, str] = {
     "no token ID": '{{"info": {{}}, "value": "{s}"}}',
     "token ID not text": '{{"full-tokenid": ["mcp@pve!read"], "info": {{}}, "value": "{s}"}}',
     "bad token ID": '{{"full-tokenid": "{s}", "info": {{}}, "value": "{s}"}}',
-    "no info": '{{"full-tokenid": "mcp@pve!read", "value": "{s}"}}',
+    "top-level expire not a number": '{{"full-tokenid": "mcp@pve!read", "value": "{s}",'
+    ' "expire": "{s}"}}',
     "info not a table": '{{"full-tokenid": "mcp@pve!read", "value": "{s}", "info": "1"}}',
     "expire not a number": '{{"full-tokenid": "mcp@pve!read", "value": "{s}",'
     ' "info": {{"expire": "{s}"}}}}',
@@ -240,6 +241,91 @@ def test_bad_pveum_json_writes_nothing_and_echoes_nothing(
     leak_check.check()
     assert leak_check.stdout == ""
     assert "Traceback" not in leak_check.stderr
+
+
+@pytest.mark.parametrize(
+    ("expire", "privsep", "expires", "warned"),
+    [
+        ("1900000000", "1", datetime.date(2030, 3, 17), False),
+        (1900000000, 1, datetime.date(2030, 3, 17), False),
+        ("0", "0", None, True),
+    ],
+    ids=["strings", "numbers", "no expiry, full privileges"],
+)
+def test_the_json_of_a_regenerated_token_is_accepted(
+    keys: Path,
+    leak_check: LeakChecker,
+    expire: object,
+    privsep: object,
+    expires: datetime.date | None,
+    warned: bool,
+) -> None:
+    """``token modify --regenerate 1`` has no ``info``: its fields are at the top (T197-3)."""
+    secret = leak_check.canary.secret
+    document = {"full-tokenid": TOKEN_ID, "value": secret, "expire": expire, "privsep": privsep}
+    assert run(json.dumps(document), keys, source="pveum-json") == ExitCode.OK
+    assert (keys / "token-lab.secret").read_bytes() == secret.encode()
+    recorded = intent.read_intent(keys / "lab.intent")
+    assert recorded is not None
+    assert (recorded.token_id, recorded.expires) == (TOKEN_ID, expires)
+    leak_check.check()
+    assert ("privilege-separated" in leak_check.stderr) is warned
+
+
+CONSUMED = "the piped input was used up"
+
+
+def _raises(error: type[BaseException]) -> Any:
+    def stop(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    return stop
+
+
+@pytest.mark.parametrize(
+    "case", ["shape", "argument", "config exists", "file exists", "interrupt", "internal"]
+)
+def test_a_refused_pipe_says_that_the_secret_is_gone(
+    keys: Path, leak_check: LeakChecker, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    data = pveum(leak_check.canary.secret)
+    extra: list[str] = []
+    expected = ExitCode.CONFIG
+    if case == "shape":
+        data, expected = json.dumps({"value": leak_check.canary.secret}), ExitCode.SECRET
+    elif case == "argument":
+        extra, expected = ["--name", "../x"], ExitCode.USAGE
+    elif case in ("config exists", "file exists"):
+        keys.mkdir(mode=0o700)
+        (keys / ("lab.toml" if case == "config exists" else "token-lab.secret")).touch(0o600)
+    else:
+        error = KeyboardInterrupt if case == "interrupt" else RuntimeError
+        monkeypatch.setattr(token_import, "_plan", _raises(error))
+        expected = ExitCode.INTERRUPTED if case == "interrupt" else ExitCode.INTERNAL
+    assert run(data, keys, *extra, source="pveum-json") == expected
+    leak_check.check()
+    assert leak_check.stderr.count(CONSUMED) == 1
+    assert "--regenerate 1" in leak_check.stderr
+
+
+@pytest.mark.parametrize("case", ["success", "secret written", "prompt", "terminal"])
+def test_nothing_is_said_to_be_lost_when_it_is_not(
+    keys: Path, leak_check: LeakChecker, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    data = leak_check.canary.secret
+    if case == "success":
+        assert run(data, keys) == ExitCode.OK
+    elif case == "secret written":
+        fail_on(monkeypatch, "lab.intent", OSError(28, "no space"))
+        assert run(data, keys) == ExitCode.CONFIG
+        assert (keys / "token-lab.secret").exists()
+    elif case == "prompt":  # refused before the prompt, whatever descriptor 0 is
+        assert run("", keys, "--name", "../x", source="prompt") == ExitCode.USAGE
+    else:  # --from stdin typed at a terminal: nothing was piped
+        monkeypatch.setattr(os, "isatty", lambda _fd: True)
+        assert command(keys, "--name", "../x") == ExitCode.USAGE
+    leak_check.check()
+    assert CONSUMED not in leak_check.stderr
 
 
 def test_bytes_that_are_not_utf8_are_refused(keys: Path, leak_check: LeakChecker) -> None:

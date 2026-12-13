@@ -26,9 +26,11 @@ run against one.
   sends only `GET /version`, `/access/permissions` and
   `/cluster/resources?type=vm`.
 - `proxmox-mcp token import`: stores a token secret from a hidden prompt, a
-  pipe or the JSON of `pveum user token add`, atomically in a 0600 file in a
-  0700 directory, with an intent file and, with `--base-url`, a `read`-tier
-  config. It prints the secret's fingerprint and the `doctor` command.
+  pipe or the JSON of `pveum user token add` or `token modify --regenerate`,
+  atomically in a 0600 file in a 0700 directory, with an intent file and, with
+  `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
+  the `doctor` command. `--replace` rotates a secret; a config is never
+  rewritten.
 - Command names `init` and `print-client-config` are reserved. Neither is
   implemented yet: each says so and exits with status 2.
 
