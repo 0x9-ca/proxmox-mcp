@@ -371,7 +371,7 @@ STOPPABLE_TASK_TYPES: Final = frozenset(
         "qmstart",
         "qmshutdown",
         "qmreboot",
-        "qmsuspend",
+        "qmpause",
         "qmresume",
         "vzstart",
         "vzshutdown",
@@ -380,7 +380,9 @@ STOPPABLE_TASK_TYPES: Final = frozenset(
 )
 """The only task types `pve_stop_task` aborts (K-3): an exact lookup of the UPID's raw type, no
 prefix, no pattern. Everything else is refused: stop, snapshot, rollback, delete, backup,
-clone, restore, migrate, HA and every node task. Widening it needs a Security review."""
+clone, restore, migrate, HA and every node task. Widening it needs a Security review.
+A suspend with ``todisk=0`` is a ``qmpause`` task; ``qmsuspend`` (the to-disk hibernate) is
+never started by this server, so it is refused (T-162)."""
 
 
 def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:

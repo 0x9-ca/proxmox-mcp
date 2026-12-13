@@ -1460,7 +1460,9 @@ class FakePVE:
                 if guest.status not in ok:
                     return _error(500, f"VM {guest.vmid} not running")
                 guest.status = "paused" if action == "suspend" else "running"
-                return self._new_task(guest.node, f"qm{action}", str(guest.vmid), rq)
+                # Qemu.pm: `$todisk ? 'qmsuspend' : 'qmpause'`; only todisk=0 is accepted here.
+                ttype = "qmpause" if action == "suspend" else "qmresume"
+                return self._new_task(guest.node, ttype, str(guest.vmid), rq)
 
             return handler
 

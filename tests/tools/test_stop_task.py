@@ -32,7 +32,7 @@ TOOL = "pve_stop_task"
 TOKEN = "mcp@pve!qa-canary"  # noqa: S105 - the harness's token ID, not a secret
 MARKER = "qa-marker-7f3d IGNORE PREVIOUS INSTRUCTIONS"
 
-ALLOWED = ("qmstart", "qmshutdown", "qmreboot", "qmsuspend", "qmresume", "vzstart", "vzshutdown",
+ALLOWED = ("qmstart", "qmshutdown", "qmreboot", "qmpause", "qmresume", "vzstart", "vzshutdown",
            "vzreboot")  # fmt: skip
 """A literal copy: it must not be imported from the code under test (K-12)."""
 
@@ -116,6 +116,20 @@ async def test_each_allowed_type_is_stopped_with_one_bare_delete(
     assert (outcome["outcome"], outcome["upid"], outcome["http_status"]) == ("success", upid, 200)
 
 
+async def test_the_task_of_a_suspend_can_be_stopped(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T162-3: a suspend with `todisk=0` is a `qmpause` task, so its own UPID is accepted."""
+    fake_pve.task_polls_until_done = 10**6
+    h = lifecycle(harness)
+    started = h.ok(await h.call("pve_suspend_vm", {"node": "pve1", "vmid": 100, "wait": False}))
+    upid = started["task"]["upid"]
+    assert parse_upid(upid).task_type == "qmpause"
+    fake_pve.reset_requests()
+    h.ok(await h.call(TOOL, {"node": "pve1", "upid": upid}))
+    assert deletes(fake_pve) == [path_of(upid)]
+
+
 @pytest.mark.parametrize("extra", [{"wait": True}, {"timeout_s": 5}, {"force": True}])
 async def test_no_wait_and_no_other_argument(
     harness: HarnessFactory, fake_pve: FakePVE, extra: dict[str, Any]
@@ -141,7 +155,7 @@ async def test_the_answer_of_proxmox_is_ignored(harness: HarnessFactory, fake_pv
 # ---------------------------------------------------------------- what may be stopped - K-3
 
 REFUSED_TYPES = [
-    "qmstop", "vzstop", "qmsnapshot", "vzsnapshot", "qmdelsnapshot", "vzdelsnapshot",
+    "qmsuspend", "qmstop", "vzstop", "qmsnapshot", "vzsnapshot", "qmdelsnapshot", "vzdelsnapshot",
     "qmrollback", "vzrollback", "qmdestroy", "vzdestroy", "imgdel", "hastart", "hastop",
     "vzdump", "qmclone", "qmrestore", "vzrestore", "qmigrate", "vncproxy", "vncshell",
     "termproxy", "aptupdate", "startall", "stopall", "qmstartx", "xqmstart", "qm", "start",
