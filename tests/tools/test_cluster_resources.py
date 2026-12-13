@@ -473,3 +473,61 @@ async def test_a_hostile_node_outside_the_allowlist_is_dropped_not_an_error(
     fake_pve.set_json("GET", RES, [vm_row(100), vm_row(101, node="ｐｖｅ１")])
     h = harness(allowed_nodes=["pve1"])
     assert vmids(h.ok(await h.call(TOOL, {"type": "vm"}))) == [100]
+
+
+# ---------------------------------------------------------------- T-159 F-1' and F-4
+
+GOOD_ROWS: dict[str, dict[str, Any]] = {
+    "vm": vm_row(100, name="a"),
+    "storage": {"type": "storage", "storage": "local", "node": "pve1"},
+    "node": {"type": "node", "node": "pve1"},
+}
+
+
+@pytest.mark.parametrize(
+    "bad_storage", ["bad name!", "a/b", "", None, 7, "x\n", "s" * 200, "ｌocal"], ids=repr
+)
+async def test_a_malformed_storage_row_on_an_excluded_node_is_dropped_not_an_error(
+    harness: HarnessFactory, fake_pve: FakePVE, bad_storage: object
+) -> None:
+    """The node allowlist comes before the storage id check (T-159 F-1', as T-154 F-1)."""
+    bad = {"type": "storage", "storage": bad_storage, "node": "pve2"}
+    good = GOOD_ROWS["storage"]
+    fake_pve.set_json("GET", RES, [good, bad, {**good, "node": "pve2"}])
+    h = harness(allowed_nodes=["pve1"])
+    out = h.ok(await h.call(TOOL, {"type": "storage"}))
+    assert [r["node"] for r in out["resources"]] == ["pve1"]
+    assert out["total"] == 1
+    # the same row on an allowed node is still invalid data (fail closed)
+    fake_pve.clear_injections()
+    fake_pve.set_json("GET", RES, [good, {**bad, "node": "pve1"}])
+    assert h.error_code(await h.call(TOOL, {"type": "storage"})) == "upstream_invalid_data"
+
+
+@pytest.mark.parametrize("bad_node", ["pve2\n", "ｐｖｅ２", "a/b", "", None, 7], ids=repr)
+@pytest.mark.parametrize("kind", ["storage", "node"])
+async def test_a_hostile_node_value_outside_the_allowlist_is_dropped_for_storage_and_node(
+    harness: HarnessFactory, fake_pve: FakePVE, kind: str, bad_node: object
+) -> None:
+    row = GOOD_ROWS[kind]
+    fake_pve.set_json("GET", RES, [row, {**row, "node": bad_node}])
+    h = harness(allowed_nodes=["pve1"])
+    out = h.ok(await h.call(TOOL, {"type": kind}))
+    assert [r["node"] for r in out["resources"]] == ["pve1"]
+    assert out["total"] == 1
+
+
+@pytest.mark.parametrize("kind", ["vm", "storage", "node"])
+async def test_the_node_argument_matches_the_whole_name(
+    harness: HarnessFactory, fake_pve: FakePVE, kind: str
+) -> None:
+    """`pve1` must not select `pve10`, `pve1x` or `xpve1` (T-159 F-4)."""
+    row = GOOD_ROWS[kind]
+    rows = [{**row, "node": n} for n in ("pve1", "pve10", "pve1x", "xpve1", "pve", "PVE1")]
+    if kind == "vm":
+        rows = [{**r, "vmid": 100 + i, "id": f"qemu/{100 + i}"} for i, r in enumerate(rows)]
+    fake_pve.set_json("GET", RES, rows)
+    h = harness()
+    out = h.ok(await h.call(TOOL, {"type": kind, "node": "pve1"}))
+    assert [r["node"] for r in out["resources"]] == ["pve1"]
+    assert out["total"] == 1
