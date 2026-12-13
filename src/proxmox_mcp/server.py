@@ -40,6 +40,7 @@ import os
 import re
 import resource
 import sys
+import threading
 from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -76,12 +77,19 @@ __all__ = [
     "Started",
     "StartupError",
     "main",
+    "server_path_entered",
     "startup",
 ]
 
 _log = logging.getLogger(__name__)
 _PREFIX: Final = "proxmox-mcp"
 _UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
+_SERVER_PATH: Final = threading.Event()
+
+
+def server_path_entered() -> bool:
+    """True once `startup` has run here: stdout then belongs to MCP (SR-34, SR-43)."""
+    return _SERVER_PATH.is_set()
 
 
 class ExitCode(IntEnum):
@@ -231,6 +239,7 @@ async def startup(
     The secret variable is removed from *environ* before settings load (T-070),
     so it is gone even when config loading fails.
     """
+    _SERVER_PATH.set()
     env = os.environ if environ is None else environ
     popped = env.pop(SECRET_ENV_VAR, None)
     if env_secret is None:

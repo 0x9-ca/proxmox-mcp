@@ -48,6 +48,7 @@ def test_repository_passes() -> None:
         ("c = Client(verify=False)\n", "SR-26"),
         ("ctx.check_hostname = False\n", "SR-26"),
         ('print("x")\n', "SR-34"),
+        ('sys.stdout.write("x")\n', "SR-34"),
         ("h = logging.StreamHandler(sys.stdout)\n", "SR-34"),
         ("import httpx\n", "D-03"),
         ("import pickle\n", "SEC-CODING"),
@@ -146,3 +147,21 @@ def test_comparing_against_stdout_is_allowed(tree: Path) -> None:
         "ok = stream is sys.stdout\n", encoding="utf-8"
     )
     assert not _flagged(_run(tree), "zz_ok.py")
+
+
+@pytest.mark.parametrize(
+    ("module", "code", "flagged"),
+    [
+        ("cli/emit.py", "sys.stdout.write(text)\n", False),
+        ("cli/emit.py", "print(text)\n", True),  # the exception is for sys.stdout only
+        ("cli/emit.py", "os.write(1, data)\n", True),
+        ("cli/__init__.py", "sys.stdout.write(text)\n", True),  # one file, not the package
+        ("emit.py", "sys.stdout.write(text)\n", True),
+    ],
+)
+def test_emit_is_the_only_stdout_exception(
+    tree: Path, module: str, code: str, flagged: bool
+) -> None:
+    (tree / "src" / "proxmox_mcp" / module).write_text(code, encoding="utf-8")
+    result = _run(tree)
+    assert _flagged(result, f"proxmox_mcp/{module}:") is flagged, result.stderr
