@@ -113,10 +113,7 @@ def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
 # untrusted-output scenarios). Each tool story deletes its names from this hand-kept set.
 # `tests/tools/test_m6_stubs.py` proves every name here is still a stub, so a finished tool
 # cannot keep its name in the set, and a stub cannot be left out of it.
-M6_STUBS = frozenset(
-    {
-    }
-)
+M6_STUBS: frozenset[str] = frozenset()
 
 DESTRUCTIVE = sorted(CONFIRM_FORMATS)
 APPROVE = ElicitResult(action="accept", content={"approve": True})

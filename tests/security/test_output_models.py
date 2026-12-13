@@ -71,10 +71,7 @@ FREE_TEXT_NAMES = frozenset(
 # from every check below. Each story deletes its names from this set in the same change that
 # writes the model and regenerates its entries; `test_tools_without_a_model_are_the_m6_stubs`
 # fails the moment a tool here has a model, or a tool without a model is not listed.
-NO_MODEL_YET = frozenset(
-    {
-    }
-)
+NO_MODEL_YET: frozenset[str] = frozenset()
 
 
 # ------------------------------------------------------------ current schemas

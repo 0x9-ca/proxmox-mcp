@@ -40,8 +40,7 @@ class Stub:
     params: tuple[str, ...]
 
 
-STUBS = (
-)  # fmt: skip
+STUBS: tuple[Stub, ...] = ()
 BY_NAME = {s.tool: s for s in STUBS}
 IDS = [s.tool for s in STUBS]
 
