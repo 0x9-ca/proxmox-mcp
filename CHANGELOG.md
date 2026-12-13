@@ -16,11 +16,15 @@ run against one.
   host RAM) and `pve_stop_task` (only this token's own start, shutdown, reboot,
   suspend and resume tasks).
 - 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
-- `proxmox-mcp doctor [--config PATH] [--json] [--strict]`: an offline,
+- `proxmox-mcp doctor [--config PATH] [--online] [--json] [--strict]`: a
   read-only check of the configuration, the secret and the TLS trust. It uses
   the server's own start-up functions, so a refusal has the server's message
   and exit status; with `--strict`, warnings exit 9. It can compare the config
-  and the secret with an optional `<name>.intent` file.
+  and the secret with an optional `<name>.intent` file. With `--online` it also
+  checks the connection and the token's privileges, names the tools the token
+  is too weak for, previews which guests are in scope and explains a 401. It
+  sends only `GET /version`, `/access/permissions` and
+  `/cluster/resources?type=vm`.
 - Command names `init`, `token import` and `print-client-config` are reserved.
   None is implemented yet: each says so and exits with status 2.
 - Internal groundwork for `token import` and `init`, not reachable from any

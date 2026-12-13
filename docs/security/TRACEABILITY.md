@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-48 (T-130; M6 added at T-164, M6.1 at T-192, T-193 and T-196)
+# SR traceability: SR-01 to SR-48 (T-130; M6 added at T-164, M6.1 at T-192, T-193, T-194 and T-196)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -31,10 +31,13 @@ intake: library code under `proxmox_mcp.cli` that no command calls yet. The muta
 `(T-196)` are the developer's; Security re-ran a sample (`reviews/T-196.md`). Not implemented yet,
 so no record and not counted: SR-49 (T-195), SR-50 (T-197, T-199).
 
+**M6.1 (T-194).** `doctor --online` exists and SR-47 is `covered`. The mutation lines marked
+`(T-194)` are the developer's; Security has not re-run them.
+
 ## 1. Summary
 
-48 SRs are mapped (SR-01 to SR-48): 35 `covered`, 8 `partial` (SR-03, SR-35, SR-43, SR-44,
-SR-45, SR-46, SR-47, SR-48), 1 `docs-only`
+48 SRs are mapped (SR-01 to SR-48): 36 `covered`, 7 `partial` (SR-03, SR-35, SR-43, SR-44,
+SR-45, SR-46, SR-48), 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
 
@@ -101,7 +104,7 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser, intake) | commands using the intake: T-197, T-198 |
 | SR-45 | Secret files written atomically, owner-only, never loosened | partial | strong (library) | commands: T-197, T-198 |
 | SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor) | other commands; sweep: T-201 |
-| SR-47 | `doctor` reproduces the server's decisions and is read-only | partial | strong (offline) | online steps: T-194 |
+| SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | partial | strong (emitter) | questions and confirmations: T-198 |
 
 ## 2. Findings
@@ -559,12 +562,17 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/auth.py::secret_fingerprint`, `src/proxmox_mcp/auth.py::_unwrap`, `src/proxmox_mcp/cli/doctor.py::render`, `src/proxmox_mcp/cli/doctor.py::_clean`, `src/proxmox_mcp/cli/intent.py::read_intent`
 - Tests: `tests/unit/test_cli_doctor_dev.py::test_canary_in_no_sink`, `tests/unit/test_cli_doctor_dev.py::test_every_line_is_redacted_and_cannot_be_forged`, `tests/unit/test_cli_doctor_dev.py::test_no_failure_prints_a_traceback`, `tests/unit/test_auth_dev.py::test_secret_fingerprint_is_the_documented_32_bits`, `tests/unit/test_auth.py::test_secret_unwrapped_in_one_place_only`, `tests/unit/test_cli_intent_dev.py::test_a_pasted_secret_is_never_in_the_error`
 - Mutation (T-193): 16 hex digits; secret added to the report; redactor off; intent file echoed; a value added to an intent error: all killed.
+- Code: (T-194) `src/proxmox_mcp/cli/online.py::check_online`
+- Tests: (T-194) `tests/unit/test_cli_doctor_online_dev.py::test_canary_in_no_sink_online`, `tests/unit/test_cli_doctor_online_dev.py::test_no_proxmox_free_text_is_printed`
+- Mutation (T-194): guest rows, the secret or the version answer added to the report: all killed.
 - Proof: strong for `doctor`. Partial until the other commands exist and T-201 sweeps them all.
 
 ### SR-47 `doctor` reproduces the server's decisions and is read-only
 
-- Status: partial
-- Code: `src/proxmox_mcp/server.py::load_start_settings`, `src/proxmox_mcp/server.py::load_start_token`, `src/proxmox_mcp/server.py::build_start_client`, `src/proxmox_mcp/server.py::nothing_configured`, `src/proxmox_mcp/audit.py::check_audit_path`, `src/proxmox_mcp/cli/doctor.py::diagnose`
-- Tests: `tests/unit/test_cli_doctor_parity_dev.py::test_doctor_exits_as_the_server_would`, `tests/unit/test_cli_doctor_parity_dev.py::test_the_corpus_reaches_every_start_up_status`, `tests/unit/test_audit_path_dev.py::test_check_agrees_with_the_server_and_creates_nothing`, `tests/unit/test_cli_doctor_dev.py::test_nothing_is_written_and_nothing_is_sent`, `tests/unit/test_cli_doctor_dev.py::test_no_option_changes_what_the_server_would_use`
+- Status: covered
+- Code: `src/proxmox_mcp/server.py::load_start_settings`, `src/proxmox_mcp/server.py::load_start_token`, `src/proxmox_mcp/server.py::build_start_client`, `src/proxmox_mcp/server.py::nothing_configured`, `src/proxmox_mcp/server.py::fetch_start_version`, `src/proxmox_mcp/server.py::check_start_privileges`, `src/proxmox_mcp/server.py::enforce_start_privileges`, `src/proxmox_mcp/audit.py::check_audit_path`, `src/proxmox_mcp/cli/doctor.py::diagnose`, `src/proxmox_mcp/cli/online.py::check_online`
+- Tests: `tests/unit/test_cli_doctor_parity_dev.py::test_doctor_exits_as_the_server_would`, `tests/unit/test_cli_doctor_parity_dev.py::test_the_corpus_reaches_every_start_up_status`, `tests/unit/test_audit_path_dev.py::test_check_agrees_with_the_server_and_creates_nothing`, `tests/unit/test_cli_doctor_dev.py::test_nothing_is_written_and_nothing_is_sent`, `tests/unit/test_cli_doctor_dev.py::test_no_option_changes_what_the_server_would_use`, `tests/unit/test_cli_doctor_dev.py::test_d09_validity_is_judged_now_as_the_handshake_does`
+- Tests: (T-194) `tests/unit/test_cli_doctor_online_dev.py::test_only_the_three_gets_are_sent`, `tests/unit/test_cli_doctor_online_dev.py::test_online_writes_nothing`, `tests/unit/test_cli_doctor_online_dev.py::test_a_refusal_has_the_servers_status`, `tests/unit/test_cli_doctor_online_dev.py::test_d18_the_servers_privilege_lines`, `tests/unit/test_cli_doctor_online_dev.py::test_d16_the_real_handshake_as_the_server_does_it`, `tests/unit/test_cli_doctor_online_dev.py::test_d20_a_failed_read_is_only_a_warning`
 - Mutation (T-193): a server refusal mapped to another status, only warned or reworded; client construction or audit check skipped; last failure deciding; audit file created: all killed.
-- Proof: strong for steps 3 to 6 offline, except an expired CA on the current UTC day (T193-1, open). The audit log is predicted from its permissions, not opened. Two verdicts are `doctor`'s own: an expired CA bundle and an unusable audit path. The requests of step 7 and the pool read do not exist yet (T-194).
+- Mutation (T-194): a step 6 or 7 refusal only warned or reworded; online checks skipped; a fourth request; the preview after a refusal; the audit log judged before step 6; CA dates given a verdict online; a file written: all killed. An authentication error no longer caught by the shared step 7 helper changes the server and `doctor` alike, so the parity test cannot see it; `test_a_refusal_has_the_servers_status[401-permissions]` does.
+- Proof: strong. Offline, the audit log is predicted from its permissions, not opened, and a CA bundle with no certificate valid now is `doctor`'s own verdict (T193-1 fixed; it now includes not-yet-valid, so SR-47's "have all expired" is narrower than the code). D-19 and D-20 are advice and never decide the status. Not checked against a live node.
