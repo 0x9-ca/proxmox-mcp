@@ -381,7 +381,7 @@ def test_d03_never_advises_chmod_on_a_system_directory_as_root(
     monkeypatch: pytest.MonkeyPatch, directory: str
 ) -> None:
     """T193-2: run as root, these pass the owner check, and chmod 700 would break the host."""
-    monkeypatch.setattr(doctor.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
     assert _fix_for(Path(directory)) == MOVE
 
 
@@ -857,7 +857,7 @@ def test_nothing_configured(capfd: pytest.CaptureFixture[str]) -> None:
     assert "not configured" in err
 
 
-@pytest.mark.parametrize("argv", [["--online"], ["--base-url=x"], ["--insecure"], ["--stri"]])
+@pytest.mark.parametrize("argv", [["--onlin"], ["--base-url=x"], ["--insecure"], ["--stri"]])
 def test_no_option_changes_what_the_server_would_use(
     capfd: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
