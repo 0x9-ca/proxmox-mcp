@@ -2,5 +2,9 @@
 
 | ID | Date | Raised by | Description | Owner | Status |
 |----|------|-----------|-------------|-------|--------|
-| IMP-001 | 2026-12-12 | sec-m6 | V-1: does `/cluster/resources` carry the `pool` field for a token whose ACL is pool-scoped? Lab-only. A "no" reshapes T-154 (PO decides) | qa-live, at T-162 | answered 2026-12-13: **no**. Rows have no `pool` without `Pool.Audit` on the pool, so `allowed_pools` refuses every guest (TEST_REPORT T162-1, High). PO decides on T-154 |
+| IMP-001 | 2026-12-12 | sec-m6 | V-1: does `/cluster/resources` carry the `pool` field for a token whose ACL is pool-scoped? Lab-only. A "no" reshapes T-154 (PO decides) | qa-live, at T-162 | closed 2026-12-13: answered **no** (T162-1, High); `Pool.Audit` now required (T-206), verified live (F8, T-210) |
 | IMP-002 | 2026-12-12 | sec-m6 | V-3: can a token without `Sys.Modify` stop its own task? Lab-only. A "no" reshapes T-156 (PO decides) | qa-live, at T-162 | resolved 2026-12-13: **yes**. Own task stopped without `Sys.Modify` (200), another token's refused (403). No T-156 change needed for this (TEST_REPORT section 3) |
+| IMP-003 | 2026-12-13 | team diaries | Usage limits pause agents; one worktree was gone after a pause | PO | open (recurring, RA-13) |
+| IMP-004 | 2026-12-13 | stakeholder, D-26 | Full test runs by several agents oversubscribed the machine | QA Lead (T-204) | mitigated by D-26 rules; T-204 open (RA-08) |
+| IMP-005 | 2026-12-13 | D-25, D-27 | A user-level hook rewrote shell commands after the permission check | PO | closed: hook removed (D-28) |
+| IMP-006 | 2026-12-13 | PO | Push block. Details are not recorded in the repo; PO to add cause and resolution | PO | open (details pending) |
