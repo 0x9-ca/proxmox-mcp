@@ -33,7 +33,8 @@ so no record and not counted: SR-49 (T-195), SR-50 (T-199).
 
 **M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
 lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
-are addressed. The grep gate G-1 gained a rule for `auth._unwrap`.
+are addressed. The grep gate G-1 gained a rule for `auth._unwrap`. Security re-ran a sample of the
+`(T-197)` mutations (`reviews/T-197.md`); T197-1 (`--replace --base-url` rewrites a config) is open.
 
 ## 1. Summary
 
@@ -559,6 +560,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation (T-197): leftover sweep removed or widened; `O_EXCL` dropped; signal handlers removed;
   chmod advised for a shared directory; targets not all checked first; secret written second;
   default parent chmodded, made before validation or through a symlink: all killed.
+- Missing (T197-1): `token import --replace --base-url` still rewrites an existing config.
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 
