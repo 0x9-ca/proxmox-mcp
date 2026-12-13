@@ -1140,6 +1140,21 @@ class FakePVE:
                 return bool(entry.get("Pool.Audit"))
         return False
 
+    def _guest_visible(self, guest: Guest) -> bool:
+        """Whether the token has ``VM.Audit`` on *guest* (``state.permissions``).
+
+        ``/cluster/resources`` has no row for a guest without it (``PVE/API2/Cluster.pm``,
+        T-162; RA-09). An entry for ``/vms/<id>`` or for the guest's ``/pool/<pool>``
+        grants it; else the nearest parent entry counts, if it propagates.
+        """
+        acl = self.state.permissions
+        own = [f"/vms/{guest.vmid}", *([f"/pool/{guest.pool}"] if guest.pool else [])]
+        if any("VM.Audit" in acl.get(path, {}) for path in own):
+            return True
+        if f"/vms/{guest.vmid}" in acl:  # an entry on the path replaces what is inherited
+            return False
+        return bool(acl.get("/vms", acl.get("/", {})).get("VM.Audit"))
+
     def _check_node(self, node: str) -> httpx2.Response | None:
         if not _PVE_NODE_RE.fullmatch(node):
             return _param_error(
@@ -1276,7 +1291,7 @@ class FakePVE:
             rtype = rq.url.params.get("type")
             out: list[dict[str, Any]] = []
             if rtype in (None, "vm"):
-                for g in s.guests.values():
+                for g in filter(self._guest_visible, s.guests.values()):
                     rec = g.list_record()
                     rec.update({"id": f"{g.kind}/{g.vmid}", "type": g.kind, "node": g.node})
                     if g.pool is not None and self._pool_visible(g.pool):

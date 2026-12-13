@@ -3,7 +3,7 @@
 ``proxmox-mcp doctor``, ``init``, ``token import`` and ``print-client-config``.
 `proxmox_mcp.__main__` imports this package only when the first argument is one
 of these commands; the server start-up path never does (SR-43). ``doctor``
-(`proxmox_mcp.cli.doctor`) runs offline checks; the other three are not
+(`proxmox_mcp.cli.doctor`) checks a configuration; the other three are not
 implemented yet, say so on stderr and exit with the usage status.
 
 No command takes a secret as an argument. The token secret variable is removed
@@ -55,13 +55,18 @@ def _parser() -> StderrArgumentParser:
 
     check = commands.add_parser(
         "doctor",
-        description="Check, offline, what the server would do with this configuration.",
+        description="Check what the server would do with this configuration.",
     )
     check.add_argument(
         "--config",
         type=Path,
         default=None,
         help=f"TOML config file (absolute path); default ${CONFIG_ENV_VAR}",
+    )
+    check.add_argument(
+        "--online",
+        action="store_true",
+        help="also contact Proxmox (GET only): the version, the token and the guests it sees",
     )
     check.add_argument("--json", action="store_true", help="report as one JSON document")
     check.add_argument(
@@ -81,7 +86,7 @@ def _doctor(args: argparse.Namespace, env_secret: str | None) -> int:
     if nothing_configured(args.config, env_secret, os.environ):
         _say(f"not configured: set --config or ${CONFIG_ENV_VAR} / {ENV_PREFIX}* variables")
         return ExitCode.USAGE
-    report = doctor.diagnose(args.config, env_secret, os.environ)
+    report = doctor.diagnose(args.config, env_secret, os.environ, online=args.online, announce=_say)
     return doctor.render(report, strict=args.strict, as_json=args.json)
 
 

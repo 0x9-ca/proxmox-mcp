@@ -118,8 +118,8 @@ def build_ssl_context(ca_bundle: Path | None, insecure: bool) -> ssl.SSLContext:
     return ctx
 
 
-def ca_certificates(ca_bundle: Path) -> tuple[tuple[str, float], ...]:
-    """``(common name, notAfter as epoch seconds)`` of each CA certificate in *ca_bundle*.
+def ca_certificates(ca_bundle: Path) -> tuple[tuple[str, float, float], ...]:
+    """``(common name, notBefore, notAfter)`` (epoch seconds) of each CA certificate in *ca_bundle*.
 
     For ``doctor``'s report; the context built here is never used for a
     connection. The common name is certificate content, so treat it as untrusted.
@@ -127,11 +127,12 @@ def ca_certificates(ca_bundle: Path) -> tuple[tuple[str, float], ...]:
     """
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     _load_ca_bundle(ctx, ca_bundle)
-    out: list[tuple[str, float]] = []
+    out: list[tuple[str, float, float]] = []
     for cert in ctx.get_ca_certs():
         subject = dict(pair for rdn in cert["subject"] for pair in rdn)  # type: ignore[misc]
         name = str(subject.get("commonName", ""))
-        out.append((name, ssl.cert_time_to_seconds(str(cert["notAfter"]))))
+        starts = ssl.cert_time_to_seconds(str(cert["notBefore"]))
+        out.append((name, starts, ssl.cert_time_to_seconds(str(cert["notAfter"]))))
     return tuple(out)
 
 

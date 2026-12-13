@@ -13,6 +13,7 @@ import logging
 import os
 import shlex
 import socket
+import ssl
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from tests.fakes.canary import LeakChecker, SecretCanary
+from tests.unit import test_tls as tls_tests
 
 from proxmox_mcp import cli, logsetup
 from proxmox_mcp import server as server_mod
@@ -33,6 +35,7 @@ from proxmox_mcp.auth import load_api_token, secret_fingerprint
 from proxmox_mcp.cli import doctor
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.server import ExitCode
+from proxmox_mcp.tls import build_ssl_context
 
 SECRET_VAR = "PROXMOX_MCP_TOKEN_SECRET"  # noqa: S105 - variable name
 TODAY = dt.datetime.now(dt.UTC).date()
@@ -356,9 +359,53 @@ def test_d03_directory_mode(lab: Lab, mode: int, warns: bool, open_to_all: bool)
         return
     check = only(checks, "D-03", "warn")
     assert f"mode {mode:04o}" in check["message"]
-    assert check["fix"] == f"chmod 700 {shlex.quote(str(lab.directory))}"
+    shared = mode & 0o1002  # sticky or world-writable: others use it (T193-2)
+    assert check["fix"] == (MOVE if shared else f"chmod 700 {shlex.quote(str(lab.directory))}")
     assert ("any user can rename or replace" in check["message"]) is open_to_all
     assert "still protected by its own mode and owner checks" in check["message"]
+
+
+MOVE = "move the secret file into its own directory with mode 0700"
+
+
+def _fix_for(directory: Path) -> str | None:
+    report = doctor.Report()
+    doctor._secret_directory(report, directory, loaded=True)
+    (check,) = report.checks
+    assert check.severity is doctor.Severity.WARN, check.message
+    return check.fix
+
+
+@pytest.mark.parametrize("directory", ["/", "/etc", "/tmp"])  # noqa: S108 - only examined
+def test_d03_never_advises_chmod_on_a_system_directory_as_root(
+    monkeypatch: pytest.MonkeyPatch, directory: str
+) -> None:
+    """T193-2: run as root, these pass the owner check, and chmod 700 would break the host."""
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert _fix_for(Path(directory)) == MOVE
+
+
+def test_d03_never_advises_chmod_on_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    home.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+    assert _fix_for(home) == f"chmod 700 {shlex.quote(str(home))}"
+    monkeypatch.setenv("HOME", str(home))
+    assert _fix_for(home) == MOVE
+
+
+@pytest.mark.parametrize("mode", [0o1755, 0o757])
+def test_d03_never_advises_chmod_on_a_sticky_or_open_directory(tmp_path: Path, mode: int) -> None:
+    directory = tmp_path / "d"
+    directory.mkdir()
+    directory.chmod(mode)
+    try:
+        assert _fix_for(directory) == MOVE
+    finally:
+        directory.chmod(0o700)
 
 
 def test_d03_does_not_claim_protection_for_a_refused_file(lab: Lab) -> None:
@@ -426,8 +473,17 @@ def test_d04_sees_through_a_link_into_a_working_tree(lab: Lab) -> None:
 # ---------------------------------------------------------------- D-09
 
 
-def make_cert(path: Path, name: str, *, days: float, ca: bool = True, append: bool = False) -> Path:
-    """A self-signed certificate that ends *days* after today's midnight (UTC)."""
+def make_cert(
+    path: Path,
+    name: str,
+    *,
+    days: float = 400,
+    ca: bool = True,
+    append: bool = False,
+    starts: dt.datetime | None = None,
+    ends: dt.datetime | None = None,
+) -> Path:
+    """A self-signed certificate that ends *days* after today's midnight (UTC), or at *ends*."""
     midnight = dt.datetime.combine(TODAY, dt.time(), dt.UTC)
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
@@ -437,14 +493,33 @@ def make_cert(path: Path, name: str, *, days: float, ca: bool = True, append: bo
         .issuer_name(subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(midnight - dt.timedelta(days=400))
-        .not_valid_after(midnight + dt.timedelta(days=days))
+        .not_valid_before(starts or midnight - dt.timedelta(days=400))
+        .not_valid_after(ends or midnight + dt.timedelta(days=days))
         .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
         .sign(key, hashes.SHA256())
     )
     pem = cert.public_bytes(serialization.Encoding.PEM)
     path.write_bytes((path.read_bytes() if append else b"") + pem)
     return path
+
+
+def windowed_ca(name: str, starts: dt.datetime, ends: dt.datetime) -> tls_tests.Cert:
+    """A CA valid from *starts* to *ends*, with its key, so it can sign a server certificate."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(starts)
+        .not_valid_after(ends)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    return tls_tests.Cert(cert, key)
 
 
 def with_ca(lab: Lab, path: Path) -> None:
@@ -475,7 +550,34 @@ def test_d09_every_ca_expired(lab: Lab) -> None:
     code, checks = lab.run()
     assert code == ExitCode.TLS
     assert "expired on" in only(checks, "D-09", "warn")["message"]
-    assert "every CA certificate" in only(checks, "D-09", "fail")["message"]
+    assert "no CA certificate in ca_bundle is valid" in only(checks, "D-09", "fail")["message"]
+
+
+@pytest.mark.parametrize(
+    ("window", "text"),
+    [
+        ((dt.timedelta(days=-400), dt.timedelta(seconds=-2)), "expired on"),
+        ((dt.timedelta(minutes=5), dt.timedelta(days=400)), "is not valid before"),
+    ],
+    ids=["expired-just-now", "not-yet-valid"],
+)
+def test_d09_validity_is_judged_now_as_the_handshake_does(
+    lab: Lab, tmp_path: Path, window: tuple[dt.timedelta, dt.timedelta], text: str
+) -> None:
+    """T193-1: a CA that expired earlier today, or starts later, is what the server refuses."""
+    now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    ca = windowed_ca("Edge CA", now + window[0], now + window[1])
+    leaf = tls_tests.make_leaf(ca)
+    bundle = tls_tests.write(tmp_path / "ca.pem", ca.pem)
+    with pytest.raises(ssl.SSLCertVerificationError):
+        tls_tests.handshake(
+            build_ssl_context(bundle, insecure=False), tls_tests.server_context(tmp_path, leaf)
+        )
+    with_ca(lab, bundle)
+    code, checks = lab.run()
+    assert code == ExitCode.TLS
+    assert text in only(checks, "D-09", "warn")["message"]
+    assert "is valid now" in only(checks, "D-09", "fail")["message"]
 
 
 def test_d09_one_of_two_expired(lab: Lab) -> None:
@@ -755,7 +857,7 @@ def test_nothing_configured(capfd: pytest.CaptureFixture[str]) -> None:
     assert "not configured" in err
 
 
-@pytest.mark.parametrize("argv", [["--online"], ["--base-url=x"], ["--insecure"], ["--stri"]])
+@pytest.mark.parametrize("argv", [["--onlin"], ["--base-url=x"], ["--insecure"], ["--stri"]])
 def test_no_option_changes_what_the_server_would_use(
     capfd: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
