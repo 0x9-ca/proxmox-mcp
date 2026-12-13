@@ -66,7 +66,8 @@ def _shown(path: Path) -> str:
 
 def _inodes_never_used() -> set[tuple[int, int]]:
     """``/``, the temporary directories and the home directory, by device and inode."""
-    paths = ["/", "/tmp", "/var/tmp", os.environ.get("HOME", "")]  # noqa: S108
+    # Named to be refused; nothing is created in them (the B108 finding is the reverse case).
+    paths = ["/", "/tmp", "/var/tmp", os.environ.get("HOME", "")]  # noqa: S108  # nosec B108
     with suppress(KeyError):
         paths.append(pwd.getpwuid(os.geteuid()).pw_dir)
     found: set[tuple[int, int]] = set()
