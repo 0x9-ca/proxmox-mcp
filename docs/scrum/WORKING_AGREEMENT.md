@@ -72,6 +72,26 @@ A story enters a sprint only with:
 - Docs updated and verified against the code.
 - No secrets in logs, traces or reports.
 - Goldens signed off by Security; sha256 checked after any merge or regeneration.
+- The test runtime budget below holds.
+
+### Test runtime budget (T-204, D-26)
+
+Measured with `time make check` on the 8-core development machine:
+
+| Run | Budget | Measured 2026-12-13 |
+|-----|--------|---------------------|
+| Machine idle, default workers | 150 s | 105 to 118 s (283 s before T-204) |
+| `make check PYTEST_WORKERS=4`, other agents active | 180 s | 139 s |
+
+- A branch over budget is not Done: speed it up, or the PO records a new budget here
+  with the reason. Never meet the budget by dropping coverage, a security test or a
+  golden.
+- A new test slower than 5 s (`pytest --durations=25`) is named in the report with
+  the reason. The QA Lead checks the slowest tests in the sprint audit.
+- Tests that build one server per test use the `harness` fixture, or wrap the build
+  in `tests/fakes/fastbuild.py::fast_build`.
+- Mutation proofs run only the tests that should catch the mutant
+  (`pytest <files> -n0 --no-cov -x`); full `make check` once per branch, at the end.
 
 The SM checks that the evidence exists; only the PO accepts, and the DoD cannot
 be waived.

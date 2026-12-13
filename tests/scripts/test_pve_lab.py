@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import py_compile
 import shutil
 import stat
 import subprocess
@@ -140,13 +141,22 @@ def is_mutating(c: Call) -> bool:
     return rest[0] not in {"config", "status", "listsnapshot"}
 
 
+@pytest.fixture(scope="session")
+def fake_cli(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The stub, compiled once: it starts over a hundred times in one teardown, and a
+    script run from source is compiled again on every start (T-204)."""
+    target = tmp_path_factory.mktemp("fake-pve") / "fake_pve_cli.pyc"
+    py_compile.compile(str(FAKE), cfile=str(target), doraise=True)
+    return str(target)
+
+
 @pytest.fixture
-def lab(tmp_path: Path) -> Lab:
+def lab(tmp_path: Path, fake_cli: str) -> Lab:
     bindir = tmp_path / "bin"
     bindir.mkdir()
     for t in TOOLS:
         w = bindir / t
-        w.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{FAKE}" "$(basename "$0")" "$@"\n')
+        w.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{fake_cli}" {t} "$@"\n')
         w.chmod(0o755)
     root = tmp_path / "lab"
     root.mkdir()

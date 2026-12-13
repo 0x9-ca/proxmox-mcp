@@ -115,6 +115,9 @@ addopts = [
     "-ra",
     "--strict-markers",
     "--strict-config",
+    # Under -n: idle workers take queued tests from busy ones. The default hands a
+    # whole run of slow neighbours (test_pve_lab.py) to one worker (T-204).
+    "--dist=worksteal",
     "--cov=proxmox_mcp",
     "--cov-report=term-missing",
 ]

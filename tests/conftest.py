@@ -55,6 +55,7 @@ from proxmox_mcp.policy import create_server, register_enabled
 from proxmox_mcp.server import ServerClient
 from proxmox_mcp.tools import REGISTRY
 from tests.fakes.canary import AUTH_MARKER, LeakChecker, SecretCanary, find_leaks
+from tests.fakes.fastbuild import fast_build
 from tests.fakes.harness import HarnessFactory, ToolHarness
 from tests.fakes.pve import FakePVE
 
@@ -273,21 +274,22 @@ async def harness(
         )
         if settings.allowed_pools is not None:  # see tests/fakes/harness.py
             fake_pve.state.permissions.setdefault("/pool", {})["Pool.Audit"] = 1
-        api = ProxmoxClient(settings, token, transport=fake_pve.transport)
-        clients.append(api)
-        server = create_server()
-        policy = register_enabled(
-            server,
-            settings,
-            client=ServerClient(api, pve_version=pve_version),
-            audit=AuditLogger(
-                tls_verify=settings.tls_verify,
-                token_id=secret_canary.token_id,
-                path=tmp_path / "audit.jsonl",
-                to_stderr=False,
-            ),
-            registry=REGISTRY,
-        )
+        with fast_build():
+            api = ProxmoxClient(settings, token, transport=fake_pve.transport)
+            clients.append(api)
+            server = create_server()
+            policy = register_enabled(
+                server,
+                settings,
+                client=ServerClient(api, pve_version=pve_version),
+                audit=AuditLogger(
+                    tls_verify=settings.tls_verify,
+                    token_id=secret_canary.token_id,
+                    path=tmp_path / "audit.jsonl",
+                    to_stderr=False,
+                ),
+                registry=REGISTRY,
+            )
         return ToolHarness(fake_pve, settings, server, policy)
 
     yield build
