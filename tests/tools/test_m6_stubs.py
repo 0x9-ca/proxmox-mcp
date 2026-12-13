@@ -56,8 +56,6 @@ STUBS = (
     Stub("pve_get_vm_pending", Tier.READ, (True, False, True), _VM, ("node", "vmid")),
     Stub("pve_get_container_pending", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
          ("node", "vmid")),
-    Stub("pve_list_cluster_resources", Tier.READ, (True, False, True), {"type": "vm"},
-         ("type", "node")),
 )  # fmt: skip
 BY_NAME = {s.tool: s for s in STUBS}
 IDS = [s.tool for s in STUBS]
@@ -65,7 +63,7 @@ IDS = [s.tool for s in STUBS]
 
 def test_the_stub_table_is_the_set_the_other_suites_skip() -> None:
     assert {s.tool for s in STUBS} == M6_STUBS
-    assert len(STUBS) == len(M6_STUBS) == 8
+    assert len(STUBS) == len(M6_STUBS) == 7
 
 
 @pytest.mark.parametrize("stub", STUBS, ids=IDS)

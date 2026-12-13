@@ -78,7 +78,6 @@ NO_MODEL_YET = frozenset(
         "pve_get_container_metrics",
         "pve_get_vm_pending",
         "pve_get_container_pending",
-        "pve_list_cluster_resources",
     }
 )
 

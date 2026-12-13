@@ -328,6 +328,9 @@ SCENARIOS: dict[str, Scenario] = {
     "pve_get_node_status": Scenario({"node": NODE}, f"/nodes/{NODE}/status", _node_status),
     "pve_get_cluster_status": Scenario({}, "/cluster/status", _cluster, out_key="nodes"),
     "pve_list_vms": Scenario({}, "/cluster/resources", _guest_rows("qemu"), out_key="vms"),
+    "pve_list_cluster_resources": Scenario(
+        {"type": "vm"}, "/cluster/resources", _guest_rows("qemu"), out_key="resources"
+    ),
     "pve_get_vm_status": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("qemu", "status/current"), _vm_status
     ),
@@ -782,6 +785,8 @@ POISONS = [
     Poison("pve_get_cluster_status", "name", "node", _cluster_poison, {}),
     _poison("pve_list_vms", "node", "node", _guest_rows("qemu")),
     _poison("pve_list_vms", "vmid", "vmid", _guest_rows("qemu")),
+    _poison("pve_list_cluster_resources", "node", "node", _guest_rows("qemu")),
+    _poison("pve_list_cluster_resources", "vmid", "vmid", _guest_rows("qemu")),
     _poison("pve_list_containers", "node", "node", _guest_rows("lxc")),
     _poison("pve_list_containers", "vmid", "vmid", _guest_rows("lxc")),
     _poison("pve_list_snapshots", "name", "snapshot", _snapshots),
