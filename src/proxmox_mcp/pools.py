@@ -108,6 +108,10 @@ class GuestSnapshot:
                 rows.setdefault(vmid, []).append(item)
         return cls({k: tuple(v) for k, v in rows.items()})
 
+    def vmids(self) -> tuple[int, ...]:
+        """Every VMID with a row, in or out of scope (``doctor``'s scope preview only)."""
+        return tuple(self._rows)
+
     def lookup(self, vmid: int) -> GuestEntry | None:
         """The entry of guest *vmid*; ``None`` if the token sees no such guest.
 

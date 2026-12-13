@@ -1,8 +1,9 @@
-"""``proxmox-mcp doctor``, offline (T-193; design T-191 section 4.1, SR-46, SR-47).
+"""``proxmox-mcp doctor`` (T-193, T-194; design T-191 section 4.1, SR-46, SR-47).
 
 Tells the operator what the server would do at start-up with this shell's
 files and environment, and what is weaker than it should be. It changes no
-file, creates none, and sends nothing to Proxmox.
+file and creates none. Without ``--online`` it sends nothing to Proxmox; with
+it, only the three GETs of `proxmox_mcp.cli.online`.
 
 Parity (SR-47): settings, token and client are built by the server's own
 `server.load_start_settings`, `load_start_token` and `build_start_client`, and
@@ -12,11 +13,12 @@ changes the status unless ``--strict`` asks for it (`ExitCode.DOCTOR_WARN`).
 
 Output (SR-46): every line goes through the log redactor and has
 non-printable characters replaced. The only value derived from the secret is
-`auth.secret_fingerprint`. Pool and node names are counted, not listed, and no
-value of the intent file is echoed unless it passed the same validator as the
-setting it describes.
+`auth.secret_fingerprint`. Configured pool and node names are counted, not
+listed, and no value of the intent file is echoed unless it passed the same
+validator as the setting it describes.
 
-Checks ``D-01`` to ``D-15``; the online checks (``D-16`` on) are not written.
+Checks ``D-01`` to ``D-15`` are here; ``D-16`` to ``D-21`` (``--online``) are
+in `proxmox_mcp.cli.online`.
 """
 
 from __future__ import annotations
@@ -28,17 +30,20 @@ import os
 import re
 import shlex
 import stat
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Callable, Iterable, MutableMapping
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Final
+from typing import ClassVar, Final
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.audit import check_audit_path
 from proxmox_mcp.auth import SECRET_ENV_VAR, ApiToken, secret_fingerprint
 from proxmox_mcp.cli.emit import emit
+from proxmox_mcp.cli.files import chmod_would_harm
 from proxmox_mcp.cli.intent import Intent, IntentError, intent_path, read_intent
+from proxmox_mcp.cli.online import check_online, listed
+from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX, Settings, Tier, VmidRange
 from proxmox_mcp.errors import ConfigError, TLSError
 from proxmox_mcp.server import (
@@ -58,16 +63,18 @@ REPORT_FORMAT: Final = 1
 _EXPIRY_WARN_DAYS: Final = 14
 _CA_WARN_DAYS: Final = 30
 _WIDE_RANGE: Final = 1000
-_SHOWN: Final = 20
-_DAY_SECONDS: Final = 86400
 _SYNC_PREFIXES: Final = ("dropbox", "nextcloud", "onedrive", "icloud", "mobile documents")
 _TOKEN_NAME_SPLIT_RE: Final = re.compile(r"[-._]", re.ASCII)
 _UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
 _NAME_UNSAFE_RE: Final = re.compile(r"[^A-Za-z0-9 ._()-]")
+_SEES: Final = "doctor sees this shell's environment and files, not the MCP client's env block"
 _CAVEAT: Final = (
     "offline: Proxmox was not contacted, so reachability, TLS, the token and its privileges "
-    "are not checked. doctor sees this shell's environment and files, not the MCP client's "
-    "env block, and the result is a snapshot."
+    f"are not checked (--online checks them). {_SEES}, and the result is a snapshot."
+)
+_ONLINE_CAVEAT: Final = (
+    f"{_SEES}. Proxmox ACLs, the token's expiry and the files can change later: the result "
+    "is a snapshot."
 )
 
 Span = tuple[int, int]
@@ -92,8 +99,10 @@ class Check:
 class Report:
     """The findings, and the exit status of the first one the server would stop at."""
 
+    severity: ClassVar[type[Severity]] = Severity
     checks: list[Check] = field(default_factory=list)
     failure: ExitCode | None = None
+    online: bool = False
 
     def add(self, check_id: str, severity: Severity, message: str, fix: str | None = None) -> None:
         self.checks.append(Check(check_id, severity, _clean(message), fix and _clean(fix)))
@@ -136,15 +145,20 @@ def diagnose(
     env_secret: str | None,
     environ: MutableMapping[str, str],
     *,
-    today: datetime.date | None = None,
+    online: bool = False,
+    announce: Callable[[str], None] | None = None,
+    now: datetime.datetime | None = None,
 ) -> Report:
-    """Run the offline checks in the server's start-up order.
+    """Run the checks in the server's start-up order.
 
     *env_secret* is the value of the secret variable, which the caller has
-    already removed from *environ*; None if it was not set.
+    already removed from *environ*; None if it was not set. With *online*,
+    *announce* is told where the requests go before the first one is sent.
     """
-    report = Report()
-    today = today or datetime.datetime.now(datetime.UTC).date()
+    report = Report(online=online)
+    caveat = _ONLINE_CAVEAT if online else _CAVEAT
+    now = now or datetime.datetime.now(datetime.UTC)
+    today = now.date()
     if env_secret is None:
         report.ok("D-06", f"{SECRET_ENV_VAR} is not set in this shell")
     else:
@@ -157,7 +171,7 @@ def diagnose(
     settings = _settings(report, config_path, environ)
     if settings is None:
         report.info("D-12", "the other checks need a configuration that loads; not run")
-        report.info("D-12", _CAVEAT)
+        report.info("D-12", caveat)
         return report
     used = config_path or _env_config(environ)
     intent = None if used is None else _intent(report, used)
@@ -166,7 +180,18 @@ def diagnose(
     _token_name(report, settings)
     if settings.token_secret_file is not None:
         _secret_location(report, settings.token_secret_file, loaded=token is not None)
-    _trust(report, settings, token, today)
+    client = _trust(report, settings, token, now, online=online)
+    if client is not None and token is not None and online:
+        if announce is not None:
+            announce(_clean(_destination(settings)))
+        asyncio.run(check_online(report, client, settings, token, intent, today))
+    elif client is not None:
+        asyncio.run(client.aclose())  # nothing was sent
+    elif online:
+        report.info(
+            "D-16",
+            "Proxmox was not contacted: an earlier step failed, and the server would stop there",
+        )
     _warnings(report, settings)
     _width(report, settings)
     _summary(report, settings)
@@ -175,8 +200,16 @@ def diagnose(
     _expiry(report, intent, today)
     if token is not None:
         _fingerprint(report, token, intent)
-    report.info("D-12", _CAVEAT)
+    report.info("D-12", caveat)
     return report
+
+
+def _destination(settings: Settings) -> str:
+    via = f" through the proxy {settings.proxy}" if settings.proxy else ""
+    return (
+        f"doctor --online: sending GET requests to {settings.host} port {settings.port}{via} "
+        f"with token {settings.token_id}"
+    )
 
 
 def _env_config(environ: MutableMapping[str, str]) -> Path | None:
@@ -280,7 +313,11 @@ def _secret_directory(report: Report, directory: Path, *, loaded: bool) -> None:
         if loaded:
             text += ". The server does not check the directory; the secret file itself is "
             text += "still protected by its own mode and owner checks"
-        report.warn("D-03", text, f"chmod 700 {shlex.quote(str(directory))}")
+        if chmod_would_harm(st):
+            fix = "move the secret file into its own directory with mode 0700"
+        else:
+            fix = f"chmod 700 {shlex.quote(str(directory))}"
+        report.warn("D-03", text, fix)
     else:
         report.ok("D-03", f"the secret directory is private: {directory}")
 
@@ -306,49 +343,64 @@ def _shared_locations(path: Path) -> list[tuple[str, Path]]:
 
 
 def _trust(
-    report: Report, settings: Settings, token: ApiToken | None, today: datetime.date
-) -> None:
-    """D-09: the server's client construction, then the CA certificates' dates."""
+    report: Report,
+    settings: Settings,
+    token: ApiToken | None,
+    now: datetime.datetime,
+    *,
+    online: bool,
+) -> ProxmoxClient | None:
+    """D-09: the server's client construction, then the CA certificates' dates.
+
+    Returns the client, which has sent nothing and is the caller's to close.
+    """
+    client = None
     try:
         if token is not None:
             client = build_start_client(settings, token)
-            asyncio.run(client.aclose())  # nothing was sent
         elif not settings.tls_insecure_skip_verify:
             build_ssl_context(settings.ca_bundle, insecure=False)
     except StartupError as exc:
         report.fail(exc.exit_code, "D-09", exc.error.safe_message())
-        return
+        return None
     except TLSError as exc:
         report.fail(ExitCode.TLS, "D-09", exc.safe_message())
-        return
+        return None
     if settings.tls_insecure_skip_verify:
         report.info("D-09", "TLS verification is disabled: there is no trust anchor to check")
     elif settings.ca_bundle is None:
         report.info("D-09", "no ca_bundle: the operating system's CA store is trusted")
     else:
-        _ca_dates(report, settings.ca_bundle, today)
+        # Online, the handshake gives the verdict, in the server's words.
+        _ca_dates(report, settings.ca_bundle, now, verdict=not online)
+    return client
 
 
-def _ca_dates(report: Report, bundle: Path, today: datetime.date) -> None:
-    now = datetime.datetime.combine(today, datetime.time(), datetime.UTC).timestamp()
+def _ca_dates(report: Report, bundle: Path, now: datetime.datetime, *, verdict: bool) -> None:
+    """Validity is judged at *now*, as the TLS handshake would, not by calendar day."""
     certs = ca_certificates(bundle)
-    expired = 0
-    for name, not_after in certs:
+    valid = 0
+    for name, not_before, not_after in certs:
+        starts = datetime.datetime.fromtimestamp(not_before, datetime.UTC).date()
         ends = datetime.datetime.fromtimestamp(not_after, datetime.UTC).date()
         label = f"CA certificate '{_NAME_UNSAFE_RE.sub('?', name)[:64]}'"
-        if not_after <= now:
-            expired += 1
+        if not_after <= now.timestamp():
             report.warn("D-09", f"{label} expired on {ends}")
-        elif not_after - now < _CA_WARN_DAYS * _DAY_SECONDS:
+            continue
+        if not_before > now.timestamp():
+            report.warn("D-09", f"{label} is not valid before {starts}")
+            continue
+        valid += 1
+        if (ends - now.date()).days < _CA_WARN_DAYS:
             report.warn("D-09", f"{label} expires on {ends}, in under {_CA_WARN_DAYS} days")
         else:
             report.ok("D-09", f"{label} is valid until {ends}")
-    if expired == len(certs):
+    if not valid and verdict:
         report.fail(
             ExitCode.TLS,
             "D-09",
-            "every CA certificate in ca_bundle has expired: TLS verification will fail",
-            "copy the current /etc/pve/pve-root-ca.pem from a node",
+            "no CA certificate in ca_bundle is valid now: TLS verification will fail",
+            "check this machine's clock, or copy the current /etc/pve/pve-root-ca.pem from a node",
         )
 
 
@@ -388,13 +440,8 @@ def _outside(have: list[Span], allowed: list[Span]) -> list[Span]:
     return out
 
 
-def _listed(items: list[str]) -> str:
-    more = f" (+{len(items) - _SHOWN} more)" if len(items) > _SHOWN else ""
-    return ", ".join(items[:_SHOWN]) + more
-
-
 def _spans(spans: list[Span]) -> str:
-    return _listed([str(a) if a == b else f"{a}-{b}" for a, b in spans])
+    return listed([str(a) if a == b else f"{a}-{b}" for a, b in spans])
 
 
 def _width(report: Report, settings: Settings) -> None:
@@ -432,7 +479,7 @@ def _summary(report: Report, settings: Settings) -> None:
     vmids = (
         "all"
         if settings.allowed_vmids is None
-        else _listed([str(r) for r in settings.allowed_vmids])
+        else listed([str(r) for r in settings.allowed_vmids])
     )
     report.info("D-12", f"allowlists: nodes {nodes}, pools {pools}, VMIDs {vmids}")
     path = settings.audit_log_path
@@ -556,6 +603,7 @@ def render(report: Report, *, strict: bool, as_json: bool) -> ExitCode:
             emit(f"       fix: {check.fix}")
     emit(
         f"doctor: {report.count(Severity.FAIL)} failure(s), {report.count(Severity.WARN)} "
-        f"warning(s), exit status {code.value}. Offline, a snapshot."
+        f"warning(s), exit status {code.value}. {'Online' if report.online else 'Offline'}, "
+        "a snapshot."
     )
     return code

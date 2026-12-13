@@ -47,18 +47,19 @@ and exits with status 2. Every command except `doctor` removes
 ### `doctor`
 
 ```
-proxmox-mcp doctor [--config PATH] [--json] [--strict]
+proxmox-mcp doctor [--config PATH] [--online] [--json] [--strict]
 ```
 
 It reports what the server would do at start-up with this shell's files and
-environment, and what is weaker than it should be. It is **offline**: nothing
-is sent to Proxmox, so it does not check reachability, the certificate the node
-presents, whether the token works or what privileges it has. It changes and
-creates no file.
+environment, and what is weaker than it should be. It changes and creates no
+file. Without `--online` nothing is sent to Proxmox, so it does not check
+reachability, the certificate the node presents, whether the token works or
+what privileges it has.
 
 | Option | Meaning |
 |---|---|
 | `--config PATH` | As for the server: absolute path; without it, `PROXMOX_MCP_CONFIG`. |
+| `--online` | Also contact Proxmox. See [Online checks](#online-checks). |
 | `--json` | One JSON object on stdout: `{"format": 1, "checks": [{"id", "severity", "message", "fix"}]}`. The exit status is not repeated inside it. |
 | `--strict` | Exit 9 instead of 0 when there is at least one warning. |
 
@@ -74,39 +75,72 @@ the fingerprint. The secret is never printed.
 
 | Status | Meaning |
 |---|---|
-| 0 | The server's offline start-up steps pass. There may be warnings. |
+| 0 | The start-up steps checked pass (with `--online`, also the connection and the privilege check). There may be warnings. |
 | 2 | Bad command line, or nothing is configured (no config file, secret or `PROXMOX_MCP_*` variable). |
 | 3 | Configuration error, including an audit log that could not be opened. |
 | 4 | Secret source problem. |
-| 5 | TLS trust cannot be loaded, or every certificate in `ca_bundle` has expired. |
-| 8 | The token is refused (`root@pam`). |
+| 5 | TLS trust cannot be loaded; offline, no certificate in `ca_bundle` is valid now; online, the TLS handshake failed. |
+| 6 | Online: Proxmox is unreachable, timed out or gave an unusable answer to `GET /version`. |
+| 7 | Online: Proxmox rejected the token (401) or denied a request (403). |
+| 8 | The token is refused: `root@pam`; online, also the privilege check, or a permissions answer that cannot be used. |
 | 9 | Warnings only, with `--strict`. |
 | 70 | Internal error (no details, a correlation id only). |
 | 130 | Interrupted. |
 
 Each line of the report is `[OK]`, `[INFO]`, `[WARN]` or `[FAIL]`, a check
-number and a message. Two verdicts are `doctor`'s own, not the server's: an
-expired `ca_bundle` (the server would fail on the first connection, not while
-loading it), and the audit log, which is judged from its permissions without
+number and a message. Two verdicts are `doctor`'s own, not the server's:
+offline, a `ca_bundle` with no certificate valid now (the server would fail on
+the first connection, not while loading it; `--online` leaves this to the
+handshake), and the audit log, which is judged from its permissions without
 opening it.
 
 | Check | What it looks at |
 |---|---|
 | D-01 | The config file and variables pass the server's checks. |
 | D-02 | The secret file passes the server's checks. |
-| D-03 | The secret file's directory is yours and mode 0700 (warning). |
+| D-03 | The secret file's directory is yours and mode 0700 (warning). For `/`, your home directory, a sticky or world-writable directory or one of root's, the advice is to move the file, not to change the mode. |
 | D-04 | The secret file is inside a git working tree or a sync folder (Dropbox, Nextcloud, OneDrive, iCloud, Syncthing) (warning). |
 | D-05 | Exactly one secret source. |
 | D-06 | `PROXMOX_MCP_TOKEN_SECRET` is set in this shell (warning). |
 | D-07 | `token_id` is well formed and not `root@pam`. |
 | D-08 | The token name ends in another tier's name (warning). |
-| D-09 | `ca_bundle` loads; a certificate has expired or expires within 30 days (warning). |
+| D-09 | `ca_bundle` loads; a certificate has expired, is not valid yet or expires within 30 days (warning). |
 | D-10 | Every weakening setting the server warns about. |
 | D-11 | Above `read`, no allowlist at all; or a VMID range wider than 1000 IDs (warning). |
 | D-12 | Summary of the settings in effect (nodes and pools are counted, not listed), and the audit log path. |
 | D-13 | The config compared with the intent file (warning). |
 | D-14 | Token expiry from the intent file: past or within 14 days (warning). |
 | D-15 | The secret's fingerprint, compared with the intent file (warning). |
+
+#### Online checks
+
+With `--online`, `doctor` uses the server's own client and start-up functions
+to send, at most, three requests, all `GET`: `/version`,
+`/access/permissions` and `/cluster/resources?type=vm`. It uses the configured
+URL, TLS settings, proxy and token; no option changes them. It names the host,
+port, proxy and token ID on stderr before the first request. Nothing is sent if
+an earlier step fails.
+
+| Check | What it looks at |
+|---|---|
+| D-16 | The TLS handshake and host name against the trust anchor. |
+| D-17 | `GET /version` answers. |
+| D-18 | The server's privilege check: the same verdict and the same lines. |
+| D-19 | Privileges the tier needs that the token holds on no path, with the tools that will fail (warning). A privilege held on one path counts, so this does not show which guests, nodes or storages are covered. |
+| D-20 | Scope preview: how many guests the token sees, how many the allowlists leave, at most 20 of their VMIDs and pool names. |
+| D-21 | After a 401, what it can mean, and whether the secret's fingerprint is the one the intent file records. |
+
+Proxmox answers 401 in the same way for an expired token, a disabled or expired
+user and a wrong secret or token ID, so `doctor` cannot say which one it is
+(this is read from the Proxmox source; it has not been checked on a live node).
+
+No guest name, description or other free text from Proxmox is printed. The
+D-18 lines repeat ACL paths and privilege names as the server writes them to
+its log, and D-20 prints pool names; all of these pass the server's validators
+first. Proxmox tells a guest's pool only to a token with `Pool.Audit` on it.
+
+If the guest list cannot be read, D-20 is a warning and the exit status does not
+change: the server does not read it at start-up.
 
 #### Fingerprint
 
