@@ -28,8 +28,8 @@ lines marked `(T-193)` are the developer's; Security re-ran a sample (`reviews/T
 
 **M6.1 (T-196).** SR-45 and SR-48 are added as `partial`, and the SR-44 record gains the secret
 intake: library code under `proxmox_mcp.cli` that no command calls yet. The mutation lines marked
-`(T-196)` are the developer's (`reviews/T-196.md`). Not implemented yet, so no record and not
-counted: SR-49 (T-195), SR-50 (T-197, T-199).
+`(T-196)` are the developer's; Security re-ran a sample (`reviews/T-196.md`). Not implemented yet,
+so no record and not counted: SR-49 (T-195), SR-50 (T-197, T-199).
 
 ## 1. Summary
 
