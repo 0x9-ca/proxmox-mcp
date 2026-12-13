@@ -326,6 +326,9 @@ Responses are read via streaming with a hard cap (default 4 MiB; exceeding →
 abort, error `upstream_error: response too large`). Lists in tool output are
 capped (default 500 items) with `truncated: true` and total count. Task log
 retrieval (if offered) caps lines (≤ 200) and requires `start`/`limit` bounds.
+(M6, T-162) A metrics series over the cap is not cut to one end: it is thinned evenly
+over the whole time frame, keeping the first and the newest point, with `total` the
+original number of points and `truncated: true`.
 - Rationale: T-DOS-1.
 - Verify: MockTransport streaming 10 MiB → error, memory not proportional (assert bytes read ≤ cap + one chunk); list of 5000 VMs → 500 returned, `truncated: true`, `total: 5000`.
 
@@ -414,6 +417,7 @@ granted only where it is needed:
 | `MCPGuestRead` | `VM.Audit` | `/pool/<pool>` (or `/vms/<id>`) | `read` |
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same | `lifecycle` |
 | `MCPGuestDestructive` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same | `destructive` |
+| `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, each pool in `allowed_pools` | all, only with `allowed_pools` |
 
 Rules:
 - **`Sys.Audit` is never granted on `/vms`, `/vms/<id>` or `/pool/<pool>`,
@@ -432,10 +436,13 @@ Rules:
   node allowlist applies to both paths. A 403 on the second request is returned as
   `permission_denied`. No new endpoint and no new privilege were added; the
   registry golden is unchanged.
-- `Pool.Audit` is optional; no v1 tool needs it. (M6, T-152) That stays true with
-  `allowed_pools`: the pool of a guest is read from `GET /cluster/resources`, never
-  from `/pools`, which needs `Pool.Audit` and returns pool comments. M6 adds no
-  privilege: suspend with `todisk=0`, resume and a task the token started itself need
+- `Pool.Audit` is needed only with `allowed_pools` (M6, T-162; this corrects T-152):
+  Proxmox leaves `pool` out of a `GET /cluster/resources` row unless the token has
+  `Pool.Audit` on `/pool/<pool>`. Grant it with its own role, to the user and to each
+  token, on the listed pools only, never on `/` or `/pool`. It also lets the token read
+  that pool's comment and member list through `/pools`, which the server never calls.
+  Without `allowed_pools` it stays optional.
+  The M6 tools add no other privilege: suspend with `todisk=0`, resume and a task the token started itself need
   only `VM.PowerMgmt` (or none); `rrddata`, `pending` and cluster resources need
   `VM.Audit`. `Datastore.AllocateSpace`, which `todisk=1` would need, and `Sys.Modify`,
   which stopping another user's task would need, stay on the never-grant list. Grant
@@ -506,7 +513,9 @@ token's own effective permissions by path, and classifies every
 **Refuse to start, with no override:**
 - the token ID's user is `root@pam` (any letter case);
 - the permissions response is malformed: not a mapping of path to a mapping
-  of privilege name to `0`/`1`, or larger than the response cap.
+  of privilege name to `0`/`1`, or larger than the response cap;
+- (M6, T-162) `allowed_pools` is set and the token lacks `Pool.Audit` on any listed
+  pool (SR-41 item 7).
 
 **Refuse to start, unless `allow_overprivileged_token = true` downgrades it
 to a WARNING:**
@@ -540,6 +549,8 @@ to a WARNING:**
 - Verify, with mocked `/access/permissions`:
   - minimal `read` → starts, no warning;
   - `read` plus `Pool.Audit` → starts, no warning;
+  - `allowed_pools` set, `Pool.Audit` missing on one of two listed pools → exits
+    non-zero even with the override (SR-41 item 7);
   - tier `read` with `VM.PowerMgmt` → exits non-zero, and starts with a
     warning when the override is set;
   - `Datastore.AllocateSpace` → refused;
@@ -594,8 +605,9 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
    normalising). Pool scoping applies to guests and guest-derived data only; node and
    storage data are governed by `allowed_nodes`.
 2. **Source and freshness.** The pool of a guest is the `pool` field of its row in
-   `GET /cluster/resources?type=vm`, read during the tool call. `/pools` is not used and
-   `Pool.Audit` is not needed. Nothing that outlives the tool call is kept: no cache, TTL
+   `GET /cluster/resources?type=vm`, read during the tool call. `/pools` is not used.
+   Proxmox puts `pool` in a row only for a token with `Pool.Audit` on `/pool/<pool>`
+   (M6, T-162), so the token needs it on every listed pool (SR-35, item 7). Nothing that outlives the tool call is kept: no cache, TTL
    or memo of a guest, a pool or a VMID-to-pool map, on any object. A per-call
    snapshot may serve every check and filter of that one call.
 3. **Fail closed.** If membership cannot be shown, the call is refused and no request
@@ -605,7 +617,8 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
    argument. A guest that does not appear is answered like an out-of-scope guest
    (`target_not_allowed`), so the answer does not reveal what exists outside the scope.
    Messages, logs and audit records never contain a guest's pool or the configured
-   pool names; `pve_server_status` and the start-up summary show only the number of pools.
+   pool names; `pve_server_status` and the start-up summary show only the number of
+   pools. The one exception is item 7.
 4. **Every guest path.** Every tool that targets a guest (a `vmid` target or a guest
    named by a task ID) is checked before any request to the guest (SR-12); a task ID
    that names no single guest is refused when pools are set. Every list that contains
@@ -624,6 +637,14 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
 6. **Token ACL (SHOULD).** When `allowed_pools` is set, the start-up check (SR-37)
    warns if guest privileges (`VM.*`) are granted on `/`, `/vms`, `/vms/<id>` or on a
    pool that is not listed, because then the allowlist is the only control.
+7. **Token can see the pools (MUST; M6, T-162).** When `allowed_pools` is set, the
+   start-up check (SR-37) refuses to start, with no override, unless the token holds
+   `Pool.Audit` on **every** listed pool. For a pool `p`: if `/access/permissions` has
+   an entry for `/pool/p`, that entry decides; otherwise the `/pool` entry counts only
+   with its propagate flag set. The refusal goes to stderr and may name the listed pools
+   that lack the privilege, as `/pool/<p>`, and no other pool. This is a diagnostic, not
+   the control: if the privilege is lost later, or the check is wrong, item 3 still
+   refuses every guest.
 - Rationale: T-CD-1, T-PI-1; PLAN section 5 (no caching). A pool is the unit of
   delegation in Proxmox, so it is the natural unit to restrict the server to.
 - Verify: with a fake PVE whose `/cluster/resources` the test can change between calls:
@@ -640,7 +661,13 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
   result, audit file and stderr); (f) a list helper called with guest rows and no pool
   source raises; (g) config: empty list, `a/b`, a 65-character name, `..` fail
   start-up; the env form parses; `pve_server_status` shows a count; (h) a task ID with
-  no guest is refused or dropped under `allowed_pools` alone. Mutation proofs: remove
+  no guest is refused or dropped under `allowed_pools` alone; (i) a fake PVE that omits
+  `pool` from rows unless the token has `Pool.Audit` on that pool: with the documented
+  ACLs the in-scope guest is admitted; without them start-up is refused (item 7) for a
+  missing grant on one listed pool, for `Pool.Audit` on `/pool` with propagate `0`, and
+  for an exact `/pool/p` entry lacking it under a propagated `/pool`; it starts for a
+  grant on `/pool/p` or a propagated grant on `/pool`; `allow_overprivileged_token`
+  changes nothing; the message holds no unlisted pool name. Mutation proofs: remove
   the check, loosen the comparison, treat a missing pool or a failed lookup as allowed,
   add a cache, remove the re-check, use union: each fails a named test.
 
@@ -656,9 +683,11 @@ endpoint below `destructive` that uses `DELETE`.
    characters, and its node equals the `node` argument. Its `id` names exactly one valid
    guest VMID; a node-level, multi-guest or non-numeric task is refused **whether or not
    an allowlist is set**. Its type is exactly one of `qmstart`, `qmshutdown`, `qmreboot`,
-   `qmsuspend`, `qmresume`, `vzstart`, `vzshutdown`, `vzreboot`; every other type,
+   `qmpause`, `qmresume`, `vzstart`, `vzshutdown`, `vzreboot`; every other type,
    including an unknown one, is refused (no prefix matching). Changing the list needs a
-   Security review.
+   Security review. (M6, T-162) A suspend with `todisk=0` is a `qmpause` task.
+   `qmsuspend` is the to-disk hibernate, which this server never starts, so it is not
+   allowed.
 3. **Owner.** The UPID `user` equals the configured `token_id` exactly. Proxmox applies
    the same rule (another user's task needs `Sys.Modify`, SR-35 never grants it); a 403
    from Proxmox is returned as `permission_denied`.
@@ -671,6 +700,12 @@ endpoint below `destructive` that uses `DELETE`.
    aborted task and the guest (SR-31). The result says a stop was requested, never that
    the task stopped. A timeout, a lost connection, a 5xx or an unreadable answer is
    `outcome_unknown: true` (SR-22), never a success.
+7. **Finding the task (M6, T-162).** `pve_list_tasks` sends `source=all` (the only value
+   the registry accepts) so that running tasks are listed, except with `errors_only`,
+   where it sends no `source`: Proxmox would count a running task as not OK. A row
+   with no `endtime` and no status, or `RUNNING`, shows the server's own word `running`.
+   The allowlist and validation rules of SR-13 apply to running rows unchanged, and
+   listing a task grants nothing: item 3 still limits the abort to the token's own.
 - Rationale: T-CD-1, T-CD-2, T-REP-1. Aborting the wrong task can leave a guest with a
   half-finished snapshot, rollback or deletion; the allowed types are only those whose
   interruption leaves a state the operator can read and change with another lifecycle

@@ -181,6 +181,10 @@ so only the in-call era and the few steps after the last check matter.
 
 ### 1.4 Token privilege and the SR-37 check
 
+**Correction (2026-12-13, [T-162-rulings.md](T-162-rulings.md)):** `pool` is *not* shown
+for `VM.Audit` alone; it needs `Pool.Audit` on the pool. The `pool`-field statement and the
+"SR-35's role table is unchanged" statement below are superseded.
+
 - `GET /pools` returns the pools the user holds `Pool.Audit` on; `GET /pools/{id}`
   needs `Pool.Audit` and returns members **and the pool comment (free text)**.
   SR-35 grants neither, SR-37 accepts `Pool.Audit` (optional, no finding), and v1 has
