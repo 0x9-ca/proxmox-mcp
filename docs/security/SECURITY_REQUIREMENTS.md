@@ -690,3 +690,103 @@ endpoint below `destructive` that uses `DELETE`.
   allows `DELETE` below `destructive` for `task_stop` only. Mutation proofs: widen or
   prefix-match the type list, drop the owner, node or guest check, lock on the node,
   retry the DELETE, report success on a timeout, drop the UPID from the audit record.
+
+## M. Operator command line (T-191, design; stories not yet scheduled)
+
+These requirements bind the `doctor`, `init`, `token import` and `print-client-config`
+subcommands and the lab bundle transfer proposed in
+`reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
+tools. They take effect when the PO schedules the stories; until then no code exists to
+check against and `TRACEABILITY.md` does not list them.
+
+### SR-43 Operator CLI is separate from the server (single purpose)
+The subcommands `doctor`, `init`, `token import` and `print-client-config` live in
+`proxmox_mcp.cli`; the server start-up path never imports it, and no MCP tool, tool
+description or tool argument invokes, mentions or reproduces them. `src/` gains no
+subprocess, `pty`, `ctypes` or network listener, and no runtime dependency. Writing to
+stdout is allowed only in `cli/emit.py` (named exception to SR-34), and not in the server
+path.
+- Verify: `sys.modules` test after `startup`; goldens unchanged; grep gates with the one named
+  exception; `pyproject.toml` dependency list unchanged.
+
+### SR-44 No secret on argv, in the environment or in an error
+No command accepts a secret as an argument; the CLI never reads `PROXMOX_MCP_TOKEN_SECRET`
+for intake (it pops it and says so); argument-parsing errors never print an argument value;
+abbreviations are off (this also covers the server parser, E-1). Secret intake is by (1) a
+hidden prompt on `/dev/tty` that refuses to continue if echo cannot be disabled, or (2)
+stdin when it is not a terminal, bounded to 16 KiB. `RLIMIT_CORE` is 0 in every subcommand.
+- Verify: a table-driven test passes every plausible option spelling (`--secret`, `--password`,
+  `--token`, `--secret=`, abbreviations) and asserts a value-free usage error and exit 2
+  with the canary absent from stdout, stderr and the log; a pty test proves echo is off
+  and that a failure to clear `ECHO` aborts.
+
+### SR-45 Secret files are written atomically, owner-only, and never loosened
+The writer uses an `O_EXCL | O_NOFOLLOW` temp file at mode 0600 created through a directory
+descriptor, fsyncs, and renames; it creates a new secret directory at exactly 0700
+independent of umask; it never changes the mode of a directory it did not create, never
+overwrites without `--replace`, refuses `/`, the home directory itself and world-writable
+parents, removes its temp file on every failure path, and writes nothing until all input has
+validated.
+- Verify: fault-injection (write fails, rename fails, SIGINT between steps) leaves either the old
+  file or the new one and no temp; mode is 0600 on the descriptor before the first byte
+  is written; umask 000 and umask 077 both give 0700 and 0600.
+
+### SR-46 No command prints a secret or a derived value beyond 32 bits
+stdout, stderr, `--json`, logs, exceptions and files other than the secret file contain
+neither the secret nor any substring of it, nor a hash of it longer than 8 hex characters.
+The only secret-derived output is `secret_fp`.
+- Verify: a canary secret is run through every command, every failure path and `--json` and
+  searched for in all sinks (argv, environ of children is not applicable, stdout,
+  stderr, log records, temp directory, the written non-secret files). This is the T-201
+  sweep and extends the existing leakage suite.
+
+### SR-47 `doctor` reproduces the server's decisions and is read-only
+For each start-up step 3 to 7 doctor calls the same functions as `server.startup`, returns
+the same exit code and the same server-authored message, and a green result means the server
+starts (up to races). It performs no write (disk or Proxmox); its only requests are `GET
+/version`, `GET /access/permissions` and `GET /cluster/resources?type=vm` through the
+registry; it has no flag that changes URL, tier, TLS settings or secret source; it prints no
+Proxmox free text.
+- Verify: a differential test runs every config in the existing config-loading test corpus through
+  both and compares exit codes; the fake-PVE records only the three GETs; a mutation
+  that makes doctor skip one server check fails the differential test.
+
+### SR-48 `init` is conservative and cannot be tricked into widening or injecting
+Defaults are the server defaults (tier `read`); tier above `read` requires at least one
+allowlist and a typed confirmation read from `/dev/tty`; a VMID range wider than 1000 IDs or
+starting below 100 needs an extra typed confirmation naming the width; non-interactive mode
+produces `read` only; `init` never writes `tls_insecure_skip_verify`,
+`allow_overprivileged_token`, `include_untrusted_text`, `confirm_destructive = "client"` or
+`proxy`; every answer passes the `Settings` validators; the TOML is rendered by a fixed
+emitter and must round-trip through `tomllib` to the intended mapping before writing.
+- Verify: injection corpus (newlines, quotes, `[table]` headers, unicode controls) in every
+  answer; a no-TTY run requesting `lifecycle` fails; mutation: drop the round-trip
+  check, the corpus fails.
+
+### SR-49 Client configuration output carries paths only
+`print-client-config` emits the command, the server name and an absolute config path (or
+`PROXMOX_MCP_CONFIG` with the same path); never a secret, a secret path's content, an `env`
+key beginning `PROXMOX_MCP_TOKEN`, or an auto-approve key; it writes to stdout only and
+never edits a client file; the output is produced by a serializer, not text templates.
+- Verify: canary in environment, secret file and config; output pinned per client; an
+  `autoApprove` addition fails the pin.
+
+### SR-50 The transfer is framed, bounded, all-or-nothing and uses no weakened ssh option
+`pve-lab.sh export` refuses a terminal on stdout and writes the secret only with a shell
+builtin to stdout; the bundle grammar is fixed, at most 16 KiB, with a SHA-256 trailer; the
+importer accepts nothing it cannot validate, writes nothing on any error, and the commands
+the scripts and docs print contain no secret and no `StrictHostKeyChecking=no`,
+`UserKnownHostsFile=/dev/null` or `-t`.
+- Verify: truncated, oversized, duplicate-key, bad digest and bad-CA inputs each produce no files;
+  the printed command strings are scanned for the forbidden options and for the canary.
+
+### Amendments that go with SR-43 to SR-50
+- SR-02: the secret **directory** at mode 0700 is a recommendation that `doctor` reports; the
+  server's own rule (file mode 0600/0400, owner) is unchanged.
+- SR-03: the CLI subcommands set `RLIMIT_CORE` to 0, never read `PROXMOX_MCP_TOKEN_SECRET`
+  for intake, and spawn no subprocess; nothing here weakens SR-03.
+- SR-34: stdout is still reserved for MCP frames in the server path; the single module
+  `cli/emit.py` is the only named exception, and only for the subcommands (SR-43).
+- SR-36: the setup guide moves from "paste the secret into `cat`" to the stream flow of
+  SR-50 once `token import` exists.
+- SR-38: unchanged. No new runtime dependency is needed or approved for these stories.

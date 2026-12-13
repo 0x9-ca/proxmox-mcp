@@ -142,6 +142,7 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
   - Tool errors return a sanitized message + correlation ID; no tracebacks, no raw upstream bodies across TB4 (SR-22).
 - **T-CRED-2 (Info):** Secret in process env readable via `/proc/<pid>/environ` by same-user processes, and stored in plaintext MCP client config JSON (often synced/shared).
   - Prefer secret file; file must be owner-only (0600/0400), owned by the process user, regular file (SR-02).
+  - The CLI never takes the secret from the environment or argv (SR-44).
   - After loading from env, remove it from `os.environ` (limits leakage to child processes and in-process dumps; `/proc/<pid>/environ` still shows the original — documented residual) (SR-03).
 - **T-CRED-3 (Info):** Token sent to the wrong peer (misconfigured base URL `http://`, MITM, redirect).
   - HTTPS only, verification on, redirects off (SR-04, SR-08, SR-26..SR-28).
@@ -202,6 +203,23 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
 
 - **T-REP-1:** No record of which mutating calls the LLM made.
   - Audit log for every mutating attempt and outcome, JSON lines, with correlation IDs and UPIDs (SR-31).
+
+### 5.11 Operator tooling (T-191, design)
+
+- **T-CLI-1 (EoP):** a prompt-injected coding agent uses `proxmox-mcp init` (or the CLI in general) to produce a destructive-tier config with an unrestricted allowlist.
+  - Raising the tier or widening the scope needs a typed confirmation on a controlling terminal (`/dev/tty`); non-interactive mode is capped at `read` (SR-48). Residual: a same-user agent can still edit the file by hand; that is a sandboxing question.
+- **T-CLI-2 (Info):** the CLI itself leaks the secret through argv, environment, an echoing prompt, an argument-parse error, a log, JSON output or a temp file.
+  - No option takes a secret, parse errors print no values, intake is a hidden prompt that refuses to continue if echo cannot be disabled, or a pipe; one canary sweep over every sink (SR-44, SR-46).
+- **T-CLI-3 (Info):** `doctor` says OK where the server refuses, giving false assurance.
+  - Same functions, same exit codes, a differential test (SR-47).
+- **T-CLI-4 (Info):** `doctor --online` sends the token to a host the operator did not intend.
+  - No override flags: it contacts exactly the `base_url` the server would (SR-47).
+- **T-CLI-5 (Tampering):** an `init` answer injects TOML (a second key, a table header).
+  - Answers pass the settings validators, a fixed emitter renders them, and the result must round-trip through `tomllib` to the intended mapping before anything is written (SR-48).
+- **T-XFER-1 (Info):** a secret bundle is truncated, tampered with or sent to the wrong host.
+  - Framed, bounded, SHA-256 trailer, all-or-nothing atomic write, no weakened ssh options in any printed command (SR-45, SR-50).
+- **T-XFER-2 (Spoofing):** the CA delivered with a bundle is a trust anchor that an attacker replaced.
+  - It arrives over the same authenticated ssh channel as the secret, is never fetched from the Proxmox HTTPS port (no trust on first use), must contain a CA certificate and is shown by `doctor` (SR-50).
 
 ## 6. Out of scope for v1
 
