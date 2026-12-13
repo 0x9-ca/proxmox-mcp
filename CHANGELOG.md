@@ -16,6 +16,14 @@ run against one.
   host RAM) and `pve_stop_task` (only this token's own start, shutdown, reboot,
   suspend and resume tasks).
 - 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
+- Command names `doctor`, `init`, `token import` and `print-client-config`
+  are reserved for operator tooling. None is implemented yet: each says so and
+  exits with status 2.
+
+### Fixed
+- A command line that can't be parsed no longer repeats the arguments on
+  stderr, so a secret typed as an option doesn't reach the MCP client's log.
+  Abbreviated options (`--conf`, `--log-lev`) are now refused.
 
 ### Notes
 - The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`

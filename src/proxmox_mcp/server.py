@@ -40,6 +40,7 @@ import os
 import re
 import resource
 import sys
+import threading
 from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -76,12 +77,19 @@ __all__ = [
     "Started",
     "StartupError",
     "main",
+    "server_path_entered",
     "startup",
 ]
 
 _log = logging.getLogger(__name__)
 _PREFIX: Final = "proxmox-mcp"
 _UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
+_SERVER_PATH: Final = threading.Event()
+
+
+def server_path_entered() -> bool:
+    """True once `startup` has run here: stdout then belongs to MCP (SR-34, SR-43)."""
+    return _SERVER_PATH.is_set()
 
 
 class ExitCode(IntEnum):
@@ -103,6 +111,8 @@ class ExitCode(IntEnum):
     TOKEN_REFUSED = 8
     """root@pam, over-privileged token, or the permission check could not complete (SR-37,
     D-10: malformed or failed ``/access/permissions`` answer)."""
+    DOCTOR_WARN = 9
+    """``doctor --strict`` found warnings (CLI only; the server never exits with it)."""
     INTERNAL = 70
     """Unexpected failure (details in the log only)."""
     INTERRUPTED = 130
@@ -229,6 +239,7 @@ async def startup(
     The secret variable is removed from *environ* before settings load (T-070),
     so it is gone even when config loading fails.
     """
+    _SERVER_PATH.set()
     env = os.environ if environ is None else environ
     popped = env.pop(SECRET_ENV_VAR, None)
     if env_secret is None:
@@ -345,8 +356,26 @@ async def startup(
 # ---------------------------------------------------------------- entry point
 
 
-class _StderrArgumentParser(argparse.ArgumentParser):
-    """argparse that never writes to stdout (SR-34): help and version go to stderr."""
+class StderrArgumentParser(argparse.ArgumentParser):
+    """argparse for both command lines: stderr only, no abbreviations, no values in errors.
+
+    SR-34: help and version go to stderr. SR-44 (E-1): argparse quotes the offending
+    argument in its error text, and a guess such as ``--secret=...`` would end up in
+    the MCP client's server log, so that text is dropped. Sub-parsers are created
+    from this class and inherit both rules.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
+        kwargs["allow_abbrev"] = False
+        super().__init__(**kwargs)
+
+    def error(self, message: str) -> NoReturn:
+        del message  # may quote an argument value
+        self.print_usage()
+        self.exit(
+            ExitCode.USAGE,
+            f"{self.prog}: error: invalid command line; arguments are not shown (see --help)\n",
+        )
 
     def _print_message(self, message: str, file: Any = None) -> None:  # noqa: ANN401
         del file
@@ -355,7 +384,7 @@ class _StderrArgumentParser(argparse.ArgumentParser):
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = _StderrArgumentParser(
+    parser = StderrArgumentParser(
         prog="proxmox-mcp",
         description="Secure-by-default MCP server for the Proxmox VE API (stdio only).",
     )
@@ -411,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         # Nothing configured at all: show usage instead of a config error. Inert:
         # no logging set-up, no environment change, no network.
-        _StderrArgumentParser(prog="proxmox-mcp").print_usage()
+        StderrArgumentParser(prog="proxmox-mcp").print_usage()
         _say(
             sys.stderr,
             f"not configured: set --config or ${CONFIG_ENV_VAR} / {ENV_PREFIX}* variables",
