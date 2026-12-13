@@ -10,7 +10,7 @@ import pytest
 from tests.integration.live import _support as sup
 from tests.integration.live._support import VM, err_code
 
-READ_TOOLS = 17
+READ_TOOLS = 22
 
 
 async def test_read_tier_serves_only_read_tools(live: sup.LiveEnv, cfgdir: Path) -> None:

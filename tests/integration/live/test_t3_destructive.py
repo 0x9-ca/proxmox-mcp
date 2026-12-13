@@ -13,7 +13,7 @@ from typing import Any
 from tests.integration.live import _support as sup
 from tests.integration.live._support import CT, DECLINE, VM, err_code
 
-DESTRUCTIVE_TOOLS = 32
+DESTRUCTIVE_TOOLS = 40
 TMP = "livetmp"
 
 

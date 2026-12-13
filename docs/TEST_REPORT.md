@@ -231,3 +231,82 @@ minutes, which blocked its config lock; it was stopped with `pve_stop_task`.
 Final state: power states and snapshots as found; `description` of 9100, 9102 and 9110 restored.
 Residue that no tool can undo: 9100 now has explicit `sockets: 1` and `balloon: 64` (the
 defaults), and `vmgenid` of 9100 and 9102-9105 changed with the rollbacks.
+
+## F8: rerun on the real lab after the T-162 fixes (T-210, 2026-12-13)
+
+Same lab. Code under test: `m6` at e927693. A person had added the `MCPPoolAudit` ACL on
+`/pool/mcp-lab` for the lab user and tokens; the tester changed no ACL, user, token or pool. TLS
+verified against the cluster root CA; every config had `allowed_nodes`,
+`allowed_vmids = ["9100-9199"]` and, unless said otherwise, `allowed_pools = ["mcp-lab"]`. The
+server ran in process with every request recorded (start-up checks: as a child process).
+
+### Verdicts
+
+| Item | Verdict |
+|---|---|
+| Start-up refusal and success | pass |
+| Rows carry `pool` | pass |
+| Pools group 1 again (was FAIL, T162-1) | **pass** |
+| Suspend/resume type and `pve_stop_task` of a `qmpause` task | pass; none caught while running |
+| Running tasks in `pve_list_tasks` | pass |
+| Metrics `timeframe=day` thinned | pass |
+
+No new product defect.
+
+### Start-up
+
+The grant was not removed. The refusal was provoked with `allowed_pools = ["mcp-lab",
+"mcp-none"]` (no grant on the second): all three tiers **exit 8**, nothing on stdout, stderr ends
+`REFUSED: allowed_pools is set and Proxmox will not say which guests are in a listed pool; missing
+privilege (no override): Pool.Audit on /pool/mcp-none` and `startup failed (privileges): ...
+[code=token_refused]`. `mcp-lab` is not named. With `["mcp-lab"]` all three tiers start (22 / 34 /
+40 tools) and exit 0 when stdin closes. "Refused before the ACL change" for `mcp-lab` itself was
+not observed: the ACL was already there.
+
+### Pools (group 1)
+
+- `/cluster/resources?type=vm`: each of the three tokens gets 11 rows, **11 with `pool`** (before:
+  0). `pve_list_cluster_resources` `vm` shows `pool: mcp-lab` on all 11.
+- All three tiers, with and without `allowed_pools`, gave identical totals: VMs 6 and containers 5
+  (cluster-wide and per node), cluster resources `vm` 11, tasks 341 (errors only 32), storage
+  content 0 (F-2). `pve_server_status`: `pools_restricted: true`, `pool_count: 1`, no name.
+- `pve_get_vm_status`, `_config`, `_metrics` (9101), `pve_get_container_status`, `_pending` (9111)
+  and `pve_get_task_status` of a 9101 task succeed (2 requests: pool snapshot and the call).
+  VMID 9199 (no such guest) is `target_not_allowed` after 1 request.
+- `pve_suspend_vm` 9101 and the power tools below work under the pool list (2 pool snapshots
+  before the POST). `pve_start_vm` 9100 was not repeated under the pool list; the live suite runs it without pools.
+- Still not testable live: a guest outside the listed pools (every guest the tokens see is in
+  `mcp-lab`, and nothing may move one). The simulation in T-162 stands.
+
+### Suspend, stop and running tasks (VM 9101, lifecycle token)
+
+- `pve_suspend_vm` (`wait`): body `todisk=0`, task type **`qmpause`**, `OK`, `qmpstatus` `paused`.
+  `pve_resume_vm`: `qmresume`, `OK`, `running`.
+- `pve_stop_task` on the server's own `qmpause` task, three tries with `wait=false`: each accepted
+  (one `DELETE`, 200, `stop_requested: true`). Each task had already ended `OK` and the VM stayed
+  paused, so **no `qmpause` was aborted in flight**; only the server's acceptance of the type is
+  shown.
+- With a `qmreboot` and then a `qmshutdown` running: `pve_list_tasks` (with and without `vmid`,
+  under pools) lists it first with `status: "running"`, no `endtime`, no `untrusted_text`; request
+  `source=all`. With `errors_only` the request has no `source` and no running row. Both tasks were
+  then stopped with `pve_stop_task` (task ends in error, VM running).
+
+### Metrics
+
+`pve_get_vm_metrics` (9101) and `pve_get_container_metrics` (9111), `timeframe=day`, `cf` `AVERAGE`
+and `MAX`: Proxmox returned 1439 points, the tools **500**, `total: 1439`, `truncated: true`,
+strictly increasing over 24 h, first and newest kept, times equal to the indices in SR-42 / the
+T-162 ruling.
+
+### Live suite and lab state
+
+The three stale tool counts in `tests/integration/live` are now 22 / 34 / 40 (test-only). Suite,
+serial, delete tests off, no `allowed_pools`: **43 passed, 0 failed, 7 skipped, 1 xfailed (F-2),
+9 min 15 s**.
+
+Final state compared with a snapshot taken before the run (power state, lock, snapshots, cores,
+memory, sockets, balloon, onboot, protection, description of all 11 guests): identical. The suite
+again cleared the `description` of 9100, 9102 and 9110 without restoring it (the second half of
+T162-6, still open); the tester restored them with `pve_update_*_config`. Residue no tool can undo:
+`vmgenid` of guests that were rolled back changes, and the tasks stay in the node's task history.
+No guest was deleted and no guest outside 9100-9199 was touched.
