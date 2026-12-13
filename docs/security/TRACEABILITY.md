@@ -20,8 +20,10 @@ Each SR record has:
 requirements that M6 amended carry lines marked `(M6)`. Gate record: `reviews/T-164.md`.
 
 **M6.1 (T-192).** SR-43 and SR-44 are added as `partial`: the command-line skeleton and the parser
-rules exist, the commands do not. SR-45 to SR-50 are not implemented yet and are not counted. The
-mutation lines of these records are the developer's (commit bodies), not yet re-run by Security.
+rules exist, the commands do not. The mutation lines of these records were re-run by Security
+(`reviews/T-192.md`). Not implemented yet, so no record and not counted: SR-45 (T-196), SR-46
+(T-193 onwards, swept by T-201), SR-47 (T-193, T-194), SR-48 (T-198), SR-49 (T-195), SR-50
+(T-197, T-199).
 
 ## 1. Summary
 
@@ -415,6 +417,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/logsetup.py::configure_logging`, `src/proxmox_mcp/logsetup.py::_writes_to_stdout`, `src/proxmox_mcp/audit.py::AuditLogger`, `scripts/grep_gates.sh::SR-34`, `pyproject.toml::T20`
 - Tests: `tests/unit/test_logsetup.py::test_stdout_handlers_removed_and_nothing_on_stdout`, `tests/unit/test_logsetup.py::test_warnings_go_to_stderr_redacted`, `tests/unit/test_logsetup_dev.py::test_nothing_written_to_stdout`, `tests/unit/test_audit.py::test_nothing_on_stdout`, `tests/unit/test_server_dev.py::test_main_cli_writes_nothing_to_stdout`, `tests/integration/test_stdio_smoke.py::test_stdio_handshake_tools_and_clean_exit`, `tests/integration/test_stdio_smoke.py::test_version_and_help_never_touch_stdout`, `tests/harness/test_safety_nets.py::test_canary_net_catches_secret_on_stdout`, `tests/unit/test_grep_gates_dev.py::test_repository_passes`
 - Mutation: `print("x")` in `src/`: killed (`test_repository_passes`). Stdout handler detection off: killed (`test_stdout_handlers_removed_and_nothing_on_stdout`).
+- (M6.1) `cli/emit.py` is the one file the gate lets call `sys.stdout.write`, for the operator commands only; see SR-43 and finding T192-1. Tests: `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`.
 - Proof: strong, with the subprocess stdio smoke tests.
 
 ### SR-35 Minimum privileges per tier (path-split roles)
@@ -495,7 +498,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Status: partial
 - Code: `src/proxmox_mcp/__main__.py::CLI_COMMANDS`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/emit.py::emit`, `src/proxmox_mcp/server.py::server_path_entered`, `scripts/grep_gates.sh::cli/emit.py`
 - Tests: `tests/unit/test_cli_dev.py::test_server_never_imports_the_cli`, `tests/unit/test_cli_dev.py::test_the_import_check_sees_the_cli`, `tests/unit/test_cli_dev.py::test_no_tool_mentions_the_commands`, `tests/unit/test_cli_dev.py::test_emit_refuses_after_server_start_up`, `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`
-- Mutation (T-192): `cli` imported at the top of `__main__`; dispatch off; "doctor" in a tool description; start-up not marking the server path; `emit.py` exception removed or widened to `print`: all killed.
+- Mutation (T-192, re-run by Security): `cli` imported at the top of `__main__` or inside `startup`; server path not marked, or marked late; `emit` guard off; `emit.py` exception removed or widened to the other patterns: all killed. Dispatch on a command word in any position: **SURVIVED** (T192-2).
 - Proof: strong for what exists. No dependency was added and no golden changed. Partial until the commands are written (T-193 to T-198).
 
 ### SR-44 No secret on argv, in the environment or in an error
@@ -503,6 +506,6 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Status: partial
 - Code: `src/proxmox_mcp/server.py::StderrArgumentParser`, `src/proxmox_mcp/cli/__init__.py::main`
 - Tests: `tests/unit/test_cli_dev.py::test_bad_arguments_are_refused_without_showing_them`, `tests/unit/test_cli_dev.py::test_command_removes_the_secret_variable_without_showing_it`, `tests/unit/test_cli_dev.py::test_command_disables_core_dumps_before_parsing`
-- Mutation (T-192): abbreviations allowed; argparse's message printed; secret variable read and left; core-dump limit not set: all killed.
+- Mutation (T-192, re-run by Security): abbreviations allowed; argparse's message printed; sub-parsers built from plain `argparse`; secret variable read and left, or echoed in the notice; core-dump limit not set: all killed.
 - Proof: strong for the parser, the variable and `RLIMIT_CORE` (E-1 closed). The secret intake paths (hidden `/dev/tty` prompt, bounded stdin) and their pty test do not exist yet (T-196, T-197).
 

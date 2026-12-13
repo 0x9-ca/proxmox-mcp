@@ -394,6 +394,10 @@ ssh -T -o BatchMode=yes root@PVEHOST 'pve-lab.sh export --tier lifecycle' \
   && proxmox-mcp doctor --online --config ~/.config/proxmox-mcp/lab-lifecycle.toml
 ```
 
+> Later ruling (T-192 review, V-4): the lab workstation has no root key, so the PO ruled
+> that the printed command does not set `BatchMode=yes` and must work with a password
+> prompt. The command above is to be built without that option. See `T-192.md` section 7.
+
 Properties: the secret exists on the PVE host's disk (as today), on the wire inside ssh, in
 a pipe, and then in the 0600 file; never in argv (the remote command line has only a tier,
 the local one only names and URLs), never in an environment, never on a terminal (`-T`, and
