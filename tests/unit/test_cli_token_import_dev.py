@@ -486,6 +486,87 @@ def test_the_doctor_command_is_quoted_for_the_shell(
     assert shlex.split(last) == ["proxmox-mcp", "doctor", "--config", str(directory / "lab.toml")]
 
 
+# ---------------------------------------------------------------- what the intent file keeps
+
+OLD_SCOPE = """tier = "lifecycle"
+allowed_nodes = ["pve2", "pve1"]
+allowed_vmids = [100, "200-209"]
+allowed_pools = ["mcp-lab"]
+expires = "2027-03-01"
+secret_fp = "0123abcd"
+issued_by = "lab script"
+"""
+SECRET = "00000000-1111-2222-3333-444444444444"  # noqa: S105 - test data, not a credential
+
+
+def old_intent(keys: Path, text: str) -> None:
+    keys.mkdir(mode=0o700)
+    (keys / "lab.intent").write_text(text)
+    (keys / "lab.intent").chmod(0o600)
+
+
+@pytest.mark.parametrize("owner", [f'token_id = "{TOKEN_ID}"\n', ""], ids=["same", "unnamed"])
+def test_replace_keeps_the_recorded_tier_and_allowlists(
+    keys: Path, capfd: pytest.CaptureFixture[str], owner: str
+) -> None:
+    """T197-2: without them doctor cannot report a widened configuration."""
+    old_intent(keys, owner + OLD_SCOPE)
+    assert run(SECRET, keys, "--replace", url=False) == ExitCode.OK
+    assert intent.read_intent(keys / "lab.intent") == intent.Intent(
+        token_id=TOKEN_ID,
+        tier=Tier.LIFECYCLE,
+        allowed_nodes=frozenset({"pve1", "pve2"}),
+        allowed_vmids=(VmidRange.parse(100), VmidRange.parse("200-209")),
+        allowed_pools=frozenset({"mcp-lab"}),
+        secret_fp=fingerprint(SECRET),  # the old expiry and issuer described the old secret
+        issued_by="proxmox-mcp token import",
+    )
+    assert "warning" not in capfd.readouterr().err
+
+
+def test_doctor_still_sees_a_widened_config_after_a_rotation(
+    keys: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert run(SECRET, keys) == ExitCode.OK
+    with (keys / "lab.intent").open("a") as handle:
+        handle.write('allowed_vmids = ["100-109"]\n')
+    assert run(SECRET, keys, "--replace", url=False) == ExitCode.OK
+    capfd.readouterr()
+    assert main(["doctor", "--strict", "--config", str(keys / "lab.toml")]) == ExitCode.DOCTOR_WARN
+    assert "[WARN] D-13" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("text", "warning"),
+    [
+        ('token_id = "mcp@pve!other"\n' + OLD_SCOPE, "records another token"),
+        ('token_id = "mcp@pve!other"\nsecret_fp = "0123abcd"\n', None),
+        ("tier = \n", "is not valid UTF-8 TOML; nothing in it is kept"),
+    ],
+    ids=["another token", "another token, no scope", "unreadable"],
+)
+def test_replace_says_what_it_cannot_keep(
+    keys: Path, capfd: pytest.CaptureFixture[str], text: str, warning: str | None
+) -> None:
+    old_intent(keys, text)
+    assert run(SECRET, keys, "--replace", url=False) == ExitCode.OK
+    written = intent.read_intent(keys / "lab.intent")
+    assert written is not None
+    assert (written.token_id, written.tier, written.allowed_vmids) == (TOKEN_ID, None, None)
+    err = capfd.readouterr().err
+    assert (warning in err) if warning else ("warning" not in err)
+
+
+def test_an_intent_file_is_not_read_without_replace(
+    keys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(_path: Path) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr(token_import, "read_intent", never)
+    assert run(SECRET, keys) == ExitCode.OK
+
+
 # ---------------------------------------------------------------- failures part way
 
 

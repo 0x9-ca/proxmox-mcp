@@ -214,6 +214,11 @@ settings are yours: with `--base-url`, if `<name>.toml` exists, it stops before
 the secret is read, with or without `--replace`. To rotate a secret, use
 `--replace` and leave `--base-url` out.
 
+A replaced `<name>.intent` keeps the `tier` and allowlists recorded for the same
+token ID (or for no token ID), so `doctor` can still report a widened config.
+The expiry and fingerprint are those of the new secret. A warning says when
+something could not be kept (another token ID, or a file that cannot be read).
+
 The directory is created with mode 0700. An existing one must be yours, mode
 0700 and free of symlinks in its path; the command never changes the mode of a
 directory it did not create. Only the last component is created, except that

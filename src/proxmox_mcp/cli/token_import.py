@@ -6,7 +6,9 @@ Stores one API token secret that Proxmox VE has already issued: the secret file
 allowlists). All three are 0600 files in a 0700 directory, written by
 `proxmox_mcp.cli.files`. Nothing is sent to Proxmox. ``--replace`` covers the
 secret and the intent file: a configuration that exists is never rewritten, and
-asking for that is refused before the secret is read (SR-45).
+asking for that is refused before the secret is read (SR-45). A replaced intent
+file keeps the tier and allowlists it recorded for the same token, against
+which ``doctor`` compares the configuration.
 
 The secret comes from the hidden prompt, from a pipe, or from the JSON that
 ``pveum user token add ... --output-format json`` prints, piped in; never from
@@ -26,6 +28,7 @@ input, 3 the files, 8 a ``root@pam`` token.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import json
 import os
@@ -49,6 +52,7 @@ from proxmox_mcp.cli.files import (
     validate_name,
 )
 from proxmox_mcp.cli.intake import Secret, prompt_secret, read_stdin, secret_from_input
+from proxmox_mcp.cli.intent import IntentError, read_intent
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
 from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.tomlemit import render_config, render_toml
@@ -216,7 +220,36 @@ def _receive(args: argparse.Namespace, say: Say) -> _Received:
 # ---------------------------------------------------------------- the files
 
 
-def _plan(args: argparse.Namespace, directory: Path, received: _Received) -> tuple[str, Files]:
+def _recorded_scope(path: Path, token_id: str, say: Say) -> Intent:
+    """The tier and allowlists of the intent file that is about to be replaced.
+
+    ``init`` or the lab script recorded what the issuer meant; dropping that
+    would end ``doctor``'s check for a widened configuration. Nothing else is
+    taken over: the other values describe the old secret.
+    """
+    try:
+        old = read_intent(path)
+    except IntentError as exc:
+        say(f"warning: {path} {exc}; nothing in it is kept")
+        return Intent()
+    if old is None:
+        return Intent()
+    scope = Intent(
+        tier=None if old.tier is None else old.tier.value,
+        allowed_nodes=None if old.allowed_nodes is None else sorted(old.allowed_nodes),
+        allowed_vmids=None if old.allowed_vmids is None else [str(r) for r in old.allowed_vmids],
+        allowed_pools=None if old.allowed_pools is None else sorted(old.allowed_pools),
+    )
+    if old.token_id in (None, token_id):
+        return scope
+    if scope != Intent():
+        say(f"warning: {path} records another token; its tier and allowlists are not kept")
+    return Intent()
+
+
+def _plan(
+    args: argparse.Namespace, directory: Path, received: _Received, say: Say
+) -> tuple[str, Files]:
     """The fingerprint and everything to be written, the secret first; nothing is written."""
     token = ApiToken(
         token_id=received.token_id, secret=SecretStr(str(received.secret.view(), "ascii"))
@@ -228,7 +261,12 @@ def _plan(args: argparse.Namespace, directory: Path, received: _Received) -> tup
                 "the secret also appears in the name, token ID, URL or directory, which are "
                 "shown and stored openly; nothing was written"
             )
-    intent = Intent(
+    scope = Intent()
+    if args.replace:
+        path = directory / intent_file_name(args.name)
+        scope = _recorded_scope(path, str(received.token_id), say)
+    intent = dataclasses.replace(
+        scope,
         token_id=str(received.token_id),
         expires=received.expires,
         secret_fp=fingerprint,
@@ -299,7 +337,7 @@ def run(args: argparse.Namespace, say: Say) -> int:
         stage = ExitCode.SECRET
         received = _receive(args, say)
         with received.secret:
-            fingerprint, files = _plan(args, directory, received)
+            fingerprint, files = _plan(args, directory, received, say)
             stage = ExitCode.CONFIG
             written = _write(directory, files, say, default=args.dir is None)
     except RefusedError as exc:
