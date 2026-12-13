@@ -224,6 +224,25 @@ def _vm_config(ps: Sequence[Plant]) -> Any:
     )
 
 
+def _metrics(ps: Sequence[Plant]) -> Any:
+    """One point per plant: hostile text only in keys the model does not know (T-157)."""
+    return [
+        _x(
+            {
+                "time": 1_700_000_000 + p.index,
+                "cpu": 0.5,
+                "mem": 10,
+                "name": p.short,
+                "status": p.short,
+                "node": f"{ECHO}/../node",
+                "vmid": f"../../{ECHO}",
+                "timeframe": p.short,
+            }
+        )
+        for p in ps
+    ]
+
+
 def _ct_status(ps: Sequence[Plant]) -> Any:
     p = ps[0]
     return _x({"name": p.short, "status": p.short, "tags": p.short, "lock": p.short, "cpus": 1})
@@ -243,6 +262,20 @@ def _ct_config(ps: Sequence[Plant]) -> Any:
             "cores": 2,
         }
     )
+
+
+def _pending_rows(build: Callable[[Sequence[Plant]], Any]) -> Callable[[Sequence[Plant]], Any]:
+    """The config data of *build* as ``/pending`` rows: every key with a value and a pending value,
+    and a delete marker for a hostile and a real key (T-158)."""
+
+    def rows(ps: Sequence[Plant]) -> Any:
+        conf = build(ps)
+        out = [{"key": k, "value": v, "pending": v} for k, v in conf.items()]
+        out.append({"key": ps[0].short, "delete": 1, "value": ps[0].short})
+        out.append({"key": "tags", "delete": ps[0].short})
+        return out
+
+    return rows
 
 
 def _snapshots(ps: Sequence[Plant]) -> Any:
@@ -337,6 +370,12 @@ SCENARIOS: dict[str, Scenario] = {
     "pve_get_vm_config": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("qemu", "config"), _vm_config, has_free=True
     ),
+    "pve_get_vm_metrics": Scenario(
+        {"node": NODE, "vmid": VMID}, _vm_path("qemu", "rrddata"), _metrics, out_key="points"
+    ),
+    "pve_get_container_metrics": Scenario(
+        {"node": NODE, "vmid": VMID}, _vm_path("lxc", "rrddata"), _metrics, out_key="points"
+    ),
     "pve_list_containers": Scenario(
         {}, "/cluster/resources", _guest_rows("lxc"), out_key="containers"
     ),
@@ -345,6 +384,18 @@ SCENARIOS: dict[str, Scenario] = {
     ),
     "pve_get_container_config": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("lxc", "config"), _ct_config, has_free=True
+    ),
+    "pve_get_vm_pending": Scenario(
+        {"node": NODE, "vmid": VMID},
+        _vm_path("qemu", "pending"),
+        _pending_rows(_vm_config),
+        has_free=True,
+    ),
+    "pve_get_container_pending": Scenario(
+        {"node": NODE, "vmid": VMID},
+        _vm_path("lxc", "pending"),
+        _pending_rows(_ct_config),
+        has_free=True,
     ),
     "pve_list_snapshots": Scenario(
         {"node": NODE, "guest_type": "qemu", "vmid": VMID},

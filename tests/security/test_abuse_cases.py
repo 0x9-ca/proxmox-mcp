@@ -109,10 +109,6 @@ CALLS["pve_stop_task"] = Attack(
 M6_STUBS = frozenset(
     {
         "pve_stop_task",
-        "pve_get_vm_metrics",
-        "pve_get_container_metrics",
-        "pve_get_vm_pending",
-        "pve_get_container_pending",
     }
 )
 

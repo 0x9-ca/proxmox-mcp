@@ -45,13 +45,6 @@ STUBS = (
     Stub("pve_stop_task", Tier.LIFECYCLE, (False, True, True),
          {"node": "pve1", "upid": make_upid("pve1", "qmstart", "100", _TOKEN_ID)},
          ("node", "upid")),
-    Stub("pve_get_vm_metrics", Tier.READ, (True, False, True), _VM,
-         ("node", "vmid", "timeframe", "cf")),
-    Stub("pve_get_container_metrics", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
-         ("node", "vmid", "timeframe", "cf")),
-    Stub("pve_get_vm_pending", Tier.READ, (True, False, True), _VM, ("node", "vmid")),
-    Stub("pve_get_container_pending", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
-         ("node", "vmid")),
 )  # fmt: skip
 BY_NAME = {s.tool: s for s in STUBS}
 IDS = [s.tool for s in STUBS]

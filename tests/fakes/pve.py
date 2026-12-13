@@ -517,6 +517,46 @@ class Guest:
         rec["digest"] = _digest(self.config)
         return rec
 
+    def rrddata_records(self, points: int = 70) -> list[dict[str, Any]]:
+        """Metrics points, oldest first, as ``rrddata`` returns them (a gap has no keys)."""
+        maxmem = self._maxmem()
+        return [
+            {
+                "time": 1_700_000_000 + 60 * i,
+                "cpu": 0.01 * (i % 10),
+                "maxcpu": int(self.config.get("cores", 1)),
+                "mem": maxmem // 2,
+                "maxmem": maxmem,
+                "disk": 0,
+                "maxdisk": self.runtime.get("maxdisk", 8 * 1024**3),
+                "diskread": 1000.0 * i,
+                "diskwrite": 500.0 * i,
+                "netin": 2000.0 * i,
+                "netout": 100.0 * i,
+            }
+            for i in range(points)
+        ]
+
+    def pending_records(self) -> list[dict[str, Any]]:
+        """``/pending`` rows: one per config key, plus the entries of ``pending_changes``.
+
+        ``runtime["pending"]`` maps a key to its pending value; ``runtime["pending_delete"]``
+        lists keys with a queued delete (marker ``1``).
+        """
+        pend: dict[str, Any] = self.runtime.get("pending", {})
+        gone: list[str] = self.runtime.get("pending_delete", [])
+        rows: list[dict[str, Any]] = []
+        for key in sorted({*self.config, *pend, *gone}):
+            row: dict[str, Any] = {"key": key}
+            if key in self.config:
+                row["value"] = copy.deepcopy(self.config[key])
+            if key in pend:
+                row["pending"] = copy.deepcopy(pend[key])
+            if key in gone:
+                row["delete"] = 1
+            rows.append(row)
+        return rows
+
     def snapshot_records(self) -> list[dict[str, Any]]:
         recs = copy.deepcopy(self.snapshots)
         current: dict[str, Any] = {"name": "current", "description": "You are here!"}
@@ -1339,6 +1379,8 @@ class FakePVE:
         add("GET", f"{base}/{{vmid}}/status/current", getter("status_record"))
         add("GET", f"{base}/{{vmid}}/config", getter("config_record"))
         add("GET", f"{base}/{{vmid}}/snapshot", getter("snapshot_records"))
+        add("GET", f"{base}/{{vmid}}/rrddata", getter("rrddata_records"))
+        add("GET", f"{base}/{{vmid}}/pending", getter("pending_records"))
 
         def power(action: str) -> RouteHandler:
             def handler(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
