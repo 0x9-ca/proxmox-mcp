@@ -264,6 +264,20 @@ def _ct_config(ps: Sequence[Plant]) -> Any:
     )
 
 
+def _pending_rows(build: Callable[[Sequence[Plant]], Any]) -> Callable[[Sequence[Plant]], Any]:
+    """The config data of *build* as ``/pending`` rows: every key with a value and a pending value,
+    and a delete marker for a hostile and a real key (T-158)."""
+
+    def rows(ps: Sequence[Plant]) -> Any:
+        conf = build(ps)
+        out = [{"key": k, "value": v, "pending": v} for k, v in conf.items()]
+        out.append({"key": ps[0].short, "delete": 1, "value": ps[0].short})
+        out.append({"key": "tags", "delete": ps[0].short})
+        return out
+
+    return rows
+
+
 def _snapshots(ps: Sequence[Plant]) -> Any:
     rows = [
         _x({"name": f"snap{p.index}", "description": p.free, "snaptime": 1, "vmstate": 0})
@@ -367,6 +381,18 @@ SCENARIOS: dict[str, Scenario] = {
     ),
     "pve_get_container_config": Scenario(
         {"node": NODE, "vmid": VMID}, _vm_path("lxc", "config"), _ct_config, has_free=True
+    ),
+    "pve_get_vm_pending": Scenario(
+        {"node": NODE, "vmid": VMID},
+        _vm_path("qemu", "pending"),
+        _pending_rows(_vm_config),
+        has_free=True,
+    ),
+    "pve_get_container_pending": Scenario(
+        {"node": NODE, "vmid": VMID},
+        _vm_path("lxc", "pending"),
+        _pending_rows(_ct_config),
+        has_free=True,
     ),
     "pve_list_snapshots": Scenario(
         {"node": NODE, "guest_type": "qemu", "vmid": VMID},

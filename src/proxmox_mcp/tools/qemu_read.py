@@ -6,6 +6,8 @@
   re-validated raw.
 * ``pve_get_vm_status``: current runtime status of one VM.
 * ``pve_get_vm_config``: an explicit allowlist of configuration fields.
+* ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
+  restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
 * ``pve_get_vm_metrics`` (T-157): the numeric rrddata series of one VM, newest 500 points.
 * ``pve_get_vm_pending`` (T-158): current and pending values of the settings waiting for a
   restart, shaped by the same ``config_input`` as the config tool (no second allowlist).
@@ -26,8 +28,9 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
-from typing import Annotated, Final, Literal, NoReturn
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
@@ -50,7 +53,6 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
-    not_implemented,
     upstream_mapping,
     upstream_records,
 )
@@ -61,9 +63,12 @@ __all__ = [
     "MetricPoint",
     "MetricsOutput",
     "MetricsTarget",
+    "PendingDelete",
+    "PendingParts",
     "VmConfig",
     "VmConfigOutput",
     "VmList",
+    "VmPendingOutput",
     "VmStatus",
     "VmStatusOutput",
     "VmSummary",
@@ -565,8 +570,75 @@ async def get_vm_metrics(
     )
 
 
-# ---------------------------------------------------------------- M6 stub (T-153): pending
-# `pve_get_vm_pending`, T-158 (declaration unchanged until that story).
+# ---------------------------------------------------------------- pending, T-158
+
+
+class PendingDelete(UntrustedRecord):
+    """Names (from the config allowlist) of settings with a queued delete; no raw marker."""
+
+    settings: Annotated[list[NameStr], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
+        default_factory=list
+    )
+
+
+class VmPendingOutput(ToolOutput):
+    current: VmConfig
+    pending: VmConfig
+    pending_delete: PendingDelete
+    other_pending_changes: Count
+
+
+type ConfigInput = Callable[[Mapping[str, object], NodeName, VMID], dict[str, object]]
+
+
+@dataclass(frozen=True)
+class PendingParts:
+    """The pieces of a pending answer, all produced by the tool's own ``config_input``."""
+
+    current: dict[str, object]
+    pending: dict[str, object]
+    delete: list[str]
+    other: int
+
+
+_DELETE_MARKERS: Final = (1, 2, "1", "2")
+
+
+def pending_parts(
+    data: object, config_input_fn: ConfigInput, node: NodeName, vmid: VMID
+) -> PendingParts:
+    """Run the config tool's ``config_input`` on the current and on the pending values (F-9).
+
+    No second allowlist: a key is shown exactly when ``config_input`` produces something
+    for it, so a key added to (or dropped from) the config allowlist changes pending too.
+    A raw ``delete`` marker is never copied; it only decides which shown names are listed.
+    The descriptions stay where ``config_input`` puts them (``untrusted_text`` of the
+    current and of the pending record), so they appear only when free text is enabled.
+    """
+    current: dict[str, object] = {}
+    pending: dict[str, object] = {}
+    delete: set[str] = set()
+    for row in upstream_records(data):
+        key = row.get("key")
+        if not isinstance(key, str):
+            raise UpstreamDataError
+        if row.get("value") is not None:
+            current[key] = row["value"]
+        if row.get("pending") is not None:
+            pending[key] = row["pending"]
+        marker = row.get("delete")
+        if not isinstance(marker, bool) and marker in _DELETE_MARKERS:
+            delete.add(key)
+    baseline = config_input_fn({}, node, vmid)
+    shown = {k for k in (*pending, *delete) if config_input_fn({k: ""}, node, vmid) != baseline}
+    cur_row = config_input_fn(current, node, vmid)
+    pend_row = config_input_fn(pending, node, vmid)
+    return PendingParts(
+        current=cur_row,
+        pending=pend_row,
+        delete=sorted(delete & shown),
+        other=len((set(pending) | delete) - shown),
+    )
 
 
 @REGISTRY.tool(
@@ -584,5 +656,15 @@ async def get_vm_metrics(
     open_world=False,
     targets={"node": "node", "vmid": "vmid"},
 )
-async def get_vm_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> NoReturn:
-    raise not_implemented("pve_get_vm_pending")
+async def get_vm_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> VmPendingOutput:
+    data = await api_client(env).request(
+        EndpointId.QEMU_PENDING, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    parts = pending_parts(data, config_input, node, vmid)
+    include = env.settings.include_untrusted_text
+    return VmPendingOutput(
+        current=VmConfig.from_upstream(parts.current, include_untrusted_text=include),
+        pending=VmConfig.from_upstream(parts.pending, include_untrusted_text=include),
+        pending_delete=PendingDelete.from_upstream({"settings": parts.delete}),
+        other_pending_changes=parts.other,
+    )

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Annotated, Final, Literal, NoReturn
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
@@ -39,15 +39,16 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
-    not_implemented,
     upstream_mapping,
     upstream_records,
 )
 from proxmox_mcp.tools.qemu_read import (
     DiskRecord,
     MetricsOutput,
+    PendingDelete,
     metrics_output,
     parse_options,
+    pending_parts,
     slot_values,
     summary_row,
     upstream_mapping_text,
@@ -337,8 +338,14 @@ async def get_container_metrics(
     )
 
 
-# ---------------------------------------------------------------- M6 stub (T-153): pending
-# `pve_get_container_pending`, T-158 (see the metrics stub above).
+# ---------------------------------------------------------------- pending, T-158
+
+
+class ContainerPendingOutput(ToolOutput):
+    current: ContainerConfig
+    pending: ContainerConfig
+    pending_delete: PendingDelete
+    other_pending_changes: Count
 
 
 @REGISTRY.tool(
@@ -357,5 +364,15 @@ async def get_container_metrics(
     open_world=False,
     targets={"node": "node", "vmid": "vmid"},
 )
-async def get_container_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> NoReturn:
-    raise not_implemented("pve_get_container_pending")
+async def get_container_pending(env: ToolEnv, node: NodeName, vmid: VMID) -> ContainerPendingOutput:
+    data = await api_client(env).request(
+        EndpointId.LXC_PENDING, correlation_id=env.correlation_id, node=node, vmid=vmid
+    )
+    parts = pending_parts(data, config_input, node, vmid)
+    include = env.settings.include_untrusted_text
+    return ContainerPendingOutput(
+        current=ContainerConfig.from_upstream(parts.current, include_untrusted_text=include),
+        pending=ContainerConfig.from_upstream(parts.pending, include_untrusted_text=include),
+        pending_delete=PendingDelete.from_upstream({"settings": parts.delete}),
+        other_pending_changes=parts.other,
+    )

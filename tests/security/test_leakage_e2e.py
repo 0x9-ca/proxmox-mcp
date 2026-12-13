@@ -74,6 +74,8 @@ def _read_calls(upids: list[str]) -> dict[str, dict[str, Any]]:
         "pve_get_vm_config": vm,
         "pve_get_container_status": ct,
         "pve_get_container_config": ct,
+        "pve_get_vm_pending": vm,
+        "pve_get_container_pending": ct,
         "pve_get_vm_metrics": {**vm, "timeframe": "day", "cf": "MAX"},
         "pve_get_container_metrics": {**ct, "timeframe": "day", "cf": "MAX"},
         "pve_list_snapshots": {**vm, "guest_type": "qemu"},

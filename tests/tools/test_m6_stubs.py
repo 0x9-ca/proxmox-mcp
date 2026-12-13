@@ -49,9 +49,6 @@ STUBS = (
     Stub("pve_stop_task", Tier.LIFECYCLE, (False, True, True),
          {"node": "pve1", "upid": make_upid("pve1", "qmstart", "100", _TOKEN_ID)},
          ("node", "upid")),
-    Stub("pve_get_vm_pending", Tier.READ, (True, False, True), _VM, ("node", "vmid")),
-    Stub("pve_get_container_pending", Tier.READ, (True, False, True), {**_VM, "vmid": 200},
-         ("node", "vmid")),
     Stub("pve_list_cluster_resources", Tier.READ, (True, False, True), {"type": "vm"},
          ("type", "node")),
 )  # fmt: skip
