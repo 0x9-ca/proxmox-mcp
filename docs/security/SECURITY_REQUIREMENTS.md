@@ -734,8 +734,9 @@ subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
 tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
 requirement binds from the story that builds it. After T-192, SR-43 and SR-44 are partly
-implemented (dispatch, the stdout exception, the parser rules); SR-45 to SR-50 have no code
-yet. `TRACEABILITY.md` records what exists.
+implemented (dispatch, the stdout exception, the parser rules). T-196 added the secret intake,
+the file writer and the TOML emitter as library code (parts of SR-44, SR-45 and SR-48); no
+command uses them yet. `TRACEABILITY.md` records what exists.
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 The subcommands `doctor`, `init`, `token import` and `print-client-config` live in

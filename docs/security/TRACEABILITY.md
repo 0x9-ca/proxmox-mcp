@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-44 (T-130; M6 added at T-164, M6.1 started at T-192)
+# SR traceability: SR-01 to SR-45 and SR-48 (T-130; M6 added at T-164, M6.1 started at T-192)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -21,13 +21,17 @@ requirements that M6 amended carry lines marked `(M6)`. Gate record: `reviews/T-
 
 **M6.1 (T-192).** SR-43 and SR-44 are added as `partial`: the command-line skeleton and the parser
 rules exist, the commands do not. The mutation lines of these records were re-run by Security
-(`reviews/T-192.md`). Not implemented yet, so no record and not counted: SR-45 (T-196), SR-46
-(T-193 onwards, swept by T-201), SR-47 (T-193, T-194), SR-48 (T-198), SR-49 (T-195), SR-50
-(T-197, T-199).
+(`reviews/T-192.md`). Not implemented yet, so no record and not counted: SR-46
+(T-193 onwards, swept by T-201), SR-47 (T-193, T-194), SR-49 (T-195), SR-50 (T-197, T-199).
+
+**M6.1 (T-196).** SR-45 and SR-48 are added as `partial`, and the SR-44 record gains the secret
+intake: library code under `proxmox_mcp.cli` that no command calls yet. The mutation lines marked
+(T-196) are the developer's runs; Security has not re-run them.
 
 ## 1. Summary
 
-44 of 44 SRs are mapped: 35 `covered`, 4 `partial` (SR-03, SR-35, SR-43, SR-44), 1 `docs-only`
+46 of 46 recorded SRs are mapped: 35 `covered`, 6 `partial` (SR-03, SR-35, SR-43, SR-44, SR-45,
+SR-48), 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
 
@@ -91,7 +95,9 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
 | SR-43 | Operator CLI is separate from the server | partial | strong (skeleton) | commands: T-193 to T-198 |
-| SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser) | secret intake: T-196, T-197 |
+| SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser, intake) | commands using the intake: T-197, T-198 |
+| SR-45 | Secret files written atomically, owner-only, never loosened | partial | strong (library) | commands: T-197, T-198 |
+| SR-48 | `init` is conservative and cannot be tricked into widening or injecting | partial | strong (emitter) | questions and confirmations: T-198 |
 
 ## 2. Findings
 
@@ -504,8 +510,36 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 ### SR-44 No secret on argv, in the environment or in an error
 
 - Status: partial
-- Code: `src/proxmox_mcp/server.py::StderrArgumentParser`, `src/proxmox_mcp/cli/__init__.py::main`
-- Tests: `tests/unit/test_cli_dev.py::test_bad_arguments_are_refused_without_showing_them`, `tests/unit/test_cli_dev.py::test_command_removes_the_secret_variable_without_showing_it`, `tests/unit/test_cli_dev.py::test_command_disables_core_dumps_before_parsing`
+- Code: `src/proxmox_mcp/server.py::StderrArgumentParser`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/intake.py::prompt_secret`, `src/proxmox_mcp/cli/intake.py::read_stdin`, `src/proxmox_mcp/cli/intake.py::secret_from_input`
+- Tests: `tests/unit/test_cli_dev.py::test_bad_arguments_are_refused_without_showing_them`, `tests/unit/test_cli_dev.py::test_command_removes_the_secret_variable_without_showing_it`, `tests/unit/test_cli_dev.py::test_command_disables_core_dumps_before_parsing`, `tests/unit/test_cli_intake_dev.py::test_prompt_reads_the_secret_with_echo_off`, `tests/unit/test_cli_intake_dev.py::test_echo_that_cannot_be_cleared_aborts_before_any_read`, `tests/unit/test_cli_intake_dev.py::test_a_real_controlling_terminal`, `tests/unit/test_cli_intake_dev.py::test_a_process_without_a_controlling_terminal_is_refused`, `tests/unit/test_cli_intake_dev.py::test_stdin_over_the_limit_is_refused`, `tests/unit/test_cli_intake_dev.py::test_a_terminal_on_stdin_is_refused_unread`, `tests/unit/test_cli_intake_dev.py::test_secret_rule_is_the_servers_secret_file_rule`, `tests/unit/test_cli_intake_dev.py::test_rejection_holds_no_input`
 - Mutation (T-192, re-run by Security): abbreviations allowed; argparse's message printed; sub-parsers built from plain `argparse`; secret variable read and left, or echoed in the notice; core-dump limit not set: all killed.
-- Proof: strong for the parser, the variable and `RLIMIT_CORE` (E-1 closed). The secret intake paths (hidden `/dev/tty` prompt, bounded stdin) and their pty test do not exist yet (T-196, T-197).
+- Mutation (T-196): ECHO left on; cleared flags not read back; terminal not restored; unread input
+  kept; second entry not compared; shape check off; stdin terminal accepted; stdin limit or empty
+  check off: all killed.
+- Proof: strong for the parser, the variable, `RLIMIT_CORE` (E-1 closed) and the intake functions.
+  Partial until `token import` and `init` use them (T-197, T-198).
+
+### SR-45 Secret files are written atomically, owner-only, and never loosened
+
+- Status: partial
+- Code: `src/proxmox_mcp/cli/files.py::open_secret_dir`, `src/proxmox_mcp/cli/files.py::SecretDir.write`, `src/proxmox_mcp/cli/files.py::SecretDir.check_target`, `src/proxmox_mcp/cli/files.py::_check_leaf`
+- Tests: `tests/unit/test_cli_files_dev.py::test_modes_are_exact_whatever_the_umask`, `tests/unit/test_cli_files_dev.py::test_mode_is_0600_on_the_descriptor_before_the_first_byte`, `tests/unit/test_cli_files_dev.py::test_an_existing_directory_that_is_not_0700_is_refused_and_left_alone`, `tests/unit/test_cli_files_dev.py::test_a_symlink_anywhere_in_the_path_is_refused`, `tests/unit/test_cli_files_dev.py::test_world_writable_ancestors_need_the_sticky_bit`, `tests/unit/test_cli_files_dev.py::test_a_directory_of_another_user_is_refused`, `tests/unit/test_cli_files_dev.py::test_the_home_directory_itself_is_refused`, `tests/unit/test_cli_files_dev.py::test_an_existing_file_is_not_overwritten_without_replace`, `tests/unit/test_cli_files_dev.py::test_a_file_that_appears_meanwhile_is_not_overwritten`, `tests/unit/test_cli_files_dev.py::test_replace_only_replaces_a_regular_file_of_ours`, `tests/unit/test_cli_files_dev.py::test_a_failure_at_any_step_leaves_old_or_new_and_no_temp`
+- Mutation (T-196): file or new directory not chmodded; umask not set for mkdir; loose directory
+  accepted or tightened; symlink followed; world-writable ancestor, foreign or home directory
+  accepted; rename without replace; temp kept on failure or `KeyboardInterrupt`; written in place;
+  file or directory not synced: all killed.
+- Proof: strong for the library. "Writes nothing until all input has validated" is a property of the
+  commands, which do not exist yet. Without `replace` the file is named with `link`, not `rename`,
+  so that nothing is overwritten. A signal that kills the process (SIGTERM, SIGKILL) can leave the
+  0600 temp file in the 0700 directory.
+
+### SR-48 `init` is conservative and cannot be tricked into widening or injecting
+
+- Status: partial
+- Code: `src/proxmox_mcp/cli/tomlemit.py::render_toml`, `src/proxmox_mcp/cli/tomlemit.py::render_config`, `src/proxmox_mcp/cli/tomlemit.py::CONFIG_KEYS`, `src/proxmox_mcp/cli/intent_writer.py::render_intent`
+- Tests: `tests/unit/test_cli_emitter_dev.py::test_a_string_reads_back_as_itself_and_nothing_else`, `tests/unit/test_cli_emitter_dev.py::test_control_characters_are_refused`, `tests/unit/test_cli_emitter_dev.py::test_the_round_trip_check_stops_a_broken_escape`, `tests/unit/test_cli_emitter_dev.py::test_settings_a_command_never_writes`, `tests/unit/test_cli_emitter_dev.py::test_what_the_server_would_refuse_is_not_rendered`, `tests/unit/test_cli_emitter_dev.py::test_an_invalid_intent_is_refused_by_key`
+- Mutation (T-196): non-printables written; quote or backslash not escaped; round trip dropped or
+  blind to types, length or keys; any setting writable; `Settings` not applied: all killed.
+- Proof: strong for the emitter. The `init` questions, the `/dev/tty` confirmations, the width rule
+  and the non-interactive mode are T-198.
 
