@@ -35,6 +35,7 @@ from typing import Final
 
 from proxmox_mcp.auth import TokenId
 from proxmox_mcp.cli.ask import Terminal, controlling_terminal
+from proxmox_mcp.cli.bundle import WIDE_VMIDS, vmid_width
 from proxmox_mcp.cli.emit import emit
 from proxmox_mcp.cli.files import default_secret_dir, secret_file_name, validate_name
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
@@ -63,7 +64,6 @@ DESCRIPTION: Final = (
     "--non-interactive (tier read only). The secret is read from a hidden prompt or "
     "from a pipe, never from an argument. No file is overwritten."
 )
-_WIDE: Final = 1000
 _ISSUED_BY: Final = "proxmox-mcp init"
 _LISTS: Final = ("allowed_nodes", "allowed_vmids", "allowed_pools")
 _STAND_IN_ID: Final = "check@pve!check"
@@ -257,23 +257,12 @@ def _gather(args: argparse.Namespace, terminal: Terminal | None) -> _Answers:
 # ---------------------------------------------------------------- the confirmations
 
 
-def _width(vmids: list[str] | None) -> int:
-    """How many different IDs ``allowed_vmids`` covers; 0 if it is unset."""
-    covered = last_counted = 0
-    for item in sorted(map(VmidRange.parse, vmids or ())):
-        first = max(int(item.first), last_counted + 1)
-        if int(item.last) >= first:
-            covered += int(item.last) - first + 1
-            last_counted = int(item.last)
-    return covered
-
-
 def _phrases(answers: _Answers) -> list[str]:
     """What the operator has to type before this may be written."""
     phrases = []
     if answers.tier > Tier.READ:
         phrases.append(f"I allow {answers.tier.value}")
-    if (width := _width(answers.allowed_vmids)) > _WIDE:
+    if (width := vmid_width(answers.allowed_vmids)) > WIDE_VMIDS:
         phrases.append(f"I allow {width} guests")
     return phrases
 
@@ -304,7 +293,7 @@ def _unattended(args: argparse.Namespace) -> _Answers:
     answers = _gather(args, None)
     if _phrases(answers):
         raise RefusedError(
-            f"--non-interactive writes at most {_WIDE} VMIDs; run init at a terminal "
+            f"--non-interactive writes at most {WIDE_VMIDS} VMIDs; run init at a terminal "
             "to confirm more"
         )
     return answers

@@ -3,17 +3,20 @@
 Stores one API token secret that Proxmox VE has already issued: the secret file
 ``token-<name>.secret``, the advisory intent file ``<name>.intent`` and, with
 ``--base-url``, a new server configuration ``<name>.toml`` (tier ``read``, no
-allowlists). All three are 0600 files in a 0700 directory, written by
-`proxmox_mcp.cli.files`. Nothing is sent to Proxmox. ``--replace`` covers the
-secret and the intent file: a configuration that exists is never rewritten, and
-asking for that is refused before the secret is read (SR-45). A replaced intent
-file keeps the tier and allowlists it recorded for the same token, against
-which ``doctor`` compares the configuration.
+allowlists). A bundle (`proxmox_mcp.cli.bundle`) also says the tier and the
+allowlists, which go into the configuration, and may carry the cluster CA,
+stored as ``<name>.ca.pem`` and never replaced (T-199). All are 0600 files in a
+0700 directory, written by `proxmox_mcp.cli.files`. Nothing is sent to Proxmox.
+``--replace`` covers the secret and the intent file: a configuration that
+exists is never rewritten, and asking for that is refused before the secret is
+read (SR-45). A replaced intent file keeps the tier and allowlists it recorded
+for the same token, against which ``doctor`` compares the configuration.
 
-The secret comes from the hidden prompt, from a pipe, or from the JSON that
-``pveum user token add ... --output-format json`` prints, piped in; never from
-an argument or a variable. The only value derived from it that is shown or
-stored elsewhere is `auth.secret_fingerprint`.
+The secret comes from the hidden prompt, from a pipe, from the JSON that
+``pveum user token add ... --output-format json`` prints, piped in, or from the
+piped bundle of ``pve-lab.sh export``; never from an argument or a variable.
+The only value derived from it that is shown or stored elsewhere is
+`auth.secret_fingerprint`.
 
 Order: the arguments are checked, then the secret is read, then everything to
 be written is built and checked, and only then is the directory opened (and
@@ -43,8 +46,10 @@ from pydantic import SecretStr
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.auth import ApiToken, TokenId, secret_fingerprint
+from proxmox_mcp.cli.bundle import Bundle, parse_bundle
 from proxmox_mcp.cli.emit import emit
 from proxmox_mcp.cli.files import (
+    SecretDir,
     default_secret_dir,
     make_default_parent,
     open_secret_dir,
@@ -62,6 +67,7 @@ from proxmox_mcp.server import ExitCode
 __all__ = [
     "CONSUMED",
     "DESCRIPTION",
+    "IMPORT_SOURCES",
     "SOURCES",
     "Files",
     "Received",
@@ -79,6 +85,9 @@ DESCRIPTION: Final = (
     "prompt or from a pipe, never from an argument."
 )
 SOURCES: Final = ("prompt", "stdin", "pveum-json")
+"""Where ``init`` can take a secret from."""
+IMPORT_SOURCES: Final = (*SOURCES, "bundle")
+_NAMES_ITS_TOKEN: Final = ("pveum-json", "bundle")
 _ISSUED_BY: Final = "proxmox-mcp token import"
 _EPOCH_RE: Final = re.compile(r"[0-9]{1,11}", re.ASCII)  # eleven digits still make a date
 _NOT_PVEUM: Final = (
@@ -91,6 +100,15 @@ CONSUMED: Final = (
     "(pveum user token modify USERID TOKENID --regenerate 1) and import the new one"
 )
 
+_CONSUMED_BUNDLE: Final = (
+    "no secret is confirmed as stored. The token and its secret file on the Proxmox node "
+    "are unchanged: put the cause right and run the export pipeline again"
+)
+
+_NO_EXPIRY_BUNDLE: Final = (
+    "warning: the bundle gives no expiry for this token; if it has none, give it one "
+    "(pveum user token modify USERID TOKENID --expire EPOCH_SECONDS)"
+)
 _NO_EXPIRY: Final = (
     "warning: this token never expires; give it an expiry "
     "(pveum user token modify USERID TOKENID --expire EPOCH_SECONDS)"
@@ -111,13 +129,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--from",
         dest="source",
-        choices=SOURCES,
+        choices=IMPORT_SOURCES,
         default="prompt",
         help="where the secret is read from (default: a hidden prompt)",
     )
     parser.add_argument(
         "--token-id",
-        help="user@realm!tokenid; required, except with --from pveum-json, which names it",
+        help="user@realm!tokenid; required with --from prompt and stdin (the others name it)",
     )
     parser.add_argument(
         "--dir",
@@ -144,6 +162,8 @@ class Received:
     secret: Secret
     token_id: TokenId
     expires: datetime.date | None = None
+    bundle: Bundle | None = None
+    """What a bundle said about the token, besides the secret."""
 
 
 Files = list[tuple[str, bytes | memoryview, bool]]
@@ -164,30 +184,47 @@ def _require_new_config(directory: Path, name: str) -> None:
         )
 
 
-def _config(directory: Path, name: str, base_url: str, token_id: str) -> str:
-    return render_config(
-        {
-            "base_url": base_url,
-            "token_id": token_id,
-            "token_secret_file": str(directory / secret_file_name(name)),
-            "tier": "read",
-        }
-    )
+def _ca_file_name(name: str) -> str:
+    return f"{validate_name(name)}.ca.pem"
+
+
+def _lines(directory: Path, name: str, token_id: str, bundle: Bundle | None) -> dict[str, object]:
+    """The settings a configuration for this token needs, without ``base_url``."""
+    values: dict[str, object] = {
+        "token_id": token_id,
+        "token_secret_file": str(directory / secret_file_name(name)),
+    }
+    if bundle is not None:
+        values |= {"tier": bundle.tier.value, **bundle.lists}
+        if bundle.ca is not None:
+            values["ca_bundle"] = str(directory / _ca_file_name(name))
+    return values
+
+
+def _config(
+    directory: Path, name: str, base_url: str, token_id: str, bundle: Bundle | None = None
+) -> str:
+    values = {"base_url": base_url, "tier": "read", **_lines(directory, name, token_id, bundle)}
+    # ca_bundle must exist for the server's rules and is written just before this file.
+    checked = render_config({k: v for k, v in values.items() if k != "ca_bundle"})
+    return render_toml(values) if "ca_bundle" in values else checked
 
 
 def _directory(args: argparse.Namespace) -> Path:
     """Check every argument, before a secret is asked for; return the directory."""
     validate_name(args.name)
-    if args.source == "pveum-json":
+    if args.source in _NAMES_ITS_TOKEN:
         if args.token_id is not None:
-            raise RefusedError("--token-id is not used with pveum-json: the JSON names the token")
+            raise RefusedError(
+                f"--token-id is not used with {args.source}: the input names the token"
+            )
     elif args.token_id is None:
         raise RefusedError("--token-id is required with this source")
     else:
         TokenId(args.token_id)
     directory: Path = default_secret_dir() if args.dir is None else args.dir
     require_usable_directory(directory)
-    if args.base_url is not None:  # with a stand-in token ID where the JSON will name it
+    if args.base_url is not None:  # with a stand-in token ID where the input will name it
         _config(directory, args.name, args.base_url, args.token_id or "check@pve!check")
     return directory
 
@@ -242,6 +279,13 @@ def _from_pveum(raw: bytearray, say: Say, *, allow_nonstandard: bool) -> Receive
     return Received(secret, checked, expires)
 
 
+def _from_bundle(raw: bytearray, say: Say, *, allow_nonstandard: bool) -> Received:
+    bundle = parse_bundle(raw, allow_nonstandard=allow_nonstandard)
+    if bundle.expires is None:
+        say(_NO_EXPIRY_BUNDLE)
+    return Received(bundle.secret, bundle.token_id, bundle.expires, bundle)
+
+
 def receive(args: argparse.Namespace, say: Say) -> Received:
     allow = args.allow_nonstandard_secret
     if args.source == "prompt":
@@ -250,6 +294,8 @@ def receive(args: argparse.Namespace, say: Say) -> Received:
     try:
         if args.source == "pveum-json":
             return _from_pveum(raw, say, allow_nonstandard=allow)
+        if args.source == "bundle":
+            return _from_bundle(raw, say, allow_nonstandard=allow)
         return Received(secret_from_input(raw, allow_nonstandard=allow), TokenId(args.token_id))
     finally:
         raw[:] = bytes(len(raw))
@@ -308,11 +354,15 @@ def _plan(
 ) -> tuple[str, Files]:
     """The fingerprint and everything to be written, the secret first; nothing is written."""
     fingerprint = fingerprint_of(received)
-    require_openly_storable(
-        (args.name, str(directory), args.base_url or "", str(received.token_id))
-    )
+    bundle = received.bundle
+    shown = [args.name, str(directory), args.base_url or "", str(received.token_id)]
+    if bundle is not None:
+        shown += [bundle.ca or "", *(item for items in bundle.lists.values() for item in items)]
+    require_openly_storable(shown)
     scope = Intent()
-    if args.replace:
+    if bundle is not None:  # the issuer's own words: nothing older is carried over
+        scope = Intent(tier=bundle.tier.value, **bundle.lists)  # type: ignore[arg-type]
+    elif args.replace:
         path = directory / intent_file_name(args.name)
         scope = _recorded_scope(path, str(received.token_id), say)
     intent = dataclasses.replace(
@@ -326,28 +376,56 @@ def _plan(
         (secret_file_name(args.name), received.secret.view(), args.replace),
         (intent_file_name(args.name), render_intent(intent).encode("utf-8"), args.replace),
     ]
+    if bundle is not None and bundle.ca is not None:  # before the config that names it
+        files.append((_ca_file_name(args.name), bundle.ca.encode("ascii"), False))
     if args.base_url is not None:
-        text = _config(directory, args.name, args.base_url, str(received.token_id))
+        text = _config(directory, args.name, args.base_url, str(received.token_id), bundle)
         config = _config_path(directory, args.name).name
         files.append((config, text.encode("utf-8"), False))  # never replaced
     return fingerprint, files
 
 
+def _missing(opened: SecretDir, files: Files, anchor: str | None) -> Files:
+    """Check every target; return the files that still have to be written.
+
+    *anchor* names the CA file: one with the same content is left as it is, and
+    one with other content is never replaced, ``--replace`` or not.
+    """
+    wanted: Files = []
+    for file_name, data, replace in files:
+        if file_name == anchor:
+            if opened.holds(file_name, data):
+                continue
+            if os.path.lexists(opened.path / file_name):
+                raise RefusedError(
+                    f"{opened.path / file_name} holds something else and a command never "
+                    "replaces a trust anchor; move it away or give another --name"
+                )
+        opened.check_target(file_name, replace=replace)
+        wanted.append((file_name, data, replace))
+    return wanted
+
+
 def write_files(
-    directory: Path, files: Files, say: Say, written: list[Path], *, default: bool
+    directory: Path,
+    files: Files,
+    say: Say,
+    written: list[Path],
+    *,
+    default: bool,
+    anchor: str | None = None,
 ) -> None:
     """Write *files* and add each path to *written*, also when a later one fails."""
     if default:
         make_default_parent(directory)
     with open_secret_dir(directory) as opened:
-        for file_name, _, replace in files:
-            opened.check_target(file_name, replace=replace)
+        wanted = _missing(opened, files, anchor)
         try:
-            for file_name, data, replace in files:
+            for file_name, data, replace in wanted:
                 written.append(opened.write(file_name, data, replace=replace))
         except BaseException:  # an interrupt too: say what is there now
             done = ", ".join(p.name for p in written) or "nothing"
-            left = ", ".join(name for name, _, _ in files[len(written) :])
+            left = ", ".join(name for name, _, _ in wanted[len(written) :])
             say(f"stopped in {opened.path}. Written: {done}. Not completed: {left}")
             raise
 
@@ -360,19 +438,32 @@ def _report(
     written: list[Path],
 ) -> None:
     config = _config_path(directory, args.name)
+    bundle = received.bundle
     emit(f"imported the secret of {received.token_id}")
+    if bundle is None:
+        scope = "tier read, no allowlists"
+    else:
+        scope = f"tier {bundle.tier.value}, allowlists as the bundle gives them"
     for path in written:
-        note = " (tier read, no allowlists)" if path == config else ""
+        note = f" ({scope})" if path == config else ""
         emit(f"wrote {path}{note}")
+    if bundle is not None:
+        emit(f"tier: {bundle.tier.value}")
+        for key, items in bundle.lists.items():
+            emit(f"{key}: {', '.join(items)}")
+        anchor = directory / _ca_file_name(args.name)
+        if bundle.ca is None:
+            emit("no CA certificate in the bundle: the system CA store is trusted")
+        elif anchor not in written:
+            emit(f"kept {anchor}: it already holds this CA certificate")
     emit(f"fingerprint: {fingerprint}")
     if args.source == "pveum-json":
         emit(f"expires: {received.expires or 'never'}")
+    elif bundle is not None:
+        emit(f"expires: {received.expires or 'not given'}")
     if args.base_url is None:
         emit(f"no config written; put these lines in {config} or your own config:")
-        lines = {
-            "token_id": str(received.token_id),
-            "token_secret_file": str(directory / secret_file_name(args.name)),
-        }
+        lines = _lines(directory, args.name, str(received.token_id), bundle)
         emit(render_toml(lines).rstrip("\n"))
     emit(f"check it with: proxmox-mcp doctor --config {shlex.quote(str(config))}")
 
@@ -393,7 +484,14 @@ def run(args: argparse.Namespace, say: Say) -> int:
         with received.secret:
             fingerprint, files = _plan(args, directory, received, say)
             stage = ExitCode.CONFIG
-            write_files(directory, files, say, written, default=args.dir is None)
+            write_files(
+                directory,
+                files,
+                say,
+                written,
+                default=args.dir is None,
+                anchor=_ca_file_name(args.name),
+            )
     except RefusedError as exc:
         say(str(exc))
         return stage
@@ -402,6 +500,6 @@ def run(args: argparse.Namespace, say: Say) -> int:
         return ExitCode.TOKEN_REFUSED if isinstance(exc, TokenRefused) else stage
     finally:  # an interrupt or an internal error too; the secret file is written first
         if piped and not written:
-            say(CONSUMED)
+            say(_CONSUMED_BUNDLE if args.source == "bundle" else CONSUMED)
     _report(args, directory, received, fingerprint, written)
     return ExitCode.OK

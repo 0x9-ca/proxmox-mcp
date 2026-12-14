@@ -12,6 +12,7 @@ import datetime
 import hashlib
 import json
 import os
+import pwd
 import re
 import select
 import shlex
@@ -19,13 +20,19 @@ import stat
 import subprocess
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from proxmox_mcp import cli
+from proxmox_mcp.__main__ import main
 from proxmox_mcp.auth import ApiToken, TokenId, read_secret_file, secret_fingerprint
 from proxmox_mcp.cli.intent import read_intent
 from proxmox_mcp.config import Tier, VmidRange
+from proxmox_mcp.server import ExitCode
 from tests.scripts.test_pve_lab import SCRIPT, TIERS, Lab, fake_cli, lab, setup_ok
+from tests.unit.test_cli_token_import_dev import piped
+from tests.unit.test_tls import make_ca
 
 __all__ = ["fake_cli", "lab"]  # fixtures
 
@@ -480,6 +487,44 @@ def test_a_symlink_with_the_dedicated_name_is_not_tightened(lab: Lab) -> None:
     assert r.code != 0
     assert "symlink" in r.err
     assert stat.S_IMODE(target.stat().st_mode) == 0o775
+
+
+# ------------------------------------------------------------------- script to workstation
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_the_bundle_of_the_script_imports_and_passes_doctor(
+    lab: Lab,
+    tmp_path: Path,
+    tier: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The producer and the parser on one bundle (G-5); both fingerprints agree."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_dir=str(home)))
+    for key in [k for k in os.environ if k.startswith("PROXMOX_MCP_")]:
+        monkeypatch.delenv(key)
+    monkeypatch.setattr(cli, "disable_core_dumps", lambda: None)
+    secret = ready(lab, tier)
+    with_ca(lab, make_ca("lab cluster CA").pem.decode("ascii"))
+    code, bundle, err = export(lab, tier)
+    assert code == 0, err
+    status = lab.run("status").out
+    keys, name = tmp_path / "keys", f"lab-{tier}"
+    argv = ["token", "import", "--from", "bundle", "--name", name, "--dir", str(keys)]
+    with piped(bundle.encode()):
+        assert main([*argv, "--base-url", "https://PVEHOST:8006"]) == ExitCode.OK
+    imported = capfd.readouterr().out
+    fp = next(ln for ln in imported.splitlines() if ln.startswith("fingerprint: ")).split()[1]
+    assert re.search(rf"token-{tier}\.secret: present, mode 600, fp={fp},", status)
+    assert main(["doctor", "--config", str(keys / f"{name}.toml")]) == ExitCode.OK
+    checked = capfd.readouterr()
+    assert secret not in imported + checked.out + checked.err
+    for check in ("[OK]   D-13", "[OK]   D-14", "[OK]   D-15 the secret is the one"):
+        assert check in checked.out, checked.out
 
 
 # ------------------------------------------------------------------- the printed commands
