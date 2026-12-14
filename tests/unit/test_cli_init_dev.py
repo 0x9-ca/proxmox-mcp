@@ -852,7 +852,7 @@ def test_a_secret_among_the_options_is_not_stored(
         assert main(argv) == ExitCode.SECRET
     assert not directory.exists()
     leak_check.check()
-    assert "treat the secret as exposed and regenerate it" in leak_check.stderr
+    assert "treat the secret as exposed and replace it" in leak_check.stderr
 
 
 @pytest.mark.parametrize("source", ["prompt", "stdin"])

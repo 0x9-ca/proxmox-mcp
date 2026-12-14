@@ -91,13 +91,18 @@ _NAMES_ITS_TOKEN: Final = ("pveum-json", "bundle")
 _ISSUED_BY: Final = "proxmox-mcp token import"
 _EPOCH_RE: Final = re.compile(r"[0-9]{1,11}", re.ASCII)  # eleven digits still make a date
 _NOT_PVEUM: Final = (
-    "input rejected: not the JSON that 'pveum user token add' or "
-    "'pveum user token modify --regenerate 1' prints with --output-format json"
+    "input rejected: not the JSON that 'pveum user token add' (or, on PVE 9, "
+    "'token modify --regenerate 1') prints with --output-format json"
+)
+_HOW_TO_ROTATE: Final = (
+    "run 'pveum user token remove USERID TOKENID', then 'pveum user token add USERID "
+    "TOKENID --privsep 1 --expire EPOCH_SECONDS' and set the token's ACLs again (removing "
+    "it drops them). PVE 9 can instead run 'pveum user token modify USERID TOKENID "
+    "--regenerate 1'"
 )
 CONSUMED: Final = (
     "the piped input was used up and no secret is confirmed as stored. If Proxmox has just "
-    "created or regenerated the token, that secret cannot be read again: regenerate it "
-    "(pveum user token modify USERID TOKENID --regenerate 1) and import the new one"
+    "issued the secret, it cannot be read again: for a new one, " + _HOW_TO_ROTATE
 )
 
 _CONSUMED_BUNDLE: Final = (
@@ -117,7 +122,7 @@ _IN_THE_OPEN: Final = (
     "the secret also appears in the name, token ID, URL, directory or another value that "
     "is shown and stored openly; nothing was written. A value typed as an option has been "
     "on the command line (shell history, process list): treat the secret as exposed and "
-    "regenerate it (pveum user token modify USERID TOKENID --regenerate 1)"
+    "replace it: " + _HOW_TO_ROTATE
 )
 
 Say = Callable[[str], None]
@@ -398,8 +403,10 @@ def _missing(opened: SecretDir, files: Files, anchor: str | None) -> Files:
                 continue
             if os.path.lexists(opened.path / file_name):
                 raise RefusedError(
-                    f"{opened.path / file_name} holds something else and a command never "
-                    "replaces a trust anchor; move it away or give another --name"
+                    f"{opened.path / file_name} exists and is not the bundle's CA "
+                    "certificate in a file of yours that only you can write; a command never "
+                    "replaces a trust anchor: check it, then move it away, run 'chmod go-w' "
+                    "on it if only its mode is wrong, or give another --name"
                 )
         opened.check_target(file_name, replace=replace)
         wanted.append((file_name, data, replace))

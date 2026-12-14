@@ -563,7 +563,12 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_a_secret_among_the_options_is_not_stored`, `tests/unit/test_cli_init_dev.py::test_a_bad_secret_writes_nothing`
 - Mutation (T-198): containment checks removed: killed.
 - Code: (T-199) `scripts/lab/pve-lab.sh::cmd_export`, `src/proxmox_mcp/cli/bundle.py::parse_bundle`
-- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_puts_the_secret_nowhere_but_its_output`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_terminal_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_an_ssh_session_with_a_terminal`, `tests/scripts/test_pve_lab_export.py::test_export_does_not_trace`, `tests/unit/test_cli_bundle_dev.py::test_no_terminal_is_opened_in_bundle_mode`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`
+- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_puts_the_secret_nowhere_but_its_output`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_file_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_terminal_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_an_ssh_session_with_a_terminal`, `tests/scripts/test_pve_lab_export.py::test_export_does_not_trace`, `tests/unit/test_cli_bundle_dev.py::test_no_terminal_is_opened_in_bundle_mode`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`
+- Note (T199-3): the refusal names content and writability; restoring the old text is killed by
+  `test_a_trust_anchor_is_never_replaced`.
+- Mutation (T199-2): `holds` compares a prefix, ignores group write or the owner; split lines not
+  wiped; `export` without `check_secrets_dir`: all killed.
+- Mutation (T199-1): no file check, or only `>` refused: killed.
 - Mutation (T-199): no terminal or `SSH_TTY` check; tracing left on; external `printf`; here-string
   hashed: all killed.
 
@@ -590,14 +595,17 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T197-2) `tests/unit/test_cli_token_import_dev.py::test_replace_keeps_the_recorded_tier_and_allowlists`, `tests/unit/test_cli_token_import_dev.py::test_doctor_still_sees_a_widened_config_after_a_rotation`, `tests/unit/test_cli_token_import_dev.py::test_replace_says_what_it_cannot_keep`, `tests/unit/test_cli_token_import_dev.py::test_an_intent_file_is_not_read_without_replace`
 - Mutation (T197-2): nothing or no VMIDs carried; another token's scope carried; missing warning;
   intent read without `--replace`: all killed.
-- Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
+- Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_the_docs_offer_regenerate_for_pve_9_only`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
+- Note (T221-1): the recovery text works on PVE 8 (remove, add, ACLs again) and names
+  `--regenerate` for PVE 9 only; `test_the_docs_offer_regenerate_for_pve_9_only` checks the guides.
+- Mutation (T221-1): the old messages and the old guides restored: killed.
 - Mutation (T197-3): only `info` accepted; note never said, or only after a refusal; note after a
   stored secret, for the prompt or for a terminal: all killed.
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_an_existing_file_stops_init_before_any_question_or_secret`, `tests/unit/test_cli_init_dev.py::test_a_file_that_appears_later_is_not_overwritten`, `tests/unit/test_cli_init_dev.py::test_a_failure_part_way_says_what_is_there`
 - Mutation (T-198): existence check removed, following symlinks or config only; secret, intent or
   config written with replace: all killed.
 - Code: (T-199) `src/proxmox_mcp/cli/files.py::SecretDir.holds`, `scripts/lab/pve-lab.sh::write_secret`, `scripts/lab/pve-lab.sh::write_intent`, `scripts/lab/pve-lab.sh::prepare_secrets_dir`
-- Tests: (T-199) `tests/unit/test_cli_bundle_dev.py::test_a_trust_anchor_is_never_replaced`, `tests/unit/test_cli_bundle_dev.py::test_the_ca_is_written_before_the_config_that_names_it`, `tests/unit/test_cli_bundle_dev.py::test_rotating_keeps_the_same_ca_and_takes_the_new_scope`, `tests/scripts/test_pve_lab_export.py::test_setup_tightens_its_own_directory`, `tests/scripts/test_pve_lab_export.py::test_a_directory_of_another_owner_is_not_tightened`, `tests/scripts/test_pve_lab_export.py::test_a_symlink_with_the_dedicated_name_is_not_tightened`, `tests/scripts/test_pve_lab_export.py::test_setup_writes_no_intent_through_a_symlink`, `tests/scripts/test_pve_lab_export.py::test_teardown_removes_its_own_intent_files_only`
+- Tests: (T-199) `tests/unit/test_cli_bundle_dev.py::test_a_trust_anchor_is_never_replaced`, `tests/unit/test_cli_bundle_dev.py::test_the_ca_is_written_before_the_config_that_names_it`, `tests/unit/test_cli_files_dev.py::test_holds_wants_the_whole_content_in_a_file_only_we_can_write`, `tests/unit/test_cli_bundle_dev.py::test_the_split_lines_of_a_bundle_are_wiped`, `tests/scripts/test_pve_lab_export.py::test_export_checks_the_directory_of_the_secrets`, `tests/unit/test_cli_bundle_dev.py::test_rotating_keeps_the_same_ca_and_takes_the_new_scope`, `tests/scripts/test_pve_lab_export.py::test_setup_tightens_its_own_directory`, `tests/scripts/test_pve_lab_export.py::test_a_directory_of_another_owner_is_not_tightened`, `tests/scripts/test_pve_lab_export.py::test_a_symlink_with_the_dedicated_name_is_not_tightened`, `tests/scripts/test_pve_lab_export.py::test_setup_writes_no_intent_through_a_symlink`, `tests/scripts/test_pve_lab_export.py::test_teardown_removes_its_own_intent_files_only`
 - Mutation (T-199): CA file replaced, its mode, link or content not checked; CA written after the
   config; any directory tightened; setgid kept; foreign owner accepted; `mv` without `-T`: all killed.
 - Note (T-199): the lab script, unlike the Python commands, changes the mode of an existing

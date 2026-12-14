@@ -37,8 +37,8 @@ writes the config and checks it (`docs/CONFIGURATION.md`, "The bundle").
 Connect once by hand first and check the SSH host key. `ssh` may ask for the
 password. To rotate, add `--replace` and leave `--base-url` out.
 
-`export` writes the secret to standard output, so it refuses a terminal and an
-`ssh` session with one (use `ssh -T`). It changes nothing, needs root, and reads
+`export` writes the secret to standard output, so it refuses a terminal, a
+file (`export > file`) and an `ssh` session with a terminal (use `ssh -T`). It changes nothing, needs root, and reads
 `<tier>.intent`, which `setup` writes; for a lab made by an earlier version, run
 `setup` once more. It sends the certificates of `/etc/pve/pve-root-ca.pem`
 (`PVE_LAB_CA_FILE`). If the node serves a certificate from another CA (for

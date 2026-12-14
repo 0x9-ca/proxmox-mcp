@@ -61,8 +61,10 @@ def with_ca(lab: Lab, text: str = CA_BODY) -> Path:
     return ca
 
 
-def export(lab: Lab, tier: str = "lifecycle", **kwargs: object) -> tuple[int, str, str]:
-    r = lab.run("export", "--tier", tier, **kwargs)  # type: ignore[arg-type]
+def export(
+    lab: Lab, tier: str = "lifecycle", args: tuple[str, ...] = (), **kwargs: object
+) -> tuple[int, str, str]:
+    r = lab.run("export", "--tier", tier, *args, **kwargs)  # type: ignore[arg-type]
     return r.code, r.out, r.err
 
 
@@ -154,6 +156,28 @@ def test_export_refuses_a_terminal_and_writes_nothing_to_it(lab: Lab) -> None:
     assert secret not in p.stderr
 
 
+@pytest.mark.parametrize("how", ["wb", "ab"], ids=["redirect", "append"])
+def test_export_refuses_a_file_and_writes_nothing_to_it(lab: Lab, how: str) -> None:
+    secret = ready(lab)
+    target = lab.root / "bundle.txt"
+    argv = ["/bin/bash", str(SCRIPT), "export", "--tier", "lifecycle"]
+    with target.open(how) as out:
+        p = subprocess.run(
+            [*argv, "--secrets-dir", str(lab.secrets)],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=lab.env,
+            check=False,
+            timeout=60,
+        )
+    assert p.returncode != 0
+    assert "standard output is a file" in p.stderr
+    assert target.read_bytes() == b""
+    assert secret not in p.stderr
+
+
 def test_export_refuses_an_ssh_session_with_a_terminal(lab: Lab) -> None:
     secret = ready(lab)
     code, out, err = export(lab, env={"SSH_TTY": "/dev/pts/7"})
@@ -238,6 +262,32 @@ def test_export_refuses_and_writes_nothing(lab: Lab, spoil: object, needle: str)
     assert needle in err, err
     assert secret not in err
     assert stat.S_IMODE(lab.secrets.stat().st_mode) == mode, "export changes nothing"
+
+
+@pytest.mark.parametrize("how", ["symlinked path", "open parent", "foreign owner"])
+def test_export_checks_the_directory_of_the_secrets(lab: Lab, how: str) -> None:
+    """Each file is in order here: only the directory or its parent is not."""
+    secret = ready(lab)
+    directory = lab.secrets
+    if how == "symlinked path":
+        link = lab.root / "link"
+        link.symlink_to(lab.secrets.parent)
+        directory = link / lab.secrets.name
+    elif how == "open parent":
+        lab.secrets.parent.chmod(0o777)
+    else:
+        wrap(
+            lab,
+            "stat",
+            f'if [ "$2" = "%u" ] && [ "$4" = "{directory}" ]; then echo 4242; exit 0; fi\n'
+            'exec /usr/bin/stat "$@"',
+        )
+    needle = {"symlinked path": "symlink", "open parent": "world-writable"}
+    code, out, err = export(lab, args=("--secrets-dir", str(directory)))
+    assert code != 0
+    assert out == ""
+    assert needle.get(how, "must be owned by") in err, err
+    assert secret not in err
 
 
 def test_export_does_not_repeat_a_file_that_is_not_a_secret(lab: Lab) -> None:

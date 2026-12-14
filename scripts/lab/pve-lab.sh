@@ -31,7 +31,7 @@
 #     "bash -x" is switched off for that reason).
 #   * "export" is the one command that writes a secret to standard output, for
 #     "proxmox-mcp token import --from bundle" at the other end of "ssh -T". It
-#     refuses a terminal, writes with the builtin printf only and makes no
+#     refuses a terminal and a file, writes with the builtin printf only and makes no
 #     temporary file.
 #
 # Which guests can answer an ACPI/graceful shutdown (be honest about it):
@@ -186,7 +186,7 @@ Commands:
   status      show what exists (read-only)
   teardown    remove exactly what setup created, after confirmation
   export      write the token of --tier T as a bundle to standard output, for
-              "proxmox-mcp token import --from bundle"; never to a terminal
+              "proxmox-mcp token import --from bundle"; never to a terminal or a file
 
 Options (environment variable in brackets):
   --tier TIER            export only: read, lifecycle or destructive
@@ -1419,6 +1419,9 @@ cmd_export() {
     # Refuse before anything is read.
     [[ ! -t 1 ]] ||
         die "export writes a secret and standard output is a terminal; pipe it into 'proxmox-mcp token import --from bundle'"
+    # A redirection to a file would keep the secret there with the umask's mode.
+    [[ ! -f /dev/stdout ]] ||
+        die "export writes a secret and standard output is a file; pipe it into 'proxmox-mcp token import --from bundle'"
     [[ -z ${SSH_TTY:-} ]] || die "this ssh session has a terminal; run export through 'ssh -T'"
     require_root
     check_secrets_dir

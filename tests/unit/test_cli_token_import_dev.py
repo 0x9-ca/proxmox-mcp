@@ -276,6 +276,22 @@ def test_the_json_of_a_regenerated_token_is_accepted(
 CONSUMED = "the piped input was used up"
 
 
+def assert_works_on_pve_8(message: str) -> None:
+    """PVE 8 has no ``--regenerate`` (T221-1): remove, add and set the ACLs again."""
+    remove, add = "pveum user token remove", "pveum user token add"
+    assert -1 < message.find(remove) < message.find(add) < message.find("ACLs again")
+    assert "--privsep 1" in message
+    assert "PVE 9 can instead run 'pveum user token modify" in message
+
+
+@pytest.mark.parametrize("doc", ["docs/PROXMOX_SETUP.md", "docs/CONFIGURATION.md"])
+def test_the_docs_offer_regenerate_for_pve_9_only(doc: str) -> None:
+    text = (Path(__file__).parents[2] / doc).read_text()
+    offered = [p for p in text.split("\n\n") if "--regenerate" in p]
+    assert offered
+    assert [p for p in offered if "PVE 9" not in p] == []
+
+
 def _raises(error: type[BaseException]) -> Any:
     def stop(*_args: object, **_kwargs: object) -> None:
         raise error
@@ -306,7 +322,7 @@ def test_a_refused_pipe_says_that_the_secret_is_gone(
     assert run(data, keys, *extra, source="pveum-json") == expected
     leak_check.check()
     assert leak_check.stderr.count(CONSUMED) == 1
-    assert "--regenerate 1" in leak_check.stderr
+    assert_works_on_pve_8(leak_check.stderr[leak_check.stderr.index(CONSUMED) :])
 
 
 @pytest.mark.parametrize("case", ["success", "secret written", "prompt", "terminal"])
@@ -456,7 +472,8 @@ def test_a_secret_that_is_also_an_argument_is_not_stored_in_the_open(
     leak_check.check()
     assert "also appears in" in leak_check.stderr
     assert "command line" in leak_check.stderr  # T197-5
-    assert "treat the secret as exposed and regenerate it" in leak_check.stderr
+    assert "treat the secret as exposed and replace it" in leak_check.stderr
+    assert_works_on_pve_8(leak_check.stderr)
 
 
 # ---------------------------------------------------------------- existing files

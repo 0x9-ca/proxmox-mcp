@@ -364,7 +364,7 @@ def test_a_secret_typed_as_the_server_name_is_not_printed(
     assert run(config, f"--name={name}") == ExitCode.USAGE
     leak_check.check()
     assert leak_check.stdout == ""
-    assert "treat it as exposed and regenerate it" in leak_check.stderr
+    assert "treat it as exposed and replace it" in leak_check.stderr
 
 
 @pytest.mark.parametrize(
