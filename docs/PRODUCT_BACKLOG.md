@@ -45,9 +45,9 @@ G0-2 is a small code and docs change and goes first, or earlier if the tag shoul
 | 4 | T-228 | `token import --base-url` writes `ca_bundle` for a private CA (T-221) | P1 (was P2) | A self-signed or private CA is the normal Proxmox install, so a hand edit sits on the main path of the first-user flow |
 | 5 | T-239 | Hygiene bundle: T-230 (`doctor` words FIFO/foreign audit path as the server; strict xfail turns green; refused report has no `connected` line, T194-2), T-231 (unwritable stdout gives a documented status, not 120), T-232 (`client.py` docstring, `CONFIGURATION.md` on retried GETs) | P2 | Small and accepted by Security as Info; one batch, one review |
 | 6 | T-233 | Test harness debt: no `select()`, find the descriptor build-up, stuck-test traceback (RA-16) | P1 | Contributors will run `make check`; a flaky or slow gate turns away the first outside PR |
-| 7 | T-166 | Fix or explain F-2 (storage content lists nothing on the lab) | P0 for 1.1.0 | Blocks every backup tool; a "no" kills `pve_list_backups` and reshapes M7 |
-| 8 | T-170 | `pve_list_backups` (read tier, no new privilege), with its QA and docs share | P1 | First new feature people ask for; read-only; no data leaves a boundary. Ships **alone** as 1.1.0 if clone is not decided yet |
-| 9 | T-165 | Security pre-review of M7 (clone, backup, restore) | P1, starts only if decision D3 is yes | Needed to plan the clone and backup work; docs only, no risk |
+| 7 | T-166 | Explain F-2 (storage content lists nothing on the lab): cause recorded, limit documented | P0 for 1.1.0 | Answered: not a server bug; Proxmox lists guest disks and backups only to a privileged caller |
+| 8 | T-170 | `pve_list_backups` (deferred) | blocked until T-165 passes | Proxmox lists backup volumes only for a caller with `Datastore.AllocateSpace` and `VM.Backup`, which SR-35 forbids for the current roles. Decision D3 is yes: it returns under an optional, more privileged role after the Security pre-review (T-165) |
+| 9 | T-165 | Security pre-review of M7 (clone, backup, restore) | P1, started (D3 is yes) | Needed to plan the clone and backup work; docs only, no risk |
 | 10 | T-240 | First-user feedback loop: a README "if something goes wrong" section (`doctor`, `--json`), triage labels and a weekly look at new issues by the PO | P1 | Closes the loop between T-236 and the backlog |
 
 Ranks 1 to 3 (T-236, T-237, T-238) are never deferred; ranks 9 and 10 go first if the list
@@ -57,7 +57,7 @@ has to be cut.
 
 | Release | Content | Ranking reason |
 |---------|---------|----------------|
-| 1.1.0 | `pve_list_backups` (T-166, T-170); and, if D3 is yes, the M7 foundations that do not yet touch privilege (T-167 golden-first, T-168 `allowed_storages`, new-VMID target) | Read-only first, user value early, nothing a token needs more for |
+| 1.1.0 | No longer carries list-backups alone (T-170 is blocked, see rank 8). If D3 is yes, the M7 foundations that do not yet touch privilege (T-167 golden-first, T-168 `allowed_storages`, new-VMID target) | Read-only first, user value early, nothing a token needs more for |
 | 1.2.0 | `pve_clone_vm`, `pve_clone_container`, `pve_create_backup` (T-169, T-171, T-173 role `MCPGuestProvision`, QA, live check T-176, gate T-178) | Highest requested feature after backups; privilege grows (`VM.Clone`, `VM.Backup`, `Datastore.AllocateSpace`); needs the pre-review and D3 |
 | 1.3.0 | `pve_restore_vm`, `pve_restore_container` (T-172, T-175) at `destructive` | Highest risk of the set (confused deputy, arbitrary archive content). Last, separately decided, own security gate |
 | 1.4.0 | Transport trust: TLS fingerprint pinning (T-179 to T-182), HA read tools (T-183 to T-185), PVE 8 and cluster verification (T-186, T-187), workflow lint (T-188) | Pinning helps self-signed users but `ca_bundle` plus T-228 already covers them; a long spike with a stop rule; ranked after the clone and backup user value |
@@ -73,7 +73,7 @@ Ranked by user value then risk. None crosses into code before a Security pre-rev
 
 | Rank | Candidate | Value | Risk | PO position |
 |------|-----------|-------|------|-------------|
-| 1 | List backups (T-170) | High | Low (read) | Accept, next release |
+| 1 | List backups (T-170) | High | Medium: needs privileged role; behind D3 | Deferred with clone and backup (D3) |
 | 2 | Clone to a new VMID, full clone only | High | Medium (new guests, storage use) | Accept after D3 |
 | 3 | Create one backup (snapshot mode, allowlisted storage) | High | Medium (storage exhaustion, backup lock) | Accept after D3 |
 | 4 | HA state of guests (`hastate` in existing outputs; `pve_list_ha_resources`) | Medium | Low (read) | Accept; `hastate` first, `ha/status/current` needs `Sys.Audit`, decline unless a spike shows otherwise |
@@ -183,16 +183,15 @@ is named in the commit; a stuck test dumps a traceback (`faulthandler_timeout`, 
 lost (the test count and the mutation proofs of the changed tests are stated).
 
 **T-166 and T-170 list backups.**
-- T-166: the root cause of the empty content listing is shown on the lab (token ACL path,
-  `vmid` filter or a Proxmox rule) and either fixed or documented with the exact privilege;
-  the strict xfail is green or replaced by a written limit. If the privilege cannot be held
-  by the server, T-170 is dropped the same day and the PO is told.
-- T-170 is as in `BACKLOG_V1X.md` (filtered by allowlists and by the volume id; `notes` only
-  under untrusted text; list cap). Added by the PO: it needs no new privilege and does not
-  change the SR-35 roles. The surface, registry and output-model goldens change only with
-  Security.
-- Live: run on PVE 8 and PVE 9 with a real backup present; result recorded in
-  `TEST_REPORT.md`, one commit per block (RA-19).
+- T-166: the cause of the empty content listing is recorded with the exact privileges
+  (guest disks: `Datastore.Audit` and `VM.Config.Disk`; backups: `Datastore.AllocateSpace`
+  and `VM.Backup`; ISOs and templates: `Datastore.Audit`) in `TOOLS.md`,
+  `TEST_REPORT.md` and `DEPLOYMENT_HARDENING.md`; the strict xfail is replaced by a test of
+  the written limit. The server cannot hold those privileges (SR-35), so T-170 is deferred.
+- T-170 is deferred: no work in this sprint. If D3 is yes, it is re-planned with the
+  privileged role (it is no longer "no new privilege") as in `BACKLOG_V1X.md`: filtered by
+  allowlists and by the volume id; `notes` only under untrusted text; list cap. The surface,
+  registry and output-model goldens change only with Security.
 
 **T-165 pre-review.** As in `BACKLOG_V1X.md`; the PO adds that it must answer D3 and D3b in
 writing (the restore tier and whether `allowed_storages` is mandatory) so the clone and

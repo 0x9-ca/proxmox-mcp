@@ -33,12 +33,25 @@ run) and the over-privileged token test (no such token). The xfail is F-2.
 
 So the 403 on `local` is the ACL (no `Datastore.Audit` granted there, as intended). On
 `local-zfs` the token has `Datastore.Audit` and the call succeeds, yet no volume is returned
-although root sees 23. The missing part is therefore the per-volume check Proxmox applies to
-guest disks: it probably requires `VM.Audit` on `/vms/<id>` itself (the token reaches the guests
-only through the pool, and `/access/permissions` lists `/vms/<id>` with `VM.Audit` not
-propagated), not through the pool. This is a hypothesis, not tested: the fix would be a
-per-guest ACL in the lab script and guide, or documenting that the tool lists non-guest content
-only. `iso`, `vztmpl` and `backup` volumes could not be compared because none is visible.
+although root sees 23. The missing part is the per-volume check Proxmox applies
+(`PVE::Storage::check_volume_access`); an earlier guess (`VM.Audit` on the guest) was wrong.
+
+**Cause (read from the Proxmox source and the effective permissions on both lab nodes, PVE 8.4
+and 9.3).** Proxmox lists a volume only if the caller passes the check for its content type:
+
+| Content | Required to list a volume |
+|---|---|
+| `iso`, `vztmpl`, `snippets`, `import` | `Datastore.Audit` on `/storage/<id>` |
+| `images`, `rootdir` | `Datastore.Audit` on `/storage/<id>` and `VM.Config.Disk` on `/vms/<id>` |
+| `backup` | `Datastore.AllocateSpace` on `/storage/<id>` and `VM.Backup` on `/vms/<id>` |
+
+`Datastore.Allocate` passes every check but is administrator level. The read, lifecycle and
+destructive roles hold none of `VM.Config.Disk`, `VM.Backup` or `Datastore.AllocateSpace`
+(SR-35 forbids them), so guest disks and backups are never listed, on both versions; ISOs and
+templates are. It is not a server fault and not fixable inside the privilege model. Written
+limit: `pve_list_storage_content` lists non-guest content only. `pve_list_backups` cannot ship
+as a read tool and moves behind decision D3 (clone and backup), where a privileged role is
+decided. Harness: `test_storage_content_lists_no_guest_disks_or_backups` asserts the limit.
 
 ## Lab state
 
@@ -51,7 +64,7 @@ The first run's delete tests removed VM 9104 and container 9110; the owner rebui
 | ID | Where | Observed | Reproduce |
 |---|---|---|---|
 | F-1 (fixed, verified live) | `pve_get_cluster_status`, docs say read role is enough | `403 permission_denied` for the read token, which has `Sys.Audit` on `/nodes/pve` (it cannot get more: `Sys.Audit` on `/` is refused at start-up) | read tier, call the tool. Harness: `test_cluster_status_with_the_documented_read_role` (was a strict xfail) |
-| F-2 (open; see the probe above) | `pve_list_storage_content` | Always `[]` on `local-zfs` for all three tokens, with and without `vmid` or `content`; the raw API response through the client is empty too. Token holds `Datastore.Audit` on `/storage/local-zfs` and `VM.Audit` via the pool. `pve_list_storage` works. So the tool cannot show disks, and the "listed disks are removed" check of T-113 item 3 could not be verified through the server | `test_storage_content_shows_the_lab_disks` (strict xfail) |
+| F-2 (cause found, documented limit; see the probe above) | `pve_list_storage_content` | Always `[]` on `local-zfs` for all three tokens, with and without `vmid` or `content`; the raw API response through the client is empty too. Token holds `Datastore.Audit` on `/storage/local-zfs` and `VM.Audit` via the pool. `pve_list_storage` works. So the tool cannot show disks, and the "listed disks are removed" check of T-113 item 3 could not be verified through the server. Cause: Proxmox lists guest disks only to a caller with `VM.Config.Disk` on the guest and backups only with `Datastore.AllocateSpace` and `VM.Backup`; the roles hold none (SR-35) | `test_storage_content_lists_no_guest_disks_or_backups` (was a strict xfail; now asserts the limit) |
 | F-3 (fixed, verified live) | `pve_get_container_status` (and probably the lists and VM status) | Just after a container starts Proxmox reports a **negative `cpu`** (seen: `-0.0103905092908225`); the model refuses it: `upstream_invalid_data` for about 1 to 3 seconds. Any client polling status after a start sees an error | start container 9110 with the lifecycle token, poll `pve_get_container_status` every 0.4 s |
 | F-4 (fixed, verified live) | `pve_get_vm_config` vs container config | `memory` is a string (`"64"`) for VMs and an integer for containers | read both configs |
 | F-5 | status of a deleted guest | `403 permission_denied`, not `not_found` (the token has no ACL on a path that no longer exists) | delete a guest, read its status |
