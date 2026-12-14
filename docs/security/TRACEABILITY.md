@@ -563,7 +563,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_a_secret_among_the_options_is_not_stored`, `tests/unit/test_cli_init_dev.py::test_a_bad_secret_writes_nothing`
 - Mutation (T-198): containment checks removed: killed.
 - Code: (T-199) `scripts/lab/pve-lab.sh::cmd_export`, `src/proxmox_mcp/cli/bundle.py::parse_bundle`
-- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_puts_the_secret_nowhere_but_its_output`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_terminal_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_an_ssh_session_with_a_terminal`, `tests/scripts/test_pve_lab_export.py::test_export_does_not_trace`, `tests/unit/test_cli_bundle_dev.py::test_no_terminal_is_opened_in_bundle_mode`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`
+- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_puts_the_secret_nowhere_but_its_output`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_file_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_terminal_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_an_ssh_session_with_a_terminal`, `tests/scripts/test_pve_lab_export.py::test_export_does_not_trace`, `tests/unit/test_cli_bundle_dev.py::test_no_terminal_is_opened_in_bundle_mode`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`
+- Mutation (T199-1): no file check, or only `>` refused: killed.
 - Mutation (T-199): no terminal or `SSH_TTY` check; tracing left on; external `printf`; here-string
   hashed: all killed.
 

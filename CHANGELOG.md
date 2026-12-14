@@ -35,7 +35,8 @@ run against one.
   export` through `ssh -T` and writes the secret, intent file, cluster CA and,
   with `--base-url`, a config with the bundle's tier and allowlists, all or
   nothing. An existing CA file is never replaced.
-- Test lab script `pve-lab.sh`: an `export --tier` command; `setup` writes an
+- Test lab script `pve-lab.sh`: an `export --tier` command, to a pipe only (a
+  terminal or a file is refused); `setup` writes an
   intent file per tier, tightens its own `mcp-lab-secrets` directory to 0700 and
   prints one command per tier; `status` shows each secret's fingerprint and
   expiry. A lab made with an earlier version needs `setup` run once more.

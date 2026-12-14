@@ -154,6 +154,28 @@ def test_export_refuses_a_terminal_and_writes_nothing_to_it(lab: Lab) -> None:
     assert secret not in p.stderr
 
 
+@pytest.mark.parametrize("how", ["wb", "ab"], ids=["redirect", "append"])
+def test_export_refuses_a_file_and_writes_nothing_to_it(lab: Lab, how: str) -> None:
+    secret = ready(lab)
+    target = lab.root / "bundle.txt"
+    argv = ["/bin/bash", str(SCRIPT), "export", "--tier", "lifecycle"]
+    with target.open(how) as out:
+        p = subprocess.run(
+            [*argv, "--secrets-dir", str(lab.secrets)],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=lab.env,
+            check=False,
+            timeout=60,
+        )
+    assert p.returncode != 0
+    assert "standard output is a file" in p.stderr
+    assert target.read_bytes() == b""
+    assert secret not in p.stderr
+
+
 def test_export_refuses_an_ssh_session_with_a_terminal(lab: Lab) -> None:
     secret = ready(lab)
     code, out, err = export(lab, env={"SSH_TTY": "/dev/pts/7"})
