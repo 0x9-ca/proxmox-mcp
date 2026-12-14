@@ -344,8 +344,10 @@ round-robin data.
   a value, `cpu`, `maxcpu`, `mem`, `maxmem`, `disk`, `maxdisk`, `diskread`,
   `diskwrite`, `netin`, `netout` (otherwise `null`). Unknown keys are dropped.
   A non-numeric value or a missing `time` fails the whole call
-  (`upstream_invalid_data`). The shape of the series on a live node is
-  unverified.
+  (`upstream_invalid_data`). Checked on live PVE 8.4, 9.2 and 9.3 nodes
+  ([TEST_REPORT.md](TEST_REPORT.md)): for `timeframe=day` PVE 9 sent about 1440
+  points and PVE 8.4 sent 70, and the pressure and `memhost` keys PVE 9 adds are
+  dropped.
 - **Caps:** at most 500 points (fewer if `max_list_items` is lower), oldest
   first. When the time frame holds more, an evenly spaced sample across all of it
   is returned, including the first and the newest point, so short peaks can be
@@ -708,7 +710,11 @@ confirmation** for these tools; approval is up to the MCP client.
   host RAM, nothing is written to storage and the guest is not hibernated; its
   network connections can time out. `pve_resume_vm` sends no parameter, and
   Proxmox refuses a guest that holds a lock (for example a backup or a
-  migration). Live behaviour is unverified.
+  migration). Checked on live PVE 8.4, 9.2 and 9.3 nodes
+  ([TEST_REPORT.md](TEST_REPORT.md)): the suspend task has type `qmpause`, the VM
+  shows `qmpstatus` `paused`, and suspending a paused VM or resuming a running one
+  ends `OK` and changes nothing. Suspend or resume of a stopped VM fails in
+  Proxmox and is reported with `outcome_unknown`, although nothing happened.
 
 ### `pve_stop_task`
 
@@ -774,8 +780,10 @@ Registered only when `tier` is `destructive`. All six are
 `idempotentHint: false`, and take a required `confirm` string.
 
 > **Warning: these can lose data permanently.** There is no undo, and this
-> server makes no backup or snapshot first. Behaviour has been verified only
-> against a fake Proxmox server. Use a small `allowed_vmids` list.
+> server makes no backup or snapshot first. The tools were run on live single
+> nodes (PVE 8.4, 9.2 and 9.3, [TEST_REPORT.md](TEST_REPORT.md)), not on a
+> cluster or on HA-managed guests, and that the disks of a deleted guest are gone
+> was not checked. Use a small `allowed_vmids` list.
 
 ### Confirmation
 
