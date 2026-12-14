@@ -558,8 +558,11 @@ def _compare(report: Report, settings: Settings, intent: Intent) -> None:
 
 def _expiry(report: Report, intent: Intent | None, today: datetime.date) -> None:
     """D-14: from the intent file; Proxmox decides."""
-    if intent is None or intent.expires is None:
-        report.info("D-14", "token expiry unknown: no intent file records it")
+    if intent is None:
+        report.info("D-14", "token expiry unknown: there is no usable intent file")
+        return
+    if intent.expires is None:
+        report.info("D-14", "token expiry unknown: the intent file records no expiry")
         return
     days = (intent.expires - today).days
     fix = "create a new token before this one stops working"

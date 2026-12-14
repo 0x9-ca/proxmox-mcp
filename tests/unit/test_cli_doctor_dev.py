@@ -795,11 +795,20 @@ def test_d14_expiry(lab: Lab, days: int, severity: str, text: str) -> None:
     assert text in only(checks, "D-14", severity)["message"]
 
 
-@pytest.mark.parametrize("intent", [None, 'tier = "read"\n'])
-def test_d14_unknown_expiry(lab: Lab, intent: str | None) -> None:
+@pytest.mark.parametrize(
+    ("intent", "why"),
+    [
+        (None, "there is no usable intent file"),
+        ('colour = "red"\n', "there is no usable intent file"),
+        ('tier = "read"\n', "the intent file records no expiry"),
+    ],
+    ids=["no file", "ignored file", "file without expires"],
+)
+def test_d14_unknown_expiry(lab: Lab, intent: str | None, why: str) -> None:
     if intent is not None:
         lab.intent(intent)
-    assert "unknown" in only(lab.run()[1], "D-14", "info")["message"]
+    message = only(lab.run()[1], "D-14", "info")["message"]
+    assert message == f"token expiry unknown: {why}"
 
 
 def _fingerprint(lab: Lab) -> str:

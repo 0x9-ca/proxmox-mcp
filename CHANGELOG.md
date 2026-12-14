@@ -39,6 +39,10 @@ run against one.
   intent file per tier, tightens its own `mcp-lab-secrets` directory to 0700 and
   prints one command per tier; `status` shows each secret's fingerprint and
   expiry. A lab made with an earlier version needs `setup` run once more.
+- Test lab script: `setup` refuses a storage that cannot take the lab's
+  snapshots before it makes anything, says how to pass `--storage` when the
+  default is missing, and no longer ends a dry run with "Lab ready". `doctor`
+  (D-14) tells a missing intent file from one without an expiry.
 - `doctor` warns (D-09) and `init` refuses when another local user could change
   the CA file.
 - `proxmox-mcp init`: creates a new config, secret file and intent file from a

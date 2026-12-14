@@ -6,8 +6,8 @@ also creates the service user, roles, tokens and ACLs exactly as
 [`docs/PROXMOX_SETUP.md`](../../docs/PROXMOX_SETUP.md) describes, so the live
 run exercises that guide too.
 
-**Status: written against the PVE documentation and the stub tests described
-below. It has never run on a real Proxmox node.** See
+**Status: the script has run on fresh PVE 8.4 and 9.3 installs. `export` has not
+run on a real node, and neither have the changes made after that run.** See
 [Not verified on real PVE](#not-verified-on-real-pve) before you trust it.
 Try `--dry-run` first.
 
@@ -59,7 +59,7 @@ No `jq`, no `curl`, nothing is installed.
 | `--pool` (`PVE_LAB_POOL`) | `mcp-lab` | The pool that holds every lab guest. |
 | `--range LO-HI` (`PVE_LAB_RANGE`) | `9100-9199` | VMID range. At least 15 wide, 100 or above. |
 | `--node` (`PVE_LAB_NODE`) | `hostname -s` | Node the guests live on. |
-| `--storage` (`PVE_LAB_STORAGE`) | `local-lvm` | Storage for disks and root filesystems. Must allow snapshots (LVM-thin, ZFS, Ceph; or use `--disk-format qcow2` on a directory storage for the VMs). |
+| `--storage` (`PVE_LAB_STORAGE`) | `local-lvm` | Storage for disks and root filesystems. Must allow snapshots: LVM-thin, ZFS, btrfs or Ceph RBD. On a file storage (`dir`, NFS, CIFS) containers cannot be snapshotted, so only `--no-lxc --disk-format qcow2` is accepted; thick LVM and iSCSI are refused. `setup` checks this before it makes anything. `local-lvm` does not exist on Proxmox VE installed on Debian: pass `--storage`. |
 | `--disk-format` (`PVE_LAB_DISK_FORMAT`) | unset | `raw`, `qcow2` or `vmdk`, appended to the VM disks. |
 | `--template-storage` | `local` | Where the Alpine LXC template lives. |
 | `--template VOLID` | newest Alpine for this host found | Use this template volume. Refused if its name ends in another architecture than the host's (`dpkg --print-architecture`) or has no architecture suffix. |
@@ -216,8 +216,10 @@ tagged. Run it with `uv run pytest tests/scripts`. The stubs encode what we
 
 ## Not verified on real PVE
 
-Nothing here has run on a real Proxmox node. Check these on the first live
-run (T-135) and report differences:
+The first runs, on fresh PVE 8.4 and 9.3 installs, found the storage problem
+above and a dry run that claimed the lab was ready; both are fixed, and the
+fixes have not run on a node. What has not been confirmed item by item, to check
+on a live run (T-135) and report differences:
 
 1. **Command-line syntax**: `qm create`/`pct create` options (`--tags`,
    `--pool`, `--scsi0 STORAGE:1`, `--rootfs STORAGE:1`, omitting `--net0`
@@ -243,8 +245,8 @@ run (T-135) and report differences:
    RAM-state snapshot starts on rollback: that is T-135's question, the lab
    only provides the guest.
 7. **Graceful shutdown** of the containers and of any `--iso` guest (above).
-8. **A storage that cannot snapshot** (plain directory storage with raw disks)
-   fails at the first `qm snapshot`; use `--storage` or `--disk-format qcow2`.
+8. **The storage types** (`type` in `pvesh get /storage`): a type the script
+   does not know gets a warning, and `setup` may then stop half-way.
 9. **`export` and the intent files** (T-199): the `expire` field of `pveum user
    token list` (read for a kept token's expiry), `/etc/pve/pve-root-ca.pem` and
    its mode, `SSH_TTY` under `ssh` and `ssh -T`, the printed pipeline with a

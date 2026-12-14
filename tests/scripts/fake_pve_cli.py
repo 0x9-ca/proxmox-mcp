@@ -182,7 +182,13 @@ def pvesh(args: list[str]) -> None:
             ]
         )
     elif path == "/storage":
-        out([{"storage": s, "content": c} for s, c in state["storages"].items()])
+        types = {"local-lvm": "lvmthin", "local": "dir", **state.get("storage_types", {})}
+        out(
+            [
+                {"storage": s, "content": c, "type": types.get(s, "")}
+                for s, c in state["storages"].items()
+            ]
+        )
     elif path == "/pools":
         out([{"poolid": p, "comment": c} for p, c in state["pools"].items()])
     elif path.startswith("/nodes/") and path.endswith("/snapshot"):

@@ -377,19 +377,42 @@ preflight() {
     fi
 }
 
+# The lab takes snapshots, so refuse before anything is made on a storage that
+# cannot (it would otherwise stop half-way, at the first snapshot).
+check_snapshots() {
+    local type=$1 hint="pass --storage ID with an LVM-thin, ZFS, btrfs or Ceph RBD storage"
+    case $type in
+    lvmthin | zfspool | rbd | btrfs) ;;
+    dir | nfs | cifs | glusterfs | cephfs)
+        ((NO_LXC)) ||
+            die "storage ${STORAGE} is of type ${type}, which cannot snapshot containers: ${hint} (or use --no-lxc --disk-format qcow2)"
+        [[ $DISK_FORMAT == qcow2 ]] ||
+            die "storage ${STORAGE} is of type ${type}, where only qcow2 disks can be snapshotted: add --disk-format qcow2, or ${hint}"
+        ;;
+    lvm | iscsi | iscsidirect)
+        die "storage ${STORAGE} is of type ${type}, which cannot take the lab's snapshots: ${hint}"
+        ;;
+    *) warn "cannot tell whether storage ${STORAGE} (type ${type:-unknown}) can take snapshots; setup may stop half-way" ;;
+    esac
+}
+
 check_storage() {
-    local out rows line found=0
+    local out rows line content type found=0 found_type="" names=""
     out=$(pvesh get /storage --output-format json) || die "cannot list storages"
-    rows=$(printf '%s' "$out" | json_rows storage content)
-    while IFS='|' read -r line content; do
+    rows=$(printf '%s' "$out" | json_rows storage content type)
+    while IFS='|' read -r line content type; do
+        names+="${names:+, }${line}"
         if [[ $line == "$STORAGE" ]]; then
             found=1
-            [[ ",${content}," == *,images,* ]] || die "storage ${STORAGE} does not hold VM disks (content: ${content})"
+            found_type=$type
+            [[ ",${content}," == *,images,* ]] || die "storage ${STORAGE} does not hold VM disks (content: ${content}); pass --storage ID"
             [[ ",${content}," == *,rootdir,* ]] || ((NO_LXC)) ||
-                die "storage ${STORAGE} does not hold container volumes; pick another or use --no-lxc"
+                die "storage ${STORAGE} does not hold container volumes; pass --storage ID or use --no-lxc"
         fi
     done <<<"$rows"
-    ((found)) || die "storage ${STORAGE} not found"
+    ((found)) ||
+        die "storage ${STORAGE} not found; pass --storage ID (or set PVE_LAB_STORAGE). The default local-lvm does not exist on Proxmox VE installed on Debian. Storages here: ${names:-none}"
+    check_snapshots "$found_type"
 }
 
 # ------------------------------------------------------------ guest inventory
@@ -1186,7 +1209,12 @@ cmd_setup() {
     setup_tokens
     setup_acls
     if verify_all; then
-        print_summary
+        if ((DRY_RUN)); then
+            log ""
+            log "Dry run: nothing was changed and no lab was made. Run setup without --dry-run to make it."
+        else
+            print_summary
+        fi
     else
         die "a token has permissions other than the documented ones (see FAIL lines); the lab is left in place, run teardown to remove it"
     fi
