@@ -102,17 +102,6 @@ COMMANDS = [["doctor"], ["init"], ["token", "import"], ["print-client-config"]]
 
 
 @pytest.mark.usefixtures("unconfigured", "core_calls")
-@pytest.mark.parametrize("command", [["init"]], ids=" ".join)
-def test_command_says_it_is_not_implemented(
-    capfd: pytest.CaptureFixture[str], command: list[str]
-) -> None:
-    assert main(command) == ExitCode.USAGE
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert f"'proxmox-mcp {' '.join(command)}' is not implemented yet" in err
-
-
-@pytest.mark.usefixtures("unconfigured", "core_calls")
 @pytest.mark.parametrize("command", [*COMMANDS, ["token"]], ids=" ".join)
 def test_command_help_goes_to_stderr(capfd: pytest.CaptureFixture[str], command: list[str]) -> None:
     assert main([*command, "--help"]) == ExitCode.OK
@@ -198,7 +187,7 @@ def test_command_stops_if_core_dumps_cannot_be_disabled(
     assert main(["doctor"]) == ExitCode.INTERNAL
     err = capfd.readouterr().err
     assert "core dumps" in err
-    assert "not implemented" not in err
+    assert "not configured" not in err  # the command did not run
 
 
 def test_doctor_warn_exit_code() -> None:

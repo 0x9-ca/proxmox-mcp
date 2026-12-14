@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-49 (T-130; M6 added at T-164, M6.1 at T-192 to T-197)
+# SR traceability: SR-01 to SR-49 (T-130; M6 added at T-164, M6.1 at T-192 to T-198)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -43,10 +43,14 @@ T197-4 and T197-5 (Info) are open for T-198, T197-6 is accepted.
 **M6.1 (T-194).** `doctor --online` exists and SR-47 is `covered`. The mutation lines marked
 `(T-194)` are the developer's; Security re-ran a sample (`reviews/T-194.md`).
 
+**M6.1 (T-198).** `init` exists, so SR-43, SR-44, SR-45 and SR-48 are `covered`; T197-4, T197-5
+and T195-1 are closed. The lines marked `(T-198)` in SR-44 to SR-46, SR-48 and SR-49 are the
+developer's and await Security review.
+
 ## 1. Summary
 
-49 SRs are mapped (SR-01 to SR-49): 37 `covered`, 7 `partial` (SR-03, SR-35, SR-43, SR-44,
-SR-45, SR-46, SR-48), 1 `docs-only`
+49 SRs are mapped (SR-01 to SR-49): 41 `covered`, 3 `partial` (SR-03, SR-35, SR-46),
+1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
 
@@ -109,12 +113,12 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-40 | CI and release hardening (SHOULD) | ci-only | adequate | repository settings, zizmor run (T-133, T-136) |
 | SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
-| SR-43 | Operator CLI is separate from the server | partial | strong (skeleton) | commands: T-193 to T-198 |
-| SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser, intake, `token import`) | `init`: T-198 |
-| SR-45 | Secret files written atomically, owner-only, never loosened | partial | strong (library, `token import`) | `init`: T-198 |
+| SR-43 | Operator CLI is separate from the server | covered | strong |  |
+| SR-44 | No secret on argv, in the environment or in an error | covered | strong |  |
+| SR-45 | Secret files written atomically, owner-only, never loosened | covered | strong |  |
 | SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor, `token import`) | other commands; sweep: T-201 |
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
-| SR-48 | `init` is conservative and cannot be tricked into widening or injecting | partial | strong (emitter) | questions and confirmations: T-198 |
+| SR-48 | `init` is conservative and cannot be tricked into widening or injecting | covered | strong |  |
 | SR-49 | Client configuration output carries paths only | covered | strong |  |
 
 ## 2. Findings
@@ -524,18 +528,18 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 
-- Status: partial
+- Status: covered
 - Code: `src/proxmox_mcp/__main__.py::CLI_COMMANDS`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/emit.py::emit`, `src/proxmox_mcp/server.py::server_path_entered`, `scripts/grep_gates.sh::cli/emit.py`
 - Tests: `tests/unit/test_cli_dev.py::test_server_never_imports_the_cli`, `tests/unit/test_cli_dev.py::test_the_import_check_sees_the_cli`, `tests/unit/test_cli_dev.py::test_no_tool_mentions_the_commands`, `tests/unit/test_cli_dev.py::test_emit_refuses_after_server_start_up`, `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`
 - Mutation (T-192, re-run by Security): `cli` imported at the top of `__main__` or inside `startup`; server path not marked, or marked late; `emit` guard off; `emit.py` exception removed or widened to the other patterns: all killed. Dispatch on a command word in any position: **SURVIVED** (T192-2).
 - Code: (T-193) `scripts/grep_gates.sh::SR-43`
 - Tests: (T-193) `tests/unit/test_cli_dev.py::test_a_command_word_after_the_first_argument_is_the_servers`, `tests/unit/test_grep_gates_dev.py::test_the_server_may_not_import_the_command_line`, `tests/unit/test_grep_gates_dev.py::test_allowed_command_line_imports`, `tests/unit/test_cli_doctor_dev.py::test_emit_stays_closed_after_a_server_start`, `tests/unit/test_cli_doctor_dev.py::test_startup_marks_the_server_path_but_the_helpers_do_not`
 - Mutation (T-193): dispatch on a command word anywhere (T192-2, now killed); each gate alternative for the stdout forms and for importing `proxmox_mcp.cli` removed: all killed (T192-1 fixed).
-- Proof: strong for what exists. No dependency was added and no golden changed. Partial until the remaining commands are written (T-195 to T-198).
+- Proof: strong. No dependency was added and no golden changed. All four commands exist (T-198).
 
 ### SR-44 No secret on argv, in the environment or in an error
 
-- Status: partial
+- Status: covered
 - Code: `src/proxmox_mcp/server.py::StderrArgumentParser`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/intake.py::prompt_secret`, `src/proxmox_mcp/cli/intake.py::read_stdin`, `src/proxmox_mcp/cli/intake.py::secret_from_input`
 - Tests: `tests/unit/test_cli_dev.py::test_bad_arguments_are_refused_without_showing_them`, `tests/unit/test_cli_dev.py::test_command_removes_the_secret_variable_without_showing_it`, `tests/unit/test_cli_dev.py::test_command_disables_core_dumps_before_parsing`, `tests/unit/test_cli_intake_dev.py::test_prompt_reads_the_secret_with_echo_off`, `tests/unit/test_cli_intake_dev.py::test_echo_that_cannot_be_cleared_aborts_before_any_read`, `tests/unit/test_cli_intake_dev.py::test_a_real_controlling_terminal`, `tests/unit/test_cli_intake_dev.py::test_a_process_without_a_controlling_terminal_is_refused`, `tests/unit/test_cli_intake_dev.py::test_stdin_over_the_limit_is_refused`, `tests/unit/test_cli_intake_dev.py::test_a_terminal_on_stdin_is_refused_unread`, `tests/unit/test_cli_intake_dev.py::test_secret_rule_is_the_servers_secret_file_rule`, `tests/unit/test_cli_intake_dev.py::test_rejection_holds_no_input`
 - Mutation (T-192, re-run by Security): abbreviations allowed; argparse's message printed; sub-parsers built from plain `argparse`; secret variable read and left, or echoed in the notice; core-dump limit not set: all killed.
@@ -545,15 +549,17 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
   kept; second entry not compared; shape check off; stdin terminal accepted; stdin limit or empty
   check off: all killed.
 - Proof: strong for the parser, the variable, `RLIMIT_CORE` (E-1 closed) and the intake functions.
-  Partial until `init` uses them (T-198).
 - Code: (T-197) `src/proxmox_mcp/cli/token_import.py::run`, `src/proxmox_mcp/cli/token_import.py::add_arguments`
 - Tests: (T-197) `tests/unit/test_cli_token_import_dev.py::test_stdin_writes_the_three_files`, `tests/unit/test_cli_token_import_dev.py::test_the_prompt_is_the_default_source`, `tests/unit/test_cli_token_import_dev.py::test_bad_arguments_are_refused_before_any_secret_is_read`, `tests/unit/test_cli_token_import_dev.py::test_bad_pveum_json_writes_nothing_and_echoes_nothing`, `tests/unit/test_cli_signals_dev.py::test_a_signal_at_the_prompt_restores_the_echo`
 - Mutation (T-197): default source changed; early argument checks removed; input shown through a
   chained JSON error; SIGTERM and SIGHUP handlers removed: all killed.
+- Code: (T-198) `src/proxmox_mcp/cli/init.py::run`, `src/proxmox_mcp/cli/init.py::add_arguments`
+- Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_a_secret_among_the_options_is_not_stored`, `tests/unit/test_cli_init_dev.py::test_a_bad_secret_writes_nothing`
+- Mutation (T-198): containment checks removed: killed.
 
 ### SR-45 Secret files are written atomically, owner-only, and never loosened
 
-- Status: partial
+- Status: covered
 - Code: `src/proxmox_mcp/cli/files.py::open_secret_dir`, `src/proxmox_mcp/cli/files.py::SecretDir.write`, `src/proxmox_mcp/cli/files.py::SecretDir.check_target`, `src/proxmox_mcp/cli/files.py::_check_leaf`
 - Tests: `tests/unit/test_cli_files_dev.py::test_modes_are_exact_whatever_the_umask`, `tests/unit/test_cli_files_dev.py::test_mode_is_0600_on_the_descriptor_before_the_first_byte`, `tests/unit/test_cli_files_dev.py::test_an_existing_directory_that_is_not_0700_is_refused_and_left_alone`, `tests/unit/test_cli_files_dev.py::test_a_symlink_anywhere_in_the_path_is_refused`, `tests/unit/test_cli_files_dev.py::test_world_writable_ancestors_need_the_sticky_bit`, `tests/unit/test_cli_files_dev.py::test_a_directory_of_another_user_is_refused`, `tests/unit/test_cli_files_dev.py::test_the_home_directory_itself_is_refused`, `tests/unit/test_cli_files_dev.py::test_an_existing_file_is_not_overwritten_without_replace`, `tests/unit/test_cli_files_dev.py::test_a_file_that_appears_meanwhile_is_not_overwritten`, `tests/unit/test_cli_files_dev.py::test_replace_only_replaces_a_regular_file_of_ours`, `tests/unit/test_cli_files_dev.py::test_a_failure_at_any_step_leaves_old_or_new_and_no_temp`
 - Mutation (T-196): file or new directory not chmodded; umask not set for mkdir; loose directory
@@ -563,7 +569,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Proof: strong for the library. Without `replace` the file is named with `link`, not `rename`,
   so that nothing is overwritten. SIGKILL or a power cut can leave the 0600 temp file in the 0700
   directory; the next write of the same file removes it (T-197).
-- Code: (T-197) `src/proxmox_mcp/cli/files.py::_remove_leftovers`, `src/proxmox_mcp/cli/files.py::chmod_would_harm`, `src/proxmox_mcp/cli/files.py::make_default_parent`, `src/proxmox_mcp/cli/__init__.py::_signals_interrupt`, `src/proxmox_mcp/cli/token_import.py::_write`
+- Code: (T-197) `src/proxmox_mcp/cli/files.py::_remove_leftovers`, `src/proxmox_mcp/cli/files.py::chmod_would_harm`, `src/proxmox_mcp/cli/files.py::make_default_parent`, `src/proxmox_mcp/cli/__init__.py::_signals_interrupt`, `src/proxmox_mcp/cli/token_import.py::write_files`
 - Tests: (T-197) `tests/unit/test_cli_signals_dev.py::test_replace_after_a_kill_between_link_and_unlink_leaves_no_old_secret`, `tests/unit/test_cli_signals_dev.py::test_a_signal_during_a_write_exits_130_and_leaves_no_file`, `tests/unit/test_cli_signals_dev.py::test_an_existing_temporary_name_is_never_written_through`, `tests/unit/test_cli_files_dev.py::test_no_chmod_advice_for_a_shared_directory`, `tests/unit/test_cli_token_import_dev.py::test_one_file_in_the_way_stops_all_of_them`, `tests/unit/test_cli_token_import_dev.py::test_a_failure_part_way_says_which_files_are_there`, `tests/unit/test_cli_token_import_dev.py::test_a_config_parent_that_is_not_a_directory_is_refused`
 - Mutation (T-197): leftover sweep removed or widened; `O_EXCL` dropped; signal handlers removed;
   chmod advised for a shared directory; targets not all checked first; secret written second;
@@ -577,16 +583,26 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
 - Mutation (T197-3): only `info` accepted; note never said, or only after a refusal; note after a
   stored secret, for the prompt or for a terminal: all killed.
+- Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_an_existing_file_stops_init_before_any_question_or_secret`, `tests/unit/test_cli_init_dev.py::test_a_file_that_appears_later_is_not_overwritten`, `tests/unit/test_cli_init_dev.py::test_a_failure_part_way_says_what_is_there`
+- Mutation (T-198): existence check removed, following symlinks or config only; secret, intent or
+  config written with replace: all killed.
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 
-- Status: partial
+- Status: covered
 - Code: `src/proxmox_mcp/cli/tomlemit.py::render_toml`, `src/proxmox_mcp/cli/tomlemit.py::render_config`, `src/proxmox_mcp/cli/tomlemit.py::CONFIG_KEYS`, `src/proxmox_mcp/cli/intent_writer.py::render_intent`
 - Tests: `tests/unit/test_cli_emitter_dev.py::test_a_string_reads_back_as_itself_and_nothing_else`, `tests/unit/test_cli_emitter_dev.py::test_control_characters_are_refused`, `tests/unit/test_cli_emitter_dev.py::test_the_round_trip_check_stops_a_broken_escape`, `tests/unit/test_cli_emitter_dev.py::test_settings_a_command_never_writes`, `tests/unit/test_cli_emitter_dev.py::test_what_the_server_would_refuse_is_not_rendered`, `tests/unit/test_cli_emitter_dev.py::test_an_invalid_intent_is_refused_by_key`
 - Mutation (T-196): non-printables written; quote or backslash not escaped; round trip dropped or
   blind to types, length or keys; any setting writable; `Settings` not applied: all killed.
-- Proof: strong for the emitter. The `init` questions, the `/dev/tty` confirmations, the width rule
-  and the non-interactive mode are T-198.
+- Code: (T-198) `src/proxmox_mcp/cli/init.py::_gather`, `src/proxmox_mcp/cli/init.py::_phrases`, `src/proxmox_mcp/cli/init.py::_width`, `src/proxmox_mcp/cli/init.py::_unattended`, `src/proxmox_mcp/cli/ask.py::controlling_terminal`, `src/proxmox_mcp/cli/ask.py::Terminal.ask`
+- Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_the_defaults_give_a_read_tier_config`, `tests/unit/test_cli_init_dev.py::test_a_higher_tier_without_an_allowlist_is_refused`, `tests/unit/test_cli_init_dev.py::test_only_the_exact_phrase_confirms_a_tier`, `tests/unit/test_cli_init_dev.py::test_more_than_1000_vmids_need_their_number_typed`, `tests/unit/test_cli_init_dev.py::test_a_pasted_phrase_is_not_a_confirmation`, `tests/unit/test_cli_init_dev.py::test_a_terminal_on_stdin_is_not_the_controlling_terminal`, `tests/unit/test_cli_init_dev.py::test_a_process_without_a_controlling_terminal_takes_no_phrase_from_stdin`, `tests/unit/test_cli_init_dev.py::test_non_interactive_refuses_before_the_secret_is_read`, `tests/unit/test_cli_init_dev.py::test_hostile_option_values_write_nothing`, `tests/unit/test_cli_init_dev.py::test_the_config_goes_through_the_round_trip_check`, `tests/unit/test_cli_init_dev.py::test_no_option_weakens_the_server_or_overwrites`
+- Mutation (T-198): allowlist rule off; phrase off, compared loosely or only the first asked; width
+  off by one, overlaps counted twice or widest range only; no input flush; end of input taken as
+  empty; stdin used as the terminal; unattended tier, width or prompt allowed; empty option taken as
+  no limit; default tier raised; round trip dropped: all killed.
+- Proof: strong. The width is the number of different IDs in `allowed_vmids`, which is stricter than
+  one range of more than 1000; a VMID below 100 is refused by the server's rules, so no phrase allows
+  it. Residual: a same-user program can make its own pseudo-terminal or edit the file (T-CLI-1).
 
 ### SR-46 No command prints a secret or a derived value beyond 32 bits
 
@@ -619,4 +635,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/cli/client_config.py::render`, `src/proxmox_mcp/cli/client_config.py::run`, `src/proxmox_mcp/auth.py::check_secret_file`
 - Tests: `tests/unit/test_cli_client_config_dev.py::test_output_is_pinned`, `tests/unit/test_cli_client_config_dev.py::test_no_secret_from_any_source`, `tests/unit/test_cli_client_config_dev.py::test_the_secret_file_is_never_opened`, `tests/unit/test_cli_client_config_dev.py::test_nothing_is_written`, `tests/unit/test_cli_client_config_dev.py::test_a_config_the_server_would_refuse_prints_nothing`
 - Mutation (T-195): `autoApprove` or `enabled` added; config text or secret path printed; secret file read; a client file written; relative or control-character path accepted; secret-file rules skipped: all killed.
+- Tests: (T-198) `tests/unit/test_cli_client_config_dev.py::test_a_secret_typed_as_the_server_name_is_not_printed`, `tests/unit/test_cli_client_config_dev.py::test_a_bad_server_name_is_refused`
+- Mutation (T-198, T195-1): secret form not refused, matched case-sensitively or only as the whole
+  name; leading `-` or `_` accepted: all killed.
 - Proof: strong. Client formats: see the module docstring; `claude-desktop` and `json` are unverified.

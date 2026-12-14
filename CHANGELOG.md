@@ -30,12 +30,15 @@ run against one.
   atomically in a 0600 file in a 0700 directory, with an intent file and, with
   `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
   the `doctor` command. `--replace` rotates a secret; a config is never
-  rewritten.
+  rewritten. It warns about a token without an expiry.
+- `proxmox-mcp init`: creates a new config, secret file and intent file from a
+  few questions. Tier `read` by default; a higher tier needs an allowlist and a
+  phrase typed at the terminal, as does a VMID list of more than 1000 IDs.
+  `--non-interactive` is limited to `read`. It never overwrites a file and
+  cannot write a setting that weakens the server.
 - `proxmox-mcp print-client-config`: prints the MCP client entry for one config
   file (Claude Code, Kiro, OpenCode, Claude Desktop, generic JSON). It holds
   paths only, writes no file and does not read the secret.
-- The command name `init` is reserved. It is not implemented yet: it says so and
-  exits with status 2.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on

@@ -50,8 +50,11 @@ DESCRIPTION: Final = (
     "and the secret file is not read."
 )
 _COMMAND: Final = "proxmox-mcp"
-_NAME_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
-"""Claude Code accepts no other characters in a server name."""
+_NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", re.ASCII)
+"""Claude Code accepts no other characters in a server name; a leading ``-`` reads as an option."""
+_SECRET_FORM_RE: Final = re.compile(r"[0-9a-f-]{36}", re.ASCII | re.IGNORECASE)
+"""The form of a Proxmox token secret. This command never reads the secret, so it
+cannot compare: a name that holds this form is refused (SR-46, review T-195)."""
 _SUBSTITUTIONS: Final = ("${", "{env:", "{file:")
 """Sequences that some clients replace inside their config values."""
 
@@ -126,7 +129,13 @@ def run(args: argparse.Namespace, say: Callable[[str], None]) -> int:
     """Run ``print-client-config``; *say* writes one line to stderr. Returns an `ExitCode`."""
     path: str = args.config
     if args.name is not None and not _NAME_RE.fullmatch(args.name):
-        say("--name is 1-64 ASCII letters, digits, '_' or '-'")
+        say("--name is 1-64 ASCII letters, digits, '_' or '-', starting with a letter or digit")
+        return ExitCode.USAGE
+    if args.name is not None and _SECRET_FORM_RE.search(args.name):
+        say(
+            "--name has the form of a token secret and would be printed; if it is one, it "
+            "has been on the command line: treat it as exposed and regenerate it"
+        )
         return ExitCode.USAGE
     command: str | None = args.server_command
     refusal = _path_refusal("--config", path)

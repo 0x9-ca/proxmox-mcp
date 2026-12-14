@@ -482,6 +482,19 @@ the node's certificate comes from the cluster CA, add `ca_bundle` to the config
 ([section 9](#9-tls-trust-the-cluster-ca)). Higher tiers need `tier` and the
 allowlists added by hand.
 
+#### With `init`
+
+[`proxmox-mcp init`](CONFIGURATION.md#init) stores the secret the same way and
+also asks for the tier, the allowlists and the CA file, so that there is nothing
+to edit:
+
+```sh
+proxmox-mcp init --name lifecycle
+```
+
+It also takes the piped form above (`--from pveum-json`); you answer its
+questions on the terminal.
+
 #### By hand
 
 Paste the secret, press Enter, then Ctrl-D:
