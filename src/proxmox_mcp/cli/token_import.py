@@ -34,7 +34,7 @@ import json
 import os
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -59,7 +59,18 @@ from proxmox_mcp.cli.tomlemit import render_config, render_toml
 from proxmox_mcp.errors import ProxmoxMCPError, TokenRefused
 from proxmox_mcp.server import ExitCode
 
-__all__ = ["DESCRIPTION", "add_arguments", "run"]
+__all__ = [
+    "CONSUMED",
+    "DESCRIPTION",
+    "SOURCES",
+    "Files",
+    "Received",
+    "add_arguments",
+    "receive",
+    "require_openly_storable",
+    "run",
+    "write_files",
+]
 
 DESCRIPTION: Final = (
     "Store an API token secret that Proxmox has issued. The secret is read from a hidden "
@@ -72,10 +83,21 @@ _NOT_PVEUM: Final = (
     "input rejected: not the JSON that 'pveum user token add' or "
     "'pveum user token modify --regenerate 1' prints with --output-format json"
 )
-_CONSUMED: Final = (
+CONSUMED: Final = (
     "the piped input was used up and no secret is confirmed as stored. If Proxmox has just "
     "created or regenerated the token, that secret cannot be read again: regenerate it "
     "(pveum user token modify USERID TOKENID --regenerate 1) and import the new one"
+)
+
+_NO_EXPIRY: Final = (
+    "warning: this token never expires; give it an expiry "
+    "(pveum user token modify USERID TOKENID --expire EPOCH_SECONDS)"
+)
+_IN_THE_OPEN: Final = (
+    "the secret also appears in the name, token ID, URL, directory or another value that "
+    "is shown and stored openly; nothing was written. A value typed as an option has been "
+    "on the command line (shell history, process list): treat the secret as exposed and "
+    "regenerate it (pveum user token modify USERID TOKENID --regenerate 1)"
 )
 
 Say = Callable[[str], None]
@@ -116,7 +138,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 @dataclass(frozen=True)
-class _Received:
+class Received:
     secret: Secret
     token_id: TokenId
     expires: datetime.date | None = None
@@ -190,7 +212,7 @@ def _json_object(raw: bytearray) -> dict[str, object] | None:
     return value if isinstance(value, dict) else None
 
 
-def _from_pveum(raw: bytearray, say: Say, *, allow_nonstandard: bool) -> _Received:
+def _from_pveum(raw: bytearray, say: Say, *, allow_nonstandard: bool) -> Received:
     data = _json_object(raw) or {}
     value, token_id = data.get("value"), data.get("full-tokenid")
     info = data.get("info", data)  # 'token add' nests expire and privsep, 'modify' does not
@@ -208,18 +230,20 @@ def _from_pveum(raw: bytearray, say: Say, *, allow_nonstandard: bool) -> _Receiv
             "warning: this token is not marked as privilege-separated, so it has every "
             "privilege of its user; create it with --privsep 1"
         )
-    return _Received(secret, checked, expires)
+    if expires is None:
+        say(_NO_EXPIRY)
+    return Received(secret, checked, expires)
 
 
-def _receive(args: argparse.Namespace, say: Say) -> _Received:
+def receive(args: argparse.Namespace, say: Say) -> Received:
     allow = args.allow_nonstandard_secret
     if args.source == "prompt":
-        return _Received(prompt_secret(allow_nonstandard=allow), TokenId(args.token_id))
+        return Received(prompt_secret(allow_nonstandard=allow), TokenId(args.token_id))
     raw = read_stdin()
     try:
         if args.source == "pveum-json":
             return _from_pveum(raw, say, allow_nonstandard=allow)
-        return _Received(secret_from_input(raw, allow_nonstandard=allow), TokenId(args.token_id))
+        return Received(secret_from_input(raw, allow_nonstandard=allow), TokenId(args.token_id))
     finally:
         raw[:] = bytes(len(raw))
 
@@ -254,20 +278,27 @@ def _recorded_scope(path: Path, token_id: str, say: Say) -> Intent:
     return Intent()
 
 
+def require_openly_storable(values: Iterable[str]) -> None:
+    """Refuse if a value that will be shown or stored openly holds the secret.
+
+    The redactor knows the secret from `secret_from_input` on, so this needs no
+    second unwrap.
+    """
+    if any(logsetup.redact_text(value) != value for value in values):
+        raise RefusedError(_IN_THE_OPEN)
+
+
 def _plan(
-    args: argparse.Namespace, directory: Path, received: _Received, say: Say
+    args: argparse.Namespace, directory: Path, received: Received, say: Say
 ) -> tuple[str, Files]:
     """The fingerprint and everything to be written, the secret first; nothing is written."""
     token = ApiToken(
         token_id=received.token_id, secret=SecretStr(str(received.secret.view(), "ascii"))
     )
     fingerprint = secret_fingerprint(token)  # also makes the redactor know the secret
-    for value in (args.name, str(directory), args.base_url or "", str(received.token_id)):
-        if logsetup.redact_text(value) != value:
-            raise RefusedError(
-                "the secret also appears in the name, token ID, URL or directory, which are "
-                "shown and stored openly; nothing was written"
-            )
+    require_openly_storable(
+        (args.name, str(directory), args.base_url or "", str(received.token_id))
+    )
     scope = Intent()
     if args.replace:
         path = directory / intent_file_name(args.name)
@@ -290,7 +321,7 @@ def _plan(
     return fingerprint, files
 
 
-def _write(directory: Path, files: Files, say: Say, written: list[Path], *, default: bool) -> None:
+def write_files(directory: Path, files: Files, say: Say, written: list[Path], *, default: bool) -> None:
     """Write *files* and add each path to *written*, also when a later one fails."""
     if default:
         make_default_parent(directory)
@@ -310,7 +341,7 @@ def _write(directory: Path, files: Files, say: Say, written: list[Path], *, defa
 def _report(
     args: argparse.Namespace,
     directory: Path,
-    received: _Received,
+    received: Received,
     fingerprint: str,
     written: list[Path],
 ) -> None:
@@ -344,11 +375,11 @@ def run(args: argparse.Namespace, say: Say) -> int:
             stage = ExitCode.CONFIG
             _require_new_config(directory, args.name)
         stage = ExitCode.SECRET
-        received = _receive(args, say)
+        received = receive(args, say)
         with received.secret:
             fingerprint, files = _plan(args, directory, received, say)
             stage = ExitCode.CONFIG
-            _write(directory, files, say, written, default=args.dir is None)
+            write_files(directory, files, say, written, default=args.dir is None)
     except RefusedError as exc:
         say(str(exc))
         return stage
@@ -357,6 +388,6 @@ def run(args: argparse.Namespace, say: Say) -> int:
         return ExitCode.TOKEN_REFUSED if isinstance(exc, TokenRefused) else stage
     finally:  # an interrupt or an internal error too; the secret file is written first
         if piped and not written:
-            say(_CONSUMED)
+            say(CONSUMED)
     _report(args, directory, received, fingerprint, written)
     return ExitCode.OK

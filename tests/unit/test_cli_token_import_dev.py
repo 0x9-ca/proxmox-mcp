@@ -201,6 +201,7 @@ def test_pveum_info(
     leak_check.check()
     assert f"expires: {expires or 'never'}" in leak_check.stdout
     assert ("not marked as privilege-separated" in leak_check.stderr) is warned
+    assert ("this token never expires" in leak_check.stderr) is (expires is None)  # T197-4
 
 
 BAD_JSON: dict[str, str] = {
@@ -454,6 +455,8 @@ def test_a_secret_that_is_also_an_argument_is_not_stored_in_the_open(
     assert not directory.exists()
     leak_check.check()
     assert "also appears in" in leak_check.stderr
+    assert "command line" in leak_check.stderr  # T197-5
+    assert "treat the secret as exposed and regenerate it" in leak_check.stderr
 
 
 # ---------------------------------------------------------------- existing files
