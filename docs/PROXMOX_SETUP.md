@@ -575,22 +575,38 @@ mode `0600`.
 
 ### Rotate
 
-Option A: regenerate in place. The old secret stops working immediately,
-so the server fails until you update the file and restart it:
+Option A: same token ID, new secret. This works on PVE 8 and 9. Remove the
+token and add it again:
 
 ```sh
-pveum user token modify mcp@pve read --regenerate 1 --expire "$(date -d '+90 days' +%s)"
+pveum user token remove mcp@pve read
+pveum user token add mcp@pve read --privsep 1 --expire "$(date -d '+90 days' +%s)" --comment "proxmox-mcp read tier"
 ```
+
+**Removing a token drops its ACLs**, so set the token's ACLs again (the
+`--tokens` lines of [section 6](#6-set-the-acls) for this token, including
+`MCPPoolAudit` if you use `allowed_pools`), then check them
+([section 7](#7-verify-effective-permissions)). This rests on the
+`pve-access-control` source, which ignores ACL entries of a token that does not
+exist; the Proxmox manual does not say it and it has not been tried on a node.
+Setting the ACLs again is harmless if they are still there. The old secret stops
+working at the `remove`, so the server fails until you have stored the new one,
+set the ACLs and restarted it.
 
 The new secret is shown once, as on creation. Store it with the same
 `proxmox-mcp token import` command as before, adding `--replace` and leaving
-out `--base-url` (the command does not rewrite a config file). Or regenerate
-and store in one step, so that the secret is never on a screen:
+out `--base-url` (the command does not rewrite a config file). Or remove, add
+and store in one step, so that the secret is never on a screen, and then set the
+ACLs:
 
 ```sh
-ssh -T root@pve.example.com 'pveum user token modify mcp@pve read --regenerate 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
+ssh -T root@pve.example.com 'pveum user token remove mcp@pve read >/dev/null && pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --comment "proxmox-mcp read tier" --output-format json' \
   | proxmox-mcp token import --name read --from pveum-json --replace
 ```
+
+On PVE 9 only, `pveum user token modify mcp@pve read --regenerate 1` replaces
+the secret and keeps the token and its ACLs (PVE 8 refuses the option). Its
+`--output-format json` output can be piped into the same import.
 
 Option B: no gap. Create a new token (e.g. `read-2027q1`) with the same
 ACLs as in [section 6](#6-set-the-acls), switch the server's `token_id` and

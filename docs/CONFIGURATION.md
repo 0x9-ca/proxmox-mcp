@@ -230,7 +230,7 @@ Proxmox. No option takes the secret itself.
 | `--name NAME` | Names the files: 1-64 ASCII letters, digits, `.`, `_`, `-`, starting with a letter or digit. |
 | `--from prompt` | Default. A hidden prompt on the terminal, asked twice. |
 | `--from stdin` | The secret alone, piped in (one trailing newline is ignored). |
-| `--from pveum-json` | The piped output of `pveum user token add ...` or `pveum user token modify ... --regenerate 1`, with `--output-format json`. The token ID and expiry come from it. |
+| `--from pveum-json` | The piped output of `pveum user token add ...` (or, on PVE 9 only, `pveum user token modify ... --regenerate 1`), with `--output-format json`. The token ID and expiry come from it. |
 | `--from bundle` | The piped output of `pve-lab.sh export`: the secret with its token ID, expiry, tier, allowlists and the cluster CA ([the bundle](#the-bundle)). |
 | `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json` and `bundle`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
@@ -276,7 +276,8 @@ stay behind, and the next write of that file removes it.
 
 With a pipe, the secret is consumed even if the command then refuses (for
 example because a file exists). The command then says so: if Proxmox has just
-created or regenerated the token, regenerate it and import the new secret.
+issued the secret, make a new one and import it
+([rotation](PROXMOX_SETUP.md#rotate)).
 
 | Status | Meaning |
 |---|---|
@@ -390,7 +391,7 @@ terminal for itself, or edit the file directly (see
 
 With a `pveum` pipe, `init` reads the whole pipe before the first question (so
 an `ssh` password prompt is finished), and a refusal after that loses the
-secret: regenerate the token. Without an expiry in the JSON, `init` and `token
+secret: make a new one ([rotation](PROXMOX_SETUP.md#rotate)). Without an expiry in the JSON, `init` and `token
 import` warn.
 
 | Status | Meaning |

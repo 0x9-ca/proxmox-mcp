@@ -134,7 +134,8 @@ def run(args: argparse.Namespace, say: Callable[[str], None]) -> int:
     if args.name is not None and _SECRET_FORM_RE.search(args.name):
         say(
             "--name has the form of a token secret and would be printed; if it is one, it "
-            "has been on the command line: treat it as exposed and regenerate it"
+            "has been on the command line: treat it as exposed and replace it "
+            "(PROXMOX_SETUP.md section 11)"
         )
         return ExitCode.USAGE
     command: str | None = args.server_command

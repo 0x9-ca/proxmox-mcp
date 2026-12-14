@@ -595,7 +595,10 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T197-2) `tests/unit/test_cli_token_import_dev.py::test_replace_keeps_the_recorded_tier_and_allowlists`, `tests/unit/test_cli_token_import_dev.py::test_doctor_still_sees_a_widened_config_after_a_rotation`, `tests/unit/test_cli_token_import_dev.py::test_replace_says_what_it_cannot_keep`, `tests/unit/test_cli_token_import_dev.py::test_an_intent_file_is_not_read_without_replace`
 - Mutation (T197-2): nothing or no VMIDs carried; another token's scope carried; missing warning;
   intent read without `--replace`: all killed.
-- Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
+- Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_the_docs_offer_regenerate_for_pve_9_only`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
+- Note (T221-1): the recovery text works on PVE 8 (remove, add, ACLs again) and names
+  `--regenerate` for PVE 9 only; `test_the_docs_offer_regenerate_for_pve_9_only` checks the guides.
+- Mutation (T221-1): the old messages and the old guides restored: killed.
 - Mutation (T197-3): only `info` accepted; note never said, or only after a refusal; note after a
   stored secret, for the prompt or for a terminal: all killed.
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_an_existing_file_stops_init_before_any_question_or_secret`, `tests/unit/test_cli_init_dev.py::test_a_file_that_appears_later_is_not_overwritten`, `tests/unit/test_cli_init_dev.py::test_a_failure_part_way_says_what_is_there`

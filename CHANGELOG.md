@@ -26,7 +26,8 @@ run against one.
   sends only `GET /version`, `/access/permissions` and
   `/cluster/resources?type=vm`.
 - `proxmox-mcp token import`: stores a token secret from a hidden prompt, a
-  pipe or the JSON of `pveum user token add` or `token modify --regenerate`,
+  pipe or the JSON of `pveum user token add` (or, on PVE 9, `token modify
+  --regenerate`),
   atomically in a 0600 file in a 0700 directory, with an intent file and, with
   `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
   the `doctor` command. `--replace` rotates a secret; a config is never
@@ -59,6 +60,10 @@ run against one.
 - A command line that can't be parsed no longer repeats the arguments on
   stderr, so a secret typed as an option doesn't reach the MCP client's log.
   Abbreviated options (`--conf`, `--log-lev`) are now refused.
+- The rotation docs and the `token import` and `init` recovery messages told
+  you to run `pveum user token modify --regenerate`, which PVE 8 does not have.
+  They now say to remove the token, add it again and set its ACLs again, and
+  name `--regenerate` for PVE 9 only.
 
 ### Notes
 - The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`
