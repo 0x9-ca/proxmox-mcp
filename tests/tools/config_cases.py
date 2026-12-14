@@ -51,7 +51,7 @@ class Case:
     vmid: int
     noun: str
     bounds: Mapping[str, tuple[int, int]]
-    """Integer parameter -> the smallest and largest value the tool accepts (internal project plan)."""
+    """Integer parameter -> the smallest and largest value the tool accepts."""
     foreign: tuple[str, ...]
     """Settings of the other guest type."""
 

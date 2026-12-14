@@ -167,7 +167,7 @@ TOOL_MODULES: Final = (
     "qemu_config",
     "lxc_config",
 )
-"""The fixed v1 tool modules (the internal v1 project plan, section 4). Several are empty stubs until their task."""
+"""The fixed v1 tool modules. Several are empty stubs until their task."""
 
 REGISTRY: Final[ToolRegistry] = _POLICY_REGISTRY
 """The production registry, populated by importing this package; pass it to ``register_enabled``."""
