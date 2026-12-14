@@ -432,10 +432,9 @@ def test_a_directory_full_of_metacharacters_is_written_as_it_is(
     assert all(c["severity"] != "fail" for c in json.loads(sinks.out)["checks"])
 
 
-# ---------------------------------------------------------------- known defects
+# ---------------------------------------------------------------- T201-1
 
 
-@pytest.mark.xfail(strict=True, reason="T201-1: D-07 is redacted before the secret is known")
 @pytest.mark.parametrize("mode", [[], ["--json"]], ids=["human", "json"])
 def test_doctor_hides_a_secret_that_was_put_into_the_token_name(
     mode: list[str], tmp_path: Path, sinks: Sinks
@@ -454,3 +453,40 @@ def test_doctor_hides_a_secret_that_was_put_into_the_token_name(
         main(["doctor", "--config", str(config), *mode])
     out = sinks._capfd.readouterr().out
     assert secret not in out
+
+
+@pytest.mark.parametrize("mode", [[], ["--json"]], ids=["human", "json"])
+@pytest.mark.parametrize(
+    ("secret", "file_mode", "env"),
+    [
+        ("Abcd0123-not-a-uuid-secret", 0o600, False),  # loaded: only the redactor knows it
+        ("abcdef01-2345-4789-abcd-ef0123456789", 0o644, False),  # refused file: never read
+        ("Abcd0123-not-a-uuid-secret", 0o600, True),  # two sources: neither is loaded
+    ],
+    ids=["non-uuid", "file-refused", "both-sources"],
+)
+def test_doctor_hides_a_secret_in_the_token_name_however_the_load_ends(
+    secret: str,
+    file_mode: int,
+    env: bool,
+    mode: list[str],
+    tmp_path: Path,
+    sinks: Sinks,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored = tmp_path / "s.secret"
+    stored.write_text(secret)
+    stored.chmod(file_mode)
+    config = tmp_path / "c.toml"
+    config.write_text(
+        f'base_url="{URL}"\ntoken_id="mcp@pve!{secret}"\ntoken_secret_file="{stored}"\n'
+    )
+    config.chmod(0o600)
+    if env:
+        monkeypatch.setenv("PROXMOX_MCP_TOKEN_SECRET", secret)
+    sinks.start()
+    with fast_build():
+        main(["doctor", "--config", str(config), *mode])
+    out, err = sinks._capfd.readouterr()
+    assert "D-07" in out
+    assert secret not in out + err
