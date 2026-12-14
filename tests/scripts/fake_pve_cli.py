@@ -299,7 +299,12 @@ def token(state: State, pos: list[str], opts: dict[str, str]) -> None:
         fail(f"no such user '{user}'")
     toks = state["users"][user]["tokens"]
     if sub == "list":
-        out([{"tokenid": t, "comment": d["comment"]} for t, d in toks.items()])
+        out(
+            [
+                {"tokenid": t, "comment": d["comment"], "expire": int(d.get("expire") or 0)}
+                for t, d in toks.items()
+            ]
+        )
     elif sub == "add":
         name = pos[4]
         if name in toks:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import py_compile
+import re
 import shutil
 import stat
 import subprocess
@@ -258,13 +259,12 @@ def test_script_is_plain_bash_with_strict_mode_and_no_dangerous_constructs() -> 
         "rm -r ",
         "curl",
         "wget",
-        "| sh",
-        "| bash",
         "eval ",
         "nc -l",
         "set -x",
     ):
         assert banned not in code, banned
+    assert re.search(r"\|\s*(ba|da)?sh\b", code) is None, "nothing is piped to a shell"
     assert subprocess.run(["/bin/bash", "-n", str(SCRIPT)], check=False).returncode == 0
 
 
@@ -551,8 +551,7 @@ def test_token_secrets_go_to_0600_files_and_are_never_shown(lab: Lab) -> None:
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert f.read_text() == SECRET
         assert str(f) in r.out
-        assert f'token_id          = "mcp-lab@pve!{tier}"' in r.out
-        assert f'token_secret_file = "{f}"' in r.out
+        assert f"export --tier {tier}" in r.out
     assert SECRET not in r.out + r.err
     assert not [c for c in lab.calls() if SECRET in " ".join(c)]
     assert not list(lab.secrets.glob("*.tmp*"))

@@ -6,6 +6,7 @@
 #   pve-lab.sh setup    [options]   create pool, guests, user, roles, tokens, ACLs
 #   pve-lab.sh status   [options]   show what exists (read-only)
 #   pve-lab.sh teardown [options]   remove exactly what setup created
+#   pve-lab.sh export   --tier T    write one tier's token as a bundle, to a pipe
 #   --dry-run                       print every mutating command, run none of them
 #
 # See scripts/lab/README.md for the options, the guest table and what has NOT
@@ -28,6 +29,10 @@
 #   * Token secrets go straight from pveum into 0600 files. They are never
 #     printed, never passed on a command line, never logged (tracing with
 #     "bash -x" is switched off for that reason).
+#   * "export" is the one command that writes a secret to standard output, for
+#     "proxmox-mcp token import --from bundle" at the other end of "ssh -T". It
+#     refuses a terminal, writes with the builtin printf only and makes no
+#     temporary file.
 #
 # Which guests can answer an ACPI/graceful shutdown (be honest about it):
 #   * VMs created here have a blank disk and no operating system. SeaBIOS
@@ -68,6 +73,14 @@ readonly ROLE_POOL="MCPPoolAudit"
 readonly TIERS=(read lifecycle destructive)
 # PVE caps snapshot names at 40 characters; this one is exactly 40.
 readonly LONG_SNAP="longsnap-0123456789abcdefghijklmnopqrstu"
+readonly DEFAULT_SECRETS_DIR="/root/mcp-lab-secrets"
+# setup tightens a loose secrets directory only if it has this name.
+readonly DEDICATED_DIR_NAME="mcp-lab-secrets"
+# Written into each intent file; export and teardown accept only files with it.
+readonly ISSUER="pve-lab.sh"
+# The bundle of "proxmox-mcp token import --from bundle" (at most 16 KiB).
+readonly BUNDLE_HEADER="PROXMOX-MCP-BUNDLE 1"
+readonly BUNDLE_MAX=16384
 
 # Guest table: offset|kind|name|power|protection|snapshots
 # kind: vm or ct. power: wanted state after setup. snapshots: comma list of
@@ -93,7 +106,9 @@ RANGE="${PVE_LAB_RANGE:-9100-9199}"
 NODE="${PVE_LAB_NODE:-}"
 STORAGE="${PVE_LAB_STORAGE:-local-lvm}"
 TPL_STORAGE="${PVE_LAB_TEMPLATE_STORAGE:-local}"
-SECRETS_DIR="${PVE_LAB_SECRETS_DIR:-/root/mcp-lab-secrets}"
+SECRETS_DIR="${PVE_LAB_SECRETS_DIR:-$DEFAULT_SECRETS_DIR}"
+CA_FILE="${PVE_LAB_CA_FILE:-/etc/pve/pve-root-ca.pem}"
+TIER=""
 LAB_USER="${PVE_LAB_USER:-mcp-lab@pve}"
 TOKEN_DAYS="${PVE_LAB_TOKEN_DAYS:-30}"
 DISK_FORMAT="${PVE_LAB_DISK_FORMAT:-}"
@@ -114,6 +129,7 @@ HOST_ARCH=""
 DISK_OPTS=""
 
 declare -A G_TYPE=() G_NODE=() G_STATUS=() G_NAME=() G_POOL=()
+declare -A INTENT=()
 
 # ------------------------------------------------------------------- output
 log() { printf '%s\n' "$*"; }
@@ -169,8 +185,11 @@ Commands:
   setup       create the lab (idempotent: safe to re-run)
   status      show what exists (read-only)
   teardown    remove exactly what setup created, after confirmation
+  export      write the token of --tier T as a bundle to standard output, for
+              "proxmox-mcp token import --from bundle"; never to a terminal
 
 Options (environment variable in brackets):
+  --tier TIER            export only: read, lifecycle or destructive
   --dry-run              print mutating commands, run none of them
   --yes                  do not ask for confirmation (does not allow a download)
   --pool NAME            pool for everything               [PVE_LAB_POOL, mcp-lab]
@@ -186,6 +205,7 @@ Options (environment variable in brackets):
   --user USERID          service user                      [PVE_LAB_USER, mcp-lab@pve]
   --token-days N         token lifetime in days            [PVE_LAB_TOKEN_DAYS, 30]
   --secrets-dir DIR      token secret files (0700)         [PVE_LAB_SECRETS_DIR, /root/mcp-lab-secrets]
+                         export also reads                 [PVE_LAB_CA_FILE, /etc/pve/pve-root-ca.pem]
   -h, --help             this text
 EOF
 }
@@ -200,7 +220,7 @@ parse_args() {
     }
     while (($# > 0)); do
         case $1 in
-        setup | status | teardown)
+        setup | status | teardown | export)
             [[ -z $CMD ]] || die "more than one command given"
             CMD=$1
             ;;
@@ -213,7 +233,7 @@ parse_args() {
             exit 0
             ;;
         --pool | --range | --node | --storage | --disk-format | --template-storage | \
-            --template | --iso | --user | --token-days | --secrets-dir)
+            --template | --iso | --user | --token-days | --secrets-dir | --tier)
             (($# >= 2)) || die "option $1 needs a value"
             case $1 in
             --pool) POOL=$2 ;;
@@ -227,6 +247,7 @@ parse_args() {
             --user) LAB_USER=$2 ;;
             --token-days) TOKEN_DAYS=$2 ;;
             --secrets-dir) SECRETS_DIR=$2 ;;
+            --tier) TIER=$2 ;;
             *) die "internal error: option $1" ;;
             esac
             shift
@@ -235,7 +256,16 @@ parse_args() {
         esac
         shift
     done
-    [[ -n $CMD ]] || die "no command given (setup, status or teardown)"
+    [[ -n $CMD ]] || die "no command given (setup, status, teardown or export)"
+    if [[ $CMD == export ]]; then
+        case $TIER in
+        read | lifecycle | destructive) ;;
+        *) die "export needs --tier read, lifecycle or destructive" ;;
+        esac
+        ((!DRY_RUN)) || die "export changes nothing and has no --dry-run"
+    elif [[ -n $TIER ]]; then
+        die "--tier is only for export"
+    fi
     validate_settings
 }
 
@@ -323,10 +353,14 @@ need_tools() {
     done
 }
 
-preflight() {
+require_root() {
     if [[ ${PVE_LAB_SKIP_ROOT_CHECK:-0} != "1" && ${EUID} -ne 0 ]]; then
         die "run as root on a Proxmox VE node"
     fi
+}
+
+preflight() {
+    require_root
     need_tools
     local out
     if [[ -z $NODE ]]; then
@@ -523,6 +557,51 @@ acl_plan() {
 }
 
 secret_file() { printf '%s/token-%s.secret' "$SECRETS_DIR" "$1"; }
+intent_file() { printf '%s/%s.intent' "$SECRETS_DIR" "$1"; }
+
+# check_own_file FILE: a regular file of the running user, mode 0600 or 0400.
+check_own_file() {
+    local f=$1 mode
+    [[ ! -L $f && -f $f ]] || die "${f} is a symlink or not a regular file; refusing"
+    [[ $(stat -c '%u' -- "$f") == "$EUID" ]] ||
+        die "${f} is not owned by the user running this script; remove it"
+    mode=$(stat -c '%a' -- "$f")
+    [[ $mode == 600 || $mode == 400 ]] || die "${f} must have mode 0600 (chmod 600 ${f})"
+}
+
+# load_intent FILE: fill INTENT from a file in the form write_intent gives it.
+# Returns 1 on any other line.
+load_intent() {
+    local line re='^([a-z_]+) = \[?"([A-Za-z0-9._@!-]+)"\]?$'
+    INTENT=()
+    while IFS= read -r line; do
+        [[ $line =~ $re ]] || return 1
+        INTENT[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+    done <"$1"
+}
+
+# expiry_date EPOCH: the UTC date as YYYY-MM-DD; nothing for never or unknown.
+expiry_date() {
+    [[ $1 =~ ^[1-9][0-9]{0,10}$ ]] || return 0
+    date -u -d "@$1" +%F
+}
+
+# fingerprint FILE: the 8 hex digits proxmox-mcp shows for this secret
+# (auth.secret_fingerprint); "-" unless the file holds a token secret.
+fingerprint() {
+    local value digest
+    value=$(<"$1")
+    value=${value%$'\r'}
+    if [[ ! $value =~ ^[0-9A-Fa-f-]{36}$ ]]; then
+        printf '%s' -
+        return 0
+    fi
+    digest=$({
+        printf 'proxmox-mcp fp v1\n'
+        printf '%s' "$value"
+    } | sha256sum)
+    printf '%s' "${digest:0:8}"
+}
 
 # --------------------------------------------------------------- guest helpers
 guest_vmid() { printf '%s' "$((RANGE_LO + $1))"; }
@@ -814,19 +893,15 @@ setup_user_and_pool() {
     fi
 }
 
-prepare_secrets_dir() {
-    if ((DRY_RUN)); then return 0; fi
+# check_secrets_dir: the directory is there, is ours, is reached without a
+# symlink and sits where nobody else can swap it. Changes nothing.
+check_secrets_dir() {
     local parent=${SECRETS_DIR%/*} pmode
     [[ -n $parent ]] || parent=/
     if [[ -L $SECRETS_DIR ]]; then die "${SECRETS_DIR} is a symlink; refusing"; fi
     [[ $(readlink -f -- "$SECRETS_DIR") == "$SECRETS_DIR" ]] ||
         die "${SECRETS_DIR} goes through a symlink; give the real path"
-    if [[ -e $SECRETS_DIR && ! -d $SECRETS_DIR ]]; then die "${SECRETS_DIR} exists and is not a directory"; fi
-    if [[ ! -d $SECRETS_DIR ]]; then
-        install -d -m 0700 -- "$SECRETS_DIR"
-    fi
-    [[ $(stat -c '%a' -- "$SECRETS_DIR") == 700 ]] ||
-        die "${SECRETS_DIR} must have mode 0700 (chmod 700 ${SECRETS_DIR})"
+    [[ -d $SECRETS_DIR ]] || die "${SECRETS_DIR} is not a directory (run setup first)"
     [[ $(stat -c '%u' -- "$SECRETS_DIR") == "$EUID" ]] ||
         die "${SECRETS_DIR} must be owned by the user running this script"
     # Nobody else may be able to swap the directory for a symlink or rename it.
@@ -839,26 +914,67 @@ prepare_secrets_dir() {
         die "the parent directory ${parent} is owned by someone else"
 }
 
+prepare_secrets_dir() {
+    if ((DRY_RUN)); then return 0; fi
+    local mode
+    if [[ -L $SECRETS_DIR ]]; then die "${SECRETS_DIR} is a symlink; refusing"; fi
+    [[ $(readlink -f -- "$SECRETS_DIR") == "$SECRETS_DIR" ]] ||
+        die "${SECRETS_DIR} goes through a symlink; give the real path"
+    if [[ -e $SECRETS_DIR && ! -d $SECRETS_DIR ]]; then die "${SECRETS_DIR} exists and is not a directory"; fi
+    if [[ ! -d $SECRETS_DIR ]]; then
+        install -d -m 0700 -- "$SECRETS_DIR"
+    fi
+    check_secrets_dir
+    mode=$(stat -c '%a' -- "$SECRETS_DIR")
+    [[ $mode != 700 ]] || return 0
+    # Only a directory with the lab's own name is changed: it is nobody else's.
+    [[ ${SECRETS_DIR##*/} == "$DEDICATED_DIR_NAME" ]] ||
+        die "${SECRETS_DIR} must have mode 0700 (chmod 700 ${SECRETS_DIR})"
+    # Five digits also clear the setuid and setgid bits of a directory.
+    chmod 00700 -- "$SECRETS_DIR"
+    [[ $(stat -c '%a' -- "$SECRETS_DIR") == 700 ]] || die "cannot set mode 0700 on ${SECRETS_DIR}"
+    log "tightened ${SECRETS_DIR} from mode ${mode} to 700"
+}
+
 # write_secret FILE VALUE: 0600 from creation, atomic rename, no output.
 write_secret() {
     local f=$1 tmp="$1.tmp.$$"
+    rm -f -- "$tmp"
     (
         umask 077
+        set -C # O_EXCL: never write through something already there
         printf '%s' "$2" >"$tmp"
     )
     chmod 0600 -- "$tmp"
-    mv -f -- "$tmp" "$f"
+    mv -fT -- "$tmp" "$f"
+}
+
+# write_intent TIER EXPIRES: what this token is meant for, for "proxmox-mcp
+# doctor" and for export. Every value has passed validate_settings.
+write_intent() {
+    local body
+    body="token_id = \"${LAB_USER}!$1\""$'\n'
+    body+="tier = \"$1\""$'\n'
+    body+="allowed_nodes = [\"${NODE}\"]"$'\n'
+    body+="allowed_vmids = [\"${RANGE_LO}-${RANGE_HI}\"]"$'\n'
+    body+="allowed_pools = [\"${POOL}\"]"$'\n'
+    [[ -z $2 ]] || body+="expires = \"$2\""$'\n'
+    body+="issued_by = \"${ISSUER}\""$'\n'
+    write_secret "$(intent_file "$1")" "$body"
 }
 
 setup_tokens() {
-    local tier out rows tid existing=0 file expire secret
-    local -A tok=()
+    local tier out rows tid texp existing=0 file expire secret expires
+    local -A tok=() tok_expire=()
     expire=$(date -d "+${TOKEN_DAYS} days" +%s) || die "cannot compute the token expiry"
     if ((USER_EXISTS)); then
         out=$(pveum user token list "$LAB_USER" --output-format json) || die "cannot list tokens"
-        rows=$(printf '%s' "$out" | json_rows tokenid)
-        while IFS= read -r tid; do
-            if [[ -n $tid ]]; then tok[${tid##*!}]=1; fi
+        rows=$(printf '%s' "$out" | json_rows tokenid expire)
+        while IFS='|' read -r tid texp; do
+            if [[ -n $tid ]]; then
+                tok[${tid##*!}]=1
+                tok_expire[${tid##*!}]=$texp
+            fi
         done <<<"$rows"
     fi
     for tier in "${TIERS[@]}"; do
@@ -867,6 +983,11 @@ setup_tokens() {
         if ((existing)); then
             if [[ -f $file && ! -L $file && -s $file ]]; then
                 log "token ${LAB_USER}!${tier} exists and its secret file is present; kept"
+                if ((!DRY_RUN)); then
+                    check_own_file "$file"
+                    expires=$(expiry_date "${tok_expire[$tier]:-}")
+                    write_intent "$tier" "$expires"
+                fi
                 continue
             fi
             warn "token ${LAB_USER}!${tier} exists but its secret file is missing; the secret cannot be read back, so the token is recreated"
@@ -890,6 +1011,8 @@ setup_tokens() {
         write_secret "$file" "$secret"
         secret=""
         log "secret for ${tier} written to ${file}"
+        expires=$(expiry_date "$expire")
+        write_intent "$tier" "$expires"
     done
 }
 
@@ -989,7 +1112,11 @@ verify_all() {
 }
 
 print_summary() {
-    local tier
+    local tier self extra=""
+    # The path is printed inside single quotes, so only plain characters.
+    self=$(readlink -f -- "${BASH_SOURCE[0]}")
+    [[ $self =~ ^[A-Za-z0-9_./-]+$ ]] || self=/path/to/pve-lab.sh
+    [[ $SECRETS_DIR == "$DEFAULT_SECRETS_DIR" ]] || extra=" --secrets-dir ${SECRETS_DIR}"
     log ""
     log "Lab ready. Pool ${POOL}, VMIDs ${RANGE}, node ${NODE}, user ${LAB_USER}."
     log "Token secrets (mode 0600, one per tier; the secrets are not shown here):"
@@ -997,17 +1124,15 @@ print_summary() {
         log "  ${tier}: $(secret_file "$tier")"
     done
     log ""
-    log "Config for proxmox-mcp (one file per tier; adjust base_url and ca_bundle):"
-    log "The server requires the secret file to be owned by the user that runs it, mode 0600;"
-    log "copy it there (scp, then chmod 600) and use that path."
+    log "To use a token, run ONE of these on the machine that runs proxmox-mcp."
+    log "Replace PVEHOST with a name or address of this node that its certificate covers."
+    log "Connect once by hand first and check the SSH host key; ssh may ask for the password."
     for tier in "${TIERS[@]}"; do
         log ""
-        log "# config-${tier}.toml"
-        log "tier              = \"${tier}\""
-        log "base_url          = \"https://${NODE}.example.lan:8006\"   # a name or IP in the node certificate"
-        log "ca_bundle         = \"/path/to/pve-root-ca.pem\"           # copy of /etc/pve/pve-root-ca.pem"
-        log "token_id          = \"${LAB_USER}!${tier}\""
-        log "token_secret_file = \"$(secret_file "$tier")\"   # path on the machine running the server"
+        log "# ${tier}"
+        log "ssh -T root@PVEHOST 'bash ${self} export --tier ${tier}${extra}' \\"
+        log "  | proxmox-mcp token import --from bundle --name lab-${tier} --base-url https://PVEHOST:8006 \\"
+        log "  && proxmox-mcp doctor --online --config ~/.config/proxmox-mcp/lab-${tier}.toml"
     done
     log ""
     log "Tear down with: $0 teardown"
@@ -1071,7 +1196,7 @@ cmd_status() {
     preflight
     load_guests
     load_access_state
-    local id spec off kind name tier file mode seen=0 ids
+    local id spec off kind name tier file intent mode fp expires seen=0 ids
     log "node ${NODE}  clustered: ${CLUSTERED}  pool ${POOL}  range ${RANGE}"
     log "user ${LAB_USER}: $(state_word "$USER_EXISTS" "$USER_IS_LAB")"
     log "pool ${POOL}: $(state_word "$POOL_EXISTS" "$POOL_IS_LAB")"
@@ -1095,9 +1220,17 @@ cmd_status() {
     done
     for tier in "${TIERS[@]}"; do
         file=$(secret_file "$tier")
-        if [[ -f $file ]]; then
+        intent=$(intent_file "$tier")
+        if [[ -L $file ]]; then
+            log "secret file ${file}: a symlink, not read"
+        elif [[ -f $file ]]; then
             mode=$(stat -c '%a' -- "$file")
-            log "secret file ${file}: present, mode ${mode}"
+            fp=$(fingerprint "$file")
+            expires=unknown
+            if [[ -f $intent && ! -L $intent ]] && load_intent "$intent"; then
+                expires=${INTENT[expires]:-unknown}
+            fi
+            log "secret file ${file}: present, mode ${mode}, fp=${fp}, expires=${expires}"
         else
             log "secret file ${file}: absent"
         fi
@@ -1175,6 +1308,11 @@ teardown_plan() {
     for tier in "${TIERS[@]}"; do
         f=$(secret_file "$tier")
         if [[ -f $f && ! -L $f ]]; then TD_FILES+=("$f"); fi
+        # An intent file is removed only if this script wrote it.
+        f=$(intent_file "$tier")
+        if [[ -f $f && ! -L $f ]] && grep -Fxq -- "issued_by = \"${ISSUER}\"" "$f"; then
+            TD_FILES+=("$f")
+        fi
     done
 }
 
@@ -1209,13 +1347,84 @@ remove_guest() {
     run_soft "$cmd" destroy "$id"
 }
 
-# remove_secret_file FILE: exact-name delete, only inside the checked directory.
-remove_secret_file() {
-    local f=$1
-    [[ -n $SECRETS_DIR && $SECRETS_DIR == /* && $f == "${SECRETS_DIR}/token-"*.secret ]] ||
+# remove_lab_file FILE: delete by exact name, only the lab's secret and intent files.
+remove_lab_file() {
+    local f=$1 tier known=0
+    for tier in "${TIERS[@]}"; do
+        if [[ $f == "$(secret_file "$tier")" || $f == "$(intent_file "$tier")" ]]; then
+            known=1
+        fi
+    done
+    ((known)) && [[ -n $SECRETS_DIR && $SECRETS_DIR == /* ]] ||
         die "internal error: refusing to remove ${f}"
     [[ ! -L $f && -f $f ]] || return 0
     run rm -f -- "$f"
+}
+
+# ---------------------------------------------------------------------- export
+# ca_blocks FILE: the certificate blocks of FILE and nothing else, so that no key
+# or other text can leave with them.
+ca_blocks() {
+    local line inside=0 count=0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        if ((inside)); then
+            if [[ $line == "-----END CERTIFICATE-----" ]]; then
+                inside=0
+                count=$((count + 1))
+            else
+                [[ $line =~ ^[A-Za-z0-9+/=]+$ ]] || die "${1} is not a PEM certificate file"
+            fi
+            printf '%s\n' "$line"
+        elif [[ $line == "-----BEGIN CERTIFICATE-----" ]]; then
+            inside=1
+            printf '%s\n' "$line"
+        fi
+    done <"$1"
+    ((!inside && count > 0)) || die "${1} holds no complete certificate"
+}
+
+# The bundle goes to standard output and nowhere else; every message goes to
+# standard error. The secret is in shell variables and builtins only.
+cmd_export() {
+    local LC_ALL=C file intent key secret body digest ca=""
+    # Refuse before anything is read.
+    [[ ! -t 1 ]] ||
+        die "export writes a secret and standard output is a terminal; pipe it into 'proxmox-mcp token import --from bundle'"
+    [[ -z ${SSH_TTY:-} ]] || die "this ssh session has a terminal; run export through 'ssh -T'"
+    require_root
+    check_secrets_dir
+    [[ $(stat -c '%a' -- "$SECRETS_DIR") == 700 ]] ||
+        die "${SECRETS_DIR} must have mode 0700 (chmod 700 ${SECRETS_DIR})"
+    file=$(secret_file "$TIER")
+    intent=$(intent_file "$TIER")
+    [[ -e $file || -L $file ]] || die "no secret file ${file}; run setup first"
+    check_own_file "$file"
+    [[ -e $intent || -L $intent ]] || die "no ${intent}; run setup again to write it"
+    check_own_file "$intent"
+    load_intent "$intent" || die "${intent} is not in the form setup writes; run setup again"
+    [[ ${INTENT[issued_by]:-} == "$ISSUER" && ${INTENT[tier]:-} == "$TIER" &&
+        ${INTENT[token_id]:-} == *"!${TIER}" && -n ${INTENT[allowed_vmids]:-} &&
+        -n ${INTENT[allowed_pools]:-} && -n ${INTENT[allowed_nodes]:-} ]] ||
+        die "${intent} does not describe the ${TIER} token; run setup again"
+    if [[ -f $CA_FILE ]]; then
+        ca=$(ca_blocks "$CA_FILE")$'\n'
+    else
+        warn "no CA file ${CA_FILE}; the bundle carries no CA certificate"
+    fi
+    secret=$(<"$file")
+    [[ $secret =~ ^[0-9A-Fa-f-]{36}$ ]] || die "${file} does not hold a token secret (not shown)"
+
+    body="${BUNDLE_HEADER}"$'\n'
+    for key in token_id tier expires allowed_vmids allowed_pools allowed_nodes; do
+        [[ -z ${INTENT[$key]:-} ]] || body+="${key}=${INTENT[$key]}"$'\n'
+    done
+    body+="secret=${secret}"$'\n'"${ca}"
+    # "sha256=", 64 hex digits and a newline are still to come.
+    ((${#body} + 72 <= BUNDLE_MAX)) || die "the bundle would be larger than ${BUNDLE_MAX} bytes"
+    digest=$(printf '%s' "$body" | sha256sum)
+    printf '%s' "$body"
+    printf 'sha256=%s\n' "${digest%% *}"
 }
 
 cmd_teardown() {
@@ -1251,7 +1460,7 @@ cmd_teardown() {
     done
     for f in "${TD_FILES[@]}"; do
         any=1
-        log "  secret file ${f} (and the directory ${SECRETS_DIR} if it is then empty)"
+        log "  file ${f} (and the directory ${SECRETS_DIR} if it is then empty)"
     done
     for t in "${TD_ROLES_KEPT[@]}"; do
         log "KEPT role ${t}: an ACL entry outside the lab uses it, or it is not the lab's"
@@ -1307,7 +1516,7 @@ cmd_teardown() {
         run_soft pveum role delete "$role"
     done
     for f in "${TD_FILES[@]}"; do
-        remove_secret_file "$f"
+        remove_lab_file "$f"
     done
     if ((${#TD_FILES[@]} > 0)) && ((!DRY_RUN)) && [[ -d $SECRETS_DIR && ! -L $SECRETS_DIR ]]; then
         rmdir -- "$SECRETS_DIR" 2>/dev/null || log "secrets directory ${SECRETS_DIR} not empty, kept"
@@ -1324,6 +1533,7 @@ main() {
     setup) cmd_setup ;;
     status) cmd_status ;;
     teardown) cmd_teardown ;;
+    export) cmd_export ;;
     *) die "internal error: command ${CMD}" ;;
     esac
 }
