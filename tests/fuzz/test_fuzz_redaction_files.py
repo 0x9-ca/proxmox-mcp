@@ -24,7 +24,7 @@ fuzz = settings(deadline=None)
 
 # A secret as an operator might hold one: printable, at least the minimum length, with dashes.
 SECRET_CHARS = st.characters(
-    categories=["L", "N", "P", "S"], exclude_characters='"\'\\', max_codepoint=0x2FF
+    categories=["L", "N", "P", "S"], exclude_characters="\"'\\", max_codepoint=0x2FF
 )
 SECRET = st.lists(st.text(SECRET_CHARS, min_size=1, max_size=24), min_size=1, max_size=4).map(
     "-".join
@@ -39,9 +39,14 @@ def _forget_secrets() -> Iterator[None]:
 
 
 @fuzz
-@given(secret=SECRET, before=CONTEXT, after=CONTEXT, glue=st.sampled_from(["", " ", "=", ": ", "'"]))
-@example(secret="abcdefgh-abcdefgh", before="abcdefgh", after="", glue="")
-@example(secret="ABCDEFGH-ijklmnop", before="", after="abcdefgh", glue=" ")
+@given(
+    secret=SECRET,
+    before=CONTEXT,
+    after=CONTEXT,
+    glue=st.sampled_from(["", " ", "=", ": ", "'"]),
+)
+@example(secret="abcdefgh-abcdefgh", before="abcdefgh", after="", glue="")  # noqa: S106
+@example(secret="ABCDEFGH-ijklmnop", before="", after="abcdefgh", glue=" ")  # noqa: S106
 def test_a_registered_secret_never_survives_redaction(
     secret: str, before: str, after: str, glue: str
 ) -> None:
@@ -80,7 +85,9 @@ HEADER_VALUE = st.text(
 
 @fuzz
 @given(
-    name=st.sampled_from(["Authorization", "authorization", "AUTHORIZATION", "Proxy-Authorization"]),
+    name=st.sampled_from(
+        ["Authorization", "authorization", "AUTHORIZATION", "Proxy-Authorization"]
+    ),
     sep=st.sampled_from([": ", ":", "=", " = ", ", ", '": "', "':'"]),
     value=HEADER_VALUE,
 )
@@ -128,7 +135,7 @@ VALUES = st.one_of(SCALARS, st.lists(SCALARS, max_size=4))
 @example(values={"k": 'a"b\\c'})
 @example(values={"k": "a\nb"})  # a control character: refused
 @example(values={"k": ["x", True, 1]})
-@example(values={"k": " "})
+@example(values={"k": "\u2028"})
 @example(values={"k": "\x7f"})
 def test_render_toml_writes_what_was_asked_or_refuses(values: dict[str, object]) -> None:
     """Every accepted value reads back as itself, with the same type; no key can be added."""
