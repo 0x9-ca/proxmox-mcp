@@ -645,16 +645,16 @@ snapshot_names() {
 
 create_vm() {
     local id=$1 name=$2 mem=64
-    local -a extra=()
+    local -a boot_args=()
     if [[ $name == lab-vm-running && -n $ISO ]]; then
         mem=256
-        extra=(--ide2 "${ISO},media=cdrom" --boot "order=ide2;scsi0")
+        boot_args=(--ide2 "${ISO},media=cdrom" --boot "order=ide2;scsi0")
     else
-        extra=(--boot "order=scsi0")
+        boot_args=(--boot "order=scsi0")
     fi
     # No --net0: the guest has no NIC and cannot reach any network.
     run qm create "$id" --name "$name" --memory "$mem" --cores 1 --ostype l26 \
-        --scsihw virtio-scsi-single --scsi0 "${STORAGE}:1${DISK_OPTS}" "${extra[@]}" \
+        --scsihw virtio-scsi-single --scsi0 "${STORAGE}:1${DISK_OPTS}" "${boot_args[@]}" \
         --tags "$TAG" --pool "$POOL" --description "$MARK" --onboot 0
 }
 
@@ -1383,8 +1383,9 @@ remove_lab_file() {
             known=1
         fi
     done
-    ((known)) && [[ -n $SECRETS_DIR && $SECRETS_DIR == /* ]] ||
+    if ! ((known)) || [[ -z $SECRETS_DIR || $SECRETS_DIR != /* ]]; then
         die "internal error: refusing to remove ${f}"
+    fi
     [[ ! -L $f && -f $f ]] || return 0
     run rm -f -- "$f"
 }
