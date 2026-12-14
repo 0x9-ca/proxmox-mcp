@@ -140,15 +140,18 @@ None of these ship in the wheel.
   uses a system `shellcheck`, and is skipped if there is none. On any other
   platform without a wheel (for example musl Linux x86_64 or Windows on ARM)
   `uv sync` fails instead of building.
-  Security (T-224, 2026-12-14): **changes required**, not yet approved.
-  Verified: the x86_64 wheel and the sdist match the `uv.lock` hashes; the
-  wheel holds only the binary and metadata (no Python code, no `.pth`); the
-  binary is byte-identical to the one in the upstream `v0.11.0` release
-  archive; PyPI shows no provenance for these files, so this comparison is the
-  only tie to upstream and is to be repeated on every version bump. Required:
-  never build the sdist (`no-build-package`), and give the dependency the
-  marker `sys_platform != 'linux' or platform_machine == 'x86_64'`, then
-  relock. Both changes are made; awaiting Security's re-check.
+  Security (T-224, 2026-12-14): **approved** (re-check of `9a2a245`; both
+  required changes, the no-build setting and the marker, are in). Verified:
+  the x86_64 wheel and the sdist match the `uv.lock` hashes; the wheel holds
+  only the binary and metadata (no Python code, no `.pth`); the binary is
+  byte-identical to the one in the upstream `v0.11.0` release archive; PyPI
+  shows no provenance for these files, so this comparison is the only tie to
+  upstream and is to be repeated on every version bump (the other platforms'
+  wheels were not compared). Accepted: `uv sync` fails on musl x86_64 and
+  Windows on ARM, since no marker can name the C library and the failure is in
+  the development setup only, not for users of the package. On musl, install
+  `shellcheck` from the system and use `uv sync --locked --no-install-package
+  shellcheck-py`, then `UV_NO_SYNC=1 make check` (not tried on a musl system).
 - `mypy` (2.4.1): static type checking in `--strict` mode, with the pydantic
   plugin.
 - `bandit` (1.9.4): security static analysis of `src/`.
