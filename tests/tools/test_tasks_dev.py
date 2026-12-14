@@ -488,6 +488,19 @@ async def test_task_without_single_guest_refused_under_vmid_allowlist(
 
 
 @pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+@pytest.mark.parametrize("task_type", ["cephcreatepool", "clustercreate", "srvstart"])
+async def test_digit_id_of_non_guest_task_refused_under_vmid_allowlist(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any], task_type: str
+) -> None:
+    """An all-digit ID names a guest only for a guest task type (QS-SEC-12)."""
+    task = fake_pve.add_task("pve1", task_type, "100")
+    h = harness(allowed_vmids=[100])
+    result = await h.call(tool, {"node": "pve1", "upid": task.upid, **extra})
+    assert h.error_code(result) == "target_not_allowed"
+    fake_pve.assert_no_requests()
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
 @pytest.mark.parametrize("task_id", ["", "pveproxy", "100,200"])
 async def test_node_level_task_allowed_without_vmid_allowlist(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any], task_id: str
