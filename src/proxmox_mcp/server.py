@@ -129,6 +129,8 @@ class ExitCode(IntEnum):
     """``doctor --strict`` found warnings (CLI only; the server never exits with it)."""
     INTERNAL = 70
     """Unexpected failure (details in the log only)."""
+    OUTPUT = 74
+    """CLI only: standard output could not be written (full disk, closed pipe; T-231)."""
     INTERRUPTED = 130
 
 

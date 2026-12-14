@@ -86,7 +86,7 @@ some clients replace. A name is letters, digits, `_` and `-`, starts with a
 letter or digit, and must not hold 36 characters of `0-9`, `a-f` and `-` in a
 row (the form of a token secret). Exit status: 0
 printed; 2 bad command line; 3 or 8 as the server for a config it refuses; 4 no
-usable secret file.
+usable secret file; 74 standard output could not be written.
 
 ### `doctor`
 
@@ -129,6 +129,7 @@ the fingerprint. The secret is never printed.
 | 8 | The token is refused: `root@pam`; online, also the privilege check, or a permissions answer that cannot be used. |
 | 9 | Warnings only, with `--strict`. |
 | 70 | Internal error (no details, a correlation id only). |
+| 74 | Standard output could not be written (a full disk, a closed pipe). The report is incomplete and the real status is not known; run it again to a file or a terminal. |
 | 130 | Interrupted. |
 
 Each line of the report is `[OK]`, `[INFO]`, `[WARN]` or `[FAIL]`, a check
@@ -159,8 +160,10 @@ opening it.
 #### Online checks
 
 With `--online`, `doctor` uses the server's own client and start-up functions
-to send, at most, three requests, all `GET`: `/version`,
-`/access/permissions` and `/cluster/resources?type=vm`. It uses the configured
+to send three kinds of `GET`, one request of each: `/version`,
+`/access/permissions` and `/cluster/resources?type=vm`. Each is retried as the
+server retries a `GET`: up to 2 more times, only after a connection failure
+that is not a TLS failure. It uses the configured
 URL, TLS settings, proxy and token; no option changes them. It names the host,
 port, proxy and token ID on stderr before the first request. Nothing is sent if
 an earlier step fails.
@@ -302,6 +305,7 @@ issued the secret, make a new one and import it
 | 4 | The secret, the `pveum` JSON or the bundle was rejected. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
+| 74 | Standard output could not be written (a full disk, a closed pipe). The files are all written; stderr names them. Check them with `doctor`. |
 | 130 | Interrupted. |
 
 On success it prints the files, the fingerprint and the `doctor` command to run.
@@ -417,6 +421,7 @@ import` warn.
 | 4 | The secret or the `pveum` JSON was rejected, or the secret also appears in a name or value. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
+| 74 | Standard output could not be written (a full disk, a closed pipe). The files are all written; stderr names them. Check them with `doctor`. |
 | 130 | Interrupted. |
 
 ## Sources and precedence

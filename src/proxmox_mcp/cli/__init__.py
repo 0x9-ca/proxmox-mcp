@@ -33,6 +33,7 @@ from types import FrameType
 from proxmox_mcp import logsetup
 from proxmox_mcp.auth import SECRET_ENV_VAR
 from proxmox_mcp.cli import client_config, doctor, init, token_import
+from proxmox_mcp.cli.emit import OutputError, abandon_stdout
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX
 from proxmox_mcp.errors import to_client_error
 from proxmox_mcp.server import (
@@ -165,6 +166,10 @@ def main(argv: Sequence[str]) -> int:
             return _run(argv, env_secret)
     except KeyboardInterrupt:
         return ExitCode.INTERRUPTED
+    except OutputError:
+        abandon_stdout()
+        _say("cannot write to standard output (full disk or closed pipe); the report is incomplete")
+        return ExitCode.OUTPUT
     except Exception as exc:  # noqa: BLE001 - last-resort boundary: no traceback on stderr
         err = to_client_error(exc)
         _log.critical("unexpected failure", extra=err.log_fields())

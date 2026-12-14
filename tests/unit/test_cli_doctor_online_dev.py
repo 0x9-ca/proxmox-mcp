@@ -328,6 +328,7 @@ def test_a_refusal_has_the_servers_status(
     assert severities(checks, "D-16") == (["ok"] if tls_done else [])
     assert ("D-21" in {c["id"] for c in checks}) is (failure["message"].startswith("Auth"))
     assert of(checks, "D-20") == []  # no preview for a server that does not start
+    assert not _says_connected(checks)  # T194-2: a refused report never says "connected"
 
 
 def test_a_tls_failure_is_d16(lab: Lab, fake: FakePVE) -> None:
@@ -457,7 +458,12 @@ def test_d18_the_servers_privilege_lines(
         assert of(checks, "D-18")[-1] == "connected: Proxmox VE 8.3"
     else:
         assert of(checks, "D-18", "fail")[0] == TokenRefused().safe_message()
+    assert _says_connected(checks) is (code == ExitCode.OK)  # T194-2
     assert bool(of(checks, "D-20")) is (code == ExitCode.OK)
+
+
+def _says_connected(checks: list[dict[str, Any]]) -> bool:
+    return any(c["message"].startswith("connected") for c in checks)
 
 
 def test_d18_a_warning_counts_under_strict(lab: Lab, fake: FakePVE) -> None:

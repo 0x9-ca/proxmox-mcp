@@ -305,7 +305,9 @@ class ProxmoxClient:
         settings: validated, frozen settings (origin, TLS, timeouts, limits).
         token: the API token. The header is built per request.
         transport: test hook only (a ``MockTransport``). It replaces the
-            network transport, so ``verify`` and ``proxy`` don't apply to it.
+            network transport, so ``verify`` does not apply to it. With ``proxy``
+            set it is not used at all: ``httpx2`` mounts the proxy over it and
+            the request goes to the proxy address (T-232).
         retry_delay: seconds between GET connect retries.
     """
 

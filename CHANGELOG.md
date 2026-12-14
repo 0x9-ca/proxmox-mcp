@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Changed
+- A command whose standard output cannot be written (a full disk, a closed pipe)
+  ends with the new status 74 and one message, not "internal error" and status
+  120. `init` and `token import` name the files they wrote (all of them).
+- An audit log path that is a FIFO, a socket or a file of another user gets the
+  same refusal text from the server as from `doctor`.
 - `init` and `token import` check the directory (its parents, owner and mode)
   and the files in the way before they read the secret, as they already did for
   the arguments and the CA file. A refusal says that the pipe was not read.
