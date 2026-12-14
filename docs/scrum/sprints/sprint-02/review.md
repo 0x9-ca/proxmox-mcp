@@ -23,7 +23,7 @@ not need it. Backlog T-228.
 | T-201 QA sweep and parity | 5 | delivered | 6d14136, `qa/TEST_AUDIT.md` (T-201) |
 | T-202 Security review and gate | 3 | delivered | 0f71a5e, `reviews/T-202.md` |
 
-Committed pts: 46 | Completed pts: **46, provisional** on the runtime-budget ruling below.
+Committed pts: 46 | Completed pts: **46**. The runtime budget, on which this was provisional, is met since T-229.
 Security gate result: **PASS**, 2026-12-14, `docs/security/reviews/T-202.md`; no High, Medium or
 Low finding open. No story descoped; the descope order (T-199, then T-198) was not used.
 
@@ -33,20 +33,22 @@ Low finding open. No story descoped; the descope order (T-199, then T-198) was n
 |------|-------|
 | `make check` green | Yes. T-202: 11,697 passed, 59 skipped, 1 xfailed. SM rerun on `0f71a5e`: the same counts, exit 0 |
 | Mutation proofs for new security tests | Yes, by the story reviews and the T-202 sample |
-| QA sign-off with the QA Lead's duplicate audit | Recorded 2026-12-14: **not passed**, on the runtime budget only (verdict below; `qa/TEST_AUDIT.md`) |
+| QA sign-off with the QA Lead's duplicate audit | **Passed** (second sign-off, 2026-12-14, after T-229); the first was not passed, on the runtime budget only. One Low finding open (T229-1). `qa/TEST_AUDIT.md` |
 | Security gate | PASS |
 | Docs verified against the code | Yes (T-200 ran the commands; Security checked the claims) |
 | No secrets in logs, traces or reports | Yes within the accepted gap of T-227 (SR-46, T-CLI-2) |
 | Goldens | Unchanged against `main` (T-202) |
-| **Test runtime budget (180 s at 4 workers)** | **No.** T-201 measured 184 and 189 s. SM rerun: 231.8 s wall (pytest 207.6 s), load 4 to 5 on 8 cores, another test run active. The manager reports 182 s on a quieter machine (no record found) |
+| **Test runtime budget (180 s at 4 workers)** | **Yes, since T-229 (8c19348).** Before: 184 to 190 s, 232 s beside another run. After, on `4cd53c3`, nothing else running: 164.9 s wall at 4 workers (developer 162 to 163 s, manager 162.7 s), 117.0 s with default workers (budget 150 s). Same coverage, no test gone. Beside a second full suite: 207 s |
 
-**QA sign-off, M6.1: NOT PASSED** (acting QA Lead, 2026-12-14). One item fails: the runtime
-budget (three runs at `7644e1a` with no other test run: 185.8, 189.8, 184.9 s). Tests, live
-results and open defects do not block. It passes once the PO records a new budget, or a
-speed-up is re-timed under 180 s.
+**QA sign-off, M6.1: PASSED** (acting QA Lead, second sign-off, 2026-12-14, `4cd53c3`). The
+first, at `7644e1a`, was not passed: the runtime budget was exceeded (185.8, 189.8, 184.9 s).
+T-229 brought it to 164.9 s with the same coverage. One new Low finding is open: T229-1, a
+race in `pve-lab.sh teardown` that can leave a lab role and make a full check fail now and then;
+the fix is one line, the PO decides when.
 
-The working agreement says an over-budget branch is not Done until it is faster or the PO
-records a new budget with the reason. **PO decision needed** (RA-17, backlog T-229).
+RA-17 is closed: the branch was made faster (T-229) instead of the budget being changed. The
+180 s row is written for "other agents active"; it is met with no other suite running, not
+beside one. The PO may want the agreement to say which.
 
 ## What the increment showed
 
@@ -67,6 +69,7 @@ records a new budget with the reason. **PO decision needed** (RA-17, backlog T-2
   T-227 against a node.
 - **Open Info items** (`reviews/T-202.md` section 4): T201-2, T201-3, T193-5, T194-1, T194-2.
   Backlog T-230 to T-232.
+- **Open Low:** T229-1 (`pve-lab.sh` teardown race; see `qa/TEST_AUDIT.md`).
 - **Test debt:** `select()` remains in two test files and file descriptors still accumulate per
   worker (`qa/TEST_AUDIT.md`). Backlog T-233.
 - **Left on disk:** a docs scratch folder whose removal a safety check refused (RA-21).
