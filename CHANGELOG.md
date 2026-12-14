@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Changed
+- `proxmox-mcp --help` lists the operator commands (`doctor`, `init`,
+  `token import`, `print-client-config`).
 - A command whose standard output cannot be written (a full disk, a closed pipe)
   ends with the new status 74 and one message, not "internal error" and status
   120. `init` and `token import` name the files they wrote (all of them).

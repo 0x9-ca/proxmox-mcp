@@ -42,7 +42,8 @@ their logs. No option takes the token secret; see
 The operator commands `doctor`, `token import`, `init` and
 [`print-client-config`](#print-client-config) are described below. Every command except `doctor` removes
 `PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it. They are
-written and tested for Linux only.
+written and tested for Linux only. `proxmox-mcp --help` lists them (on stderr);
+`proxmox-mcp COMMAND --help` shows the options of one.
 
 A new setup goes: `init` (or `token import`), then `doctor --online`, then
 `print-client-config`. The

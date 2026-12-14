@@ -110,7 +110,7 @@ def _parser() -> StderrArgumentParser:
     creator.set_defaults(command=creator.prog)
     token = commands.add_parser("token")
     importer = token.add_subparsers(required=True, metavar="ACTION").add_parser(
-        "import", description=token_import.DESCRIPTION
+        "import", description=token_import.DESCRIPTION, help="store an API token secret"
     )
     token_import.add_arguments(importer)
     importer.set_defaults(command=importer.prog)
