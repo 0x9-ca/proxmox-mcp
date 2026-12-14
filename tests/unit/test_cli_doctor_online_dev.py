@@ -379,6 +379,20 @@ def test_d21_the_401_hint(
     assert one(checks, "D-17", "fail")["fix"] == "on a node: pveum user token list mcp@pve"
 
 
+def test_online_output_hides_a_secret_in_the_token_name(lab: Lab, fake: FakePVE) -> None:
+    secret = "Abcd0123-not-a-uuid-secret"  # noqa: S105 - D-07 is added before it is loaded
+    lab.secret.write_text(secret)
+    lab.config.write_text(lab.config.read_text().replace("mcp@pve!qa", f"mcp@pve!{secret}"))
+    fake.expected_auth = f"PVEAPIToken=mcp@pve!{secret}={secret}"
+    lab.capfd.readouterr()
+    code = main(["doctor", "--config", str(lab.config), "--online", "--json"])
+    out, err = lab.capfd.readouterr()
+    assert code == ExitCode.OK, out
+    assert fake.requests
+    assert "with token mcp@pve!***" in err
+    assert secret not in out + err
+
+
 # ---------------------------------------------------------------- D-18
 
 

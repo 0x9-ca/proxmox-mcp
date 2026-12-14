@@ -66,6 +66,10 @@ _WIDE_RANGE: Final = 1000
 _SYNC_PREFIXES: Final = ("dropbox", "nextcloud", "onedrive", "icloud", "mobile documents")
 _TOKEN_NAME_SPLIT_RE: Final = re.compile(r"[-._]", re.ASCII)
 _UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
+_SECRET_AS_TOKEN_NAME_RE: Final = re.compile(
+    r"(?<=!)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII
+)
+"""A token name shaped like a secret (a UUID), masked even if the secret never loads."""
 _NAME_UNSAFE_RE: Final = re.compile(r"[^A-Za-z0-9 ._()-]")
 _SEES: Final = "doctor sees this shell's environment and files, not the MCP client's env block"
 _CAVEAT: Final = (
@@ -134,7 +138,8 @@ class Report:
 
 def _clean(text: str) -> str:
     """Redact, then replace non-printable characters so no line can be forged."""
-    return _UNPRINTABLE_RE.sub("?", logsetup.redact_text(text))
+    text = _SECRET_AS_TOKEN_NAME_RE.sub(logsetup.REDACTED, logsetup.redact_text(text))
+    return _UNPRINTABLE_RE.sub("?", text)
 
 
 # ---------------------------------------------------------------- the checks
@@ -162,6 +167,9 @@ def diagnose(
     if env_secret is None:
         report.ok("D-06", f"{SECRET_ENV_VAR} is not set in this shell")
     else:
+        # The load may refuse both sources and register neither.
+        if len(value := env_secret.strip()) >= logsetup.MIN_SECRET_LEN:
+            logsetup.register_redaction_literal(value)
         report.warn(
             "D-06",
             f"{SECRET_ENV_VAR} is set in this shell. It is the weaker source: MCP client "
@@ -602,11 +610,15 @@ def _fingerprint(report: Report, token: ApiToken, intent: Intent | None) -> None
 def render(report: Report, *, strict: bool, as_json: bool) -> ExitCode:
     """Write the report to stdout and return the exit status."""
     code = report.exit_code(strict=strict)
+    # Again: lines added before the secret was loaded (D-07) could not mask it (T201-1).
+    checks = [
+        Check(c.id, c.severity, _clean(c.message), c.fix and _clean(c.fix)) for c in report.checks
+    ]
     if as_json:
-        document = {"format": REPORT_FORMAT, "checks": [asdict(c) for c in report.checks]}
+        document = {"format": REPORT_FORMAT, "checks": [asdict(c) for c in checks]}
         emit(json.dumps(document, ensure_ascii=True))
         return code
-    for check in report.checks:
+    for check in checks:
         emit(f"{f'[{check.severity.upper()}]':<6} {check.id} {check.message}")
         if check.fix is not None:
             emit(f"       fix: {check.fix}")
