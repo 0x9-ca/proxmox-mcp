@@ -309,6 +309,10 @@ by the privilege check.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the server is built
 - [SECURITY.md](SECURITY.md): reporting, security model, residual risks
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup and quality gates
+- [SUPPORT.md](SUPPORT.md): where to ask for help, and what is supported
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): how we work together
+- [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/): bug, feature and setup-help forms
+- [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), [.github/CODEOWNERS](.github/CODEOWNERS) and [.github/labels.yml](.github/labels.yml)
 - [docs/security/](docs/security/): security requirements, threat model, reviews
 
 ## Licence

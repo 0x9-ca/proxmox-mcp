@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/0x9-ca/proxmox-mcp/security/advisories/new
+    about: Do not open a public issue for a vulnerability. Use private vulnerability reporting.
+  - name: Read the support guide first
+    url: https://github.com/0x9-ca/proxmox-mcp/blob/main/SUPPORT.md
+    about: Where to ask, what to try first, and what is supported.
