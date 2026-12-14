@@ -72,7 +72,8 @@ key.
 ### 1. Install
 
 ```sh
-git clone https://github.com/0x9-ca/proxmox-mcp.git && cd proxmox-mcp
+git clone --branch v1.0.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
+cd proxmox-mcp
 uv sync --locked --no-dev
 . .venv/bin/activate
 proxmox-mcp --version
@@ -117,7 +118,11 @@ ssh root@pve1.example.lan 'openssl x509 -in /etc/pve/local/pve-ssl.pem -noout -e
 ```
 
 The last line lists the names the node's certificate covers; use one of them as the
-host in `base_url`.
+host in `base_url`. This fits a node with its default cluster certificate. If you
+replaced it (ACME or your own CA), `pve-root-ca.pem` is not its issuer: use the CA
+that issued it ([setup guide, section 9](docs/PROXMOX_SETUP.md#9-tls-trust-the-cluster-ca)).
+Do this step first and carefully: if `init` refuses the CA after the pipe was
+started, the secret is lost and the token has to be removed and made again.
 
 ### 4. Create the token and the config in one step
 
@@ -129,8 +134,14 @@ a command line or on the clipboard:
 ssh -T root@pve1.example.lan 'pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
   | proxmox-mcp init --name read --from pveum-json \
       --base-url https://pve1.example.lan:8006 \
-      --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
+      --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem" \
+      --dir "$HOME/.config/proxmox-mcp"
 ```
+
+`--dir` is where the files go. Without it `init` uses `.config/proxmox-mcp` in the
+home directory of your account in the system's user database, which is not
+`$HOME` when that is changed (under `sudo`, in some containers); give `--dir` so
+that every later command, which uses `$HOME`, agrees.
 
 `ssh` may ask for the password. Then `init` asks about the tier and the three
 allowlists; press Enter for each (tier `read`, no limit) and type `yes`:
@@ -230,7 +241,7 @@ Claude Code, `claude mcp list` shows whether the server connects. Nothing at
 | exit 8 | The token has more than its tier needs, or is `root@pam`. Fix its roles. |
 | `Config file must not be group- or world-writable (chmod go-w)` (exit 3) | `chmod 600` the config file. |
 | `secret directory ... must have mode 0700; run: chmod 700 ...` or `another user could change that CA file` | Do step 3's `chmod` lines. |
-| `init`: `... exists and init never overwrites a file` | Give another `--name`. To replace a secret, use `token import --replace`. |
+| `init`: `... exists and init never overwrites a file` | Nothing was read yet if no pipe was used: give another `--name`, or to replace a secret use `token import --replace`. If the pipe was used (step 4), the token `read` already exists on the node: remove it there (`pveum user token remove mcp@pve read`), fix the cause, and start step 4 again. |
 | The client cannot start the server | Use `--command` with the full path in step 7. |
 
 More: [Troubleshooting](#troubleshooting).
