@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import py_compile
 import re
 import shutil
@@ -268,11 +269,19 @@ def test_script_is_plain_bash_with_strict_mode_and_no_dangerous_constructs() -> 
     assert subprocess.run(["/bin/bash", "-n", str(SCRIPT)], check=False).returncode == 0
 
 
-def test_shellcheck_clean_when_installed() -> None:
+def test_shellcheck_clean() -> None:
     sc = shutil.which("shellcheck")
     if sc is None:
-        pytest.skip("shellcheck not installed")
-    p = subprocess.run([sc, "-x", str(SCRIPT)], capture_output=True, text=True, check=False)
+        # The dev group's shellcheck-py marker (pyproject.toml) leaves out Linux
+        # on other machines: there only a system shellcheck can run this. Where
+        # the package is expected, a missing binary is a failure, not a skip.
+        if sys.platform == "linux" and platform.machine() != "x86_64":
+            pytest.skip(f"no pinned shellcheck for {platform.machine()}; install shellcheck")
+        pytest.fail("shellcheck is not on PATH; run `uv sync --locked`")
+    others = sorted((REPO / "scripts").glob("*.sh"))
+    p = subprocess.run(
+        [sc, "-x", str(SCRIPT), *map(str, others)], capture_output=True, text=True, check=False
+    )
     assert p.returncode == 0, p.stdout
 
 
