@@ -1,10 +1,6 @@
-# Review is requested from the owners below. Later lines override earlier ones.
-*                    @0x9-ca
-/src/                @0x9-ca
-/tests/security/     @0x9-ca
-/tests/fixtures/     @0x9-ca
-/docs/security/      @0x9-ca
-/.github/            @0x9-ca
-/SECURITY.md         @0x9-ca
-/pyproject.toml      @0x9-ca
-/uv.lock             @0x9-ca
+# Advisory: the main ruleset does not require code-owner review. See CONTRIBUTING.md.
+# Later lines override earlier ones.
+*  @0x9-ca
+
+# Security-sensitive paths (listed explicitly so they stay owned if `*` changes)
+/src/ /tests/security/ /tests/fixtures/ /docs/security/ /.github/ /docs/RELEASING.md /scripts/ /Makefile /SECURITY.md /pyproject.toml /uv.lock  @0x9-ca

@@ -18,9 +18,11 @@ Issues and pull requests are welcome. Please follow the
   privilege the token does not need today is unlikely to be accepted.
 - **Bug fixes and documentation changes** may go straight to a pull request.
   Link the issue if there is one.
-- **Every merge needs a maintainer's review**, and changes to `src/`,
-  `tests/security/`, `docs/security/` and `.github/` are reviewed by the code
-  owners ([CODEOWNERS](.github/CODEOWNERS)). The pull request template lists
+- **One maintainer reviews every merge**, and changes to `src/`,
+  `tests/security/`, `docs/security/` and `.github/` are listed in
+  [CODEOWNERS](.github/CODEOWNERS). CODEOWNERS is advisory: the `main` ruleset
+  does not require code-owner review, and with one maintainer there is no second
+  reviewer. The pull request template lists
   what to check first.
 - **Replies are best effort.** No response time is promised.
 - Use issues, not GitHub Discussions. Questions about setup are in

@@ -1,5 +1,9 @@
 # Labels used by the issue forms and for triage. Create them once under
 # Issues, Labels (or with `gh label create`). The file is the reference list.
+# All labels used by .github/ISSUE_TEMPLATE/*.yml (needs-triage, setup-help,
+# bug, enhancement) and triage and security labels (needs-info, security-relevant,
+# privilege-change, proxmox-8, proxmox-9) must exist before the forms go live
+# (repository admin step, see docs/RELEASING.md). Keep the forms in sync.
 - name: bug
   color: d73a4a
   description: Something does not work as documented
