@@ -35,6 +35,8 @@ to opt out (only the opt-in live suite, T-063, should need that).
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import logging
 import os
 import socket
@@ -350,8 +352,15 @@ def _fsync_without_the_disk(fd: Any) -> None:
     No test can see durability, and the fault sweep alone made thousands of real
     syncs that queued behind the other workers' writes (T-229). Tests that make
     fsync fail or watch it patch ``os.fsync`` themselves.
+
+    It refuses what the kernel refuses: a closed descriptor, and one opened with
+    ``O_PATH`` (``fstat`` accepts that one, ``fsync`` answers ``EBADF``; QS-TEST-6).
+    ``tests/harness/test_fsync_stand_in.py`` compares the two and runs the secret
+    writer on the real call.
     """
     os.fstat(fd)
+    if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_PATH:
+        raise OSError(errno.EBADF, os.strerror(errno.EBADF))
 
 
 os.fsync = _fsync_without_the_disk
