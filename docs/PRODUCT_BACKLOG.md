@@ -133,7 +133,7 @@ no tag is made by the developer.
   out of scope (a token the operator over-privileged; a lab setup; a missing hardening the
   docs already name).
 - `docs/security/DISCLOSURE.md` is the maintainer runbook: who reads advisories, where a fix
-  is developed (private fork or temporary private branch), how a fixed release is cut and
+  is developed (the advisory's temporary private fork or a local clone that is not pushed), how a fixed release is cut and
   announced, how a reporter is credited, how a leaked token in a report is treated.
 - The SECURITY.md text contains no promise the team cannot keep (no SLA, no bounty).
 - Pass: Security reviews the text; one mock advisory is walked through the runbook and the
