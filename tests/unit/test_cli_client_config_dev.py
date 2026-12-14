@@ -347,11 +347,31 @@ def test_a_path_a_client_would_rewrite_is_refused(
     refused(capfd, run(directory / "lab.toml"), ExitCode.USAGE, "MCP clients replace these")
 
 
-@pytest.mark.parametrize("name", ["", "a b", "a.b", "a/b", "é", "a" * 65, "a\n"])
+@pytest.mark.parametrize("name", ["", "a b", "a.b", "a/b", "é", "a" * 65, "a\n", "-x", "_x", "--"])
 def test_a_bad_server_name_is_refused(
     config: Path, capfd: pytest.CaptureFixture[str], name: str
 ) -> None:
     refused(capfd, run(config, f"--name={name}"), ExitCode.USAGE, "--name is 1-64")
+
+
+@pytest.mark.parametrize("form", ["{s}", "proxmox-{s}", "{upper}", "{s}x"])
+def test_a_secret_typed_as_the_server_name_is_not_printed(
+    config: Path, leak_check: LeakChecker, form: str
+) -> None:
+    """T195-1: the command does not read the secret, so the form alone is refused."""
+    secret = leak_check.canary.secret
+    name = form.format(s=secret, upper=secret.upper())
+    assert run(config, f"--name={name}") == ExitCode.USAGE
+    leak_check.check()
+    assert leak_check.stdout == ""
+    assert "treat it as exposed and regenerate it" in leak_check.stderr
+
+
+@pytest.mark.parametrize(
+    "name", ["a", "9lives", "a" * 35, "proxmox-destructive_lab-pve1-cluster-7"]
+)
+def test_an_ordinary_server_name_is_accepted(config: Path, name: str) -> None:
+    assert run(config, f"--name={name}") == ExitCode.OK
 
 
 @pytest.mark.parametrize(

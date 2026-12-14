@@ -635,4 +635,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/cli/client_config.py::render`, `src/proxmox_mcp/cli/client_config.py::run`, `src/proxmox_mcp/auth.py::check_secret_file`
 - Tests: `tests/unit/test_cli_client_config_dev.py::test_output_is_pinned`, `tests/unit/test_cli_client_config_dev.py::test_no_secret_from_any_source`, `tests/unit/test_cli_client_config_dev.py::test_the_secret_file_is_never_opened`, `tests/unit/test_cli_client_config_dev.py::test_nothing_is_written`, `tests/unit/test_cli_client_config_dev.py::test_a_config_the_server_would_refuse_prints_nothing`
 - Mutation (T-195): `autoApprove` or `enabled` added; config text or secret path printed; secret file read; a client file written; relative or control-character path accepted; secret-file rules skipped: all killed.
+- Tests: (T-198) `tests/unit/test_cli_client_config_dev.py::test_a_secret_typed_as_the_server_name_is_not_printed`, `tests/unit/test_cli_client_config_dev.py::test_a_bad_server_name_is_refused`
+- Mutation (T-198, T195-1): secret form not refused, matched case-sensitively or only as the whole
+  name; leading `-` or `_` accepted: all killed.
 - Proof: strong. Client formats: see the module docstring; `claude-desktop` and `json` are unverified.

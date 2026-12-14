@@ -76,7 +76,9 @@ The config must load by the server's own rules, without this shell's
 `PROXMOX_MCP_*` variables, and name a `token_secret_file`. That file's owner,
 mode and type are checked without opening it (`doctor` checks the content). The
 path must be absolute, printable and free of `${`, `{env:` and `{file:`, which
-some clients replace. A name is letters, digits, `_` and `-`. Exit status: 0
+some clients replace. A name is letters, digits, `_` and `-`, starts with a
+letter or digit, and must not hold 36 characters of `0-9`, `a-f` and `-` in a
+row (the form of a token secret). Exit status: 0
 printed; 2 bad command line; 3 or 8 as the server for a config it refuses; 4 no
 usable secret file.
 
