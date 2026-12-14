@@ -38,3 +38,27 @@ No High or Medium finding yet.
 - `doctor` (offline and `--online`), `token import`, `init`, `print-client-config`.
 - Audit log and stderr: confirm no token secret appears.
 - Clean-up: disposable lab guests 9160-9163, 9170-9172 (pool) and 9190, 9191 (no pool, used for the out-of-pool test) exist on both nodes. Remove them when finished.
+
+## Round 2 (qsec-live2), work in progress: results so far
+
+Build: wheel built from `b998b27`, fresh venv, python `mcp` SDK 2.3.0 client over stdio.
+Leftover guests of round 1 were removed and replaced by a new disposable set.
+
+- Containment, all three tiers, both nodes: every tool against six out-of-scope guests (outside
+  pool and range; in the pool but outside the range; in the range in no pool; in the range in
+  another pool), three other node names, node-level tasks and a task of another node: all refused
+  (`target_not_allowed`; `pve_stop_task` answers `policy_denied` first). Repeated with direct
+  Proxmox ACLs for the token on three of those guests: same. No request naming those guests in
+  the node's API access log; config hashes, status, snapshots and pool of 17 guests unchanged.
+- Destructive tier: 144 cases per node (answers, `confirm` mismatches, pre-checks, undeclared
+  keys, value ranges, snapshot names, wrong guest type, changes while the question is open,
+  concurrent questions, delete and replay): as documented; identical on both versions except
+  where Proxmox itself answers differently.
+- Two-call confirmation (protocol 2026-07-28): replayed, forged, cross-tool, cross-guest,
+  cross-process and used-up states all refused; 17th open question refused.
+- Hostile text (injection, ANSI, bidi, zero-width, tag characters, long strings) in descriptions,
+  snapshot descriptions, a task log, names and tags: nothing unsanitized reached the client.
+- Default rate limit: 11th mutating call in a minute refused; reads unaffected.
+- Operator CLI: README Quickstart steps 2 to 7 pass on both versions.
+
+Still to do: failure injection, `token import` sources, audit log comparison, final findings.
