@@ -840,8 +840,7 @@ the scripts and docs print contain no secret and no `StrictHostKeyChecking=no`,
 `UserKnownHostsFile=/dev/null` or `-t`. The printed command does not set `BatchMode=yes`:
 it must work with ssh's password prompt, which ssh reads from the controlling terminal and
 not from the pipe (PO ruling on V-4). No password is ever put in a command, a variable or a
-helper such as `sshpass`. `export` also refuses a regular file as standard output (T199-1,
-open).
+helper such as `sshpass`. `export` also refuses a regular file as standard output (T199-1).
 - Verify: truncated, oversized, duplicate-key, bad digest and bad-CA inputs each produce no files;
   the printed command strings are scanned for the forbidden options and for the canary.
 
