@@ -1,10 +1,11 @@
 # Release: runs ONLY when a version tag is pushed (T-136, SR-40).
 #
 # Nothing here publishes without (1) a pushed tag vX.Y.Z that matches pyproject.toml,
-# on a commit that is on main, (2) all quality gates passing, and (3) manual approval of
-# the protected GitHub Environment "pypi" (required reviewers; configured in the
-# repository settings, see docs/RELEASING.md). PyPI uses Trusted Publishing (OIDC): no
-# API token exists anywhere. The only jobs with id-token/attestations permission are the
+# on a commit that is on main, and (2) all quality gates passing. The GitHub Environment
+# "pypi" is where the publish job runs; today it has no required reviewer, so a pushed
+# tag publishes without approval (the owner's choice; see docs/RELEASING.md). PyPI uses
+# Trusted Publishing (OIDC) for the project proxmox-mcp-0x9: no API token exists
+# anywhere. The only jobs with id-token/attestations permission are the
 # environment-gated ones.
 name: Release
 
@@ -84,12 +85,12 @@ jobs:
           retention-days: 90
 
   publish:
-    name: Publish to PyPI (approval required)
+    name: Publish to PyPI
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # The protected environment is the human gate: it must have required reviewers and a
-    # tag-only deployment rule. Without approval this job never starts.
+    # The "pypi" environment can carry a human gate (required reviewers) and a tag-only
+    # deployment rule. Without a required reviewer it starts as soon as the build passes.
     environment:
       name: pypi
       url: https://pypi.org/project/proxmox-mcp-0x9/

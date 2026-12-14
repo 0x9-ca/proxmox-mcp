@@ -18,6 +18,13 @@ non-clustered Proxmox VE 8.4, 9.2 and 9.3 nodes
 40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Release notes:
 [CHANGELOG.md](CHANGELOG.md).
 
+The PyPI distribution is named **`proxmox-mcp-0x9`**. The command is still
+`proxmox-mcp` and the Python package is `proxmox_mcp`. The bare PyPI name
+`proxmox-mcp` is another project's, not this one: install only `proxmox-mcp-0x9`
+(`uv tool install proxmox-mcp-0x9`, or `uvx --from proxmox-mcp-0x9 proxmox-mcp`).
+See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#published-name-and-lookalike-risk).
+The Quickstart below installs from a clone of this repository's release tag.
+
 ## Security posture
 
 - **stdio only.** The server speaks MCP over standard input/output. It opens

@@ -4,6 +4,11 @@
 
 First release. Licence: Apache-2.0.
 
+Published on PyPI as `proxmox-mcp-0x9` (the name `proxmox-mcp` is taken there by
+another project). The command stays `proxmox-mcp` and the Python package
+`proxmox_mcp`. Install with `uv tool install proxmox-mcp-0x9` or
+`uvx --from proxmox-mcp-0x9 proxmox-mcp`.
+
 Checked on live single nodes running PVE 8.4, 9.2 and 9.3
 (docs/TEST_REPORT.md).
 

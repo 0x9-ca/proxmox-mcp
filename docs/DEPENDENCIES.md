@@ -191,6 +191,18 @@ Read from the installed package metadata of the locked environment
 - **This project's own licence is Apache-2.0.** `LICENSE` is in the repository
   and `pyproject.toml` sets `license = "Apache-2.0"`.
 
+## Published name and lookalike risk
+
+This project is published on PyPI as `proxmox-mcp-0x9`. The bare name
+`proxmox-mcp` on PyPI belongs to someone else and is **not** this project, so it
+is a lookalike (typosquat) risk: install `proxmox-mcp-0x9` only. The command
+(`proxmox-mcp`) and the import package (`proxmox_mcp`) keep their names, which
+is why the two can be confused. Before you trust a download, check the project
+page `https://pypi.org/project/proxmox-mcp-0x9/` and the attestations (PEP 740,
+build provenance) on the release files: they must name the repository
+`0x9-ca/proxmox-mcp` and its `release.yml` workflow. `scripts/check_release_version.py`
+and a test fail the build if `[project].name` is anything else.
+
 ## SBOM
 
 `make sbom` writes a CycloneDX 1.5 SBOM of the locked runtime dependencies

@@ -5,6 +5,10 @@ proxmox-mcp is a security-first MCP server for the Proxmox VE API. Read
 [docs/security/SECURITY_REQUIREMENTS.md](docs/security/SECURITY_REQUIREMENTS.md)
 and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change code.
 
+The PyPI distribution is `proxmox-mcp-0x9` (the bare `proxmox-mcp` on PyPI is
+someone else's). The command stays `proxmox-mcp` and the import package
+`proxmox_mcp`. See [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Dev setup
 
 Python 3.12 is pinned in `.python-version`. Install [uv](https://docs.astral.sh/uv/)

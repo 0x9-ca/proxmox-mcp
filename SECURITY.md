@@ -17,6 +17,14 @@ Proxmox first.
 Version 1.0.0 is the current release. Only the latest release is supported;
 there are no backports.
 
+## Published name
+
+The PyPI distribution is **`proxmox-mcp-0x9`**. The project named `proxmox-mcp`
+on PyPI belongs to someone else and is not this project: do not install it. Check
+the project page and the PEP 740 attestations, which tie each release to the
+repository 0x9-ca/proxmox-mcp. See
+[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#published-name-and-lookalike-risk).
+
 ## Security model
 
 The server assumes that the AI model can be wrong or manipulated, for example
