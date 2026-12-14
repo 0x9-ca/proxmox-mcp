@@ -24,7 +24,6 @@ in `proxmox_mcp.cli.online`.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import datetime
 import json
 import os
@@ -41,6 +40,7 @@ from proxmox_mcp import logsetup
 from proxmox_mcp.audit import check_audit_path
 from proxmox_mcp.auth import SECRET_ENV_VAR, ApiToken, secret_fingerprint
 from proxmox_mcp.cli.emit import emit
+from proxmox_mcp.cli.files import chmod_would_harm
 from proxmox_mcp.cli.intent import Intent, IntentError, intent_path, read_intent
 from proxmox_mcp.cli.online import check_online, listed
 from proxmox_mcp.client import ProxmoxClient
@@ -292,27 +292,6 @@ def _secret_location(report: Report, path: Path, *, loaded: bool) -> None:
         report.ok("D-04", "the secret file is not in a git working tree or a known sync folder")
 
 
-def _is_shared(directory: Path, st: os.stat_result) -> bool:
-    """True for a directory whose mode must not be changed to make one file private.
-
-    ``/``, the home directory, sticky or world-writable directories (``/tmp``) and
-    directories of root (``/etc``) are used by others: ``chmod 700`` on one of
-    them breaks the host or other programs.
-    """
-    if st.st_uid == 0 or st.st_mode & (stat.S_IWOTH | stat.S_ISVTX):
-        return True
-    others = [Path("/")]
-    with contextlib.suppress(RuntimeError):  # no home directory to protect
-        others.append(Path.home())
-    for other in others:
-        try:
-            if os.path.samestat(st, other.stat()):
-                return True
-        except OSError:
-            continue
-    return False
-
-
 def _secret_directory(report: Report, directory: Path, *, loaded: bool) -> None:
     try:
         st = directory.stat()
@@ -334,7 +313,7 @@ def _secret_directory(report: Report, directory: Path, *, loaded: bool) -> None:
         if loaded:
             text += ". The server does not check the directory; the secret file itself is "
             text += "still protected by its own mode and owner checks"
-        if _is_shared(directory, st):
+        if chmod_would_harm(st):
             fix = "move the secret file into its own directory with mode 0700"
         else:
             fix = f"chmod 700 {shlex.quote(str(directory))}"

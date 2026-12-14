@@ -29,7 +29,13 @@ lines marked `(T-193)` are the developer's; Security re-ran a sample (`reviews/T
 **M6.1 (T-196).** SR-45 and SR-48 are added as `partial`, and the SR-44 record gains the secret
 intake: library code under `proxmox_mcp.cli` that no command calls yet. The mutation lines marked
 `(T-196)` are the developer's; Security re-ran a sample (`reviews/T-196.md`). Not implemented yet,
-so no record and not counted: SR-49 (T-195), SR-50 (T-197, T-199).
+so no record and not counted: SR-49 (T-195), SR-50 (T-199).
+
+**M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
+lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
+are addressed. The grep gate G-1 gained a rule for `auth._unwrap`. Security re-ran a sample of the
+`(T-197)` mutations (`reviews/T-197.md`). T197-1 to T197-3 are addressed, awaiting Security's
+re-check; T197-4 to T197-6 (Info) are open.
 
 **M6.1 (T-194).** `doctor --online` exists and SR-47 is `covered`. The mutation lines marked
 `(T-194)` are the developer's; Security re-ran a sample (`reviews/T-194.md`).
@@ -101,9 +107,9 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
 | SR-43 | Operator CLI is separate from the server | partial | strong (skeleton) | commands: T-193 to T-198 |
-| SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser, intake) | commands using the intake: T-197, T-198 |
-| SR-45 | Secret files written atomically, owner-only, never loosened | partial | strong (library) | commands: T-197, T-198 |
-| SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor) | other commands; sweep: T-201 |
+| SR-44 | No secret on argv, in the environment or in an error | partial | strong (parser, intake, `token import`) | `init`: T-198 |
+| SR-45 | Secret files written atomically, owner-only, never loosened | partial | strong (library, `token import`) | `init`: T-198 |
+| SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor, `token import`) | other commands; sweep: T-201 |
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | partial | strong (emitter) | questions and confirmations: T-198 |
 
@@ -308,7 +314,12 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/auth.py::ApiToken`, `src/proxmox_mcp/auth.py::authorization_header_value`, `src/proxmox_mcp/logsetup.py::register_redaction_literal`, `scripts/grep_gates.sh::get_secret_value`
 - Tests: `tests/unit/test_auth.py::test_secret_unwrapped_in_one_place_only`, `tests/unit/test_auth.py::test_api_token_never_shows_secret`, `tests/unit/test_auth.py::test_loaded_token_never_shows_secret`, `tests/unit/test_auth.py::test_api_token_validation_errors_hide_input`, `tests/unit/test_config.py::test_settings_dump_has_no_secret_fields`, `tests/unit/test_grep_gates_dev.py::test_get_secret_value_count_is_exact`, `tests/unit/test_grep_gates_dev.py::test_repository_passes`
 - Mutation: A second `get_secret_value` in `src/`: killed (`test_repository_passes`).
-- Proof: strong. The single unwrap is `auth.py::authorization_header_value`.
+- Proof: strong. The single unwrap is `auth.py::_unwrap`.
+- (T-197, T193-3) `_unwrap` registers the value with the log redactor itself, and gate G-1 refuses a
+  reference to it outside `auth.py`.
+- Code: (T-197) `src/proxmox_mcp/auth.py::_unwrap`, `scripts/grep_gates.sh::_unwrap`
+- Tests: (T-197) `tests/unit/test_auth_dev.py::test_unwrapping_registers_the_secret_with_the_redactor`, `tests/unit/test_grep_gates_dev.py::test_planted_violation_fails`
+- Mutation (T-197): registration removed; gate rule disabled: both killed.
 
 ### SR-21 Logging hygiene
 
@@ -530,7 +541,11 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
   kept; second entry not compared; shape check off; stdin terminal accepted; stdin limit or empty
   check off: all killed.
 - Proof: strong for the parser, the variable, `RLIMIT_CORE` (E-1 closed) and the intake functions.
-  Partial until `token import` and `init` use them (T-197, T-198).
+  Partial until `init` uses them (T-198).
+- Code: (T-197) `src/proxmox_mcp/cli/token_import.py::run`, `src/proxmox_mcp/cli/token_import.py::add_arguments`
+- Tests: (T-197) `tests/unit/test_cli_token_import_dev.py::test_stdin_writes_the_three_files`, `tests/unit/test_cli_token_import_dev.py::test_the_prompt_is_the_default_source`, `tests/unit/test_cli_token_import_dev.py::test_bad_arguments_are_refused_before_any_secret_is_read`, `tests/unit/test_cli_token_import_dev.py::test_bad_pveum_json_writes_nothing_and_echoes_nothing`, `tests/unit/test_cli_signals_dev.py::test_a_signal_at_the_prompt_restores_the_echo`
+- Mutation (T-197): default source changed; early argument checks removed; input shown through a
+  chained JSON error; SIGTERM and SIGHUP handlers removed: all killed.
 
 ### SR-45 Secret files are written atomically, owner-only, and never loosened
 
@@ -541,10 +556,23 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
   accepted or tightened; symlink followed; world-writable ancestor, foreign or home directory
   accepted; rename without replace; temp kept on failure or `KeyboardInterrupt`; written in place;
   file or directory not synced: all killed.
-- Proof: strong for the library. "Writes nothing until all input has validated" is a property of the
-  commands, which do not exist yet. Without `replace` the file is named with `link`, not `rename`,
-  so that nothing is overwritten. A signal that kills the process (SIGTERM, SIGKILL) can leave the
-  0600 temp file in the 0700 directory.
+- Proof: strong for the library. Without `replace` the file is named with `link`, not `rename`,
+  so that nothing is overwritten. SIGKILL or a power cut can leave the 0600 temp file in the 0700
+  directory; the next write of the same file removes it (T-197).
+- Code: (T-197) `src/proxmox_mcp/cli/files.py::_remove_leftovers`, `src/proxmox_mcp/cli/files.py::chmod_would_harm`, `src/proxmox_mcp/cli/files.py::make_default_parent`, `src/proxmox_mcp/cli/__init__.py::_signals_interrupt`, `src/proxmox_mcp/cli/token_import.py::_write`
+- Tests: (T-197) `tests/unit/test_cli_signals_dev.py::test_replace_after_a_kill_between_link_and_unlink_leaves_no_old_secret`, `tests/unit/test_cli_signals_dev.py::test_a_signal_during_a_write_exits_130_and_leaves_no_file`, `tests/unit/test_cli_signals_dev.py::test_an_existing_temporary_name_is_never_written_through`, `tests/unit/test_cli_files_dev.py::test_no_chmod_advice_for_a_shared_directory`, `tests/unit/test_cli_token_import_dev.py::test_one_file_in_the_way_stops_all_of_them`, `tests/unit/test_cli_token_import_dev.py::test_a_failure_part_way_says_which_files_are_there`, `tests/unit/test_cli_token_import_dev.py::test_a_config_parent_that_is_not_a_directory_is_refused`
+- Mutation (T-197): leftover sweep removed or widened; `O_EXCL` dropped; signal handlers removed;
+  chmod advised for a shared directory; targets not all checked first; secret written second;
+  default parent chmodded, made before validation or through a symlink: all killed.
+- Tests: (T197-1) `tests/unit/test_cli_token_import_dev.py::test_an_existing_config_is_never_rewritten_and_no_secret_is_read`
+- Mutation (T197-1): no early check; check skipped with `--replace`; check follows symlinks; config
+  replaced with `--replace`: all killed.
+- Tests: (T197-2) `tests/unit/test_cli_token_import_dev.py::test_replace_keeps_the_recorded_tier_and_allowlists`, `tests/unit/test_cli_token_import_dev.py::test_doctor_still_sees_a_widened_config_after_a_rotation`, `tests/unit/test_cli_token_import_dev.py::test_replace_says_what_it_cannot_keep`, `tests/unit/test_cli_token_import_dev.py::test_an_intent_file_is_not_read_without_replace`
+- Mutation (T197-2): nothing or no VMIDs carried; another token's scope carried; missing warning;
+  intent read without `--replace`: all killed.
+- Tests: (T197-3) `tests/unit/test_cli_token_import_dev.py::test_the_json_of_a_regenerated_token_is_accepted`, `tests/unit/test_cli_token_import_dev.py::test_a_refused_pipe_says_that_the_secret_is_gone`, `tests/unit/test_cli_token_import_dev.py::test_nothing_is_said_to_be_lost_when_it_is_not`
+- Mutation (T197-3): only `info` accepted; note never said, or only after a refusal; note after a
+  stored secret, for the prompt or for a terminal: all killed.
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 
@@ -566,6 +594,10 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T-194) `tests/unit/test_cli_doctor_online_dev.py::test_canary_in_no_sink_online`, `tests/unit/test_cli_doctor_online_dev.py::test_no_proxmox_free_text_is_printed`
 - Mutation (T-194): guest rows, the secret or the version answer added to the report: all killed.
 - Proof: strong for `doctor`. Partial until the other commands exist and T-201 sweeps them all.
+- Code: (T-197) `src/proxmox_mcp/cli/token_import.py::_plan`
+- Tests: (T-197) `tests/unit/test_cli_token_import_dev.py::test_stdin_writes_the_three_files`, `tests/unit/test_cli_token_import_dev.py::test_a_secret_that_is_also_an_argument_is_not_stored_in_the_open`, `tests/unit/test_cli_token_import_dev.py::test_an_unexpected_failure_shows_nothing_and_writes_nothing`, `tests/unit/test_cli_token_import_dev.py::test_the_buffers_are_wiped`
+- Mutation (T-197): containment check removed or narrowed; exception text shown; a buffer left
+  unwiped: all killed.
 
 ### SR-47 `doctor` reproduces the server's decisions and is read-only
 

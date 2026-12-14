@@ -56,6 +56,8 @@ def test_repository_passes() -> None:
         # G-1
         ("f = s._secret_value\n", "G-1"),
         ("f = getattr(s, 'get_secret_value')\n", "G-1"),
+        ("x = auth._unwrap(token)\n", "G-1"),
+        ("from proxmox_mcp.auth import _unwrap\n", "G-1"),
         # G-2
         ("p = await asyncio.create_subprocess_exec('x')\n", "G-2"),
         ("p = await asyncio.create_subprocess_shell('x')\n", "G-2"),

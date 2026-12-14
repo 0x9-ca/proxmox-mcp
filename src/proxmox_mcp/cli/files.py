@@ -7,9 +7,12 @@ that descriptor, so renaming or replacing a parent cannot redirect a write.
 A file is written to a new temporary name at mode 0600, synced and only then
 given its real name: with ``replace`` by ``rename``, without it by ``link``,
 which fails instead of overwriting. A failure or ``KeyboardInterrupt`` leaves the
-old file or the new one, never part of one, and removes the temporary file. A
-signal that kills the process outright (SIGKILL, SIGTERM) can leave the
-temporary file behind, at mode 0600 inside the 0700 directory.
+old file or the new one, never part of one, and removes the temporary file. The
+commands turn SIGTERM and SIGHUP into ``KeyboardInterrupt``. A process that is
+killed outright (SIGKILL, power loss) can leave the temporary file behind, at
+mode 0600 inside the 0700 directory. Such a leftover holds the data, and after
+``link`` it keeps the old secret alive through a later ``replace``, so every
+write first removes the leftovers of the file it is about to write.
 """
 
 # RefusedError takes a server-authored message by design; TRY003 does not apply.
@@ -30,7 +33,15 @@ from typing import Final
 
 from proxmox_mcp.cli.refusal import RefusedError
 
-__all__ = ["SecretDir", "open_secret_dir", "secret_file_name", "validate_name"]
+__all__ = [
+    "SecretDir",
+    "chmod_would_harm",
+    "default_secret_dir",
+    "make_default_parent",
+    "open_secret_dir",
+    "secret_file_name",
+    "validate_name",
+]
 
 _NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", re.ASCII)
 _FILE_NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", re.ASCII)
@@ -78,6 +89,21 @@ def _inodes_never_used() -> set[tuple[int, int]]:
     return found
 
 
+def chmod_would_harm(st: os.stat_result) -> bool:
+    """True for a directory whose mode nobody should be told to change (T196-2).
+
+    ``/``, the temporary and home directories, anything owned by root (system
+    directories, and every directory when the command runs as root) and sticky
+    or world-writable ones: other users or the system depend on their mode, so
+    the advice is a dedicated directory instead.
+    """
+    return (
+        (st.st_dev, st.st_ino) in _inodes_never_used()
+        or st.st_uid == 0
+        or bool(st.st_mode & (stat.S_ISVTX | stat.S_IWOTH))
+    )
+
+
 def _check_ancestor(fd: int, path: Path) -> None:
     mode = os.fstat(fd).st_mode
     if mode & stat.S_IWOTH and not mode & stat.S_ISVTX:
@@ -112,6 +138,12 @@ def _check_leaf(fd: int, path: Path, *, created: bool) -> None:
     if created:
         os.fchmod(fd, _DIR_MODE)  # also clears a setgid bit inherited from the parent
     elif stat.S_IMODE(st.st_mode) & 0o777 != _DIR_MODE:
+        if chmod_would_harm(st):
+            raise RefusedError(
+                f"secret directory {_shown(path)} must have mode 0700, but it is a system "
+                "or shared directory: do not change its mode, give a directory of its own "
+                "(--dir)"
+            )
         # Never changed here: a directory this command did not make is the operator's.
         raise RefusedError(
             f"secret directory {_shown(path)} must have mode 0700; run: "
@@ -161,7 +193,70 @@ def _open_dir(path: Path) -> int:
         raise RefusedError(f"cannot open or create secret directory {_shown(path)}") from None
 
 
+# ---------------------------------------------------------------- the default directory
+
+
+def default_secret_dir() -> Path:
+    """``.config/proxmox-mcp`` below the account's home; nothing is created.
+
+    The home comes from the password database, not ``$HOME``, and is resolved
+    once, so a home reached through a symlink (``/home`` to ``/var/home``) works.
+    """
+    home: Path | None = None
+    with suppress(KeyError, OSError, RuntimeError):
+        entry = pwd.getpwuid(os.geteuid()).pw_dir
+        if os.path.isabs(entry):  # noqa: PTH117 - "" would mean the current directory
+            home = Path(entry).resolve(strict=True)
+    if home is None:
+        raise RefusedError("this account has no usable home directory; give --dir")
+    return home / ".config" / "proxmox-mcp"
+
+
+def make_default_parent(directory: Path) -> None:
+    """Create ``.config`` (0700) for `default_secret_dir` if it is not there.
+
+    An existing one is never changed, and a symlink or a file in its place is
+    refused. Only for the default directory: ``--dir`` needs an existing parent.
+    """
+    parent = directory.parent
+    try:
+        home = os.open(parent.parent, _TRAVERSE)
+        try:
+            if os.fstat(home).st_uid != os.geteuid():
+                raise RefusedError("the home directory belongs to another user; give --dir")
+            if _make_private(home, parent.name):
+                fd = os.open(parent.name, _OPEN_DIR, dir_fd=home)
+                try:
+                    os.fchmod(fd, _DIR_MODE)
+                finally:
+                    os.close(fd)
+            elif not stat.S_ISDIR(os.stat(parent.name, dir_fd=home, follow_symlinks=False).st_mode):
+                raise RefusedError(
+                    f"{_shown(parent)} is a symlink or not a directory; give --dir with a "
+                    "directory of its own"
+                )
+        finally:
+            os.close(home)
+    except OSError:
+        raise RefusedError(f"cannot create {_shown(parent)}; give --dir") from None
+
+
 # ---------------------------------------------------------------- the writer
+
+
+def _remove_leftovers(dir_fd: int, name: str) -> None:
+    """Remove the temporary files an interrupted write of *name* left behind.
+
+    Only the writer's own name pattern, and only regular files of this user.
+    """
+    pattern = re.compile(rf"\.{re.escape(name)}\.[0-9a-f]{{16}}\.tmp", re.ASCII)
+    for entry in os.listdir(dir_fd):
+        if pattern.fullmatch(entry) is None:
+            continue
+        with suppress(FileNotFoundError):  # another run removed it first
+            st = os.stat(entry, dir_fd=dir_fd, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid():
+                os.unlink(entry, dir_fd=dir_fd)
 
 
 def _write_new(dir_fd: int, name: str, data: bytes | bytearray | memoryview) -> None:
@@ -218,6 +313,7 @@ class SecretDir:
         path = self.path / name
         temp = f".{name}.{secrets.token_hex(8)}.tmp"
         try:
+            _remove_leftovers(self._fd, name)
             try:
                 _write_new(self._fd, temp, data)
                 if replace:
@@ -248,7 +344,8 @@ def open_secret_dir(path: Path) -> Iterator[SecretDir]:
     ``/tmp``, ``/var/tmp`` or the home directory itself, a parent that is
     world-writable without the sticky bit, a directory of another user, and an
     existing directory whose mode is not 0700 (the message gives the ``chmod``
-    line). Only the last component is created.
+    line, except where `chmod_would_harm`). Only the last component is created
+    (see `make_default_parent` for the one exception).
     """
     fd = _open_dir(path)
     try:

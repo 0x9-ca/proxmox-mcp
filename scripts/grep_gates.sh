@@ -20,7 +20,7 @@
 #   SEC-CODING 4  no eval / exec / pickle / marshal / yaml.load / shell=True /
 #          dynamic imports in src/
 #   D-11 (Part C review findings):
-#   G-1    `_secret_value` only in auth.py; exactly one `get_secret_value`
+#   G-1    `_secret_value` and `_unwrap` only in auth.py; exactly one `get_secret_value`
 #          occurrence (call or reference) in src/, in auth.py
 #   G-2    no asyncio subprocesses, multiprocessing, ProcessPoolExecutor, ctypes
 #   G-3    no urljoin / posixpath / PurePosixPath (paths come from build_path)
@@ -133,6 +133,8 @@ fail_on_matches SEC-CODING "dynamic code execution / unsafe deserialization" \
 # ---------------------------------------------------------------- G-1 (D-05)
 fail_on_matches G-1 "_secret_value referenced outside auth.py" "$SRC/auth.py" \
     < <(search '_secret_value' "$SRC")
+fail_on_matches G-1 "auth._unwrap referenced outside auth.py" "$SRC/auth.py" \
+    < <(search '(^|[^A-Za-z0-9_])_unwrap([^A-Za-z0-9_]|$)' "$SRC")
 secret_refs="$(search 'get_secret_value' "$SRC")"
 total_refs="$(grep -c . <<<"$secret_refs" || true)"
 auth_refs="$(grep -c "^$SRC/auth.py:" <<<"$secret_refs" || true)"

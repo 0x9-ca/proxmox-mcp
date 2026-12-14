@@ -236,7 +236,9 @@ No tool may call: arbitrary paths, `/access/*` (except `GET /access/permissions`
 
 ### SR-20 Secret handling type
 The token secret is held only as `pydantic.SecretStr`; `.get_secret_value()`
-is called in exactly one place (building the `Authorization: PVEAPIToken=user@realm!id=secret` header for the outgoing request). The token ID (non-secret) may be logged.
+is called in exactly one place, `auth.py::_unwrap`, which serves only to build the
+`Authorization: PVEAPIToken=user@realm!id=secret` header and the SR-46 fingerprint, and which no
+other module references (grep gate G-1). The token ID (non-secret) may be logged.
 One exception (M6.1): the operator command line's secret intake (SR-44) holds the bytes it has
 just read in a `bytearray` inside a wrapper whose `repr` shows nothing, registers them with the
 log redactor and wipes the buffer after use.
@@ -773,6 +775,8 @@ independent of umask; it never changes the mode of a directory it did not create
 overwrites without `--replace`, refuses `/`, the home directory itself and world-writable
 parents, removes its temp file on every failure path, and writes nothing until all input has
 validated.
+`--replace` covers the secret and its intent file: no command rewrites an existing server
+configuration file, whose tier, allowlists and audit settings are the operator's.
 - Verify: fault-injection (write fails, rename fails, SIGINT between steps) leaves either the old
   file or the new one and no temp; mode is 0600 on the descriptor before the first byte
   is written; umask 000 and umask 077 both give 0700 and 0600.

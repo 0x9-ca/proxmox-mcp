@@ -38,9 +38,11 @@ Secret hygiene (SR-20)
 ----------------------
 The secret is held only as `pydantic.SecretStr` inside `ApiToken`.
 The secret is unwrapped in exactly one place in ``src/``: the private
-``_unwrap``. It has two callers: `authorization_header_value`, which builds the
-``PVEAPIToken=user@realm!tokenid=secret`` header value for the HTTP client and
-registers the literal with the log redaction filter (D-05), and
+``_unwrap``, which also registers the literal with the log redaction filter
+(D-05), so no caller can hold a plain secret the redactor does not know. It has
+two callers, both in this module (a grep gate keeps it so):
+`authorization_header_value`, which builds the
+``PVEAPIToken=user@realm!tokenid=secret`` header value for the HTTP client, and
 `secret_fingerprint`, which returns 32 bits of a hash for the operator commands
 (SR-46).
 Error messages name the path or the variable, never the content, and no
@@ -193,16 +195,20 @@ class ApiToken(BaseModel):
 
 
 def _unwrap(token: ApiToken) -> str:
-    """The plain secret. The **only** place it is unwrapped (SR-20, D-05)."""
-    return token.secret.get_secret_value()
+    """The plain secret. The **only** place it is unwrapped (SR-20, D-05).
+
+    Registers it with the log redaction filter before returning it
+    (`proxmox_mcp.logsetup.register_redaction_literal`, idempotent).
+    """
+    secret = token.secret.get_secret_value()
+    logsetup.register_redaction_literal(secret)
+    return secret
 
 
 def authorization_header_value(token: ApiToken) -> str:
     """Return the ``Authorization`` header value ``PVEAPIToken=user@realm!tokenid=secret``.
 
-    It also
-    registers the literal secret with the log redaction filter
-    (`proxmox_mcp.logsetup.register_redaction_literal`, idempotent), so the
+    Building it registers the secret with the log redactor (`_unwrap`), so the
     redactor knows it before the header can reach any request.
     `load_api_token` calls this once at load time for that reason.
 
@@ -211,7 +217,6 @@ def authorization_header_value(token: ApiToken) -> str:
     client or put it in an exception.
     """
     secret = _unwrap(token)
-    logsetup.register_redaction_literal(secret)
     return f"{_AUTH_SCHEME}={str.__str__(token.token_id)}={secret}"
 
 

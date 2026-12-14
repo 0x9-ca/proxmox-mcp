@@ -451,9 +451,40 @@ with mode `0600` or `0400`. The server refuses to start otherwise (SR-02),
 including for group-readable files and symlinks to files owned by someone
 else. It strips one trailing newline.
 
-Run this as the user that runs the server (usually your desktop user,
-because the MCP client launches the server as a child process). Paste the
-secret, press Enter, then Ctrl-D:
+Run these steps as the user that runs the server (usually your desktop user,
+because the MCP client launches the server as a child process).
+
+#### With `token import`
+
+[`proxmox-mcp token import`](CONFIGURATION.md#token-import) writes the secret
+file (and, with `--base-url`, a `read`-tier config) with the right modes. To
+type or paste the secret at a hidden prompt:
+
+```sh
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+    --base-url https://pve.example.com:8006
+```
+
+Or create the token and store it in one step, so that the secret is never on
+a screen. This replaces the `pveum user token add` line of
+[section 5](#5-create-the-tokens); still set its ACLs as in
+[section 6](#6-set-the-acls):
+
+```sh
+ssh -T root@pve.example.com 'pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
+  | proxmox-mcp token import --name read --from pveum-json \
+      --base-url https://pve.example.com:8006
+```
+
+Connect to the node once by hand first, so that you verify its SSH host key.
+The command then prints the `proxmox-mcp doctor` line to check the result. If
+the node's certificate comes from the cluster CA, add `ca_bundle` to the config
+([section 9](#9-tls-trust-the-cluster-ca)). Higher tiers need `tier` and the
+allowlists added by hand.
+
+#### By hand
+
+Paste the secret, press Enter, then Ctrl-D:
 
 ```sh
 mkdir -p -m 0700 ~/.config/proxmox-mcp
@@ -518,7 +549,15 @@ so the server fails until you update the file and restart it:
 pveum user token modify mcp@pve read --regenerate 1 --expire "$(date -d '+90 days' +%s)"
 ```
 
-The new secret is shown once, as on creation.
+The new secret is shown once, as on creation. Store it with the same
+`proxmox-mcp token import` command as before, adding `--replace` and leaving
+out `--base-url` (the command does not rewrite a config file). Or regenerate
+and store in one step, so that the secret is never on a screen:
+
+```sh
+ssh -T root@pve.example.com 'pveum user token modify mcp@pve read --regenerate 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
+  | proxmox-mcp token import --name read --from pveum-json --replace
+```
 
 Option B: no gap. Create a new token (e.g. `read-2027q1`) with the same
 ACLs as in [section 6](#6-set-the-acls), switch the server's `token_id` and

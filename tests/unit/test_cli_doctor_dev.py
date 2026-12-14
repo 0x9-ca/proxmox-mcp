@@ -385,29 +385,6 @@ def test_d03_never_advises_chmod_on_a_system_directory_as_root(
     assert _fix_for(Path(directory)) == MOVE
 
 
-def test_d03_never_advises_chmod_on_the_home_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    home.chmod(0o755)
-    monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
-    assert _fix_for(home) == f"chmod 700 {shlex.quote(str(home))}"
-    monkeypatch.setenv("HOME", str(home))
-    assert _fix_for(home) == MOVE
-
-
-@pytest.mark.parametrize("mode", [0o1755, 0o757])
-def test_d03_never_advises_chmod_on_a_sticky_or_open_directory(tmp_path: Path, mode: int) -> None:
-    directory = tmp_path / "d"
-    directory.mkdir()
-    directory.chmod(mode)
-    try:
-        assert _fix_for(directory) == MOVE
-    finally:
-        directory.chmod(0o700)
-
-
 def test_d03_does_not_claim_protection_for_a_refused_file(lab: Lab) -> None:
     lab.directory.chmod(0o755)
     lab.secret.chmod(0o644)

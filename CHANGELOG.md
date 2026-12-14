@@ -25,12 +25,14 @@ run against one.
   is too weak for, previews which guests are in scope and explains a 401. It
   sends only `GET /version`, `/access/permissions` and
   `/cluster/resources?type=vm`.
-- Command names `init`, `token import` and `print-client-config` are reserved.
-  None is implemented yet: each says so and exits with status 2.
-- Internal groundwork for `token import` and `init`, not reachable from any
-  command yet: a hidden terminal prompt and a bounded pipe reader for the token
-  secret, an atomic writer for 0600 files in a 0700 directory, and writers for
-  the configuration and intent files.
+- `proxmox-mcp token import`: stores a token secret from a hidden prompt, a
+  pipe or the JSON of `pveum user token add` or `token modify --regenerate`,
+  atomically in a 0600 file in a 0700 directory, with an intent file and, with
+  `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
+  the `doctor` command. `--replace` rotates a secret; a config is never
+  rewritten.
+- Command names `init` and `print-client-config` are reserved. Neither is
+  implemented yet: each says so and exits with status 2.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on

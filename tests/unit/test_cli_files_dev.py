@@ -19,7 +19,12 @@ import pytest
 from tests.fakes.canary import LeakChecker, SecretCanary, assert_no_leak
 
 from proxmox_mcp.auth import read_secret_file
-from proxmox_mcp.cli.files import open_secret_dir, secret_file_name, validate_name
+from proxmox_mcp.cli.files import (
+    chmod_would_harm,
+    open_secret_dir,
+    secret_file_name,
+    validate_name,
+)
 from proxmox_mcp.cli.intake import read_stdin, secret_from_input
 from proxmox_mcp.cli.intent_writer import Intent, write_intent
 from proxmox_mcp.cli.refusal import RefusedError
@@ -128,6 +133,52 @@ def test_the_chmod_line_is_quoted_for_the_shell(tmp_path: Path) -> None:
     path.chmod(0o755)
     with pytest.raises(RefusedError, match=r"chmod 700 '.*/my keys'"):
         write(path)
+
+
+@pytest.mark.parametrize("shared", [0o1777, 0o1700, 0o777, 0o702])
+def test_no_chmod_advice_for_a_shared_directory(tmp_path: Path, shared: int) -> None:
+    path = tmp_path / "drop"
+    path.mkdir()
+    path.chmod(shared | 0o010)  # not 0700 either way
+    with pytest.raises(RefusedError, match="system or shared directory") as refused:
+        write(path)
+    assert "chmod 700" not in str(refused.value)
+    assert list(path.iterdir()) == []
+
+
+def test_no_chmod_advice_for_a_directory_of_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As root, ``--dir /etc`` must not print ``chmod 700 /etc`` (simulated uid 0)."""
+    path = tmp_path / "etc"
+    path.mkdir()
+    path.chmod(0o755)
+    real = os.fstat
+
+    def owned_by_root(fd: int) -> Any:
+        st = real(fd)
+        return SimpleNamespace(st_uid=0, st_mode=st.st_mode, st_dev=st.st_dev, st_ino=st.st_ino)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "geteuid", lambda: 0)
+        m.setattr(os, "fstat", owned_by_root)
+        with pytest.raises(RefusedError, match="system or shared directory") as refused:
+            write(path)
+    assert "chmod 700" not in str(refused.value)
+    assert mode(path) == 0o755
+
+
+@pytest.mark.parametrize("path", ["/", "/tmp", "HOME"])  # noqa: S108
+def test_chmod_would_harm_the_directories_that_are_never_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("HOME", str(home))
+    assert chmod_would_harm(os.stat(home if path == "HOME" else path))  # noqa: PTH116
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own").chmod(0o755)
+    assert not chmod_would_harm((tmp_path / "own").stat())
 
 
 def test_a_setgid_directory_without_group_access_is_accepted(secrets_dir: Path) -> None:

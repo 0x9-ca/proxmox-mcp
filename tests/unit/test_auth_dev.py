@@ -9,9 +9,12 @@ import os
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 from tests.fakes.canary import LeakChecker, SecretCanary
 
+from proxmox_mcp import logsetup
 from proxmox_mcp.auth import (
+    ApiToken,
     TokenId,
     load_api_token,
     read_secret_file,
@@ -150,3 +153,12 @@ def test_secret_fingerprint_is_the_documented_32_bits() -> None:
     ).hexdigest()[:8]
     assert secret_fingerprint(token) == expected == "dc3b71de"
     assert len(expected) == 8
+
+
+def test_unwrapping_registers_the_secret_with_the_redactor() -> None:
+    """T193-3: a token built from intake never went through `load_api_token`."""
+    secret = "55555555-6666-7777-8888-999999999999"  # noqa: S105 - test value
+    token = ApiToken(token_id=TokenId(TOKEN_ID), secret=SecretStr(secret))
+    assert logsetup.redact_text(secret) == secret
+    secret_fingerprint(token)
+    assert logsetup.redact_text(f"leak {secret}") == f"leak {logsetup.REDACTED}"
