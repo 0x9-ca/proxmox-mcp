@@ -37,10 +37,14 @@ stripped (``\\n`` or ``\\r\\n``), must be `SECRET_MIN_LEN` to
 Secret hygiene (SR-20)
 ----------------------
 The secret is held only as `pydantic.SecretStr` inside `ApiToken`.
-The secret is unwrapped in exactly one place in ``src/``:
+The secret is unwrapped in exactly one place in ``src/``: the private
+``_unwrap``, which also registers the literal with the log redaction filter
+(D-05), so no caller can hold a plain secret the redactor does not know. It has
+two callers, both in this module (a grep gate keeps it so):
 `authorization_header_value`, which builds the
-``PVEAPIToken=user@realm!tokenid=secret`` header value for the HTTP client
-and registers the literal with the log redaction filter (D-05).
+``PVEAPIToken=user@realm!tokenid=secret`` header value for the HTTP client, and
+`secret_fingerprint`, which returns 32 bits of a hash for the operator commands
+(SR-46).
 Error messages name the path or the variable, never the content, and no
 exception raised here chains an exception that holds secret bytes.
 """
@@ -50,6 +54,7 @@ exception raised here chains an exception that holds secret bytes.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -65,14 +70,17 @@ from proxmox_mcp import logsetup
 from proxmox_mcp.errors import ConfigError, TokenRefused
 
 __all__ = [
+    "FINGERPRINT_PREFIX",
     "SECRET_ENV_VAR",
     "SECRET_MAX_LEN",
     "SECRET_MIN_LEN",
     "ApiToken",
     "TokenId",
     "authorization_header_value",
+    "check_secret_file",
     "load_api_token",
     "read_secret_file",
+    "secret_fingerprint",
 ]
 
 _log = logging.getLogger(__name__)
@@ -94,6 +102,9 @@ _TOKEN_ID_RE: Final = re.compile(
     re.ASCII,
 )
 _AUTH_SCHEME: Final = "PVEAPIToken"
+FINGERPRINT_PREFIX: Final = b"proxmox-mcp fp v1\n"
+"""Hashed before the secret, so a fingerprint matches no other hash of it."""
+_FINGERPRINT_HEX: Final = 8
 
 
 def _fail(message: str) -> ConfigError:
@@ -184,12 +195,21 @@ class ApiToken(BaseModel):
     secret: SecretStr
 
 
+def _unwrap(token: ApiToken) -> str:
+    """The plain secret. The **only** place it is unwrapped (SR-20, D-05).
+
+    Registers it with the log redaction filter before returning it
+    (`proxmox_mcp.logsetup.register_redaction_literal`, idempotent).
+    """
+    secret = token.secret.get_secret_value()
+    logsetup.register_redaction_literal(secret)
+    return secret
+
+
 def authorization_header_value(token: ApiToken) -> str:
     """Return the ``Authorization`` header value ``PVEAPIToken=user@realm!tokenid=secret``.
 
-    This is the **only** place the secret is unwrapped (SR-20, D-05). It also
-    registers the literal secret with the log redaction filter
-    (`proxmox_mcp.logsetup.register_redaction_literal`, idempotent), so the
+    Building it registers the secret with the log redactor (`_unwrap`), so the
     redactor knows it before the header can reach any request.
     `load_api_token` calls this once at load time for that reason.
 
@@ -197,9 +217,18 @@ def authorization_header_value(token: ApiToken) -> str:
     request only (never as a default header). Never log it, return it to a
     client or put it in an exception.
     """
-    secret = token.secret.get_secret_value()
-    logsetup.register_redaction_literal(secret)
+    secret = _unwrap(token)
     return f"{_AUTH_SCHEME}={str.__str__(token.token_id)}={secret}"
+
+
+def secret_fingerprint(token: ApiToken) -> str:
+    """8 hex characters that identify the secret without revealing it (SR-46).
+
+    ``SHA-256(FINGERPRINT_PREFIX + secret)``, cut to 32 bits. The only value
+    derived from the secret that may be printed or stored.
+    """
+    digest = hashlib.sha256(FINGERPRINT_PREFIX + _unwrap(token).encode("utf-8"))
+    return digest.hexdigest()[:_FINGERPRINT_HEX]
 
 
 # ---------------------------------------------------------------- secret sources
@@ -220,23 +249,48 @@ def _strip_one_newline(raw: bytes) -> bytes:
     return raw
 
 
+def _lstat_secret_file(path: Path) -> os.stat_result:
+    """The rules that need no descriptor: absolute, reachable, a regular file, no symlink."""
+    shown = str(path)
+    if not path.is_absolute():
+        raise _fail(f"Token secret file must be an absolute path: {shown}")
+    try:
+        st = path.lstat()
+    except OSError:
+        raise _fail(f"Token secret file cannot be accessed: {shown}") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise _fail(f"Token secret file must not be a symlink: {shown}")
+    if not stat.S_ISREG(st.st_mode):
+        raise _fail(f"Token secret file must be a regular file: {shown}")
+    return st
+
+
+def _check_secret_metadata(st: os.stat_result, shown: str) -> None:
+    """Owner, mode and size of a secret file."""
+    if st.st_uid != os.geteuid():
+        raise _fail(f"Token secret file must be owned by the user running the server: {shown}")
+    if stat.S_IMODE(st.st_mode) not in _ALLOWED_SECRET_FILE_MODES:
+        raise _fail(f"Token secret file must have mode 0600 or 0400: {shown}")
+    if st.st_size > _SECRET_FILE_READ_MAX:
+        raise _fail(f"Token secret file is too large: {shown}")
+
+
+def check_secret_file(path: Path) -> None:
+    """The SR-02 rules that can be judged without opening the file.
+
+    For callers that must not read the secret (SR-49). The content is not checked.
+    """
+    _check_secret_metadata(_lstat_secret_file(path), str(path))
+
+
 def read_secret_file(path: Path) -> SecretStr:
     """Read and check a token secret file (SR-02); see the module docstring for the rules.
 
     Raises `ConfigError` naming *path* and the violated rule, never the content.
     """
     shown = str(path)
-    if not path.is_absolute():
-        raise _fail(f"Token secret file must be an absolute path: {shown}")
     # Pre-check without opening, so FIFOs/devices are never opened at all.
-    try:
-        pre = path.lstat()
-    except OSError:
-        raise _fail(f"Token secret file cannot be accessed: {shown}") from None
-    if stat.S_ISLNK(pre.st_mode):
-        raise _fail(f"Token secret file must not be a symlink: {shown}")
-    if not stat.S_ISREG(pre.st_mode):
-        raise _fail(f"Token secret file must be a regular file: {shown}")
+    pre = _lstat_secret_file(path)
 
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
     try:
@@ -248,12 +302,7 @@ def read_secret_file(path: Path) -> SecretStr:
         # From here on only fstat results of the open descriptor are trusted.
         if (st.st_dev, st.st_ino) != (pre.st_dev, pre.st_ino) or not stat.S_ISREG(st.st_mode):
             raise _fail(f"Token secret file changed while being opened: {shown}")
-        if st.st_uid != os.geteuid():
-            raise _fail(f"Token secret file must be owned by the user running the server: {shown}")
-        if stat.S_IMODE(st.st_mode) not in _ALLOWED_SECRET_FILE_MODES:
-            raise _fail(f"Token secret file must have mode 0600 or 0400: {shown}")
-        if st.st_size > _SECRET_FILE_READ_MAX:
-            raise _fail(f"Token secret file is too large: {shown}")
+        _check_secret_metadata(st, shown)
         try:
             raw = os.read(fd, _SECRET_FILE_READ_MAX + 1)
         except OSError:

@@ -1,8 +1,8 @@
-# Product backlog — proxmox-mcp v1.1 to v1.3 (M6, M7, M8)
+# Product backlog — proxmox-mcp after the v1 scope (M6, M7, M8)
 
 Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, D-22
-([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: v1.0.0, 32 tools (17 / 26 / 32 at read /
-lifecycle / destructive). The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
+([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
+lifecycle / destructive). M6 and M6.1 ship in release 1.0.0. The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
 the v1 backlog and its IDs are in [`TASKS.md`](TASKS.md) (last used: T-150; T-151 is this
 document). Requirements are `SR-xx` in
 [`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md). Proposed new
@@ -54,7 +54,7 @@ stories would conflict. Rule for each sprint:
 
 ---
 
-## Sprint 1 - M6 v1.1 "Operations"
+## Sprint 1 - M6 "Operations"
 
 **Sprint goal:** an operator can scope the server by Proxmox pool, pause and resume VMs,
 abort a stuck guest task, and see guest metrics, pending config changes and a filtered
@@ -125,7 +125,7 @@ New tools: `pve_get_vm_metrics`, `pve_get_container_metrics`, `pve_get_vm_pendin
 | T-161 | **QA: lifecycle additions.** As QA, I verify suspend, resume and task stop (tiers, allowlists, locks, audit, foreign UPIDs). | P0 | 3 | - | SR-10, SR-11, SR-12, SR-18, SR-31, NEW SR-B | T-155, T-156 | qa |
 | T-162 | **Live lab check of M6.** As QA, I run M6 against the lab PVE 9 node: pool resolution, suspend/resume on a QEMU guest, stop of a real task, and the new read tools under a real read token. | P1 | 2 | - | SR-35 | T-160, T-161 | qa |
 | T-163 | **Docs for M6.** As a user, I want `TOOLS.md`, `CONFIGURATION.md`, `PROXMOX_SETUP.md` and the CHANGELOG to describe pools, the new tools and the LXC suspend limit. | P1 | 3 | - | SR-32 | T-154-T-159 | docs |
-| T-164 | **M6 security gate.** As the Security Engineer, I sign off v1.1 (`reviews/T-164.md`), including TRACEABILITY and goldens. | P0 | 3 | - | all | T-160-T-163 | sec |
+| T-164 | **M6 security gate.** As the Security Engineer, I sign off M6 (`reviews/T-164.md`), including TRACEABILITY and goldens. | P0 | 3 | - | all | T-160-T-163 | sec |
 
 AC (compact; QA expands each into tests):
 
@@ -191,7 +191,7 @@ AC (compact; QA expands each into tests):
   every call, refused when unresolvable); the eight new tools with tier, arguments and
   limits; the LXC suspend limit and `todisk` pinned 0 stated in `TOOLS.md`; the stoppable
   task-type list and the refusal of node-level tasks; any new permission noted in
-  `PROXMOX_SETUP.md` (or "none"); CHANGELOG 1.1.0 entry. Pass: totals read 40 / 22 / 34 / 40
+  `PROXMOX_SETUP.md` (or "none"); CHANGELOG entry (released as 1.0.0). Pass: totals read 40 / 22 / 34 / 40
   everywhere; every tool name, argument and limit stated in the docs is checked against the
   code and the surface golden and the check is listed in the report (RA-02); no secret or
   lab address in the docs; `make check` green (docs lint and links).
@@ -219,7 +219,50 @@ T-157 and T-158 can run in parallel with T-154 and T-155 (different worktrees).
 
 ---
 
-## Sprint 2 - M7 v1.2 "Clone and backup"
+## Sprint 2 - M6.1 "Operator setup" (D-24, D-29)
+
+**Sprint goal:** an operator can check, create and hand a configuration to a client without
+hand-editing files or moving a secret through a terminal, argument or environment variable.
+
+CLI subcommands only: no MCP tool, no golden change, no new runtime dependency. Story detail
+is in [`security/reviews/T-191-token-ux-design.md`](security/reviews/T-191-token-ux-design.md)
+section 9; acceptance criteria, DoR and waves are in
+[`scrum/sprints/sprint-02/`](scrum/sprints/sprint-02/README.md). Descope order: T-199, then
+T-198.
+
+| ID | Story | Pri | Pts | Tier | SR | Depends | Role |
+|----|-------|-----|-----|------|----|---------|------|
+| T-192 | **CLI skeleton and gates** (fixes E-1) | P0 | 3 | - | SR-43, SR-44 | - | dev |
+| T-193 | **`doctor`, offline** | P1 | 5 | - | SR-46, SR-47 | T-192 | dev |
+| T-194 | **`doctor --online`** | P1 | 5 | - | SR-47 | T-193 | dev |
+| T-195 | **`print-client-config`** | P1 | 3 | - | SR-49 | T-192 | dev |
+| T-196 | **Secret intake and writer library** | P1 | 5 | - | SR-44, SR-45 | T-192 | dev |
+| T-197 | **`token import`** | P1 | 5 | - | SR-44 to SR-46, SR-50 | T-196, T-193 | dev |
+| T-198 | **`init`** | P2 | 5 | - | SR-48 | T-196, T-193 | dev |
+| T-199 | **Lab script export and transfer** | P2 | 5 | - | SR-50 | T-197 | dev |
+| T-200 | **Docs** | P1 | 2 | - | SR-36 | T-197 | docs |
+| T-201 | **QA leak sweep and parity** | P0 | 5 | - | SR-44 to SR-50 | T-197, T-198 | qa |
+| T-202 | **Security review** | P0 | 3 | - | SR-43 to SR-50 | per story | sec |
+
+The P0/P1/P2 column is the SM's inference from D-29 (order and descope order).
+
+Status 2026-12-14: T-192 to T-202 delivered, Security gate PASS
+([`review`](scrum/sprints/sprint-02/review.md)).
+
+### Carried from Sprint 2 (proposed by the SM; PO to prioritise, not yet estimated by the team)
+
+| ID | Item | Pri | Pts | Source | Role |
+|----|------|-----|-----|--------|------|
+| T-228 | `token import --base-url` can set `ca_bundle`, so no hand edit is needed with a private CA | P2 | 2 | T-221 | dev |
+| T-229 | Bring `make check` within the runtime budget, or the PO records a new one. **Done 2026-12-14** (8c19348, merged 4cd53c3): 164.9 s at 4 workers, QA-verified, no coverage lost | P1 | 3 | T-201, review | qa |
+| T-230 | `doctor`: same words as the server for FIFO or foreign audit paths (strict xfail); test that a refused report has no `connected` line | P2 | 2 | T201-2, T194-2 | dev |
+| T-231 | A command with unwritable stdout ends with a documented status, not "internal error" 120 | P2 | 1 | T201-3 | dev |
+| T-232 | Correct the `client.py` docstring on proxy and test transport; `CONFIGURATION.md` on retried GETs | P2 | 1 | T193-5, T194-1 | dev, docs |
+| T-233 | Test harness: replace the remaining `select()` uses, find the descriptor build-up, set a stuck-test traceback | P1 | 3 | T-201, RA-16 | qa |
+
+---
+
+## Sprint 3 - M7 v1.2 "Clone and backup"
 
 **Sprint goal:** an operator can clone a guest, take and list a backup of one guest, and
 restore a backup into a new VMID, with every new VMID and storage target inside an
@@ -231,7 +274,7 @@ allowlist and no existing guest ever overwritten.
 New tools: `pve_list_backups` (read); `pve_clone_vm`, `pve_clone_container`,
 `pve_create_backup` (lifecycle); `pve_restore_vm`, `pve_restore_container` (destructive).
 
-### Non-goals crossed (PO decision needed before Sprint 2 starts)
+### Non-goals crossed (PO decision needed before Sprint 3 starts)
 
 This sprint crosses these PLAN section 5 non-goals. Recommend the PO accepts them as a
 group, records a Decision-log entry, and has PLAN section 5 reworded to "no provisioning
@@ -245,7 +288,7 @@ except clone and restore into a new, allowlisted VMID":
 | SR-35 never-grant list | T-173 | `VM.Clone`, `VM.Backup`, `Datastore.AllocateSpace` move from "never" to a new, optional role. SR-35, SR-37 and `privcheck.py` change |
 | `endpoints.py` denylist | T-167 | `/vzdump`, `/clone`, and the write pattern `^/nodes/{node}/(qemu|lxc)$` (POST creates a guest) get narrow, shape-pinned exceptions |
 
-Without that decision this sprint cannot start; Sprint 3 does not depend on it.
+Without that decision this sprint cannot start; Sprint 4 does not depend on it.
 
 ### Scope notes and corrections
 
@@ -268,7 +311,7 @@ Without that decision this sprint cannot start; Sprint 3 does not depend on it.
 - **Backups list.** Reuses `GET /nodes/{node}/storage/{storage}/content?content=backup`,
   which `pve_list_storage_content` already calls. It always returns `[]` on the lab
   (F-2, `TEST_REPORT.md`), so this tool cannot ship before F-2 is understood. **F-2 is
-  moved here from Sprint 3** (T-166). Backups are filtered by the guest VMID that Proxmox
+  moved here from Sprint 4** (T-166). Backups are filtered by the guest VMID that Proxmox
   reports **and** by the VMID in the volume id, and a backup whose guest is outside the
   allowlist is dropped (SR-13). `notes` is free text: `untrusted_text` only.
 - **Create backup.** `POST /nodes/{node}/vzdump` for one guest. Pinned: `mode=snapshot` (no
@@ -374,19 +417,19 @@ AC (compact):
   100-109 refused; two concurrent backups; restore with `newid` of an existing guest.
 - **T-176:** records the real UPID `id` field for vzdump, clone and restore, the
   privileges actually required, and whether `unique=1` is accepted; PVE 8 recorded as
-  "not tested" if still missing (see Sprint 3).
+  "not tested" if still missing (see Sprint 4).
 - **T-178:** `TRACEABILITY.md` for SR-C to SR-F; goldens re-checked; no open P0/P1.
 
-**Golden order in Sprint 2:** T-167 (registry and surface goldens), then
+**Golden order in Sprint 3:** T-167 (registry and surface goldens), then
 `output_models.golden.json` serially: T-170, T-169, T-171, T-172. T-168 and T-173 touch no
 golden. T-172 merges last because its model reuses the backup entry shape from T-170.
 
 **Capacity warning:** this sprint is 73 points, 14 stories; the restore pair (T-172 and the
 restore part of T-175) is 16 points. If the M6 velocity is below about 45, move T-172 and the
-restore QA to the start of Sprint 3 (a v1.2.0 without restore, then v1.2.1) instead of
+restore QA to the start of Sprint 4 (a v1.2.0 without restore, then v1.2.1) instead of
 dropping QA depth. The PO decides at the M6 review.
 
-### Open risks (Sprint 2)
+### Open risks (Sprint 3, M7)
 
 1. **Confused deputy through backups.** A backup of an out-of-scope guest restored into an
    allowed VMID leaks that guest's data. Mitigated only if the source-VMID check parses the
@@ -404,7 +447,7 @@ dropping QA depth. The PO decides at the M6 review.
 
 ---
 
-## Sprint 3 - M8 v1.3 "Transport trust"
+## Sprint 4 - M8 v1.3 "Transport trust"
 
 **Sprint goal:** the server can verify the Proxmox TLS certificate by fingerprint before it
 sends any credential, can show HA state of allowlisted guests, and the v1.0 verification debt
@@ -447,7 +490,7 @@ New tools: `pve_list_ha_resources`, `pve_get_ha_status` (read).
   lab first. If confirmed, `pve_get_ha_status` is dropped or implemented the F-1 way
   (fall back to what is readable), and the HA state of a guest is added to existing outputs
   from `/cluster/resources` (`hastate`, no new endpoint) instead.
-- **F-2** moved to Sprint 2 (T-166) because `pve_list_backups` depends on it. Only a
+- **F-2** moved to Sprint 3 (T-166) because `pve_list_backups` depends on it. Only a
   residual item would stay here.
 
 ### Stories
@@ -497,12 +540,12 @@ AC (compact):
 - **T-188:** both tools run in CI on workflow changes; findings fixed or recorded with the
   reason in the PR; no suppressions without a comment.
 
-**Golden order in Sprint 3:** the registry and surface goldens change once, in T-184 (HA
+**Golden order in Sprint 4:** the registry and surface goldens change once, in T-184 (HA
 tools; pinning adds no endpoint and no tool). `output_models.golden.json` changes in T-184
 only. T-181 changes `pve_server_status` output (`tls_mode`), so its output-model golden entry
 merges first, then T-184. No other golden story.
 
-### Open risks (Sprint 3)
+### Open risks (Sprint 4, M8)
 
 1. **Pin hook may not be possible cleanly with the `httpx2` stack** (private hooks, proxy
    tunnel). Mitigated by the T-180 spike and its stop rule; a fall-back of "documented CA
@@ -521,14 +564,15 @@ merges first, then T-184. No other golden story.
 
 | Sprint | Milestone | Stories | Points | Tools added | Total tools |
 |--------|-----------|---------|--------|-------------|-------------|
-| 1 | M6 v1.1 Operations | 13 (T-152-T-164) | 44 | 8 | 40 |
-| 2 | M7 v1.2 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
-| 3 | M8 v1.3 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |
+| 1 | M6 Operations | 13 (T-152-T-164) | 44 | 8 | 40 |
+| 2 | M6.1 Operator setup | 11 (T-192-T-202) | 46 | 0 | 40 |
+| 3 | M7 v1.2 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
+| 4 | M8 v1.3 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |
 
 Golden-change stories (Security-owned files): M6 T-153, T-156, T-157, T-158, T-159; M7
 T-167, T-169, T-170, T-171, T-172; M8 T-184 (registry and surface) with T-181 touching one
 output-model entry.
 
 Decisions the PO must record before the sprint that needs them: M7 non-goal group (before
-Sprint 2 planning); SR-28 and D-01.2 lifted (before T-179); restore tier (`destructive`
+Sprint 3 planning); SR-28 and D-01.2 lifted (before T-179); restore tier (`destructive`
 recommended); whether `allowed_storages` is mandatory.

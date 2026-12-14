@@ -6,9 +6,9 @@ also creates the service user, roles, tokens and ACLs exactly as
 [`docs/PROXMOX_SETUP.md`](../../docs/PROXMOX_SETUP.md) describes, so the live
 run exercises that guide too.
 
-**Status: written against the PVE documentation and the stub tests described
-below. It has never run on a real Proxmox node.** See
-[Not verified on real PVE](#not-verified-on-real-pve) before you trust it.
+**Status: `setup`, `status` and `export` have run on PVE 8.4 and 9.3 nodes
+([test report](../../docs/TEST_REPORT.md), T-221). Not everything was checked
+item by item;** see [Not verified on real PVE](#not-verified-on-real-pve).
 Try `--dry-run` first.
 
 ## Quick start
@@ -19,14 +19,44 @@ On the node, as root:
 scripts/lab/pve-lab.sh setup --dry-run     # prints every command, changes nothing
 scripts/lab/pve-lab.sh setup               # asks once, then builds the lab
 scripts/lab/pve-lab.sh status              # read-only overview
+scripts/lab/pve-lab.sh export --tier read  # one tier's token, to a pipe only
 scripts/lab/pve-lab.sh teardown            # prints what it removes, asks, removes
 ```
 
-`setup` prints, for each tier, the path of its secret file and a ready
-`proxmox-mcp` config snippet (with the secret file *path*, never the secret).
-Copy each secret file to the machine that runs the server, owned by the user
-that runs it, mode 0600 (`docs/PROXMOX_SETUP.md` section 10), and fix
-`base_url` and `ca_bundle` in the snippet.
+`setup` prints, for each tier, the path of its secret file and one command to
+run **on the machine that runs the server** (replace `PVEHOST`):
+
+```sh
+ssh -T root@PVEHOST 'bash /root/pve-lab.sh export --tier lifecycle' \
+  | proxmox-mcp token import --from bundle --name lab-lifecycle --base-url https://PVEHOST:8006 \
+  && proxmox-mcp doctor --online --config ~/.config/proxmox-mcp/lab-lifecycle.toml
+```
+
+It stores the secret, the tier and allowlists, the expiry and the cluster CA,
+writes the config and checks it (`docs/CONFIGURATION.md`, "The bundle").
+Connect once by hand first and check the SSH host key. `ssh` may ask for the
+password. To rotate, add `--replace` and leave `--base-url` out.
+
+Optionally, for a machine that fetches a token unattended, a dedicated SSH key
+can be limited to one export in the node's `authorized_keys`:
+
+```
+command="bash /root/pve-lab.sh export --tier lifecycle",restrict ssh-ed25519 AAAA... comment
+```
+
+Such a key can do nothing else, but whoever holds it can fetch that token.
+This form has not been tried on a node. A password login works without it.
+
+`export` writes the secret to standard output, so it refuses a terminal, a
+file (`export > file`) and an `ssh` session with a terminal (use `ssh -T`). It changes nothing, needs root, and reads
+`<tier>.intent`, which `setup` writes; for a lab made by an earlier version, run
+`setup` once more. It sends the certificates of `/etc/pve/pve-root-ca.pem`
+(`PVE_LAB_CA_FILE`). If the node serves a certificate from another CA (for
+example ACME), remove `ca_bundle` from the written config.
+
+`status` shows, for each secret file, the fingerprint that `proxmox-mcp doctor`
+prints (D-15) and the expiry, so you can compare both ends without seeing the
+secret.
 
 Requirements: root on a PVE node; `qm`, `pct`, `pveum`, `pvesh`, `pveam`
 (all part of PVE); `perl` (part of PVE, used only to parse JSON); GNU `date`.
@@ -39,7 +69,7 @@ No `jq`, no `curl`, nothing is installed.
 | `--pool` (`PVE_LAB_POOL`) | `mcp-lab` | The pool that holds every lab guest. |
 | `--range LO-HI` (`PVE_LAB_RANGE`) | `9100-9199` | VMID range. At least 15 wide, 100 or above. |
 | `--node` (`PVE_LAB_NODE`) | `hostname -s` | Node the guests live on. |
-| `--storage` (`PVE_LAB_STORAGE`) | `local-lvm` | Storage for disks and root filesystems. Must allow snapshots (LVM-thin, ZFS, Ceph; or use `--disk-format qcow2` on a directory storage for the VMs). |
+| `--storage` (`PVE_LAB_STORAGE`) | `local-lvm` | Storage for disks and root filesystems. Must allow snapshots: LVM-thin, ZFS, btrfs or Ceph RBD. On a file storage (`dir`, NFS, CIFS) containers cannot be snapshotted, so only `--no-lxc --disk-format qcow2` is accepted; thick LVM and iSCSI are refused. `setup` checks this before it makes anything. `local-lvm` does not exist on Proxmox VE installed on Debian: pass `--storage`. |
 | `--disk-format` (`PVE_LAB_DISK_FORMAT`) | unset | `raw`, `qcow2` or `vmdk`, appended to the VM disks. |
 | `--template-storage` | `local` | Where the Alpine LXC template lives. |
 | `--template VOLID` | newest Alpine for this host found | Use this template volume. Refused if its name ends in another architecture than the host's (`dpkg --print-architecture`) or has no architecture suffix. |
@@ -48,7 +78,8 @@ No `jq`, no `curl`, nothing is installed.
 | `--iso VOLID` | unset | Attach an ISO you already have to the running VM (see below). Never downloaded. |
 | `--user` (`PVE_LAB_USER`) | `mcp-lab@pve` | Service account (pve realm only). |
 | `--token-days` | `30` | Token lifetime. |
-| `--secrets-dir` (`PVE_LAB_SECRETS_DIR`) | `/root/mcp-lab-secrets` | Mode 0700 directory for the token secrets. |
+| `--secrets-dir` (`PVE_LAB_SECRETS_DIR`) | `/root/mcp-lab-secrets` | Mode 0700 directory for the token secrets and intent files. |
+| `--tier` | unset | `export` only: `read`, `lifecycle` or `destructive`. |
 | `--yes` | off | Skip the confirmation questions. |
 | `--dry-run` | off | Print every mutating command and run none of them. Queries still run. |
 
@@ -107,7 +138,11 @@ than the pool, the lab guests, the node or the storage.
 
 Token secrets are written once, straight from `pveum` into
 `<secrets-dir>/token-<tier>.secret` (directory 0700, files 0600), and are never
-printed, logged or passed on a command line. A re-run keeps existing tokens
+printed (except by `export`, into a pipe), logged or passed on a command line.
+Beside each, `<tier>.intent` records the token ID, tier, allowlists and expiry
+(no secret). If the directory is named `mcp-lab-secrets`, is yours and has
+another mode, `setup` changes it to 0700 and says so; any other directory with
+another mode is refused. A re-run keeps existing tokens
 whose secret file is present. If a token exists but its file is gone (the
 secret cannot be read back), that token alone is deleted and recreated.
 
@@ -165,7 +200,7 @@ Be careful when testing `pve_shutdown_*`:
   pool (only if empty), the user (only if created by the script), the roles
   (not those still used by an ACL entry of someone else; see above for
   `MCPPoolAudit`), and the secret
-  files by exact name. The secrets directory is removed only if that leaves it
+  and intent files by exact name (an intent file only if the script wrote it). The secrets directory is removed only if that leaves it
   empty. A failed command is reported and the rest continues; the exit status
   is then non-zero.
 - Tracing is switched off (`bash -x` and `SHELLOPTS=xtrace` have no effect), so a
@@ -191,8 +226,10 @@ tagged. Run it with `uv run pytest tests/scripts`. The stubs encode what we
 
 ## Not verified on real PVE
 
-Nothing here has run on a real Proxmox node. Check these on the first live
-run (T-135) and report differences:
+The first runs, on fresh PVE 8.4 and 9.3 installs, found the storage problem
+above and a dry run that claimed the lab was ready; both are fixed, and the
+fixes have not run on a node. What has not been confirmed item by item, to check
+on a live run (T-135) and report differences:
 
 1. **Command-line syntax**: `qm create`/`pct create` options (`--tags`,
    `--pool`, `--scsi0 STORAGE:1`, `--rootfs STORAGE:1`, omitting `--net0`
@@ -218,14 +255,14 @@ run (T-135) and report differences:
    RAM-state snapshot starts on rollback: that is T-135's question, the lab
    only provides the guest.
 7. **Graceful shutdown** of the containers and of any `--iso` guest (above).
-8. **A storage that cannot snapshot** (plain directory storage with raw disks)
-   fails at the first `qm snapshot`; use `--storage` or `--disk-format qcow2`.
-9. **Cluster behaviour**: on a clustered node the overlap check, pool and ACL
+8. **The storage types** (`type` in `pvesh get /storage`): a type the script
+   does not know gets a warning, and `setup` may then stop half-way.
+9. **`export`** (T-199): the pipeline, its refusals of a terminal and a file,
+   and `doctor --online` against the CA sent passed on PVE 8.4 and 9.3. The
+   printed pipeline with an `ssh` password prompt, and a custom or ACME node
+   certificate, have not been recorded as tried.
+10. **Cluster behaviour**: on a clustered node the overlap check, pool and ACL
    handling have not been tried.
-10. **shellcheck** was not installed on the development machine, so the script
-    was reviewed by hand against its usual rules but not linted. Run
-    `shellcheck scripts/lab/pve-lab.sh`; the test suite runs it when it is
-    installed.
 
 If setup fails half-way, run `teardown` (it removes whatever exists) and fix
 the cause; a plain re-run of `setup` completes a half-built lab.

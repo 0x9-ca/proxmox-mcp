@@ -13,6 +13,7 @@ see [PROXMOX_SETUP.md](PROXMOX_SETUP.md).
 
 ## Contents
 
+- [Command line](#command-line)
 - [Sources and precedence](#sources-and-precedence)
 - [The config file](#the-config-file)
 - [Environment variables](#environment-variables)
@@ -21,6 +22,396 @@ see [PROXMOX_SETUP.md](PROXMOX_SETUP.md).
 - [TLS](#tls)
 - [Settings that weaken security](#settings-that-weaken-security)
 - [Examples](#examples)
+
+## Command line
+
+With no command, `proxmox-mcp` is the MCP server.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | Config file (absolute path). Without it, `PROXMOX_MCP_CONFIG` is used. |
+| `--log-level LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`; logs go to stderr. |
+| `--version`, `--help` | Print to stderr and exit. |
+
+Options must be written in full; abbreviations such as `--conf` are refused.
+A command line that can't be parsed exits with status 2, and the error does
+not repeat what you typed, because MCP clients keep the server's stderr in
+their logs. No option takes the token secret; see
+[The token secret](#the-token-secret).
+
+The operator commands `doctor`, `token import`, `init` and
+[`print-client-config`](#print-client-config) are described below. Every command except `doctor` removes
+`PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it. They are
+written and tested for Linux only.
+
+A new setup goes: `init` (or `token import`), then `doctor --online`, then
+`print-client-config`. The
+[setup guide, section 10](PROXMOX_SETUP.md#10-store-the-token-secret) has the
+full pipeline from `pveum` to a checked config.
+
+### `print-client-config`
+
+```
+proxmox-mcp print-client-config --client CLIENT --config /abs/path/NAME.toml [--name NAME] [--use-env] [--command /abs/path/proxmox-mcp]
+```
+
+It prints the entry that makes an MCP client start the server with that config,
+and nothing else, on stdout. It writes no file and reads no client file; add the
+output to the client yourself. The entry holds the command `proxmox-mcp` (or the path
+given with `--command`), a
+server name (default `proxmox-<tier>`, from the config) and the config's path,
+in `--config` or, with `--use-env`, in `PROXMOX_MCP_CONFIG`. It never holds a
+secret or an auto-approve setting. One config per tier can be used by any number
+of clients.
+
+| `--client` | Output | Where it goes | Checked against |
+|---|---|---|---|
+| `claude-code` | a `claude mcp add --scope user` command line | run it in a shell | Claude Code 2.1.346 |
+| `kiro` | `mcpServers` JSON | `~/.kiro/settings/mcp.json` | kiro-cli 2.20.2 |
+| `opencode` | `mcp.servers` JSON | `~/.config/opencode/opencode.jsonc` | OpenCode 2.5.1 and its documentation; 1.x used `mcp.<name>` instead |
+| `claude-desktop` | `mcpServers` JSON | `claude_desktop_config.json` | documentation only, not run |
+| `json` | `mcpServers` JSON | other clients | not verified against any |
+
+Merge JSON into what the file already holds; do not replace the file. The client
+must find `proxmox-mcp` on its own `PATH`, which for a desktop application is
+often not your shell's: if it does not, give the full path with `--command`
+(`command -v proxmox-mcp` prints it). It must be absolute, under the same
+rules as `--config`; whether the file exists is not checked.
+
+The config must load by the server's own rules, without this shell's
+`PROXMOX_MCP_*` variables, and name a `token_secret_file`. That file's owner,
+mode and type are checked without opening it (`doctor` checks the content). The
+path must be absolute, printable and free of `${`, `{env:` and `{file:`, which
+some clients replace. A name is letters, digits, `_` and `-`, starts with a
+letter or digit, and must not hold 36 characters of `0-9`, `a-f` and `-` in a
+row (the form of a token secret). Exit status: 0
+printed; 2 bad command line; 3 or 8 as the server for a config it refuses; 4 no
+usable secret file.
+
+### `doctor`
+
+```
+proxmox-mcp doctor [--config PATH] [--online] [--json] [--strict]
+```
+
+It reports what the server would do at start-up with this shell's files and
+environment, and what is weaker than it should be. It changes and creates no
+file. Without `--online` nothing is sent to Proxmox, so it does not check
+reachability, the certificate the node presents, whether the token works or
+what privileges it has.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | As for the server: absolute path; without it, `PROXMOX_MCP_CONFIG`. |
+| `--online` | Also contact Proxmox. See [Online checks](#online-checks). |
+| `--json` | One JSON object on stdout: `{"format": 1, "checks": [{"id", "severity", "message", "fix"}]}`. The exit status is not repeated inside it. |
+| `--strict` | Exit 9 instead of 0 when there is at least one warning. |
+
+The settings, the secret and the TLS client are loaded by the same functions the
+server uses, so a refusal has the server's message and exit status. The first
+failure in start-up order decides the status. `doctor` sees its own shell, not
+the `env` block of your MCP client's config: a variable set only there is
+invisible to it. The result is a snapshot.
+
+`doctor` removes `PROXMOX_MCP_TOKEN_SECRET` from its environment before anything
+else and uses the value only as the server would (to validate it) and to compute
+the fingerprint. The secret is never printed.
+
+| Status | Meaning |
+|---|---|
+| 0 | The start-up steps checked pass (with `--online`, also the connection and the privilege check). There may be warnings. |
+| 2 | Bad command line, or nothing is configured (no config file, secret or `PROXMOX_MCP_*` variable). |
+| 3 | Configuration error, including an audit log that could not be opened. |
+| 4 | Secret source problem. |
+| 5 | TLS trust cannot be loaded; offline, no certificate in `ca_bundle` is valid now; online, the TLS handshake failed. |
+| 6 | Online: Proxmox is unreachable, timed out or gave an unusable answer to `GET /version`. |
+| 7 | Online: Proxmox rejected the token (401) or denied a request (403). |
+| 8 | The token is refused: `root@pam`; online, also the privilege check, or a permissions answer that cannot be used. |
+| 9 | Warnings only, with `--strict`. |
+| 70 | Internal error (no details, a correlation id only). |
+| 130 | Interrupted. |
+
+Each line of the report is `[OK]`, `[INFO]`, `[WARN]` or `[FAIL]`, a check
+number and a message. Two verdicts are `doctor`'s own, not the server's:
+offline, a `ca_bundle` with no certificate valid now (the server would fail on
+the first connection, not while loading it; `--online` leaves this to the
+handshake), and the audit log, which is judged from its permissions without
+opening it.
+
+| Check | What it looks at |
+|---|---|
+| D-01 | The config file and variables pass the server's checks. |
+| D-02 | The secret file passes the server's checks. |
+| D-03 | The secret file's directory is yours and mode 0700 (warning). For `/`, your home directory, a sticky or world-writable directory or one of root's, the advice is to move the file, not to change the mode. |
+| D-04 | The secret file is inside a git working tree or a sync folder (Dropbox, Nextcloud, OneDrive, iCloud, Syncthing) (warning). |
+| D-05 | Exactly one secret source. |
+| D-06 | `PROXMOX_MCP_TOKEN_SECRET` is set in this shell (warning). |
+| D-07 | `token_id` is well formed and not `root@pam`. |
+| D-08 | The token name ends in another tier's name (warning). |
+| D-09 | `ca_bundle` loads; a certificate has expired, is not valid yet or expires within 30 days (warning); [another local user could change the file](#a-ca-file-others-can-change) (warning). |
+| D-10 | Every weakening setting the server warns about. |
+| D-11 | Above `read`, no allowlist at all; or a VMID range wider than 1000 IDs (warning). |
+| D-12 | Summary of the settings in effect (nodes and pools are counted, not listed), and the audit log path. |
+| D-13 | The config compared with the intent file (warning). |
+| D-14 | Token expiry from the intent file: past or within 14 days (warning). |
+| D-15 | The secret's fingerprint, compared with the intent file (warning). |
+
+#### Online checks
+
+With `--online`, `doctor` uses the server's own client and start-up functions
+to send, at most, three requests, all `GET`: `/version`,
+`/access/permissions` and `/cluster/resources?type=vm`. It uses the configured
+URL, TLS settings, proxy and token; no option changes them. It names the host,
+port, proxy and token ID on stderr before the first request. Nothing is sent if
+an earlier step fails.
+
+| Check | What it looks at |
+|---|---|
+| D-16 | The TLS handshake and host name against the trust anchor. |
+| D-17 | `GET /version` answers. |
+| D-18 | The server's privilege check: the same verdict and the same lines. |
+| D-19 | Privileges the tier needs that the token holds on no path, with the tools that will fail (warning). A privilege held on one path counts, so this does not show which guests, nodes or storages are covered. |
+| D-20 | Scope preview: how many guests the token sees, how many the allowlists leave, at most 20 of their VMIDs and pool names. |
+| D-21 | After a 401, what it can mean, and whether the secret's fingerprint is the one the intent file records. |
+
+Proxmox answers 401 in the same way for an expired token, a removed token, a
+disabled user, and a wrong or regenerated secret (checked on PVE 8.4 and 9.3,
+except regeneration, which only 9 has; [TEST_REPORT.md](TEST_REPORT.md)), so `doctor` cannot say which one it is. A
+fingerprint that matches the intent file only shows that the file is the one
+that was imported, not that Proxmox still accepts it: after a token was
+regenerated, or removed and added again, the old file still matches.
+
+No guest name, description or other free text from Proxmox is printed. The
+D-18 lines repeat ACL paths and privilege names as the server writes them to
+its log, and D-20 prints pool names; all of these pass the server's validators
+first. Proxmox tells a guest's pool only to a token with `Pool.Audit` on it.
+
+If the guest list cannot be read, D-20 is a warning and the exit status does not
+change: the server does not read it at start-up.
+
+#### Fingerprint
+
+The fingerprint is the first 8 hex digits of SHA-256 over `proxmox-mcp fp v1`,
+a newline and the secret. It lets you see whether two machines hold the same
+secret. To compute it for a secret file, without putting the secret on a command
+line:
+
+```sh
+{ printf 'proxmox-mcp fp v1\n'; tr -d '\r\n' < token-read.secret; } | sha256sum | cut -c1-8
+```
+
+#### The intent file
+
+`<name>.intent` sits beside `<name>.toml` and records what was meant when the
+token was issued. It is optional and **advisory**: whoever can write the config
+can write it too, so it catches mistakes, not an attacker. The server never
+reads it. It is TOML, and every key is optional:
+
+```toml
+token_id = "mcp@pve!read"
+tier = "read"
+allowed_nodes = ["pve1"]
+allowed_vmids = [100, "200-209"]
+allowed_pools = ["mcp-lab"]
+expires = "2027-03-01"
+secret_fp = "0123abcd"
+issued_by = "lab script"
+```
+
+The whole file is ignored, with a D-13 warning, if it is not a regular file (a
+symlink included), is not owned by you or root, is group- or world-writable, is
+larger than 64 KiB, is not valid TOML, or holds an unknown key or an invalid
+value.
+
+### `token import`
+
+```
+proxmox-mcp token import --name NAME [--from prompt|stdin|pveum-json|bundle]
+    [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL]
+    [--replace] [--allow-nonstandard-secret]
+```
+
+It stores a token secret that Proxmox VE has already issued. Nothing is sent to
+Proxmox. No option takes the secret itself.
+
+| Option | Meaning |
+|---|---|
+| `--name NAME` | Names the files: 1-64 ASCII letters, digits, `.`, `_`, `-`, starting with a letter or digit. |
+| `--from prompt` | Default. A hidden prompt on the terminal, asked twice. |
+| `--from stdin` | The secret alone, piped in (one trailing newline is ignored). |
+| `--from pveum-json` | The piped output of `pveum user token add ...` (or, on PVE 9 only, `pveum user token modify ... --regenerate 1`), with `--output-format json`. The token ID and expiry come from it. |
+| `--from bundle` | The piped output of `pve-lab.sh export`: the secret with its token ID, expiry, tier, allowlists and the cluster CA ([the bundle](#the-bundle)). |
+| `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json` and `bundle`. |
+| `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
+| `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
+| `--replace` | Overwrite the secret and intent files. A config is never rewritten. |
+| `--allow-nonstandard-secret` | Accept a secret that is not 36 characters of `0-9`, `a-f` and `-`. |
+
+Files written, each with mode 0600:
+
+| File | Content |
+|---|---|
+| `token-<name>.secret` | The secret, without a newline. |
+| `<name>.intent` | The token ID, the secret's fingerprint, from `pveum-json` or a bundle the expiry, and from a bundle the tier and allowlists ([intent file](#the-intent-file)). |
+| `<name>.ca.pem` | Only from a bundle that carries a CA certificate. |
+| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`. No allowlist and no `ca_bundle`: add them by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
+
+Without a bundle, for a `lifecycle` or `destructive` token, set `tier` and the
+allowlists in the config yourself; the server refuses a token that holds more
+than its tier.
+The command never rewrites a config file, whose tier, allowlists and audit
+settings are yours: with `--base-url`, if `<name>.toml` exists, it stops before
+the secret is read, with or without `--replace`. To rotate a secret, use
+`--replace` and leave `--base-url` out.
+
+A replaced `<name>.intent` keeps (except with a bundle, whose own tier and
+allowlists are recorded) the `tier` and allowlists recorded for the same
+token ID (or for no token ID), so `doctor` can still report a widened config.
+The expiry and fingerprint are those of the new secret. A warning says when
+something could not be kept (another token ID, or a file that cannot be read).
+
+The directory is created with mode 0700. An existing one must be yours, mode
+0700 and free of symlinks in its path; the command never changes the mode of a
+directory it did not create. Only the last component is created, except that
+for the default directory a missing `~/.config` is created too. The file system
+must support hard links (without them a file is only written with `--replace`;
+the failure is reported as `cannot write`).
+
+Every target is checked before the first is written, and the secret is written
+first. If a later write fails or is interrupted, the command says which files
+were written. An interrupted write (Ctrl-C, SIGTERM, SIGHUP) removes its
+temporary file; after SIGKILL or a power cut a `.<file>.<hex>.tmp` file can
+stay behind, and the next write of that file removes it.
+
+With a pipe, the secret is consumed even if the command then refuses (for
+example because a file exists). The command then says so: if Proxmox has just
+issued the secret, make a new one and import it
+([rotation](PROXMOX_SETUP.md#rotate)).
+
+| Status | Meaning |
+|---|---|
+| 0 | The files are written. |
+| 2 | Bad command line or option value; no secret was read. |
+| 3 | A file or the directory was refused or could not be written. |
+| 4 | The secret, the `pveum` JSON or the bundle was rejected. |
+| 8 | A `root@pam` token. |
+| 70 | Internal error. |
+| 130 | Interrupted. |
+
+On success it prints the files, the fingerprint and the `doctor` command to run.
+From a bundle it also prints the tier, the allowlists and the expiry.
+
+#### The bundle
+
+`pve-lab.sh export --tier T` ([lab script](../scripts/lab/README.md)) writes it
+and `token import --from bundle` reads it, typically across `ssh -T`:
+
+```
+PROXMOX-MCP-BUNDLE 1
+token_id=mcp-lab@pve!lifecycle
+tier=lifecycle
+expires=2027-03-01
+allowed_vmids=9100-9199
+allowed_pools=mcp-lab
+allowed_nodes=pve1
+secret=...
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+sha256=<64 hex digits of every byte above>
+```
+
+It is read all or nothing: nothing is written unless the whole input is right.
+
+| Rule | Detail |
+|---|---|
+| Form | Printable ASCII, every line ending in a newline, at most 16 KiB. The first line is the header, so a login message or other text in front is refused. |
+| Keys | In the order shown, each at most once; `token_id`, `tier` and `secret` are required. Lists are comma separated, without spaces around entries. |
+| Checksum | The last line must match, so a cut or changed bundle is refused. It detects damage; it does not authenticate the sender, which is `ssh`'s job. |
+| Scope | A tier above `read` needs at least one allowlist, and `allowed_vmids` may cover at most 1000 IDs. |
+| CA | Whole certificate blocks only, every one a CA certificate, at least one valid now. |
+
+No question is asked, so that `ssh` can ask for its password while the command
+waits: what you confirm is the command you typed. Whoever produces the bundle
+chooses the tier and allowlists that are written, within the token's own
+privileges; read the lines the command prints. Without an expiry it warns.
+
+An existing `<name>.ca.pem` is never replaced, not even with `--replace`: with
+the same content, owned by you and not writable by others, it is kept;
+otherwise nothing is written (status 3). To change a CA, remove the file first.
+
+#### A CA file others can change
+
+Whoever can change `ca_bundle` can impersonate your node and read the token.
+`doctor` warns (D-09), and `init` refuses, when the file is writable by group or
+others, belongs to another user (not root), or lies under a directory that is
+world-writable (`/tmp` included, sticky or not) or belongs to another user, both
+as written and with links resolved. A umask of 002 creates group-writable files:
+`chmod go-w FILE`. Group-writable directories are not looked at.
+
+### `init`
+
+```
+proxmox-mcp init [--name NAME] [--dir DIR] [--from prompt|stdin|pveum-json]
+    [--non-interactive] [--base-url URL] [--token-id USER@REALM!TOKENID]
+    [--tier read|lifecycle|destructive] [--allowed-nodes LIST]
+    [--allowed-vmids LIST] [--allowed-pools LIST] [--ca-bundle FILE]
+    [--allow-nonstandard-secret]
+```
+
+It creates a new configuration: `<name>.toml`, `token-<name>.secret` and
+`<name>.intent` (which also records the tier and allowlists). The secret, the
+directory and the file rules are those of [`token import`](#token-import).
+`--name` defaults to `proxmox`. **No file is ever overwritten**: if any of the
+three exists, `init` stops before it asks anything or reads the secret. Nothing
+is sent to Proxmox.
+
+It asks on the terminal for what the options don't give: the URL, the token ID
+(not with `pveum-json`), the tier (default `read`), the three allowlists (comma
+separated, default none) and a CA certificate file (default: the system CA
+store). The CA file is referenced where it is, not copied; it must hold a CA
+certificate that is valid now, and it must not be
+[one that others can change](#a-ca-file-others-can-change). `init` does not take
+`--from bundle`. Then it shows what it is about to write, and you
+type:
+
+| Result | Type |
+|---|---|
+| Tier `read`, at most 1000 VMIDs listed or no VMID list | `yes` |
+| Tier `lifecycle` or `destructive` | `I allow lifecycle` or `I allow destructive` |
+| `allowed_vmids` covering more than 1000 IDs in total | `I allow N guests`, with the number it shows |
+
+A tier above `read` also needs at least one allowlist. Answers and
+confirmations are read from `/dev/tty` only, never from standard input, and
+input typed or pasted ahead of a question is discarded. Without a controlling
+terminal, `init` refuses.
+
+`--non-interactive` asks nothing, for scripts: it needs `--base-url` and `--from
+stdin` (with `--token-id`) or `--from pveum-json`, and writes only tier `read`
+with at most 1000 VMIDs listed. An empty option value is refused rather than
+read as "no limit".
+
+`init` cannot write `tls_insecure_skip_verify`, `allow_overprivileged_token`,
+`include_untrusted_text`, `confirm_destructive` or `proxy`; edit the file for
+those. The confirmations stop a program that has no terminal from using `init`
+to widen access. They are not a sandbox: a program running as you can create a
+terminal for itself, or edit the file directly (see
+[DEPLOYMENT_HARDENING.md](DEPLOYMENT_HARDENING.md)).
+
+With a `pveum` pipe, `init` reads the whole pipe before the first question (so
+an `ssh` password prompt is finished), and a refusal after that loses the
+secret: make a new one ([rotation](PROXMOX_SETUP.md#rotate)). Without an expiry in the JSON, `init` and `token
+import` warn.
+
+| Status | Meaning |
+|---|---|
+| 0 | The files are written. |
+| 2 | Bad command line, option or answer, or no controlling terminal. |
+| 3 | A file or the directory was refused or could not be written, or not confirmed. |
+| 4 | The secret or the `pveum` JSON was rejected, or the secret also appears in a name or value. |
+| 8 | A `root@pam` token. |
+| 70 | Internal error. |
+| 130 | Interrupted. |
 
 ## Sources and precedence
 
@@ -171,10 +562,10 @@ the secret. At startup the server checks (SR-02):
 
 Error messages name the path, never the content.
 
-```sh
-mkdir -p -m 0700 ~/.config/proxmox-mcp
-( umask 077 && cat > ~/.config/proxmox-mcp/token-read.secret )   # paste, Enter, Ctrl-D
-```
+[`init`](#init) and [`token import`](#token-import) write such a file without
+the secret reaching a command line or your screen
+([setup guide, section 10](PROXMOX_SETUP.md#10-store-the-token-secret), which
+also gives the manual way).
 
 ### Environment variable (weaker)
 
@@ -378,11 +769,9 @@ Create the audit directory first (`mkdir -p -m 0700
 
 ### MCP client
 
-The `proxmox-mcp` command takes no arguments for now, so the config file
-is given through `PROXMOX_MCP_CONFIG`. The client config then contains a
-path but no secret:
+Give the config file through `PROXMOX_MCP_CONFIG` (or `--config`). The
+client config then contains a path but no secret:
 
-<!-- TODO(cli): revisit if a --config flag is added to __main__.py -->
 ```json
 {
   "mcpServers": {

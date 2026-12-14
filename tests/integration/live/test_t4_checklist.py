@@ -38,6 +38,10 @@ PROXY_VARS = (
 )
 
 
+def _any_stderr_says(cfgdir: Path, text: str) -> bool:
+    return any(text in p.read_text() for p in cfgdir.glob("*.stderr"))
+
+
 async def _proxy_listener(hits: list[bytes]) -> asyncio.Server:
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         hits.append(await reader.read(64))
@@ -91,6 +95,8 @@ async def test_overprivileged_token_is_refused_at_start_up(live: sup.LiveEnv, cf
     with pytest.raises(BaseException):  # noqa: B017, PT011 - any start-up failure of the child
         async with sup.live_session(live2, cfgdir, "read"):
             pass
+    # A start that fails for another reason (node unreachable, wrong secret) is not a pass.
+    assert _any_stderr_says(cfgdir, "code=token_refused")
 
 
 async def test_read_token_is_refused_at_the_destructive_tier(

@@ -24,6 +24,10 @@ capped at WARNING, SR-21, as ``main()`` does first of all) and restores all logg
 state afterwards (root and named loggers, record factory, exception hooks, warnings
 capture, registered redaction literals). No test depends on what an earlier test left.
 
+Server-path isolation (T-201), autouse: ``_server_path_isolation`` clears the mark that
+``server.startup`` leaves on the process (SR-34). While it is set, ``cli.emit`` refuses,
+so a command test run by the same worker after a server test would exit 70.
+
 Safety net: an autouse fixture blocks outbound IP connections, so no test can
 reach a real Proxmox host by accident. Mark a test ``@pytest.mark.allow_network``
 to opt out (only the opt-in live suite, T-063, should need that).
@@ -47,8 +51,10 @@ import pytest
 from pydantic import SecretStr
 
 from proxmox_mcp import logsetup
+from proxmox_mcp import server as server_mod
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import ApiToken, TokenId
+from proxmox_mcp.cli import files as cli_files
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings
 from proxmox_mcp.policy import create_server, register_enabled
@@ -102,6 +108,24 @@ def _egress_net(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch)
         return
     bad = [v for fake in fakes for v in origin_violations(fake)]
     assert not bad, "SR-04: request left the configured origin:\n  " + "\n  ".join(bad)
+
+
+@pytest.fixture(autouse=True)
+def _ca_under_tmp(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T198-1: the temporary directory's own parents are not judged for test CA files.
+
+    pytest writes below the world-writable /tmp, which `cli.files.ca_exposure`
+    rightly reports. Everything from pytest's base directory down is still judged.
+    """
+    base = tmp_path_factory.getbasetemp().resolve()
+    real = cli_files._directories_above
+    monkeypatch.setattr(
+        cli_files,
+        "_directories_above",
+        lambda path: [d for d in real(path) if d == base or base in d.parents],
+    )
 
 
 def _is_pytest_handler(handler: logging.Handler) -> bool:
@@ -158,6 +182,14 @@ def _logging_isolation() -> Iterator[None]:
     warnings.showwarning = showwarning
     sys.excepthook, threading.excepthook = excepthook, thread_hook
     logsetup._clear_registered_secrets()
+
+
+@pytest.fixture(autouse=True)
+def _server_path_isolation() -> Iterator[None]:
+    """A test starts, and leaves, the process not marked as a server (SR-34, SR-43)."""
+    server_mod._SERVER_PATH.clear()
+    yield
+    server_mod._SERVER_PATH.clear()
 
 
 _CANARY_KEY = pytest.StashKey[SecretCanary]()
@@ -310,3 +342,16 @@ def _register_hypothesis_profiles() -> None:
 
 
 _register_hypothesis_profiles()
+
+
+def _fsync_without_the_disk(fd: Any) -> None:
+    """``os.fsync`` for the test process: still fails on a bad descriptor, never waits.
+
+    No test can see durability, and the fault sweep alone made thousands of real
+    syncs that queued behind the other workers' writes (T-229). Tests that make
+    fsync fail or watch it patch ``os.fsync`` themselves.
+    """
+    os.fstat(fd)
+
+
+os.fsync = _fsync_without_the_disk

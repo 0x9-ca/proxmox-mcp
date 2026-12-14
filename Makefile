@@ -8,7 +8,13 @@ RUN := $(UV) run --frozen
 .PHONY: fuzz traceability check lockcheck sync lint format-check typecheck test bandit audit format grep-gates depsdoc \
 	wflint build repro sbom audit-canary
 
-check: lockcheck depsdoc traceability wflint grep-gates lint format-check typecheck test bandit audit
+# The quick gates run first, one by one; the slow ones then run side by side, so
+# mypy, bandit and pip-audit cost no wall time beside pytest (T-229). Each output
+# is printed in one piece when its gate ends. Any failure fails `check`.
+PARALLEL_GATES := typecheck test bandit audit
+
+check: lockcheck depsdoc traceability wflint grep-gates lint format-check
+	+$(MAKE) --no-print-directory --jobs=4 --output-sync=target $(PARALLEL_GATES)
 
 sync:
 	$(UV) sync --locked

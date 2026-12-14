@@ -148,7 +148,8 @@ async def test_tasks_list_status_log_wait(live: sup.LiveEnv, cfgdir: Path) -> No
         listed = await s.ok("pve_list_tasks", node=live.node, vmid=live.vmid(0), limit=20)
         everything = await s.ok("pve_list_tasks", node=live.node, limit=200)
         assert listed["tasks"]
-        upid = listed["tasks"][0]["upid"]
+        # The newest task may have failed on purpose (an aborted start, an earlier run).
+        upid = next(t["upid"] for t in listed["tasks"] if t.get("status") == "OK")
         status = await s.ok("pve_get_task_status", node=live.node, upid=upid)
         log = await s.ok("pve_get_task_log", node=live.node, upid=upid, start=0, limit=50)
         waited = await s.ok("pve_wait_for_task", node=live.node, upid=upid, timeout_s=10)

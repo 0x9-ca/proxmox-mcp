@@ -61,7 +61,13 @@ from typing import Final
 
 from proxmox_mcp.errors import ConfigError, TLSError
 
-__all__ = ["INSECURE_WARNING", "MINIMUM_TLS_VERSION", "build_ssl_context"]
+__all__ = [
+    "INSECURE_WARNING",
+    "MINIMUM_TLS_VERSION",
+    "build_ssl_context",
+    "ca_certificates",
+    "ca_certificates_from_pem",
+]
 
 MINIMUM_TLS_VERSION: Final = ssl.TLSVersion.TLSv1_2
 
@@ -116,6 +122,45 @@ def build_ssl_context(ca_bundle: Path | None, insecure: bool) -> ssl.SSLContext:
     else:
         _load_system_store(ctx)
     return ctx
+
+
+def ca_certificates(ca_bundle: Path) -> tuple[tuple[str, float, float], ...]:
+    """``(common name, notBefore, notAfter)`` (epoch seconds) of each CA certificate in *ca_bundle*.
+
+    For ``doctor``'s report; the context built here is never used for a
+    connection. The common name is certificate content, so treat it as untrusted.
+    Raises `TLSError` like `build_ssl_context`.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    _load_ca_bundle(ctx, ca_bundle)
+    return _listed(ctx)
+
+
+def ca_certificates_from_pem(pem: str) -> tuple[tuple[str, float, float], ...]:
+    """`ca_certificates` of PEM text, for a CA that is not in a file yet (T-199).
+
+    Stricter than a ``ca_bundle`` file: every certificate in *pem* must be a CA.
+    The context is never used for a connection. Raises `TLSError`.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        ctx.load_verify_locations(cadata=pem)
+    except (ssl.SSLError, ValueError):
+        raise TLSError("the CA certificates could not be loaded (expected PEM).") from None  # noqa: TRY003
+    stats = ctx.cert_store_stats()
+    if stats.get("x509_ca", 0) < 1 or stats.get("x509", 0) != stats.get("x509_ca", 0):
+        raise TLSError("only CA certificates may be trusted, not a node certificate.")  # noqa: TRY003
+    return _listed(ctx)
+
+
+def _listed(ctx: ssl.SSLContext) -> tuple[tuple[str, float, float], ...]:
+    out: list[tuple[str, float, float]] = []
+    for cert in ctx.get_ca_certs():
+        subject = dict(pair for rdn in cert["subject"] for pair in rdn)  # type: ignore[misc]
+        name = str(subject.get("commonName", ""))
+        starts = ssl.cert_time_to_seconds(str(cert["notBefore"]))
+        out.append((name, starts, ssl.cert_time_to_seconds(str(cert["notAfter"]))))
+    return tuple(out)
 
 
 def _warn_insecure() -> None:

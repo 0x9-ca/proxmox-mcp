@@ -1497,3 +1497,230 @@ Ratings (one line each): QA `tests/fuzz` (QA m5b) good, two boundary holes fixed
 gates good; dev `test_pve_lab.py` strong, but slow by construction; dev `test_trace_gaps.py` good, one slow case;
 QA `test_leakage_e2e.py` excellent (self-testing sieve); dev `test_leakage_stdio.py` good; `test_live_shapes.py` good;
 `test_log_correlation_dev.py` good; `integration/live` well structured and fenced.
+
+## T-201: M6.1 leak sweep, parity and test audit (2026-12-14)
+
+Branch `m6.1-T-201-qa-sweep`, on `m6.1` (`7777d09`). No product code changed. No golden or
+dependency change. Not run: anything against a node.
+
+### Added
+
+| File | What it proves that no earlier test did | SR |
+|---|---|---|
+| `tests/security/test_cli_sweep.py` | every value option of the parser given the secret; every `os` call of `token import` (stdin, pveum JSON, bundle, `--replace`) and `init` failing in turn (OS error, Ctrl-C, unexpected exception) with logs at DEBUG: no leak, whole 0600 files only, no temporary file, the lost-pipe warning; 14 keystroke sequences at the hidden prompt through the command; the `init` answer corpus through pveum JSON and bundle; a directory name full of metacharacters | SR-44 to SR-46, SR-48 |
+| `tests/unit/test_cli_doctor_parity_dev.py` (extended) | 12 more start-up situations: audit and CA paths of the wrong shape, an unreadable config, two faults at once | SR-47 |
+| `tests/security/test_pool_names_private.py` | T164-1 | SR-41 |
+| `tests/harness/test_live_restores.py`, `tests/integration/live/` | T162-6: the live config tests put descriptions back; the live test functions themselves are run against `FakePVE` | |
+
+### Fixed: an order-dependent failure in the suite (test code)
+
+`server.startup` marks the process as a server for good, and `cli.emit` refuses in a server
+process. Tests that ran `startup` left the mark set, so a command test given to the same
+`xdist` worker afterwards exited 70 (`INTERNAL`). Which tests shared a worker is chance, so
+it looked like a flake: seen twice in repeated runs of the terminal tests.
+`pytest tests/unit/test_server_dev.py tests/unit/test_cli_init_dev.py -n0` failed 22 tests,
+reliably (both files predate this story; `test_pool_names_private.py` added another source).
+`tests/conftest.py` now clears the mark around every test
+(`_server_path_isolation`), guarded by
+`test_safety_nets.py::test_the_server_path_mark_does_not_reach_the_next_test` (fails with the
+two `clear()` calls removed). The per-file fixtures that did the same are now redundant.
+
+### Fixed: a test run that hung for ever (test code)
+
+Two of three full `make check` runs on this branch hung near the end. The pty person
+(`tests/fakes/terminal.py`) used `select()`, which refuses descriptors from 1024 up; in a
+worker that had accumulated that many, its thread died with `ValueError` and the command
+waited for ever at the hidden prompt (seen in the new keystroke cases, but any pty test
+could land there). The harness now uses `poll()`;
+`tests/harness/test_terminal_fds.py` puts the pty above 1100 and fails on the old harness.
+The descriptors accumulate across the whole suite (hundreds per worker, much of it from
+tests older than this story) and are not fixed. `select()` also remains in
+`tests/scripts/test_pve_lab_export.py` and `tests/integration/test_stdio_smoke.py`, where it
+would raise rather than hang a command; not changed.
+
+### Runtime
+
+`make check PYTEST_WORKERS=4` on this branch, two clean runs: 189 s and 184 s wall, pytest
+178.6 s and 175.9 s, 11668 passed, 60 skipped, 3 xfailed (load average 2 to 5, 8 cores). The
+whole target is over the 180 s budget by 4 to 9 s. The baseline before this story was 202 s wall at load about 5, so the figure
+depends on load more than on these tests (the new test files take about 10 s on their own).
+
+Mutation proof: the lines in `security/TRACEABILITY.md` (SR-41, SR-46). Parity: audit refusal
+downgraded, CA refusal dropped, privilege verdict skipped, secret refusal downgraded: all
+killed. Restore test on the previous live tests: 4 of 4 failed.
+
+### Findings (product; not fixed here)
+
+| ID | Sev | Finding | Reproduce |
+|---|---|---|---|
+| T201-1 | Low | `doctor` (text and `--json`) prints the token secret, exit 0, if it was put into the token name as well as the secret file. D-07 is redacted when it is added, which is before the secret is loaded. Fix idea: redact again when rendering | `token_id = "user@realm!<secret>"` (the secret must start with a letter), `doctor --config` |
+| T201-2 | Info | SR-47 "same message": for a FIFO or socket as `audit_log_path`, or a file of another user, `doctor` and the server word the refusal differently. Exit status is the same (3) | `mkfifo`, point `audit_log_path` at it |
+| T201-3 | Info | With stdout unwritable (full disk, closed pipe) a command ends with "internal error" and status 120, which is in no table; `token import` has by then stored the files | `... >/dev/full` |
+
+Both strict xfails (T201-1, T201-2) turn red when the defect is fixed: remove the marker then.
+T-198 Info gap T198-2 is closed (`0aa8102`): the injection is typed into every question.
+
+### Audit of the M6.1 developer tests
+
+371 developer test functions in `tests/unit/test_cli_*.py` and `tests/scripts/test_pve_lab_export.py`:
+none without an assertion, no two identical. **Nothing removed.** Limits seen:
+
+* Command-level canary tests see log records of WARNING and above only, because the command
+  sets the root level (shown by mutation: a DEBUG line with part of the secret survived the
+  `token import`, bundle and `init` tests). The sweep forces DEBUG.
+* `test_cli_files_dev.py::test_a_failure_at_any_step_leaves_old_or_new_and_no_temp` skips 6 of
+  its combinations by design; not vacuous.
+
+## M6.1 QA sign-off (2026-12-14)
+
+*Superseded by the second sign-off after T-229, at the end of this file.*
+
+**Verdict: NOT PASSED.** One Definition of Done item fails, the test runtime budget. Nothing
+in the tests, the live results or the open defects blocks. It becomes a pass when the PO
+records a new budget with the reason (no further QA work), or when a speed-up is re-timed
+under 180 s three times.
+
+Signed by the acting QA Lead for Sprint 2, on `m6.1-qa-signoff` from `7644e1a` (`m6.1` at
+`8bbaa6c` plus documents only). **Not independent for T-201:** the same agent wrote T-201. Its
+tests had no second QA reader; Security ran a mutation sample on them (T-202).
+
+### Definition of Done
+
+| Item | Result | Evidence |
+|---|---|---|
+| `make check` green | pass | three runs here: 11697 passed, 59 skipped, 1 xfailed; CI success on `8bbaa6c` |
+| Mutation proof per new security test | pass, with a record gap | proofs in `security/TRACEABILITY.md` and the reviews. The commit bodies of T-201, T-223, T-226 and T-227 (and the T-193 test commit) do not note them, as the DoD asks. Run now for T-226 and both T-223 message changes: 3 of 3 killed |
+| Duplicate audit | pass | all 28 test files changed since `main` (`de0f734`), 561 test functions: no two identical; the 11 without a plain `assert` check by other means (nested-run outcomes, "raises only", a live record). Nothing removed |
+| Security gate | pass | `security/reviews/T-202.md` |
+| Docs verified | pass | `security/reviews/T-200.md` |
+| No secrets in logs or reports | pass, within the SR-46 limit | T-202 section 3 |
+| Goldens | pass | `tests/security/*.golden.json` identical to `de0f734` |
+| Runtime budget, 180 s at 4 workers | **fail** | below |
+
+### Live results (`TEST_REPORT.md`, T-221)
+
+Enough for sign-off. PVE 8 full live suite 50 passed, 1 xfailed. PVE 9: 49 passed, 1 failed
+(a fault of the test, fixed, that test passed on a rerun; the whole suite was not rerun),
+1 xfailed. Pools, stop and suspend of running tasks, `doctor`, `token import`, `init`, the lab
+export and `print-client-config` pass on both. V-1, V-4, V-6 and V-7 are answered.
+
+Not shown live: the client programs, a cluster, and the changes made after the live code
+(`2eddd3f`): T-226 and T-227 (`doctor` output) and a shellcheck rewrite in `pve-lab.sh`
+(T-224; the offline lab tests cover it).
+
+### Open defects
+
+No High, Medium or Low finding is open. T221-1, T221-2, T221-3 and T201-1 are fixed. Open
+Info: T201-2 (the one xfail), T201-3, T193-5, T194-1, T194-2 (T-230 to T-232), and those
+accepted earlier (`T-202.md` section 4). Not a defect but short of the sprint goal: with a
+private CA, `token import --base-url` still needs `ca_bundle` added by hand (T-228).
+
+### Runtime
+
+`make check PYTEST_WORKERS=4`, three runs in a row, no other pytest run active, 8 cores:
+
+| Run | `uptime` load before (1, 5, 15 min) | Wall | pytest |
+|---|---|---|---|
+| 1 | 0.70, 3.06, 3.89 | 185.8 s | 177.1 s |
+| 2 | 4.08, 3.71, 4.01 | 189.8 s | 182.0 s |
+| 3 | 4.45, 4.22, 4.16 | 184.9 s | 175.3 s |
+
+The load before runs 2 and 3 is the previous run. Over budget by 5 to 10 s even from a quiet
+start, so the T-201 remark above that load matters more than the new tests is withdrawn.
+
+Slowest (`--durations=25`, ranges over the three runs):
+
+| Test | s |
+|---|---|
+| `test_leakage_e2e.py::test_no_canary_leaks_from_any_tool_at_debug` (2 cases) | 7.3 to 8.5 |
+| `test_pve_lab.py`, the teardown tests (about 15 cases) | 3.9 to 6.4 |
+| `test_trace_gaps.py::test_every_code_point_of_a_removed_category_is_stripped[Cn]` | 6.1 to 6.4 |
+| `test_leakage_e2e.py::test_no_canary_leaks_when_the_audit_log_goes_to_stderr` | 5.1 to 5.4 |
+| `test_pve_lab_export.py::test_a_rerun_keeps_the_expiry_of_a_kept_token` | 4.5 to 5.1 |
+
+New in M6.1 and over 5 s, so named as the DoD asks: the export test above (it runs the lab
+script's setup again for real), and `test_cli_sweep.py::test_a_fault_at_any_system_call_leaks_nothing`
+(15 cases; 8 took 5 to 9.6 s in a fourth run with `--junitxml`; each runs a command once per
+system call, about 60 times).
+
+Test time by file in that fourth run (673 s in all, shared by 4 workers): `test_pve_lab.py`
+125 s, `test_cli_sweep.py` 78 s, `test_untrusted_output.py` 47 s, `test_pve_lab_export.py`
+46 s, `test_leakage_e2e.py` 26 s, `test_stdio_smoke.py` 23 s, `test_safety_nets.py` 18 s. With
+`test_cli_sweep.py` left out, one run took 172.7 s in pytest, about 5 s less than the mean of
+the three above; runs differ by as much as 7 s by themselves.
+
+### Cheapest ways under 180 s (proposed, not done)
+
+Needed: 6 s at the median, about 15 s for some margin. Savings are estimates.
+
+| Order | Change | Saves | Cost |
+|---|---|---|---|
+| 0 | PO records 200 s at 4 workers (M6 and M6.1 grew the suite; 139 s at T-204) | n/a | a line; nothing gets faster |
+| 1 | `make check` runs lint, types, bandit and audit beside pytest (`make -j`, `--output-sync`) | up to 8 s (wall minus pytest is 8 to 10 s; half the cores are idle on a quiet machine) | `Makefile` only |
+| 2 | Sweep: rotate the error kind per system call instead of all three at each (900 command runs to 300) | 3 to 4 s | loses the full call-by-error product |
+| 3 | `test_safety_nets.py`: fewer nested pytest sessions | about 3 s | small test change |
+| 4 | `test_pve_lab*.py` (171 s, a quarter of all test time): cheaper stub processes or shared teardown runs | 10 s or more, unmeasured | the most work |
+
+Recommended: 1, then re-time; add 2 and 3 if needed; put 4 in T-229. Dropping coverage would
+save far more (132 s against 182 s in one earlier pair of runs) and the DoD forbids it. Temporary
+files on `/dev/shm` are no help: 146 lab-script tests fail there and the sweep gains under 2 s.
+
+## M6.1 QA sign-off, second (after T-229, 2026-12-14)
+
+**Verdict: PASSED**, with one new Low finding open (T229-1, below). The one failing item of the
+first sign-off, the runtime budget, is met and the other items still hold. This replaces the
+first verdict.
+
+Checked on `m6.1-qa-signoff-2` from `4cd53c3` (T-229 merged; `src/` and `scripts/` are unchanged
+from the first sign-off, so its tests, live results and duplicate audit stand). Same limit as
+before: the acting QA Lead wrote T-201, and T-229 is the developer's.
+
+### Budget
+
+| Run | Load before | Wall | pytest | Result |
+|---|---|---|---|---|
+| `make check PYTEST_WORKERS=4`, nothing else running | 1.7 (1 min) | 164.9 s | 159.2 s | 11698 passed, 59 skipped, 1 xfailed |
+| `make check`, default workers (8), nothing else running | 1.7 | 117.0 s | 111.4 s | the same |
+| `make check PYTEST_WORKERS=4`, **another agent's full suite started 47 s in** | 1.9 | 207.4 s | 201.9 s | 1 failed (T229-1), the rest the same; not a valid timing |
+
+Budgets (`WORKING_AGREEMENT.md`): 180 s at 4 workers, 150 s idle with default workers. Both
+met. The developer's three runs (162 to 163 s) and the manager's (162.7 s) agree with the 164.9 s
+here. Caution: the 180 s row is written for "other agents active". The 207 s run shows that
+with a second full suite beside it the budget is not met. I read the budget as the figure with no
+other suite running, as the first sign-off did; the PO may wish to say so in the agreement.
+
+### No coverage lost
+
+* Coverage: the same table before (`7644e1a`) and after: 7396 statements, 54 missed, 2064
+  branches, 41 partly covered, 99 %, and the same missing lines in all 53 modules (`diff` of the
+  two reports is empty; `src/` did not change). All 53 coverage gates pass.
+* Tests: compared by name and result with the junit of the first sign-off: 11757 before, 11758
+  after; none gone, one new (`test_check_runs_every_gate`, which pins the list of gates).
+* The three T-229 changes, each checked by breaking it:
+  * `make check` runs the slow gates side by side: `typecheck`, `test`, `bandit` and `audit` all
+    ran. A gate that fails fails `make check` (planted failing gate: exit 2, its output printed).
+  * One nested pytest session for the nine safety-net self-tests: same nine tests, same plants.
+    With the egress check, the canary check or the server-mark reset each disabled in
+    `tests/conftest.py`, the matching test fails (3 of 3 killed).
+  * `os.fsync` is replaced by an `fstat` in the test process. The product's two calls still run,
+    can still be faulted by the sweep and the files tests, and are still seen in order. Removing
+    the file sync or the directory sync from `cli/files.py`: both killed. One narrow loss: the
+    stand-in accepts a descriptor that real `fsync` refuses (one opened `O_PATH` passes `fstat`
+    and fails with `EBADF`). Nothing in the product does that now; the cheapest repair is for the
+    stand-in to refuse a descriptor that is not a regular file or a directory opened for reading.
+    Not made here. Subprocess tests still use the real `fsync`.
+
+### Finding
+
+| ID | Sev | Finding | Reproduce |
+|---|---|---|---|
+| T229-1 | Low | `pve-lab.sh teardown` can leave a lab role on the node and still exit 0 with no message. `printf '%s\n' "$rows" \| grep -Fxq -- "$role" \|\| continue` (line 1324) runs under `set -o pipefail`; `grep -q` stops at the first match, `printf` (a builtin that writes line by line) is killed by SIGPIPE, the pipeline reports 141, and `\|\| continue` treats the role as absent. The role has no ACL or user left, so it grants nothing. Since T-140 (also on `main`); not caused by M6.1 or T-229 | Seen once in the invalid 207 s run (`test_a_pool_audit_role_from_the_setup_guide_is_kept`: `MCPLabGuestLifecycle` left). 5 misses in 4000 runs of that line pinned to one CPU, none on eight; with a pause between two writes the status is 141. Fix: read the variable with a here-string, as the line below it does (`grep ... <<<"$acls"`) |
+
+It makes `make check` fail now and then (seen once in about eight full runs since T-201; the
+others were green), so it needs the one-line fix soon. It is not caused by a test.
+Not fixed here (product code); for the PO to schedule.
+
+### Open defects now
+
+T229-1 (Low, above); the Info items of the first sign-off; T-228 (`ca_bundle` by hand with a
+private CA) and T-233 (test harness debt), both backlog.

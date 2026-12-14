@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import py_compile
+import re
 import shutil
 import stat
 import subprocess
@@ -258,21 +260,28 @@ def test_script_is_plain_bash_with_strict_mode_and_no_dangerous_constructs() -> 
         "rm -r ",
         "curl",
         "wget",
-        "| sh",
-        "| bash",
         "eval ",
         "nc -l",
         "set -x",
     ):
         assert banned not in code, banned
+    assert re.search(r"\|\s*(ba|da)?sh\b", code) is None, "nothing is piped to a shell"
     assert subprocess.run(["/bin/bash", "-n", str(SCRIPT)], check=False).returncode == 0
 
 
-def test_shellcheck_clean_when_installed() -> None:
+def test_shellcheck_clean() -> None:
     sc = shutil.which("shellcheck")
     if sc is None:
-        pytest.skip("shellcheck not installed")
-    p = subprocess.run([sc, "-x", str(SCRIPT)], capture_output=True, text=True, check=False)
+        # The dev group's shellcheck-py marker (pyproject.toml) leaves out Linux
+        # on other machines: there only a system shellcheck can run this. Where
+        # the package is expected, a missing binary is a failure, not a skip.
+        if sys.platform == "linux" and platform.machine() != "x86_64":
+            pytest.skip(f"no pinned shellcheck for {platform.machine()}; install shellcheck")
+        pytest.fail("shellcheck is not on PATH; run `uv sync --locked`")
+    others = sorted((REPO / "scripts").glob("*.sh"))
+    p = subprocess.run(
+        [sc, "-x", str(SCRIPT), *map(str, others)], capture_output=True, text=True, check=False
+    )
     assert p.returncode == 0, p.stdout
 
 
@@ -551,8 +560,7 @@ def test_token_secrets_go_to_0600_files_and_are_never_shown(lab: Lab) -> None:
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert f.read_text() == SECRET
         assert str(f) in r.out
-        assert f'token_id          = "mcp-lab@pve!{tier}"' in r.out
-        assert f'token_secret_file = "{f}"' in r.out
+        assert f"export --tier {tier}" in r.out
     assert SECRET not in r.out + r.err
     assert not [c for c in lab.calls() if SECRET in " ".join(c)]
     assert not list(lab.secrets.glob("*.tmp*"))
@@ -806,6 +814,35 @@ def test_a_pool_audit_role_from_the_setup_guide_is_kept(lab: Lab) -> None:
     assert "KEPT role MCPPoolAudit" in r.out
 
 
+def test_teardown_finds_a_lab_role_in_a_long_role_list(lab: Lab) -> None:
+    """T229-1: `printf rows | grep -q` under pipefail fails when grep stops at the match.
+
+    With the role near the top of a list far larger than a pipe holds, the writer is
+    always still writing when grep exits, so the old line lost the role every time
+    (with a short list it did so only now and then).
+    """
+    padding = {f"padding-role-{n:05d}": "VM.Audit" for n in range(40_000)}
+    lab.update(roles={"MCPLabNodeAudit": "Sys.Audit", **padding})
+    r = lab.run("teardown", "--yes")
+    assert r.code == 0, r.err + r.out
+    assert "MCPLabNodeAudit" not in lab.state()["roles"]
+    assert len(lab.state()["roles"]) == len(padding)
+    assert [c for c in lab.mutating() if c[:3] == ("pveum", "role", "delete")] == [
+        ("pveum", "role", "delete", "MCPLabNodeAudit")
+    ]
+
+
+def test_no_pipeline_ends_in_an_early_exiting_grep() -> None:
+    """`x | grep -q` under `set -o pipefail` fails when grep quits before x has finished (T229-1).
+
+    Read the variable with a here-string instead (`grep -q ... <<<"$x"`, or `has_line`).
+    """
+    code = [ln for ln in SCRIPT.read_text().splitlines() if not ln.lstrip().startswith("#")]
+    assert "set -euo pipefail" in code
+    bad = [ln for ln in code if re.search(r"\|\s*grep\s+-[A-Za-z]*q", ln)]
+    assert bad == []
+
+
 def test_teardown_keeps_a_pool_audit_role_that_differs(lab: Lab) -> None:
     lab.update(roles={"MCPPoolAudit": "Pool.Audit,VM.Audit"})
     r = lab.run("teardown", "--yes")
@@ -828,6 +865,82 @@ def test_unknown_storage_node_or_template_storage_is_refused(lab: Lab) -> None:
     assert_refused_untouched(lab, lab.run("setup", "--yes", env={"PVE_LAB_NODE": "ghost"}), "ghost")
     lab.update(storages={"local-lvm": "iso"})
     assert_refused_untouched(lab, lab.run("setup", "--yes"), "VM disks")
+
+
+def _storage(lab: Lab, kind: str) -> None:
+    lab.update(
+        storages={"tank": "images,rootdir", "local": "iso,vztmpl,backup"},
+        storage_types={"tank": kind},
+    )
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["run", "dry run"])
+@pytest.mark.parametrize(
+    ("kind", "args", "needle"),
+    [
+        ("dir", (), "cannot snapshot containers"),
+        ("dir", ("--disk-format", "qcow2"), "cannot snapshot containers"),
+        ("nfs", (), "cannot snapshot containers"),
+        ("cifs", ("--no-lxc",), "add --disk-format qcow2"),
+        ("dir", ("--no-lxc", "--disk-format", "raw"), "add --disk-format qcow2"),
+        ("lvm", (), "cannot take the lab's snapshots"),
+        ("lvm", ("--no-lxc", "--disk-format", "qcow2"), "cannot take the lab's snapshots"),
+    ],
+)
+def test_a_storage_that_cannot_snapshot_is_refused_before_anything_is_made(
+    lab: Lab, kind: str, args: tuple[str, ...], needle: str, dry_run: bool
+) -> None:
+    """F1: found on a fresh install, where setup stopped half-way."""
+    _storage(lab, kind)
+    mode = "--dry-run" if dry_run else "--yes"
+    r = lab.run("setup", mode, "--storage", "tank", *args)
+    assert_refused_untouched(lab, r, needle, "--storage ID")
+    assert not lab.secrets.exists()
+
+
+@pytest.mark.parametrize(
+    ("kind", "args"),
+    [
+        ("lvmthin", ()),
+        ("zfspool", ()),
+        ("rbd", ()),
+        ("btrfs", ()),
+        ("dir", ("--no-lxc", "--disk-format", "qcow2")),
+    ],
+)
+def test_a_storage_that_can_snapshot_is_accepted_without_warning(
+    lab: Lab, kind: str, args: tuple[str, ...]
+) -> None:
+    _storage(lab, kind)
+    r = lab.run("setup", "--dry-run", "--storage", "tank", *args)
+    assert r.code == 0, r.err
+    assert "snapshot" not in r.err
+
+
+def test_a_storage_of_an_unknown_type_is_warned_about(lab: Lab) -> None:
+    _storage(lab, "somethingnew")
+    r = lab.run("setup", "--dry-run", "--storage", "tank")
+    assert r.code == 0, r.err
+    assert "cannot tell whether storage tank (type somethingnew)" in r.err
+
+
+def test_a_missing_default_storage_says_how_to_choose_one(lab: Lab) -> None:
+    """F1: Proxmox installed on Debian has no local-lvm."""
+    lab.update(storages={"local": "iso,vztmpl,backup,images,rootdir"})
+    r = lab.run("setup", "--yes")
+    assert_refused_untouched(
+        lab, r, "local-lvm not found", "--storage ID", "PVE_LAB_STORAGE", "Debian", "here: local"
+    )
+
+
+def test_a_dry_run_does_not_claim_that_a_lab_is_ready(lab: Lab) -> None:
+    """F2."""
+    r = lab.run("setup", "--dry-run")
+    assert r.code == 0, r.err
+    assert "Lab ready" not in r.out
+    assert "token import" not in r.out
+    assert r.out.rstrip().splitlines()[-1].startswith("Dry run: nothing was changed")
+    assert "Lab ready" in lab.run("setup", "--yes").out
 
 
 # ------------------------------------------------------------------------------ template

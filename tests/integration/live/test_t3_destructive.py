@@ -261,7 +261,6 @@ async def test_config_keys_vm_each_changed_and_restored(live: sup.LiveEnv, cfgdi
         finally:
             for key, value in restore.items():
                 await update_config(s, VM, vmid, **{key: value})
-            await update_config(s, VM, vmid, description="")
         final = await sup.config_of(s, VM, vmid)
     assert final["name"] == name
     assert final["tags"] == ["mcp-lab"]
@@ -302,7 +301,6 @@ async def test_config_keys_container_each_changed_and_restored(
         finally:
             for key, value in restore.items():
                 await update_config(s, CT, vmid, **{key: value})
-            await update_config(s, CT, vmid, description="")
         final = await sup.config_of(s, CT, vmid)
     assert final["tags"] == ["mcp-lab"]
     assert (final["cores"], final["memory"], final["swap"]) == (1, 64, 0)
@@ -311,30 +309,30 @@ async def test_config_keys_container_each_changed_and_restored(
 async def test_description_set_clear_and_stale_digest(live: sup.LiveEnv, cfgdir: Path) -> None:
     """T-113 item 7: empty clears; a stale digest is refused; the real digest is accepted."""
     for kind, vmid in ((VM, live.vmid(0)), (CT, live.vmid(10))):
-        async with sup.live_session(live, cfgdir, "destructive") as s:
-            try:
-                d1 = (await sup.config_of(s, kind, vmid))["digest"]
-                assert sup.ok(await update_config(s, kind, vmid, description="livetmp", digest=d1))
-                d2 = (await sup.config_of(s, kind, vmid))["digest"]
-                assert d2 != d1
-                stale = await update_config(s, kind, vmid, description="livetmp2", digest=d1)
-                sup.observe(
-                    "stale_digest",
-                    kind=kind,
-                    code=err_code(stale) if stale.is_error else "accepted",
-                )
-                assert stale.is_error
-                fresh = await update_config(s, kind, vmid, description="livetmp3", digest=d2)
-                assert not fresh.is_error
-                nothing = await s.call(
-                    f"pve_update_{'vm' if kind == VM else 'container'}_config",
-                    node=live.node,
-                    vmid=vmid,
-                    confirm=f"update {'vm' if kind == VM else 'container'} {vmid} on {live.node}",
-                )
-                assert nothing.is_error
-            finally:
-                await update_config(s, kind, vmid, description="")
+        async with (
+            sup.keep_description(live, cfgdir, kind, vmid),
+            sup.live_session(live, cfgdir, "destructive") as s,
+        ):
+            d1 = (await sup.config_of(s, kind, vmid))["digest"]
+            assert sup.ok(await update_config(s, kind, vmid, description="livetmp", digest=d1))
+            d2 = (await sup.config_of(s, kind, vmid))["digest"]
+            assert d2 != d1
+            stale = await update_config(s, kind, vmid, description="livetmp2", digest=d1)
+            sup.observe(
+                "stale_digest",
+                kind=kind,
+                code=err_code(stale) if stale.is_error else "accepted",
+            )
+            assert stale.is_error
+            fresh = await update_config(s, kind, vmid, description="livetmp3", digest=d2)
+            assert not fresh.is_error
+            nothing = await s.call(
+                f"pve_update_{'vm' if kind == VM else 'container'}_config",
+                node=live.node,
+                vmid=vmid,
+                confirm=f"update {'vm' if kind == VM else 'container'} {vmid} on {live.node}",
+            )
+            assert nothing.is_error
             cleared = await update_config(s, kind, vmid, description="")
             assert not cleared.is_error
             assert any("(cleared)" in p for p in s.prompts)
@@ -363,10 +361,8 @@ async def test_config_update_on_protected_guest_is_not_blocked(
 ) -> None:
     """Docs: protection does not block config changes (and the tool does not clear it)."""
     async with sup.live_session(live, cfgdir, "destructive") as s:
-        try:
+        async with sup.keep_description(live, cfgdir, VM, live.vmid(2)):
             res = await update_config(s, VM, live.vmid(2), description="livetmp")
             sup.observe("protected_vm_config_update", is_error=res.is_error)
             assert not res.is_error
-        finally:
-            await update_config(s, VM, live.vmid(2), description="")
         assert (await sup.config_of(s, VM, live.vmid(2)))["protection"] is True

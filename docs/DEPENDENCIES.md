@@ -124,6 +124,34 @@ None of these ship in the wheel.
   path builder and output sanitizer (T-022). Dev only, approved in D-02 Q4.
 - `ruff` (0.17.6): linter (including the flake8-bandit `S`, `T20` and
   `ASYNC` rules) and formatter.
+- `shellcheck-py` (0.11.0.1): puts the `shellcheck` binary in the venv, so
+  `make check` lints the shell scripts on every machine and in CI (T-224: the
+  check was skipped where `shellcheck` was not installed, and findings were
+  merged). Rejected: relying on a system install (version differs by machine,
+  and needs root), and a container or a download script (more to maintain).
+  Supply chain: a third-party repackaging (`shellcheck-py`, not the ShellCheck
+  authors) of the upstream release binaries; MIT wrapper, GPL-3.0 binary, run
+  only as a tool. `uv.lock` pins the wheels and sdist by hash. The sdist is
+  never built (`[tool.uv] no-build-package`), because building it downloads the
+  binary from GitHub using build requirements (`setuptools`,
+  `setuptools-download`) that are neither locked nor hashed. So only the wheels
+  are used: Linux x86_64 (glibc), macOS x86_64 and arm64, Windows x86_64. The
+  marker leaves the package out on Linux on other architectures: the test there
+  uses a system `shellcheck`, and is skipped if there is none. On any other
+  platform without a wheel (for example musl Linux x86_64 or Windows on ARM)
+  `uv sync` fails instead of building.
+  Security (T-224, 2026-12-14): **approved** (re-check of `9a2a245`; both
+  required changes, the no-build setting and the marker, are in). Verified:
+  the x86_64 wheel and the sdist match the `uv.lock` hashes; the wheel holds
+  only the binary and metadata (no Python code, no `.pth`); the binary is
+  byte-identical to the one in the upstream `v0.11.0` release archive; PyPI
+  shows no provenance for these files, so this comparison is the only tie to
+  upstream and is to be repeated on every version bump (the other platforms'
+  wheels were not compared). Accepted: `uv sync` fails on musl x86_64 and
+  Windows on ARM, since no marker can name the C library and the failure is in
+  the development setup only, not for users of the package. On musl, install
+  `shellcheck` from the system and use `uv sync --locked --no-install-package
+  shellcheck-py`, then `UV_NO_SYNC=1 make check` (not tried on a musl system).
 - `mypy` (2.4.1): static type checking in `--strict` mode, with the pydantic
   plugin.
 - `bandit` (1.9.4): security static analysis of `src/`.
@@ -153,6 +181,9 @@ Read from the installed package metadata of the locked environment
   `pathspec` (MPL-2.0). MPL-2.0 is file-level copyleft and applies only if we
   modify and redistribute those files; we do neither, and none of them is in
   the sdist or wheel (`uv build` packages only `src/proxmox_mcp`). Accepted.
+- **Development only, strong copyleft.** The ShellCheck binary in
+  `shellcheck-py` is GPL-3.0. It is run as a separate program, is not linked
+  to or shipped with our code, and is in neither the sdist nor the wheel.
 - **Development only, other.** `defusedxml` (PSF), `boolean.py` (BSD-2-Clause),
   `license-expression`, `cyclonedx-python-lib`, `pip-audit`, `bandit`,
   `pytest-asyncio`, `coverage` and `requests` (Apache-2.0), the rest MIT or

@@ -29,6 +29,13 @@ reserved for MCP frames (SR-34): nothing here writes to it.
 `startup` runs steps 3-8 and returns a `Started` object without touching
 stdio, so tests (and the T-028 smoke test) can drive it with a fake
 transport and environment.
+
+Steps 3, 5, 6 and 7 are `load_start_settings`, `load_start_token`,
+`build_start_client`, `fetch_start_version`, `check_start_privileges` and
+`enforce_start_privileges`. The operator's ``doctor`` command calls the same
+ones (the last three only with ``--online``), and `nothing_configured`, so there
+is one implementation (SR-47). None of them marks the server path, writes to
+stdout or creates a file.
 """
 
 from __future__ import annotations
@@ -40,7 +47,8 @@ import os
 import re
 import resource
 import sys
-from collections.abc import MutableMapping, Sequence
+import threading
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -66,7 +74,7 @@ from proxmox_mcp.errors import (
 from proxmox_mcp.guards import MutationGuard, mutation_cap
 from proxmox_mcp.policy import Policy, create_server, register_enabled
 from proxmox_mcp.pools import GuestSnapshot
-from proxmox_mcp.privcheck import check_privileges
+from proxmox_mcp.privcheck import PrivilegeReport, check_privileges
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
 
@@ -75,13 +83,27 @@ __all__ = [
     "ServerClient",
     "Started",
     "StartupError",
+    "build_start_client",
+    "check_start_privileges",
+    "enforce_start_privileges",
+    "fetch_start_version",
+    "load_start_settings",
+    "load_start_token",
     "main",
+    "nothing_configured",
+    "server_path_entered",
     "startup",
 ]
 
 _log = logging.getLogger(__name__)
 _PREFIX: Final = "proxmox-mcp"
 _UNPRINTABLE_RE: Final = re.compile(r"[^\x20-\x7e]")
+_SERVER_PATH: Final = threading.Event()
+
+
+def server_path_entered() -> bool:
+    """True once `startup` has run here: stdout then belongs to MCP (SR-34, SR-43)."""
+    return _SERVER_PATH.is_set()
 
 
 class ExitCode(IntEnum):
@@ -103,6 +125,8 @@ class ExitCode(IntEnum):
     TOKEN_REFUSED = 8
     """root@pam, over-privileged token, or the permission check could not complete (SR-37,
     D-10: malformed or failed ``/access/permissions`` answer)."""
+    DOCTOR_WARN = 9
+    """``doctor --strict`` found warnings (CLI only; the server never exits with it)."""
     INTERNAL = 70
     """Unexpected failure (details in the log only)."""
     INTERRUPTED = 130
@@ -212,6 +236,101 @@ def _upstream_code(err: ProxmoxMCPError) -> ExitCode:
     return ExitCode.UNREACHABLE
 
 
+# ---------------------------------------------------------------- loading, shared with doctor
+
+
+def nothing_configured(
+    config_path: Path | None, env_secret: str | None, environ: Mapping[str, str]
+) -> bool:
+    """True if there is no config file, secret or ``PROXMOX_MCP_*`` variable at all."""
+    return (
+        config_path is None
+        and env_secret is None
+        and not any(k.startswith(ENV_PREFIX) for k in environ)
+    )
+
+
+def load_start_settings(config_path: Path | None, environ: Mapping[str, str]) -> Settings:
+    """Step 3. Raises `StartupError`."""
+    try:
+        return load_settings(config_path, environ=environ)
+    except TokenRefused as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "config", exc)
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.CONFIG, "config", exc)
+
+
+def load_start_token(
+    settings: Settings, environ: MutableMapping[str, str], env_secret: str | None
+) -> ApiToken:
+    """Step 5. Raises `StartupError`."""
+    try:
+        return load_api_token(
+            settings.token_id,
+            settings.token_secret_file,
+            environ=environ,
+            env_secret=env_secret,
+        )
+    except TokenRefused as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "token", exc)
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.SECRET, "token", exc)
+
+
+def build_start_client(
+    settings: Settings, token: ApiToken, *, transport: object = None
+) -> ProxmoxClient:
+    """The client of step 6: loads the TLS trust and sends nothing. Raises `StartupError`."""
+    try:
+        return ProxmoxClient(settings, token, transport=cast(Any, transport))
+    except ProxmoxMCPError as exc:
+        code = ExitCode.TLS if isinstance(exc, TLSError) else ExitCode.CONFIG
+        _fail(code, "client", exc)
+
+
+async def fetch_start_version(client: ProxmoxClient) -> Mapping[str, object]:
+    """Step 6, the connectivity check: ``GET /version``. Raises `StartupError`."""
+    try:
+        return await client.get_version()
+    except ProxmoxMCPError as exc:
+        _fail(_upstream_code(exc), "connect", exc)
+
+
+async def check_start_privileges(
+    client: ProxmoxClient, settings: Settings, token_id: str, version: Mapping[str, object]
+) -> tuple[PrivilegeReport, Mapping[str, object]]:
+    """Step 7 up to the verdict: ``GET /access/permissions`` and `check_privileges`.
+
+    Returns the report and the answer it was made from. `enforce_start_privileges`
+    gives the verdict, after the report's lines have been shown. Raises `StartupError`.
+    """
+    try:
+        permissions = await client.get_permissions()
+        report = check_privileges(
+            permissions,
+            tier=settings.tier.value,
+            token_id=token_id,
+            allow_overprivileged_token=settings.allow_overprivileged_token,
+            pve_version=version,
+            allowed_pools=settings.allowed_pools,
+        )
+    except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
+        _fail(_upstream_code(exc), "privileges", exc)
+    except ProxmoxMCPError as exc:
+        # D-10: a malformed or unusable permissions answer refuses start-up
+        # (fail closed); it is reported as a token refusal.
+        _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+    return report, permissions
+
+
+def enforce_start_privileges(report: PrivilegeReport) -> None:
+    """The verdict of step 7. Raises `StartupError` if the server must not start."""
+    try:
+        report.enforce()
+    except ProxmoxMCPError as exc:
+        _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+
+
 async def startup(
     *,
     config_path: Path | None = None,
@@ -229,6 +348,7 @@ async def startup(
     The secret variable is removed from *environ* before settings load (T-070),
     so it is gone even when config loading fails.
     """
+    _SERVER_PATH.set()
     env = os.environ if environ is None else environ
     popped = env.pop(SECRET_ENV_VAR, None)
     if env_secret is None:
@@ -236,12 +356,7 @@ async def startup(
     err_stream = sys.stderr if stderr is None else stderr
 
     # 3. settings
-    try:
-        settings = load_settings(config_path, environ=env)
-    except TokenRefused as exc:
-        _fail(ExitCode.TOKEN_REFUSED, "config", exc)
-    except ProxmoxMCPError as exc:
-        _fail(ExitCode.CONFIG, "config", exc)
+    settings = load_start_settings(config_path, env)
 
     # 4. posture, straight to stderr (D-08)
     for line in settings.startup_summary():
@@ -250,51 +365,19 @@ async def startup(
         _say(err_stream, f"SECURITY WARNING: {warning}")
 
     # 5. token
-    try:
-        token = load_api_token(
-            settings.token_id, settings.token_secret_file, environ=env, env_secret=env_secret
-        )
-    except TokenRefused as exc:
-        _fail(ExitCode.TOKEN_REFUSED, "token", exc)
-    except ProxmoxMCPError as exc:
-        _fail(ExitCode.SECRET, "token", exc)
+    token = load_start_token(settings, env, env_secret)
 
     # 6. client + connectivity
-    try:
-        client = ProxmoxClient(settings, token, transport=cast(Any, transport))
-    except ProxmoxMCPError as exc:
-        code = ExitCode.TLS if isinstance(exc, TLSError) else ExitCode.CONFIG
-        _fail(code, "client", exc)
+    client = build_start_client(settings, token, transport=transport)
     audit: AuditLogger | None = None
     try:
-        try:
-            version = await client.get_version()
-        except ProxmoxMCPError as exc:
-            _fail(_upstream_code(exc), "connect", exc)
+        version = await fetch_start_version(client)
 
         # 7. privilege check (SR-37, D-10/D-11)
-        try:
-            permissions = await client.get_permissions()
-            report = check_privileges(
-                permissions,
-                tier=settings.tier.value,
-                token_id=str(token.token_id),
-                allow_overprivileged_token=settings.allow_overprivileged_token,
-                pve_version=version,
-                allowed_pools=settings.allowed_pools,
-            )
-        except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
-            _fail(_upstream_code(exc), "privileges", exc)
-        except ProxmoxMCPError as exc:
-            # D-10: a malformed or unusable permissions answer refuses start-up
-            # (fail closed); it is reported as a token refusal.
-            _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+        report, _ = await check_start_privileges(client, settings, str(token.token_id), version)
         for line in report.log_lines():
             _say(err_stream, line)
-        try:
-            report.enforce()
-        except ProxmoxMCPError as exc:
-            _fail(ExitCode.TOKEN_REFUSED, "privileges", exc)
+        enforce_start_privileges(report)
         _say(err_stream, f"connected: Proxmox VE {report.pve_version or 'unknown version'}")
 
         # 8. MCP server and tools
@@ -345,8 +428,26 @@ async def startup(
 # ---------------------------------------------------------------- entry point
 
 
-class _StderrArgumentParser(argparse.ArgumentParser):
-    """argparse that never writes to stdout (SR-34): help and version go to stderr."""
+class StderrArgumentParser(argparse.ArgumentParser):
+    """argparse for both command lines: stderr only, no abbreviations, no values in errors.
+
+    SR-34: help and version go to stderr. SR-44 (E-1): argparse quotes the offending
+    argument in its error text, and a guess such as ``--secret=...`` would end up in
+    the MCP client's server log, so that text is dropped. Sub-parsers are created
+    from this class and inherit both rules.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
+        kwargs["allow_abbrev"] = False
+        super().__init__(**kwargs)
+
+    def error(self, message: str) -> NoReturn:
+        del message  # may quote an argument value
+        self.print_usage()
+        self.exit(
+            ExitCode.USAGE,
+            f"{self.prog}: error: invalid command line; arguments are not shown (see --help)\n",
+        )
 
     def _print_message(self, message: str, file: Any = None) -> None:  # noqa: ANN401
         del file
@@ -355,7 +456,7 @@ class _StderrArgumentParser(argparse.ArgumentParser):
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = _StderrArgumentParser(
+    parser = StderrArgumentParser(
         prog="proxmox-mcp",
         description="Secure-by-default MCP server for the Proxmox VE API (stdio only).",
     )
@@ -404,14 +505,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = _parse_args(argv)
     except SystemExit as exc:  # argparse: usage error, --help or --version
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.USAGE
-    if (
-        args.config is None
-        and env_secret is None
-        and not any(k.startswith(ENV_PREFIX) for k in os.environ)
-    ):
+    if nothing_configured(args.config, env_secret, os.environ):
         # Nothing configured at all: show usage instead of a config error. Inert:
         # no logging set-up, no environment change, no network.
-        _StderrArgumentParser(prog="proxmox-mcp").print_usage()
+        StderrArgumentParser(prog="proxmox-mcp").print_usage()
         _say(
             sys.stderr,
             f"not configured: set --config or ${CONFIG_ENV_VAR} / {ENV_PREFIX}* variables",

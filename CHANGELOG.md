@@ -1,38 +1,11 @@
 # Changelog
 
-## 1.1.0 (unreleased)
-
-Checked against a live PVE 9.2 node; the fixes made after that check have not yet
-run against one.
-
-### Added
-- `allowed_pools` allowlist: only guests in a listed Proxmox pool, read on every
-  call; combines with `allowed_nodes` and `allowed_vmids` as an intersection.
-  `pve_server_status` reports `pools_restricted` and `pool_count`.
-- Read tools: `pve_list_cluster_resources`, `pve_get_vm_metrics`,
-  `pve_get_container_metrics`, `pve_get_vm_pending`,
-  `pve_get_container_pending`.
-- Lifecycle tools: `pve_suspend_vm`, `pve_resume_vm` (VMs only, memory stays in
-  host RAM) and `pve_stop_task` (only this token's own start, shutdown, reboot,
-  suspend and resume tasks).
-- 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
-
-### Notes
-- The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`
-  on every listed pool, for the user and each token (role `MCPPoolAudit`, see
-  docs/PROXMOX_SETUP.md); without it the server refuses to start, with no
-  override.
-- `pve_stop_task` accepts `qmpause` (what a suspend creates), not `qmsuspend`.
-- `pve_list_tasks` also lists running tasks, except with `errors_only`.
-- Metrics over the point cap are an evenly spaced sample of the whole time frame,
-  so short peaks can be missed.
-- Aborting a container shutdown or reboot may not stop it: the task can end `OK`
-  and the container still shut down.
-- LXC suspend is not offered.
-
-## 1.0.0
+## 1.0.0 (2026-12-14)
 
 First release. Licence: Apache-2.0.
+
+Checked on live single nodes running PVE 8.4, 9.2 and 9.3
+(docs/TEST_REPORT.md).
 
 ### Added
 - MCP server for Proxmox VE over stdio, authenticated with a Proxmox API token
@@ -54,19 +27,87 @@ First release. Licence: Apache-2.0.
 - Rate and session limits for mutating calls.
 - Documentation: PROXMOX_SETUP, CONFIGURATION, TOOLS, AUDIT_LOG, ARCHITECTURE,
   DEPLOYMENT_HARDENING, security requirements and threat model.
+- `allowed_pools` allowlist: only guests in a listed Proxmox pool, read on every
+  call; combines with `allowed_nodes` and `allowed_vmids` as an intersection.
+  `pve_server_status` reports `pools_restricted` and `pool_count`.
+- Read tools: `pve_list_cluster_resources`, `pve_get_vm_metrics`,
+  `pve_get_container_metrics`, `pve_get_vm_pending`,
+  `pve_get_container_pending`.
+- Lifecycle tools: `pve_suspend_vm`, `pve_resume_vm` (VMs only, memory stays in
+  host RAM) and `pve_stop_task` (only this token's own start, shutdown, reboot,
+  suspend and resume tasks).
+- 40 tools in total: 22 at `read`, 34 at `lifecycle`, 40 at `destructive`.
+- `proxmox-mcp doctor [--config PATH] [--online] [--json] [--strict]`: a
+  read-only check of the configuration, the secret and the TLS trust. It uses
+  the server's own start-up functions, so a refusal has the server's message
+  and exit status; with `--strict`, warnings exit 9. It can compare the config
+  and the secret with an optional `<name>.intent` file. With `--online` it also
+  checks the connection and the token's privileges, names the tools the token
+  is too weak for, previews which guests are in scope and explains a 401. It
+  sends only `GET /version`, `/access/permissions` and
+  `/cluster/resources?type=vm`.
+- `proxmox-mcp token import`: stores a token secret from a hidden prompt, a
+  pipe or the JSON of `pveum user token add` (or, on PVE 9, `token modify
+  --regenerate`),
+  atomically in a 0600 file in a 0700 directory, with an intent file and, with
+  `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
+  the `doctor` command. `--replace` rotates a secret; a config is never
+  rewritten. It warns about a token without an expiry.
+- `proxmox-mcp token import --from bundle`: takes the output of `pve-lab.sh
+  export` through `ssh -T` and writes the secret, intent file, cluster CA and,
+  with `--base-url`, a config with the bundle's tier and allowlists, all or
+  nothing. An existing CA file is never replaced.
+- Test lab script `pve-lab.sh`: an `export --tier` command, to a pipe only (a
+  terminal or a file is refused); `setup` writes an
+  intent file per tier, tightens its own `mcp-lab-secrets` directory to 0700 and
+  prints one command per tier; `status` shows each secret's fingerprint and
+  expiry. A lab made with an earlier version needs `setup` run once more.
+- Test lab script: `setup` refuses a storage that cannot take the lab's
+  snapshots before it makes anything, says how to pass `--storage` when the
+  default is missing, and no longer ends a dry run with "Lab ready". `doctor`
+  (D-14) tells a missing intent file from one without an expiry.
+- `doctor` warns (D-09) and `init` refuses when another local user could change
+  the CA file.
+- `proxmox-mcp init`: creates a new config, secret file and intent file from a
+  few questions. Tier `read` by default; a higher tier needs an allowlist and a
+  phrase typed at the terminal, as does a VMID list of more than 1000 IDs.
+  `--non-interactive` is limited to `read`. It never overwrites a file and
+  cannot write a setting that weakens the server.
+- `proxmox-mcp print-client-config`: prints the MCP client entry for one config
+  file (Claude Code, Kiro, OpenCode, Claude Desktop, generic JSON). It holds
+  paths only, writes no file and does not read the secret.
 
-### Tested
-- Live against Proxmox VE 9.2 only (see docs/TEST_REPORT.md). PVE 8 is untested.
+### Changed
+- The correlation id now appears in stderr log lines.
 
-### Known issues
-- `pve_list_storage_content` returns an empty list on ZFS storage (F-2 in
-  docs/TEST_REPORT.md), cause unexplained.
-- The status of a deleted guest gives `permission_denied`, not `not_found` (F-5).
+### Fixed
+- A command line that can't be parsed no longer repeats the arguments on
+  stderr, so a secret typed as an option doesn't reach the MCP client's log.
+  Abbreviated options (`--conf`, `--log-lev`) are now refused.
+- The rotation docs and the `token import` and `init` recovery messages told
+  you to run `pveum user token modify --regenerate`, which PVE 8 does not have.
+  They now say to remove the token, add it again and set its ACLs again, and
+  name `--regenerate` for PVE 9 only.
 
 ### Fixed (found in live testing)
 - `pve_get_cluster_status` with the documented read role (F-1), negative `cpu`
   just after a start (F-3), `memory` type differing between VM and container
   config (F-4).
 
-### Changed
-- The correlation id now appears in stderr log lines.
+### Notes
+- The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`
+  on every listed pool, for the user and each token (role `MCPPoolAudit`, see
+  docs/PROXMOX_SETUP.md); without it the server refuses to start, with no
+  override.
+- `pve_stop_task` accepts `qmpause` (what a suspend creates), not `qmsuspend`.
+- `pve_list_tasks` also lists running tasks, except with `errors_only`.
+- Metrics over the point cap are an evenly spaced sample of the whole time frame,
+  so short peaks can be missed.
+- Aborting a container shutdown or reboot may not stop it: the task can end `OK`
+  and the container still shut down.
+- LXC suspend is not offered.
+
+### Known issues
+- `pve_list_storage_content` returns an empty list on ZFS storage (F-2 in
+  docs/TEST_REPORT.md), cause unexplained.
+- The status of a deleted guest gives `permission_denied`, not `not_found` (F-5).

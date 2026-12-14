@@ -310,3 +310,165 @@ again cleared the `description` of 9100, 9102 and 9110 without restoring it (the
 T162-6, still open); the tester restored them with `pve_update_*_config`. Residue no tool can undo:
 `vmgenid` of guests that were rolled back changes, and the tasks stay in the node's task history.
 No guest was deleted and no guest outside 9100-9199 was touched.
+
+## M6.1 live check on two nodes (T-221, 2026-12-14)
+
+Two disposable lab nodes, called here the **PVE 8 node** (`pve-manager` 8.4.21) and the
+**PVE 9 node** (9.3.1), each built by `scripts/lab/pve-lab.sh` with a ZFS pool as guest storage
+and one extra container, VMID 200, outside the pool and the VMID range. Code under test: `m6.1`
+at 17228da plus test-only changes. TLS verification stayed on. The nodes are preemptible cloud
+machines and can be taken away during a run, so results are written per block.
+
+### Block 1: live suite on the PVE 8 node, first run (first PVE 8 test ever)
+
+All tiers, delete tests on, over-privileged token set. **The run is incomplete:** the node was
+reclaimed part way through. 17 passed, 1 xfailed, 33 failed in 9 min 25 s; every failure is
+"could not connect" or a time-out after that moment, not a product result.
+
+| Passed before the node went | |
+|---|---|
+| Preflight, all read-tier tests | 10 passed; storage content is empty on PVE 8 too (F-2, xfail) |
+| Lifecycle | tool set; read token refused (403); start/stop of a stopped VM; hard stop and restart of a running VM; a VM without an OS does not shut down gracefully (task `error`) |
+| Not run | the rest of lifecycle, all destructive, checklist and delete tests |
+
+The over-privileged token test also reported a pass, but it ran after the node was gone: it
+accepted any start-up failure. It now requires the `token_refused` exit reason (test-only).
+
+After the restart the guests, snapshots, ACLs and tokens on both nodes were as before the run.
+
+### V-1, V-7: what is answered so far
+
+- **V-1 on PVE 8, `token add`: pass.** The `--output-format json` output of
+  `pveum user token add`, piped over ssh into `token import --from pveum-json`, was accepted
+  (secret file 0600, expiry read, warnings for `--privsep 0` and for no expiry). No secret was
+  shown. Only the import was checked, not a start with that token.
+- **V-1 on PVE 8, `token modify --regenerate`: the option does not exist** (T221-1).
+- An empty pipe (the ssh side failed) was refused and nothing was stored.
+
+### Findings so far
+
+| ID | Sev | Observed | Reproduce / note |
+|---|---|---|---|
+| T221-1 | Medium | PVE 8.4 (`libpve-access-control` 8.2.3) has no `pveum user token modify --regenerate`: `Unknown option: regenerate`. The product tells the operator to use it: `PROXMOX_SETUP.md` section 11 (Option A), `CONFIGURATION.md`, and the recovery messages of `token import`, `init` and `print-client-config`. On PVE 8 that rotation and recovery path fails (safely: the old secret is untouched by the refused command; the pipe stores nothing). 9.3 lists the option | on a PVE 8 node: `pveum user token modify <user> <tokenid> --regenerate 1`. Suggested: say that PVE 8 needs a new token (Option B, or remove and add, with the ACLs checked) |
+
+### Not run yet
+
+Both nodes: the rest or all of the live suite, pool allowlists and CT 200, the `Pool.Audit`
+refusal, suspend/resume and `pve_stop_task` of a running task, metrics, running tasks, `doctor`
+and `doctor --online` (V-7), expired and regenerated tokens, `init`, `print-client-config`.
+`token export` / `token bundle` is not built yet and is out of scope.
+
+### Block 2: after the nodes came back (code `m6.1` at 2eddd3f)
+
+The nodes returned as on-demand machines. Health checks and `doctor --online` with all three
+lab configs on each node: 0 failures, 0 warnings. (This supersedes "Not run yet" above.)
+
+**Live suite, PVE 8 node, complete:** all tiers, delete tests on, over-privileged token set:
+**50 passed, 1 xfailed (F-2), 0 failed, 0 skipped, 9 min 6 s.** First full run on PVE 8. What
+Proxmox did matched 9.2: rollback of a RAM-state snapshot starts the VM; rolling back a running
+container leaves it stopped; a protected guest can be rolled back; Proxmox itself refuses DELETE
+of running and protected guests; a lifecycle token can roll back and delete snapshots (D-01.3);
+a stale digest is refused. `pve-lab.sh setup` rebuilt the two deleted guests.
+
+**T-199 lab export and bundle, both nodes: pass.**
+
+| Step | PVE 8 and PVE 9 nodes |
+|---|---|
+| `setup --dry-run --storage local` | refused (cannot snapshot containers) |
+| `setup --dry-run` (default `local-lvm`, absent) | refused, lists the storages there |
+| `setup --dry-run --storage labzfs`; `setup --storage labzfs` | dry run says nothing was changed; setup keeps the three tokens |
+| `status` | fingerprints equal `doctor` D-15 on the workstation; expiry shown |
+| `export` to a terminal (`ssh -tt`); redirected to a file; `ssh -tt` with a remote pipe | all refused, nothing written |
+| `export --tier <each>` piped over `ssh -T` into `token import --from bundle`, then `doctor --online` | config, intent, CA and secret files 0600 in a 0700 directory; secret identical to the node's lab token; 0 failures, 0 warnings |
+| same again without `--replace`; with `--replace` and no `--base-url` | refused (exit 3); replaced |
+| bundle cut short; one line altered | refused (exit 4, sha256), no file written |
+
+**Pool allowlists, PVE 9 node: pass**, with the first live guest outside the pool (CT 200, the
+tokens given a temporary ACL on it).
+
+| Case | Result |
+|---|---|
+| `Pool.Audit` removed while a server runs | next call `target_not_allowed`, lists empty (fails closed) |
+| Start without `Pool.Audit`, `allowed_pools` set, each tier | exit 8, names `Pool.Audit` on the pool; `doctor --online` exit 8 with the same line; without `allowed_pools` it starts |
+| CT 200 visible to the token, no allowlist (control) | all reads and lists show it |
+| Range only; pool only; pool plus a range that includes 200 | five reads and nine mutations on 200 refused `target_not_allowed`, task status and log refused, `pve_stop_task` `policy_denied`; lists and task lists omit it; node access log: no request naming guest 200; guest unchanged, no new task |
+| 200 in another pool, with and without `Pool.Audit` there | refused |
+| Both pools listed (positive control) | allowed |
+| 200 moved into the listed pool and out again, one session | allowed, then refused, on the next call |
+
+**Tasks and metrics, PVE 9 node: pass.** Suspend and resume (`qmpause`, `qmresume`) and their
+no-op repeats; on a stopped VM or a container VMID HTTP 500 as `outcome_unknown` (T162-9).
+`pve_stop_task` aborted tasks **still running**, the node recording `received interrupt`:
+`qmpause`, `qmstart`, `vzstart` (each held back by a lock on the node) and `qmshutdown`. This
+closes the gap left by F8 (no `qmpause` had been caught in flight). `qmresume` does not wait for
+the lock, so none was caught. `pve_list_tasks` lists a running task first; `errors_only` does not.
+`pve_wait_for_task` times out cleanly. A lifecycle token is refused (`policy_denied`) another
+token's running task. `timeframe=day`: 1440 points thinned to 500 over 24 h (T162-2 fixed).
+
+### Block 3: the rest of M6 and the M6.1 commands, both nodes
+
+**Pool allowlists and tasks, PVE 8 node: pass**, every row of the two PVE 9 descriptions in
+block 2 (pool table, `Pool.Audit` refusal, CT 200, suspend/resume, `pve_stop_task` on running
+`qmpause`, `qmstart`, `vzstart` and `qmshutdown` tasks, running tasks listed, another token's
+task refused). One difference: on the PVE 8 node `timeframe=day` returns 70 points (about 34 h),
+not 1440, so nothing is thinned or marked truncated.
+
+**`doctor` and `doctor --online`, both nodes: pass.** The three lab configs: offline and online
+0 failures, 0 warnings; `--json --strict` exit 0; no secret in any output.
+
+**V-7, answered on both versions.** An expired token, a regenerated secret (PVE 9), a removed
+token, a disabled user and a wrong secret all give HTTP 401 after about 3 to 4 s; the node's
+proxy logs `access expired` for the expired one. `doctor --online` and the server both exit 7,
+and D-21 says it cannot tell the causes apart. With a past expiry in the intent file, D-14 and
+D-21 also say so. A stale file gives the D-15 fingerprint warning.
+
+**V-1, answered on both versions.**
+
+| Input piped over ssh into `token import` (secret never shown) | PVE 8 | PVE 9 |
+|---|---|---|
+| `token add --output-format json`, with `--base-url` | pass (`doctor` needs `ca_bundle` added: exit 5 until then) | pass, same |
+| `token modify --regenerate 1` | option absent; empty pipe refused, old secret untouched | pass (JSON keys `expire`, `full-tokenid`, `privsep`, `value`) |
+| the documented `remove && add` one-liner of `PROXMOX_SETUP.md` section 11 (T-223), `--replace` | **pass** | **pass** |
+| table output, existing files without `--replace`, failed upstream command | refused (exit 4, 3, 4); nothing written or shown | same |
+
+**T-223's claim that removing a token drops its ACLs: confirmed on both.** After `token remove`,
+`pveum acl list` no longer shows the token's entries. The lines stay in `user.cfg`, `pveum`
+warns `ignore invalid acl token`, and the next write drops them. A token added again under the
+same ID has no privileges (`token user permissions` is empty; `doctor` D-19 warns, D-20 sees 0
+guests) until the ACLs are set again. They are not revived.
+
+**Over-privileged token:** `doctor --online` refuses it (D-18, exit 8) on both.
+
+**`init` on a pty, both nodes: pass.** Read tier with the hidden prompt (secret not echoed,
+files 0600); existing name refused; higher tier needs the typed phrase and an allowlist; wide
+VMID range needs its phrase; input pasted ahead is discarded; Ctrl-C exits 130 and writes
+nothing; differing second entry exit 4; bad CA path asked again; `--from pveum-json` over ssh
+with questions on the terminal; `--non-interactive` writes read only; without a terminal it
+refuses. (The read configs made with the tester's destructive-capable token were then refused
+by `doctor` as over-privileged, which is correct.)
+
+**`print-client-config`, both nodes: pass.** All five client forms, with and without
+`--use-env`: the server started from exactly the printed command, arguments and environment
+(40 tools at the destructive tier). Client programs themselves were not run.
+
+### Findings added by blocks 2 and 3
+
+| ID | Sev | Observed | Reproduce / note |
+|---|---|---|---|
+| T221-2 | Low | After a secret is regenerated, or a token removed and added again, `doctor --online` D-21 says "the secret has the fingerprint the intent file records: check the expiry, the user and token_id first". The fingerprint only shows that the file is the one imported, not that Proxmox still holds it, so the hint points away from the real cause (a stale secret) | regenerate or re-add a token, keep the old file, `doctor --online`. Suggested: name a later regeneration or re-creation in that line |
+| T221-3 | Info | `PROXMOX_SETUP.md` section 11 says the ACL drop "has not been tried on a node". It has now, on both | update the sentence |
+
+T221-1 is fixed by T-223; its PVE 8 rotation commands passed live.
+
+**Live suite, PVE 9 node:** all tiers, delete tests on, over-privileged token set: **49 passed,
+1 failed, 1 xfailed (F-2), 7 min 13 s.** The failure was the test's and the tester's:
+`test_tasks_list_status_log_wait` took the newest task of a guest and required it to have
+succeeded, and the newest was the `qmstart` the tester had just aborted with `pve_stop_task`.
+It now takes the newest task that ended `OK` (test-only); that test passes on a rerun.
+
+**Final state, both nodes:** the three tier tokens and their ACLs as handed over (`doctor
+--online` 0 failures, 0 warnings for all six configs); all throwaway users, tokens, ACL entries
+and the extra pool removed; no lock; the deleted guests rebuilt with `pve-lab.sh setup`; guests
+9101, 9111, 9114 and container 200 running. Not tested: the client programs that
+`print-client-config` targets, a cluster, and `token export` as a server command (the export
+is `pve-lab.sh export`).

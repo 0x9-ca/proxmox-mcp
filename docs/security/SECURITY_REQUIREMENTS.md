@@ -236,7 +236,12 @@ No tool may call: arbitrary paths, `/access/*` (except `GET /access/permissions`
 
 ### SR-20 Secret handling type
 The token secret is held only as `pydantic.SecretStr`; `.get_secret_value()`
-is called in exactly one place (building the `Authorization: PVEAPIToken=user@realm!id=secret` header for the outgoing request). The token ID (non-secret) may be logged.
+is called in exactly one place, `auth.py::_unwrap`, which serves only to build the
+`Authorization: PVEAPIToken=user@realm!id=secret` header and the SR-46 fingerprint, and which no
+other module references (grep gate G-1). The token ID (non-secret) may be logged.
+One exception (M6.1): the operator command line's secret intake (SR-44) holds the bytes it has
+just read in a `bytearray` inside a wrapper whose `repr` shows nothing, registers them with the
+log redactor and wipes the buffer after use.
 - Rationale: T-CRED-1.
 - Verify: grep gate — `get_secret_value` occurs once in `src/`; `repr(config)`, `str(config)`, `config.model_dump_json()` do not contain a canary secret.
 
@@ -589,7 +594,7 @@ forks; releases via PyPI Trusted Publishing with build provenance/attestations.
 - Rationale: T-SC-2.
 - Verify: lint workflows with `zizmor` or equivalent in CI; review checklist item.
 
-## L. Operations scope (M6, v1.1)
+## L. Operations scope (M6)
 
 ### SR-41 Pool-scoped allowlist (`allowed_pools`)
 `allowed_pools` is an optional list of pool IDs (SR-07), set in the config file or
@@ -727,13 +732,15 @@ endpoint below `destructive` that uses `DELETE`.
   prefix-match the type list, drop the owner, node or guest check, lock on the node,
   retry the DELETE, report success on a timeout, drop the UPID from the audit record.
 
-## M. Operator command line (T-191, design; stories not yet scheduled)
+## M. Operator command line (T-191; milestone M6.1)
 
 These requirements bind the `doctor`, `init`, `token import` and `print-client-config`
 subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
-tools. They take effect when the PO schedules the stories; until then no code exists to
-check against and `TRACEABILITY.md` does not list them.
+tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
+requirement binds from the story that builds it. T-196 added the secret intake, the file
+writer and the TOML emitter as library code that no command uses yet. `TRACEABILITY.md`
+records, per requirement, what exists and what is still missing.
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 The subcommands `doctor`, `init`, `token import` and `print-client-config` live in
@@ -751,6 +758,10 @@ for intake (it pops it and says so); argument-parsing errors never print an argu
 abbreviations are off (this also covers the server parser, E-1). Secret intake is by (1) a
 hidden prompt on `/dev/tty` that refuses to continue if echo cannot be disabled, or (2)
 stdin when it is not a terminal, bounded to 16 KiB. `RLIMIT_CORE` is 0 in every subcommand.
+"Intake" means obtaining a secret in order to store it (`token import`, `init`). `doctor` may
+use the value of the popped variable for one thing: to reproduce the server's own token
+loading (SR-47, `reviews/T-192.md` section 5). It prints nothing about it beyond presence,
+the server's rule message and the SR-46 fingerprint.
 - Verify: a table-driven test passes every plausible option spelling (`--secret`, `--password`,
   `--token`, `--secret=`, abbreviations) and asserts a value-free usage error and exit 2
   with the canary absent from stdout, stderr and the log; a pty test proves echo is off
@@ -758,11 +769,18 @@ stdin when it is not a terminal, bounded to 16 KiB. `RLIMIT_CORE` is 0 in every 
 
 ### SR-45 Secret files are written atomically, owner-only, and never loosened
 The writer uses an `O_EXCL | O_NOFOLLOW` temp file at mode 0600 created through a directory
-descriptor, fsyncs, and renames; it creates a new secret directory at exactly 0700
+descriptor, fsyncs, and gives it its name by `rename` with `--replace` and by `link` without it
+(which fails rather than overwrite); it creates a new secret directory at exactly 0700
 independent of umask; it never changes the mode of a directory it did not create, never
 overwrites without `--replace`, refuses `/`, the home directory itself and world-writable
 parents, removes its temp file on every failure path, and writes nothing until all input has
 validated.
+`--replace` covers the secret and its intent file: no command rewrites an existing server
+configuration file, whose tier, allowlists and audit settings are the operator's.
+One exception on the node: `pve-lab.sh setup` may set the mode of an existing directory to
+exactly 0700, only when it is named `mcp-lab-secrets`, belongs to the running user, is reached
+without a symlink and sits under a parent nobody else can write, and it says so
+(`reviews/T-199.md`). No command replaces an existing CA file.
 - Verify: fault-injection (write fails, rename fails, SIGINT between steps) leaves either the old
   file or the new one and no temp; mode is 0600 on the descriptor before the first byte
   is written; umask 000 and umask 077 both give 0700 and 0600.
@@ -771,6 +789,9 @@ validated.
 stdout, stderr, `--json`, logs, exceptions and files other than the secret file contain
 neither the secret nor any substring of it, nor a hash of it longer than 8 hex characters.
 The only secret-derived output is `secret_fp`.
+One limit (T-202): a secret that the operator also wrote into the token ID, which is printed,
+is masked when the command has loaded it, or when it is UUID-shaped in the token name. A
+command that did not load it cannot recognise any other form.
 - Verify: a canary secret is run through every command, every failure path and `--json` and
   searched for in all sinks (argv, environ of children is not applicable, stdout,
   stderr, log records, temp directory, the written non-secret files). This is the T-201
@@ -782,19 +803,27 @@ the same exit code and the same server-authored message, and a green result mean
 starts (up to races). It performs no write (disk or Proxmox); its only requests are `GET
 /version`, `GET /access/permissions` and `GET /cluster/resources?type=vm` through the
 registry; it has no flag that changes URL, tier, TLS settings or secret source; it prints no
-Proxmox free text.
+Proxmox free text. Offline, two verdicts are `doctor`'s own prediction of a failure the server
+would meet later, with the server's exit status: a `ca_bundle` with no CA certificate valid now,
+expired or not yet valid (exit 5 on the first connection) and an audit log path the server could not open
+(exit 3 at registration), judged read-only (`reviews/T-193.md`). For these two the exit status
+is the same as the server's and the wording need not be (T201-2, `reviews/T-202.md`).
 - Verify: a differential test runs every config in the existing config-loading test corpus through
   both and compares exit codes; the fake-PVE records only the three GETs; a mutation
   that makes doctor skip one server check fails the differential test.
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 Defaults are the server defaults (tier `read`); tier above `read` requires at least one
-allowlist and a typed confirmation read from `/dev/tty`; a VMID range wider than 1000 IDs or
-starting below 100 needs an extra typed confirmation naming the width; non-interactive mode
-produces `read` only; `init` never writes `tls_insecure_skip_verify`,
+allowlist and a typed confirmation read from `/dev/tty`; an `allowed_vmids` that covers more
+than 1000 different IDs in total needs an extra typed confirmation naming that number; a VMID
+below 100 is refused by the server's own validators; non-interactive mode produces `read`
+only, with at most 1000 VMIDs; `init` never writes `tls_insecure_skip_verify`,
 `allow_overprivileged_token`, `include_untrusted_text`, `confirm_destructive = "client"` or
 `proxy`; every answer passes the `Settings` validators; the TOML is rendered by a fixed
 emitter and must round-trip through `tomllib` to the intended mapping before writing.
+The typed confirmation is `init`'s. `token import --from bundle` asks nothing (ssh may be asking
+for its password): it writes a new configuration with the bundle's tier and allowlists, holds
+it to the allowlist and 1000-VMID rules above, and never rewrites one (`reviews/T-199.md`).
 - Verify: injection corpus (newlines, quotes, `[table]` headers, unicode controls) in every
   answer; a no-TTY run requesting `lifecycle` fails; mutation: drop the round-trip
   check, the corpus fails.
@@ -812,7 +841,10 @@ never edits a client file; the output is produced by a serializer, not text temp
 builtin to stdout; the bundle grammar is fixed, at most 16 KiB, with a SHA-256 trailer; the
 importer accepts nothing it cannot validate, writes nothing on any error, and the commands
 the scripts and docs print contain no secret and no `StrictHostKeyChecking=no`,
-`UserKnownHostsFile=/dev/null` or `-t`.
+`UserKnownHostsFile=/dev/null` or `-t`. The printed command does not set `BatchMode=yes`:
+it must work with ssh's password prompt, which ssh reads from the controlling terminal and
+not from the pipe (PO ruling on V-4). No password is ever put in a command, a variable or a
+helper such as `sshpass`. `export` also refuses a regular file as standard output (T199-1).
 - Verify: truncated, oversized, duplicate-key, bad digest and bad-CA inputs each produce no files;
   the printed command strings are scanned for the forbidden options and for the canary.
 

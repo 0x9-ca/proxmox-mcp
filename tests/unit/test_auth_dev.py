@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 from tests.fakes.canary import LeakChecker, SecretCanary
 
+from proxmox_mcp import logsetup
 from proxmox_mcp.auth import (
+    ApiToken,
     TokenId,
     load_api_token,
     read_secret_file,
+    secret_fingerprint,
 )
 from proxmox_mcp.errors import ConfigError, TokenRefused
 from proxmox_mcp.logsetup import RedactingFilter
@@ -133,3 +138,27 @@ def test_load_from_file_redacts_secret_in_later_logs(
 
 
 # ---------------------------------------------------------------- secret hygiene (SR-20)
+
+
+# ---------------------------------------------------------------- secret_fingerprint, SR-46
+
+
+def test_secret_fingerprint_is_the_documented_32_bits() -> None:
+    """The value a lab script computes with
+    ``printf 'proxmox-mcp fp v1\\n%s' "$secret" | sha256sum | cut -c1-8``."""
+    env = {"PROXMOX_MCP_TOKEN_SECRET": "00000000-1111-2222-3333-444444444444"}
+    token = load_api_token(TOKEN_ID, None, environ=env)
+    expected = hashlib.sha256(
+        b"proxmox-mcp fp v1\n00000000-1111-2222-3333-444444444444"
+    ).hexdigest()[:8]
+    assert secret_fingerprint(token) == expected == "dc3b71de"
+    assert len(expected) == 8
+
+
+def test_unwrapping_registers_the_secret_with_the_redactor() -> None:
+    """T193-3: a token built from intake never went through `load_api_token`."""
+    secret = "55555555-6666-7777-8888-999999999999"  # noqa: S105 - test value
+    token = ApiToken(token_id=TokenId(TOKEN_ID), secret=SecretStr(secret))
+    assert logsetup.redact_text(secret) == secret
+    secret_fingerprint(token)
+    assert logsetup.redact_text(f"leak {secret}") == f"leak {logsetup.REDACTED}"
