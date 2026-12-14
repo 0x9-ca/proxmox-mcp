@@ -192,10 +192,14 @@ def _unauthorized(
             f"ruled out (secret fp: {fingerprint})",
         )
     elif intent.secret_fp == fingerprint:
+        # A match only compares two local files; Proxmox may hold a newer secret (T221-2).
         report.info(
             "D-21",
-            "the secret has the fingerprint the intent file records: check the expiry, the user "
-            "and token_id first",
+            "the secret has the fingerprint the intent file records, which does not show that "
+            "Proxmox still holds it. A stale secret is a likely cause: the token may have been "
+            "regenerated, or removed and added again, since this copy was saved (then run "
+            "`proxmox-mcp token import` with the new secret, adding `--replace`). Otherwise "
+            "check the expiry, the user and token_id",
         )
     else:
         report.info(
