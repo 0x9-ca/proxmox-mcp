@@ -49,7 +49,7 @@ developer's; Security re-ran a sample (`reviews/T-198.md`).
 
 **M6.1 (T-199).** `pve-lab.sh export` and `token import --from bundle` exist, so SR-50 is added.
 The lines marked `(T-199)` in SR-44 to SR-46, SR-48 and SR-50 are the developer's; Security
-re-ran a sample (`reviews/T-199.md`; open: T199-1, T199-2). No real Proxmox node or `ssh`
+re-ran a sample (`reviews/T-199.md`; T199-1 to T199-3 closed at T-223). No real Proxmox node or `ssh`
 connection was used.
 
 ## 1. Summary
