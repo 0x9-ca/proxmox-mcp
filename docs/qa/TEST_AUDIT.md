@@ -3,7 +3,7 @@
 Auditor: QA Lead. Batch 1 covers every file under `tests/unit/`, `tests/harness/`,
 `tests/security/`, `tests/integration/` and `tests/test_smoke.py`. Batch 2 covers `tests/tools/`
 (section "Batch 2"). The re-review of the worker branches is at the end ("Re-review of worker branches").
-Criteria are the charter's (D-13, D-15): **vacuous** (cannot fail for a real defect),
+Criteria are the team's decisions D-13 and D-15: **vacuous** (cannot fail for a real defect),
 **brittle** (breaks on a harmless change, including **order-dependent**: passes only because an earlier test set global state such as logger levels/handlers, env vars, module globals or registries), **irrelevant** (tests nothing in this project's contract),
 **duplicate** (an exact subset of another surviving test).
 
@@ -1573,6 +1573,8 @@ none without an assertion, no two identical. **Nothing removed.** Limits seen:
 
 ## M6.1 QA sign-off (2026-12-14)
 
+*Later ruling (team decision D-31, 2026-12-14): the 180 s figure below is a target, not a hard gate. A run may exceed it under CPU load if it is not excessive. The wording below is the record at the time.*
+
 *Superseded by the second sign-off after T-229, at the end of this file.*
 
 **Verdict: NOT PASSED.** One Definition of Done item fails, the test runtime budget. Nothing
@@ -1683,7 +1685,7 @@ before: the acting QA Lead wrote T-201, and T-229 is the developer's.
 | `make check`, default workers (8), nothing else running | 1.7 | 117.0 s | 111.4 s | the same |
 | `make check PYTEST_WORKERS=4`, **another agent's full suite started 47 s in** | 1.9 | 207.4 s | 201.9 s | 1 failed (T229-1), the rest the same; not a valid timing |
 
-Budgets (`WORKING_AGREEMENT.md`): 180 s at 4 workers, 150 s idle with default workers. Both
+Budgets (the team's working agreement): 180 s at 4 workers, 150 s idle with default workers. Both
 met. The developer's three runs (162 to 163 s) and the manager's (162.7 s) agree with the 164.9 s
 here. Caution: the 180 s row is written for "other agents active". The 207 s run shows that
 with a second full suite beside it the budget is not met. I read the budget as the figure with no

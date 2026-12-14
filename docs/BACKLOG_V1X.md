@@ -1,9 +1,9 @@
 # Product backlog — proxmox-mcp after the v1 scope (M6, M7, M8)
 
-Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, D-22
-([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
-lifecycle / destructive). M6 and M6.1 ship in release 1.0.0. The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
-the v1 backlog and its IDs are in [`TASKS.md`](TASKS.md) (last used: T-150; T-151 is this
+Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, team decision D-22
+(the team's internal records). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
+lifecycle / destructive). M6 and M6.1 ship in release 1.0.0. The v1 scope and non-goals are in section 5 of the internal v1 project plan;
+the v1 backlog and its IDs are in the internal task list (last used: T-150; T-151 is this
 document). Requirements are `SR-xx` in
 [`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md). Proposed new
 requirements are written `SR-NEW-x` here; Security assigns the real numbers in each
@@ -168,8 +168,8 @@ AC (compact; QA expands each into tests):
 - **T-160/T-161:** the SR-12/13 verify cases for pools; a pool-membership change between
   two calls; hostile pool names; each new tool in the tier matrix, the MCP surface test and
   the output-model golden; request recorder shows zero requests to out-of-scope targets.
-- **T-162:** preconditions (PO-confirmed): lab node `pve` at 192.168.17.1; tokens read from
-  `/home/matt/mcp-lab-secrets` by path only; only guests 9100-9199; a read-role and a
+- **T-162:** preconditions (PO-confirmed): the lab node <lab node> reachable on the lab network; tokens read from
+  <local secrets directory> by path only; only guests 9100-9199; a read-role and a
   lifecycle-role token; a pool containing one running QEMU guest and a second guest outside
   it; one long-running guest task available to stop. Nothing runs against the lab before
   this story. Checks, each recorded pass/fail in `TEST_REPORT.md` with the tool call, the
@@ -186,7 +186,7 @@ AC (compact; QA expands each into tests):
   with severity; no fix in-story; the PO decides on any T-156 change. Lab guests outside
   9100-9199 untouched; no secret in the report.
 - **T-163:** files: `TOOLS.md`, `CONFIGURATION.md`, `PROXMOX_SETUP.md`, `CHANGELOG.md`, plus
-  tool counts wherever they appear (`README.md`, `SECURITY.md`, `PLAN.md` references).
+  tool counts wherever they appear (`README.md`, `SECURITY.md` and the internal plan).
   Content: `allowed_pools` (file/env, intersection with node and VMID lists, resolved on
   every call, refused when unresolvable); the eight new tools with tier, arguments and
   limits; the LXC suspend limit and `todisk` pinned 0 stated in `TOOLS.md`; the stoppable
@@ -227,7 +227,7 @@ hand-editing files or moving a secret through a terminal, argument or environmen
 CLI subcommands only: no MCP tool, no golden change, no new runtime dependency. Story detail
 is in [`security/reviews/T-191-token-ux-design.md`](security/reviews/T-191-token-ux-design.md)
 section 9; acceptance criteria, DoR and waves are in
-[`scrum/sprints/sprint-02/`](scrum/sprints/sprint-02/README.md). Descope order: T-199, then
+the Sprint 2 planning record (team records, not in this repository). Descope order: T-199, then
 T-198.
 
 | ID | Story | Pri | Pts | Tier | SR | Depends | Role |
@@ -247,7 +247,7 @@ T-198.
 The P0/P1/P2 column is the SM's inference from D-29 (order and descope order).
 
 Status 2026-12-14: T-192 to T-202 delivered, Security gate PASS
-([`review`](scrum/sprints/sprint-02/review.md)).
+(Sprint 2 review record, team records).
 
 ### Carried from Sprint 2 (proposed by the SM; PO to prioritise, not yet estimated by the team)
 

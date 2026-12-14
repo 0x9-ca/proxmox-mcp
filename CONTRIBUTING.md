@@ -1,7 +1,6 @@
 # Contributing to proxmox-mcp
 
 proxmox-mcp is a security-first MCP server for the Proxmox VE API. Read
-[docs/TEAM_CHARTER.md](docs/TEAM_CHARTER.md) (including the decision log),
 [docs/security/SECURITY_REQUIREMENTS.md](docs/security/SECURITY_REQUIREMENTS.md)
 and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change code.
 
@@ -75,7 +74,7 @@ weaken the pattern.
    before merging. Do not regenerate it only to make CI pass.
 4. **The secret is unwrapped only in `src/proxmox_mcp/auth.py`.** The unwrap is a single call
    (`authorization_header_value`), and it registers the literal with the redaction filter
-   (charter D-05). Do not call `get_secret_value()` anywhere else. Do not log, format or
+   (team decision D-05). Do not call `get_secret_value()` anywhere else. Do not log, format or
    return the secret, or any value that contains it.
 5. **Nothing writes to stdout.** stdout carries MCP frames (SR-34). Log to stderr through
    `logging`. Do not use `print()`. Ruff rule `T20` and the grep gates also reject it.
@@ -88,10 +87,10 @@ weaken the pattern.
 
 ## Task workflow
 
-Tasks, IDs and statuses are in [docs/TASKS.md](docs/TASKS.md). Status values are
-`todo`, `in-progress`, `review` and `done`. During parallel dispatch only the project
-manager edits `docs/TASKS.md`. Report status to the manager and do not edit the table
-yourself (see the Conventions section of that file).
+Tasks, IDs and statuses are kept in the maintainers' internal task list, which is not
+part of this repository. Status values are `todo`, `in-progress`, `review` and `done`.
+During parallel dispatch only the project manager edits the task list. Report status to
+the manager and do not edit it yourself.
 
 ## Adding a tool
 

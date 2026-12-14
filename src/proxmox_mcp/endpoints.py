@@ -38,7 +38,7 @@ since E-3), so a forbidden endpoint can never be added without the import
 failing. The denylist is a backstop; the main control is Security's
 golden-file test of the whole registry (tests/security/).
 
-Coverage is the PLAN.md section 3 v1 tool set plus ``GET /version`` (startup
+Coverage is the the internal project plan, section 3 v1 tool set plus ``GET /version`` (startup
 connectivity check) and ``GET /access/permissions`` (startup privilege check,
 SR-37), with decision D-04: the LXC config update does not allow
 ``hostname``, ``nameserver`` or ``searchdomain``.
@@ -150,7 +150,7 @@ FORBIDDEN_PATH_PATTERNS: Final[tuple[tuple[re.Pattern[str], frozenset[Method]], 
     *((re.compile(p, re.ASCII), _WRITES) for p in _WRITE_PATTERNS),
     *((re.compile(p, re.ASCII), _NOT_POST) for p in _QEMU_PAUSE_PATTERNS),
 )
-"""SR-19 denylist plus the PLAN.md v1 non-goals: ``(pattern, methods it forbids)``.
+"""SR-19 denylist plus the internal project plan v1 non-goals: ``(pattern, methods it forbids)``.
 
 No registry entry may match. A denylist is never complete; Security's
 golden-file test of the registry is the main control (E-3)."""

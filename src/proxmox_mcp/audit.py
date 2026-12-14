@@ -64,7 +64,7 @@ Each record is written with a single ``os.write`` on the ``O_APPEND``
 descriptor. A WARNING is logged when the file's directory is group- or
 world-writable (AU-3).
 
-Failure policy (charter D-07): if an ``attempt`` record (or a `refused`
+Failure policy (team decision D-07): if an ``attempt`` record (or a `refused`
 record) can't be written, `InternalError` is raised, so the call stops before
 any request is sent (fail closed). With two destinations, if the file took
 the attempt but stderr failed, an ``outcome`` record (``error``,
@@ -491,7 +491,7 @@ class AuditCall:
         Without *upid*, the one given to `bind_upid` is recorded.
 
         Only the first call has an effect; later calls return the same flag.
-        A write failure does **not** raise (charter D-07): the mutation has
+        A write failure does **not** raise (team decision D-07): the mutation has
         already happened, and an error could make the model retry it. A CRITICAL
         banner goes straight to stderr instead, and ``True`` is returned so the
         tool layer can add ``audit_degraded: true`` to the real result.

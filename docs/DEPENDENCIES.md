@@ -1,7 +1,6 @@
 # Dependencies
 
-Every direct dependency must be justified here (see `docs/TEAM_CHARTER.md`
-and SR-38). The CI check `scripts/check_deps_documented.py` (T-009c) fails if
+Every direct dependency must be justified here (see SR-38). The CI check `scripts/check_deps_documented.py` (T-009c) fails if
 any name in `[project.dependencies]` or the `dev` dependency group is missing
 from this file, so each one has its own entry below, in backticks.
 
@@ -92,7 +91,7 @@ code. The lock has wheels for all mainstream platforms, so no build runs at
 install time.
 
 **Why we accept the unused web-server parts.** This server is stdio only
-(charter, v1 non-goals) and never starts `uvicorn`, Starlette or an SSE
+(v1 non-goals) and never starts `uvicorn`, Starlette or an SSE
 endpoint. But they are hard requirements of `mcp`, and importing
 `mcp.server.mcpserver` loads most of them. We accept that because:
 
@@ -220,3 +219,9 @@ pins a known-vulnerable `urllib3`, and fails unless `pip-audit` rejects it
 pytest wrapper skips when the service is unreachable. CI and the release
 workflow run it. If `urllib3==1.26.4` ever stops being flagged, pick another
 old pin; the script says so when the canary passes.
+
+`scripts/audit_canary_requirements.txt` pins a known-vulnerable `urllib3` on
+purpose. Dependabot and GitHub security alerts on that file are expected. The
+owner dismisses them as "used in tests" or "not used" (a `dependabot.yml` cannot
+exclude alerts for one file). Never install the file and never bump the pin to a
+fixed version, because the canary would then prove nothing.
