@@ -157,6 +157,60 @@ def test_output_is_pinned(client: str, use_env: bool) -> None:
     assert client_config.render(client, "lab", PATH, use_env=use_env) == PINNED[client, use_env]
 
 
+PROGRAM = "/opt/a b;$(id)/proxmox-mcp"
+
+
+@pytest.mark.parametrize(("client", "use_env"), list(PINNED))
+def test_output_with_a_command_path_is_pinned(client: str, use_env: bool) -> None:
+    """Only the program changes, quoted for the shell where the output is a shell line."""
+    if client == "claude-code":
+        old, new = "-- proxmox-mcp", f"-- '{PROGRAM}'"
+    else:
+        old, new = '"proxmox-mcp"', f'"{PROGRAM}"'
+    assert PINNED[client, use_env].count(old) == 1
+    out = client_config.render(client, "lab", PATH, use_env=use_env, command=PROGRAM)
+    assert out == PINNED[client, use_env].replace(old, new)
+
+
+def test_the_command_option_reaches_the_entry(
+    config: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert run(config, "--command", PROGRAM) == ExitCode.OK
+    entry = json.loads(capfd.readouterr().out)["mcpServers"]["proxmox-read"]
+    assert entry["command"] == PROGRAM
+
+
+@pytest.mark.parametrize(
+    ("program", "message"),
+    [
+        ("proxmox-mcp{c}", "--command must be an absolute path"),
+        ("./{c}", "--command must be an absolute path"),
+        ("~/{c}", "--command must be an absolute path"),
+        ("", "--command must be an absolute path"),
+        ("/{c}\nx", "--command must be an absolute path"),
+        ("/{c}/${{HOME}}", "--command must not contain"),
+        ("/{c}/{{file:x}}", "--command must not contain"),
+    ],
+)
+def test_a_bad_command_is_refused_without_showing_it(
+    config: Path, leak_check: LeakChecker, program: str, message: str
+) -> None:
+    value = program.format(c=leak_check.canary.secret)
+    assert run(config, f"--command={value}") == ExitCode.USAGE
+    leak_check.check()
+    assert leak_check.stdout == ""
+    assert message in leak_check.stderr
+
+
+def test_an_abbreviated_command_option_is_refused_without_showing_it(
+    config: Path, leak_check: LeakChecker
+) -> None:
+    assert run(config, f"--comman=/{leak_check.canary.secret}") == ExitCode.USAGE
+    leak_check.check()
+    assert leak_check.stdout == ""
+    assert "invalid command line" in leak_check.stderr
+
+
 @pytest.mark.parametrize("use_env", [False, True], ids=["args", "env"])
 def test_claude_code_line_survives_a_shell(use_env: bool) -> None:
     path = """/a b/it's "x" ; $(id) `id`.toml"""

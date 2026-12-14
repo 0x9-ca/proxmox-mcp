@@ -47,12 +47,13 @@ reserved but **not implemented yet**: it says so and exits with status 2. Every 
 ### `print-client-config`
 
 ```
-proxmox-mcp print-client-config --client CLIENT --config /abs/path/NAME.toml [--name NAME] [--use-env]
+proxmox-mcp print-client-config --client CLIENT --config /abs/path/NAME.toml [--name NAME] [--use-env] [--command /abs/path/proxmox-mcp]
 ```
 
 It prints the entry that makes an MCP client start the server with that config,
 and nothing else, on stdout. It writes no file and reads no client file; add the
-output to the client yourself. The entry holds the command `proxmox-mcp`, a
+output to the client yourself. The entry holds the command `proxmox-mcp` (or the path
+given with `--command`), a
 server name (default `proxmox-<tier>`, from the config) and the config's path,
 in `--config` or, with `--use-env`, in `PROXMOX_MCP_CONFIG`. It never holds a
 secret or an auto-approve setting. One config per tier can be used by any number
@@ -68,7 +69,9 @@ of clients.
 
 Merge JSON into what the file already holds; do not replace the file. The client
 must find `proxmox-mcp` on its own `PATH`, which for a desktop application is
-often not your shell's: if it does not, write the full path as the command.
+often not your shell's: if it does not, give the full path with `--command`
+(`command -v proxmox-mcp` prints it). It must be absolute, under the same
+rules as `--config`; whether the file exists is not checked.
 
 The config must load by the server's own rules, without this shell's
 `PROXMOX_MCP_*` variables, and name a `token_secret_file`. That file's owner,

@@ -2,8 +2,9 @@
 
 Prints the entry that makes an MCP client start this server with one
 configuration file, to stdout and nowhere else: no client file is read or
-written. The entry holds the command, a server name and the absolute path of
-the config, built by a serializer. It never holds a secret, a
+written. The entry holds the command (``proxmox-mcp``, or the absolute path
+given with ``--command``), a server name and the absolute path of the config,
+built by a serializer. It never holds a secret, a
 ``PROXMOX_MCP_TOKEN*`` variable or an auto-approve key, and it names no tier:
 the config file is the only authority on that.
 
@@ -55,15 +56,16 @@ _SUBSTITUTIONS: Final = ("${", "{env:", "{file:")
 """Sequences that some clients replace inside their config values."""
 
 
-def _claude_code(name: str, args: list[str], env: dict[str, str]) -> str:
+def _claude_code(name: str, argv: list[str], env: dict[str, str]) -> str:
     # -e takes several values, so it must follow the name.
     variables = [part for key, value in env.items() for part in ("-e", f"{key}={value}")]
-    add = ["claude", "mcp", "add", "--scope", "user", name, *variables, "--", _COMMAND, *args]
+    add = ["claude", "mcp", "add", "--scope", "user", name, *variables, "--", *argv]
     return shlex.join(add)
 
 
-def _mcp_servers(name: str, args: list[str], env: dict[str, str]) -> str:
-    entry: dict[str, object] = {"command": _COMMAND}
+def _mcp_servers(name: str, argv: list[str], env: dict[str, str]) -> str:
+    command, *args = argv
+    entry: dict[str, object] = {"command": command}
     if args:
         entry["args"] = args
     if env:
@@ -71,8 +73,8 @@ def _mcp_servers(name: str, args: list[str], env: dict[str, str]) -> str:
     return json.dumps({"mcpServers": {name: entry}}, indent=2)
 
 
-def _opencode(name: str, args: list[str], env: dict[str, str]) -> str:
-    entry: dict[str, object] = {"type": "local", "command": [_COMMAND, *args]}
+def _opencode(name: str, argv: list[str], env: dict[str, str]) -> str:
+    entry: dict[str, object] = {"type": "local", "command": argv}
     if env:
         entry["environment"] = env
     return json.dumps({"mcp": {"servers": {name: entry}}}, indent=2)
@@ -87,11 +89,20 @@ CLIENTS: Final[dict[str, Callable[[str, list[str], dict[str, str]], str]]] = {
 }
 
 
-def render(client: str, name: str, config: str, *, use_env: bool) -> str:
+def render(client: str, name: str, config: str, *, use_env: bool, command: str = _COMMAND) -> str:
     """The snippet for *client*. *config* goes into ``--config`` or, with *use_env*, the env."""
-    args = [] if use_env else ["--config", config]
+    argv = [command] if use_env else [command, "--config", config]
     env = {CONFIG_ENV_VAR: config} if use_env else {}
-    return CLIENTS[client](name, args, env)
+    return CLIENTS[client](name, argv, env)
+
+
+def _path_refusal(option: str, path: str) -> str | None:
+    """Why *path* cannot go into an entry, without repeating it; None if it can."""
+    if not path.isprintable() or not Path(path).is_absolute():
+        return f"{option} must be an absolute path without control characters"
+    if any(marker in path for marker in _SUBSTITUTIONS):
+        return f"{option} must not contain {', '.join(_SUBSTITUTIONS)}: MCP clients replace these"
+    return None
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -99,6 +110,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--client", required=True, choices=tuple(CLIENTS), help="the MCP client")
     parser.add_argument("--config", required=True, help="TOML config file (absolute path)")
     parser.add_argument("--name", help="server name in the client (default: proxmox-<tier>)")
+    parser.add_argument(
+        "--command",
+        dest="server_command",  # "command" is the subcommand's own name in the namespace
+        help=f"absolute path of the server program (default: {_COMMAND}, found on PATH)",
+    )
     parser.add_argument(
         "--use-env",
         action="store_true",
@@ -112,11 +128,12 @@ def run(args: argparse.Namespace, say: Callable[[str], None]) -> int:
     if args.name is not None and not _NAME_RE.fullmatch(args.name):
         say("--name is 1-64 ASCII letters, digits, '_' or '-'")
         return ExitCode.USAGE
-    if not path.isprintable() or not Path(path).is_absolute():
-        say("--config must be an absolute path without control characters")
-        return ExitCode.USAGE
-    if any(marker in path for marker in _SUBSTITUTIONS):
-        say(f"--config must not contain {', '.join(_SUBSTITUTIONS)}: MCP clients replace these")
+    command: str | None = args.server_command
+    refusal = _path_refusal("--config", path)
+    if refusal is None and command is not None:
+        refusal = _path_refusal("--command", command)
+    if refusal is not None:
+        say(refusal)
         return ExitCode.USAGE
     try:
         settings = load_start_settings(Path(path), {})
@@ -135,5 +152,6 @@ def run(args: argparse.Namespace, say: Callable[[str], None]) -> int:
         say(exc.safe_message())
         return ExitCode.SECRET
     name = args.name or f"proxmox-{settings.tier.value}"
-    emit(render(args.client, name, path, use_env=args.use_env))
+    program = _COMMAND if command is None else command
+    emit(render(args.client, name, path, use_env=args.use_env, command=program))
     return ExitCode.OK
