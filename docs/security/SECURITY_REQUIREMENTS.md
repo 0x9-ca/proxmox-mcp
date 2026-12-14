@@ -4,7 +4,7 @@ Owner: Security Engineer. Each requirement is **MUST** unless marked SHOULD.
 Threat references (`T-xx`) point to [THREAT_MODEL.md](THREAT_MODEL.md).
 "Verify" describes the test QA writes; tests live under `tests/security/`
 unless noted. HTTP tests use `httpx2.MockTransport` (no live Proxmox needed; `httpx2` is the
-only HTTP stack per charter D-03);
+only HTTP stack per team decision D-03);
 tests marked *[integration]* need a real or containerised PVE.
 
 ---
@@ -313,7 +313,7 @@ additionally `i_understand_tls_risk: true`, else startup fails.
 - Verify: config tests for each combination; capture stderr for the warning; assert status tool and audit records show the flag.
 
 ### SR-28 Certificate pinning before credentials are sent
-*Deferred past v1 (charter D-01.2): v1 ships CA bundle + insecure flag only and MUST NOT offer a fingerprint option. If pinning is ever built, the following applies.*
+*Deferred past v1 (team decision D-01.2): v1 ships CA bundle + insecure flag only and MUST NOT offer a fingerprint option. If pinning is ever built, the following applies.*
 
 If `tls_fingerprint_sha256` is configured, the leaf certificate's SHA-256
 (DER) fingerprint MUST be verified on the same TLS connection **before** any
@@ -342,7 +342,7 @@ All requests: connect 5 s, read 30 s, write 10 s, pool 5 s (configurable,
 with upper bounds). Max concurrent upstream requests bounded (default 4).
 Mutating calls in flight are capped at one below that limit (at least 1, at most
 4), so with a limit of 2 or more they cannot take every connection.
-Any "wait for task" logic: max wall time (default 60 s, hard cap 300 s; charter D-02), fixed
+Any "wait for task" logic: max wall time (default 60 s, hard cap 300 s; team decision D-02), fixed
 interval ≥ 1 s, returns current status on timeout instead of looping. No tool
 loops unboundedly on Proxmox data (e.g. pagination following).
 - Rationale: T-DOS-2, T-DOS-4.
@@ -410,7 +410,7 @@ Nothing other than the MCP SDK transport writes to stdout. Logging and
 
 ## J. Proxmox-side least privilege
 
-### SR-35 Minimum privileges per tier (path-split roles, charter D-04)
+### SR-35 Minimum privileges per tier (path-split roles, team decision D-04)
 The documentation (`docs/PROXMOX_SETUP.md`) and the startup check (SR-37)
 both use these definitions. Roles are split by ACL path, so each privilege is
 granted only where it is needed:
@@ -510,7 +510,7 @@ done
 - Rationale: T-CRED-4. Separate tokens make it possible to revoke and audit each deployment on its own.
 - Verify: Security reviews the setup guide against this SR. *[integration]* A script running the guide on a test PVE 8 and PVE 9 succeeds (T-135).
 
-### SR-37 Startup privilege check (fail-closed, charter D-10/D-11)
+### SR-37 Startup privilege check (fail-closed, team decision D-10/D-11)
 At startup the server calls `GET /access/permissions`, which returns the
 token's own effective permissions by path, and classifies every
 (path, privilege) pair against SR-35 and the configured tier.
@@ -583,7 +583,7 @@ bounds on major versions.
 - Verify: CI step `uv lock --check`; CI script comparing `[project.dependencies]` names against `docs/DEPENDENCIES.md` entries (fail on any undocumented).
 
 ### SR-39 Security gates in CI
-CI fails on: `pip-audit` findings (known vulns) in the locked set, `bandit -r src` findings of medium+ severity, `ruff` (including `S`, `T20`, `ASYNC` rule sets), `mypy --strict`, any `tests/security` failure, coverage < 90 % on the `config`, `client`, `validation`, output sanitization (`src/proxmox_mcp/output.py`) and `tools` modules, enforced per module from the PR that adds it (charter D-03).
+CI fails on: `pip-audit` findings (known vulns) in the locked set, `bandit -r src` findings of medium+ severity, `ruff` (including `S`, `T20`, `ASYNC` rule sets), `mypy --strict`, any `tests/security` failure, coverage < 90 % on the `config`, `client`, `validation`, output sanitization (`src/proxmox_mcp/output.py`) and `tools` modules, enforced per module from the PR that adds it (team decision D-03).
 - Rationale: T-SC-1, charter gates.
 - Verify: CI config review; deliberately introduce a known-vulnerable pin on a branch and confirm the pipeline fails.
 
@@ -737,7 +737,7 @@ endpoint below `destructive` that uses `DELETE`.
 These requirements bind the `doctor`, `init`, `token import` and `print-client-config`
 subcommands and the lab bundle transfer proposed in
 `reviews/T-191-token-ux-design.md`. They are CLI subcommands of the same binary, never MCP
-tools. The PO scheduled them as M6.1 (charter D-29, D-30: T-192 to T-202). Each
+tools. The PO scheduled them as M6.1 (team decision D-29, D-30: T-192 to T-202). Each
 requirement binds from the story that builds it. T-196 added the secret intake, the file
 writer and the TOML emitter as library code that no command uses yet. `TRACEABILITY.md`
 records, per requirement, what exists and what is still missing.

@@ -267,7 +267,7 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_delete_container",
     }
 )
-"""Static allowlist of tool names (docs/PLAN.md). A new tool needs an entry here (SR-32)."""
+"""Static allowlist of tool names. A new tool needs an entry here (SR-32)."""
 
 CONFIG_UPDATE_TOOLS: Final = frozenset({"pve_update_vm_config", "pve_update_container_config"})
 _NOT_CONFIG_KEYS: Final = frozenset({"node", "vmid", CONFIRM_PARAM, "digest"})

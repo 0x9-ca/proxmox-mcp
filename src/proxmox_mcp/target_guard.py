@@ -1,4 +1,4 @@
-"""The ``confirm`` echo string: a wrong-target guard (T-116, charter D-02 Q2).
+"""The ``confirm`` echo string: a wrong-target guard (T-116, team decision D-02 Q2).
 
 **Not a security control.** The caller writes both the target arguments and the
 echo, so anything that can ask for a deletion can also write the matching

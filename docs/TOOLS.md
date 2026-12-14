@@ -475,11 +475,24 @@ Volumes in one storage.
 
 - **Endpoint:** `GET /nodes/{node}/storage/{storage}/content`, with optional
   `content` and `vmid` query parameters.
-- **Privilege:** `Datastore.Audit` on `/storage/<id>`. Proxmox also filters the
-  list by what the token may see of each volume: on a live 9.2 node the documented
-  read, lifecycle and destructive roles got an empty list for a ZFS storage that
-  holds guest disks. The server sends the plain request and returns what Proxmox
-  answers, so an empty list does not prove that the storage is empty.
+- **Privilege:** `Datastore.Audit` on `/storage/<id>`. Proxmox also checks each
+  volume before it lists it (`PVE::Storage::check_volume_access`), so what the
+  token sees depends on the content type:
+
+  | Content | Privileges Proxmox requires to list a volume |
+  |---|---|
+  | `iso`, `vztmpl`, `snippets`, `import` | `Datastore.Audit` on `/storage/<id>` |
+  | `images`, `rootdir` (guest disks) | `Datastore.Audit` on `/storage/<id>` and `VM.Config.Disk` on `/vms/<id>` |
+  | `backup` | `Datastore.AllocateSpace` on `/storage/<id>` and `VM.Backup` on `/vms/<id>` |
+
+  `Datastore.Allocate` passes every check but is an administrator privilege. The
+  read, lifecycle and destructive roles hold none of `VM.Config.Disk`,
+  `VM.Backup` or `Datastore.AllocateSpace` (SR-35 forbids them), so **the tool
+  lists ISOs, templates, snippets and import images, and never guest disks or
+  backups.** This is the same on PVE 8.4 and 9.3. It is not a server fault: the
+  server sends the plain request and returns what Proxmox answers, so an empty
+  list does not prove that a storage holds no disks or backups. Listing backups
+  needs a privileged role and is a separate decision (see the product backlog).
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.

@@ -7,7 +7,7 @@ matched by HTTP method and path template.
 Response shapes follow PVE 8.x (``{"data": ...}`` envelopes, the same field
 names and types, and errors carried in the HTTP reason phrase plus an
 optional ``errors`` map). The fake is a test double, not a PVE emulator.
-It covers the endpoints in docs/PLAN.md section 3 plus ``/version``,
+It covers the endpoints in the internal v1 project plan, section 3 plus ``/version``,
 ``/cluster/resources`` and ``/access/permissions``.
 
 Typical use::

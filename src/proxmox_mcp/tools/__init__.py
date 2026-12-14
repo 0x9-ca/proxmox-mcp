@@ -1,6 +1,6 @@
 """The v1 tool modules and the pattern every tool follows (T-050).
 
-The set of tool modules is fixed (`TOOL_MODULES`, docs/PLAN.md section 4). They
+The set of tool modules is fixed (`TOOL_MODULES`, the internal v1 project plan, section 4). They
 are imported statically below, which runs their ``@REGISTRY.tool`` declarations;
 `server.py` then registers the ones at or below the configured tier from
 `REGISTRY` (SR-10). There is no dynamic discovery and no runtime registration
@@ -167,7 +167,7 @@ TOOL_MODULES: Final = (
     "qemu_config",
     "lxc_config",
 )
-"""The fixed v1 tool modules (docs/PLAN.md section 4). Several are empty stubs until their task."""
+"""The fixed v1 tool modules. Several are empty stubs until their task."""
 
 REGISTRY: Final[ToolRegistry] = _POLICY_REGISTRY
 """The production registry, populated by importing this package; pass it to ``register_enabled``."""

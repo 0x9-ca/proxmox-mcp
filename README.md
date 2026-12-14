@@ -18,6 +18,13 @@ non-clustered Proxmox VE 8.4, 9.2 and 9.3 nodes
 40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Release notes:
 [CHANGELOG.md](CHANGELOG.md).
 
+The PyPI distribution is named **`proxmox-mcp-0x9`**. The command is still
+`proxmox-mcp` and the Python package is `proxmox_mcp`. The bare PyPI name
+`proxmox-mcp` is another project's, not this one: install only `proxmox-mcp-0x9`
+(`uv tool install proxmox-mcp-0x9`, or `uvx --from proxmox-mcp-0x9 proxmox-mcp`).
+See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#published-name-and-lookalike-risk).
+The Quickstart below installs from a clone of this repository's release tag.
+
 ## Security posture
 
 - **stdio only.** The server speaks MCP over standard input/output. It opens
@@ -282,8 +289,11 @@ by the privilege check.
   [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md). `root@pam` tokens are always refused.
 - **`permission_denied` from Proxmox:** the token lacks the ACL for that node,
   guest or storage. A deleted guest also reports `permission_denied`.
-- **`pve_list_storage_content` returns an empty list on ZFS storage:** known
-  issue seen on PVE 9.2 (F-2), cause unexplained; `pve_list_storage` works.
+- **`pve_list_storage_content` shows no guest disks or backups:** by design.
+  Proxmox lists them only to a caller with `VM.Config.Disk` (disks) or
+  `Datastore.AllocateSpace` and `VM.Backup` (backups), which the tool roles do not
+  hold. ISOs, templates and snippets are listed. See
+  [docs/TOOLS.md](docs/TOOLS.md).
 - **Matching a failure to the log:** the error and the stderr log lines carry
   the same `correlation_id` as the audit record.
 - **Destructive tool refused:** the client does not support form elicitation.
@@ -302,6 +312,10 @@ by the privilege check.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the server is built
 - [SECURITY.md](SECURITY.md): reporting, security model, residual risks
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup and quality gates
+- [SUPPORT.md](SUPPORT.md): where to ask for help, and what is supported
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): how we work together
+- [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/): bug, feature and setup-help forms
+- [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), [.github/CODEOWNERS](.github/CODEOWNERS) and [.github/labels.yml](.github/labels.yml)
 - [docs/security/](docs/security/): security requirements, threat model, reviews
 
 ## Licence

@@ -188,13 +188,18 @@ default). Know the limits:
 - Other MCP servers in the same client can influence the model. Do not combine
   this server with untrusted ones.
 
-## 9. Known issues in 1.0.0
+## 9. Known limits in 1.0.0
 
 From the live run on PVE 9.2 ([TEST_REPORT.md](TEST_REPORT.md)); none weakens a
 security control. F-1, F-3 and F-4 are fixed.
 
-- `pve_list_storage_content` returned an empty list on ZFS storage, cause
-  unexplained (F-2). Do not use it to confirm that disks were removed.
+- `pve_list_storage_content` lists no guest disks and no backups (F-2). This is
+  a Proxmox rule, not a fault: Proxmox shows a volume only to a caller that holds
+  `VM.Config.Disk` on the guest (disks) or `Datastore.AllocateSpace` on the
+  storage with `VM.Backup` on the guest (backups), and the tool roles must not
+  hold them. ISOs, templates, snippets and import images are listed. Do not use
+  the tool to confirm that disks or backups were removed, and do not add those
+  privileges to a token to make it show more.
 - The status of a deleted guest gives `permission_denied`, not `not_found`
   (F-5; the token has no ACL on a path that no longer exists).
 

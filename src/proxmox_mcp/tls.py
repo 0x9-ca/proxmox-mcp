@@ -47,7 +47,7 @@ log level cannot hide it. The server builds the context once per start, so
 the banner appears on every start. ``insecure`` together with ``ca_bundle``
 is a contradiction and raises `ConfigError`.
 
-Certificate fingerprint pinning is not offered in v1 (charter D-01.2; SR-28).
+Certificate fingerprint pinning is not offered in v1 (team decision D-01.2; SR-28).
 """
 
 from __future__ import annotations

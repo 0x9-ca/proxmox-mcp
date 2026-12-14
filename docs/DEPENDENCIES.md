@@ -1,7 +1,6 @@
 # Dependencies
 
-Every direct dependency must be justified here (see `docs/TEAM_CHARTER.md`
-and SR-38). The CI check `scripts/check_deps_documented.py` (T-009c) fails if
+Every direct dependency must be justified here (see SR-38). The CI check `scripts/check_deps_documented.py` (T-009c) fails if
 any name in `[project.dependencies]` or the `dev` dependency group is missing
 from this file, so each one has its own entry below, in backticks.
 
@@ -92,7 +91,7 @@ code. The lock has wheels for all mainstream platforms, so no build runs at
 install time.
 
 **Why we accept the unused web-server parts.** This server is stdio only
-(charter, v1 non-goals) and never starts `uvicorn`, Starlette or an SSE
+(v1 non-goals) and never starts `uvicorn`, Starlette or an SSE
 endpoint. But they are hard requirements of `mcp`, and importing
 `mcp.server.mcpserver` loads most of them. We accept that because:
 
@@ -191,6 +190,18 @@ Read from the installed package metadata of the locked environment
 - **This project's own licence is Apache-2.0.** `LICENSE` is in the repository
   and `pyproject.toml` sets `license = "Apache-2.0"`.
 
+## Published name and lookalike risk
+
+This project is published on PyPI as `proxmox-mcp-0x9`. The bare name
+`proxmox-mcp` on PyPI belongs to someone else and is **not** this project, so it
+is a lookalike (typosquat) risk: install `proxmox-mcp-0x9` only. The command
+(`proxmox-mcp`) and the import package (`proxmox_mcp`) keep their names, which
+is why the two can be confused. Before you trust a download, check the project
+page `https://pypi.org/project/proxmox-mcp-0x9/` and the attestations (PEP 740,
+build provenance) on the release files: they must name the repository
+`0x9-ca/proxmox-mcp` and its `release.yml` workflow. `scripts/check_release_version.py`
+and a test fail the build if `[project].name` is anything else.
+
 ## SBOM
 
 `make sbom` writes a CycloneDX 1.5 SBOM of the locked runtime dependencies
@@ -208,3 +219,9 @@ pins a known-vulnerable `urllib3`, and fails unless `pip-audit` rejects it
 pytest wrapper skips when the service is unreachable. CI and the release
 workflow run it. If `urllib3==1.26.4` ever stops being flagged, pick another
 old pin; the script says so when the canary passes.
+
+`scripts/audit_canary_requirements.txt` pins a known-vulnerable `urllib3` on
+purpose. Dependabot and GitHub security alerts on that file are expected. The
+owner dismisses them as "used in tests" or "not used" (a `dependabot.yml` cannot
+exclude alerts for one file). Never install the file and never bump the pin to a
+fixed version, because the canary would then prove nothing.

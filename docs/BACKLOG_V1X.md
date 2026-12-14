@@ -1,9 +1,9 @@
 # Product backlog — proxmox-mcp after the v1 scope (M6, M7, M8)
 
-Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, D-22
-([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
-lifecycle / destructive). M6 and M6.1 ship in release 1.0.0. The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
-the v1 backlog and its IDs are in [`TASKS.md`](TASKS.md) (last used: T-150; T-151 is this
+Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, team decision D-22
+(the team's internal records). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
+lifecycle / destructive). M6 and M6.1 ship in release 1.0.0 (the first public release; the planned "1.1" was folded into it). M7 is now planned as 1.1.0 and M8 as 1.2.0, and the Product Owner's current ordering is in [`PRODUCT_BACKLOG.md`](PRODUCT_BACKLOG.md), which supersedes the ordering below where they differ. The v1 scope and non-goals are in section 5 of the internal v1 project plan;
+the v1 backlog and its IDs are in the internal task list (last used: T-150; T-151 is this
 document). Requirements are `SR-xx` in
 [`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md). Proposed new
 requirements are written `SR-NEW-x` here; Security assigns the real numbers in each
@@ -168,8 +168,8 @@ AC (compact; QA expands each into tests):
 - **T-160/T-161:** the SR-12/13 verify cases for pools; a pool-membership change between
   two calls; hostile pool names; each new tool in the tier matrix, the MCP surface test and
   the output-model golden; request recorder shows zero requests to out-of-scope targets.
-- **T-162:** preconditions (PO-confirmed): lab node `pve` at 192.168.17.1; tokens read from
-  `/home/matt/mcp-lab-secrets` by path only; only guests 9100-9199; a read-role and a
+- **T-162:** preconditions (PO-confirmed): the lab node <lab node> reachable on the lab network; tokens read from
+  <local secrets directory> by path only; only guests 9100-9199; a read-role and a
   lifecycle-role token; a pool containing one running QEMU guest and a second guest outside
   it; one long-running guest task available to stop. Nothing runs against the lab before
   this story. Checks, each recorded pass/fail in `TEST_REPORT.md` with the tool call, the
@@ -186,7 +186,7 @@ AC (compact; QA expands each into tests):
   with severity; no fix in-story; the PO decides on any T-156 change. Lab guests outside
   9100-9199 untouched; no secret in the report.
 - **T-163:** files: `TOOLS.md`, `CONFIGURATION.md`, `PROXMOX_SETUP.md`, `CHANGELOG.md`, plus
-  tool counts wherever they appear (`README.md`, `SECURITY.md`, `PLAN.md` references).
+  tool counts wherever they appear (`README.md`, `SECURITY.md` and the internal plan).
   Content: `allowed_pools` (file/env, intersection with node and VMID lists, resolved on
   every call, refused when unresolvable); the eight new tools with tier, arguments and
   limits; the LXC suspend limit and `todisk` pinned 0 stated in `TOOLS.md`; the stoppable
@@ -227,7 +227,7 @@ hand-editing files or moving a secret through a terminal, argument or environmen
 CLI subcommands only: no MCP tool, no golden change, no new runtime dependency. Story detail
 is in [`security/reviews/T-191-token-ux-design.md`](security/reviews/T-191-token-ux-design.md)
 section 9; acceptance criteria, DoR and waves are in
-[`scrum/sprints/sprint-02/`](scrum/sprints/sprint-02/README.md). Descope order: T-199, then
+the Sprint 2 planning record (team records, not in this repository). Descope order: T-199, then
 T-198.
 
 | ID | Story | Pri | Pts | Tier | SR | Depends | Role |
@@ -247,7 +247,7 @@ T-198.
 The P0/P1/P2 column is the SM's inference from D-29 (order and descope order).
 
 Status 2026-12-14: T-192 to T-202 delivered, Security gate PASS
-([`review`](scrum/sprints/sprint-02/review.md)).
+(Sprint 2 review record, team records).
 
 ### Carried from Sprint 2 (proposed by the SM; PO to prioritise, not yet estimated by the team)
 
@@ -262,7 +262,7 @@ Status 2026-12-14: T-192 to T-202 delivered, Security gate PASS
 
 ---
 
-## Sprint 3 - M7 v1.2 "Clone and backup"
+## Sprint 3 - M7 release 1.1.0 "Clone and backup"
 
 **Sprint goal:** an operator can clone a guest, take and list a backup of one guest, and
 restore a backup into a new VMID, with every new VMID and storage target inside an
@@ -370,7 +370,7 @@ Without that decision this sprint cannot start; Sprint 4 does not depend on it.
 | T-175 | **QA: backup, list and restore.** As QA, I verify backups, listing and restore, including the confused-deputy cases (foreign source VMID, forged volid). | P0 | 8 | - | SR-13, SR-16, SR-30, NEW SR-D, E | T-170-T-172 | qa |
 | T-176 | **Live lab check of M7.** As QA, I run clone, vzdump and restore on the lab PVE 9 node and record UPID shapes and privileges. | P1 | 5 | - | SR-35 | T-174, T-175 | qa |
 | T-177 | **Docs for M7.** As a user, I want the new tools, `allowed_storages`, the role and the restore rules documented. | P1 | 5 | - | SR-32, SR-36 | T-169-T-173 | docs |
-| T-178 | **M7 security gate.** As the Security Engineer, I sign off v1.2 (`reviews/T-178.md`). | P0 | 5 | - | all | T-174-T-177 | sec |
+| T-178 | **M7 security gate.** As the Security Engineer, I sign off release 1.1.0 (`reviews/T-178.md`). | P0 | 5 | - | all | T-174-T-177 | sec |
 
 AC (compact):
 
@@ -426,7 +426,7 @@ golden. T-172 merges last because its model reuses the backup entry shape from T
 
 **Capacity warning:** this sprint is 73 points, 14 stories; the restore pair (T-172 and the
 restore part of T-175) is 16 points. If the M6 velocity is below about 45, move T-172 and the
-restore QA to the start of Sprint 4 (a v1.2.0 without restore, then v1.2.1) instead of
+restore QA to the start of Sprint 4 (a 1.1.0 without restore, then 1.1.1) instead of
 dropping QA depth. The PO decides at the M6 review.
 
 ### Open risks (Sprint 3, M7)
@@ -447,7 +447,7 @@ dropping QA depth. The PO decides at the M6 review.
 
 ---
 
-## Sprint 4 - M8 v1.3 "Transport trust"
+## Sprint 4 - M8 release 1.2.0 "Transport trust"
 
 **Sprint goal:** the server can verify the Proxmox TLS certificate by fingerprint before it
 sends any credential, can show HA state of allowlisted guests, and the v1.0 verification debt
@@ -508,7 +508,7 @@ New tools: `pve_list_ha_resources`, `pve_get_ha_status` (read).
 | T-187 | **Execute the PVE 8 and cluster verification.** As QA, I run the plan on a PVE 8 node and a two-node cluster (needs the hosts; see risks) and record results in `TEST_REPORT.md`. | P1 | 5 | - | SR-35, SR-36, SR-37 | T-186, T-181, T-184 | qa |
 | T-188 | **Workflow lint: zizmor and actionlint.** As a maintainer, I want both linters in CI, SHA-pinned, with findings fixed, so that the release pipeline is checked by real tools (T-139 only read it by hand). | P2 | 2 | - | SR-39, SR-40 | - | sec + dev |
 | T-189 | **Docs for M8.** As a user, I want a pinning guide (how to get the fingerprint, rotation, `tls_mode`), HA tool docs and the verified-versions table. | P1 | 5 | - | SR-27, SR-28, SR-32 | T-181, T-184, T-187 | docs |
-| T-190 | **M8 security gate.** As the Security Engineer, I sign off v1.3 (`reviews/T-190.md`). | P0 | 5 | - | all | T-182, T-185, T-187-T-189 | sec |
+| T-190 | **M8 security gate.** As the Security Engineer, I sign off release 1.2.0 (`reviews/T-190.md`). | P0 | 5 | - | all | T-182, T-185, T-187-T-189 | sec |
 
 AC (compact):
 
@@ -566,8 +566,8 @@ merges first, then T-184. No other golden story.
 |--------|-----------|---------|--------|-------------|-------------|
 | 1 | M6 Operations | 13 (T-152-T-164) | 44 | 8 | 40 |
 | 2 | M6.1 Operator setup | 11 (T-192-T-202) | 46 | 0 | 40 |
-| 3 | M7 v1.2 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
-| 4 | M8 v1.3 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |
+| 3 | M7 1.1.0 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
+| 4 | M8 1.2.0 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |
 
 Golden-change stories (Security-owned files): M6 T-153, T-156, T-157, T-158, T-159; M7
 T-167, T-169, T-170, T-171, T-172; M8 T-184 (registry and surface) with T-181 touching one

@@ -1,4 +1,4 @@
-"""Golden-file test of the full Proxmox endpoint registry (SR-05, SR-09, SR-19; charter D-11).
+"""Golden-file test of the full Proxmox endpoint registry (SR-05, SR-09, SR-19; team decision D-11).
 
 OWNER: Security Engineer. Updating ``registry.golden.json`` needs Security sign-off.
 

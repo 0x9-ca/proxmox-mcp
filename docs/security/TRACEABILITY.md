@@ -404,7 +404,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/tls.py::build_ssl_context`
 - Tests: `tests/unit/test_tls_dev.py::test_no_pinning_option`, `tests/unit/test_config.py::test_unknown_file_keys_are_fatal`
 - Mutation: none possible. Nothing is built.
-- Proof: deferred by charter D-01.2 (post-v1). v1 must not offer a fingerprint option, and
+- Proof: deferred by team decision D-01.2 (post-v1). v1 must not offer a fingerprint option, and
   `test_no_pinning_option` fails if one appears. `Settings` is `extra="forbid"`, so a
   `tls_fingerprint_sha256` key is a startup error (SR-01). The `ca_bundle` alternative
   (`/etc/pve/pve-root-ca.pem`) is the documented primary option. When pinning is built, the

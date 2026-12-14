@@ -1,0 +1,61 @@
+name: Bug report
+description: Something does not work as the documentation says.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste secrets or identifying details.** Remove or replace:
+        the token secret, the token id (`user@realm!name`), IP addresses,
+        host names, node names, guest names and anything else that identifies
+        your network. Write `REDACTED` instead.
+
+        A suspected security vulnerability does not belong here. Use
+        [private reporting](https://github.com/0x9-ca/proxmox-mcp/security/advisories/new).
+  - type: checkboxes
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed every secret, token id, address and host name from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through private reporting).
+          required: true
+  - type: input
+    attributes:
+      label: proxmox-mcp version
+      description: "Output of `proxmox-mcp --version`, or the release you installed."
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Tier
+      options: [read, lifecycle, destructive]
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Proxmox VE version
+      placeholder: "9.0"
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Python version and how you installed the server
+      placeholder: "3.12, uv tool install proxmox-mcp-0x9"
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: The tool name and the arguments, with ids and names replaced.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Redacted `proxmox-mcp doctor --online` output
+      description: Paste the output after you check it for addresses and names.
+      render: text

@@ -28,7 +28,7 @@
 
   The message is formatted (``msg % args``) before it is redacted, so a secret
   passed as an argument is caught. Stack info is redacted too.
-* **No exception text by default** (charter D-06, finding A-1). An
+* **No exception text by default** (team decision D-06, finding A-1). An
   exception's message and its chained causes can carry raw Proxmox data or
   library text, such as a pydantic ``input_value=`` or a URL, that no
   redaction pattern recognises. So ``exc_info`` is never rendered as a
@@ -66,7 +66,7 @@
   covers records built with ``logging.makeLogRecord``.
 
 `register_redaction_literal` is called by ``auth.py`` from inside its single
-secret-unwrap function (charter D-05; SR-20), as soon as the token secret is
+secret-unwrap function (team decision D-05; SR-20), as soon as the token secret is
 loaded and before anything that could log it runs. This module never unwraps
 a pydantic secret itself.
 """
