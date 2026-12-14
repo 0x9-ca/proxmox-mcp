@@ -45,7 +45,7 @@ T197-4 and T197-5 (Info) are open for T-198, T197-6 is accepted.
 
 **M6.1 (T-198).** `init` exists, so SR-43, SR-44, SR-45 and SR-48 are `covered`; T197-4, T197-5
 and T195-1 are closed. The lines marked `(T-198)` in SR-44 to SR-46, SR-48 and SR-49 are the
-developer's and await Security review.
+developer's; Security re-ran a sample (`reviews/T-198.md`).
 
 ## 1. Summary
 
