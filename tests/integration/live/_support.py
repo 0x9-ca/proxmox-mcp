@@ -26,7 +26,9 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 from mcp_types import CallToolResult, ElicitRequestParams, ElicitResult
 
+from proxmox_mcp.output import TRUNCATION_MARKER
 from proxmox_mcp.server import startup
+from proxmox_mcp.validation import DESCRIPTION_MAX
 
 ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "src"
@@ -353,6 +355,39 @@ async def status_of(s: Session, kind: str, vmid: int) -> dict[str, Any]:
 async def config_of(s: Session, kind: str, vmid: int) -> dict[str, Any]:
     tool = "pve_get_vm_config" if kind == VM else "pve_get_container_config"
     return dict((await s.ok(tool, node=s.live.node, vmid=vmid))["config"])
+
+
+async def _description_of(s: Session, kind: str, vmid: int) -> str:
+    text = (await config_of(s, kind, vmid)).get("untrusted_text") or {}
+    return str(text.get("description") or "")
+
+
+@contextlib.asynccontextmanager
+async def keep_description(
+    live: LiveEnv, directory: Path, kind: str, vmid: int
+) -> AsyncIterator[None]:
+    """Put the guest's description back afterwards, even if the test fails (T162-6).
+
+    It is read and written through the server, so a text the server could not write back
+    unchanged stops the test before anything is changed.
+    """
+    async with live_session(live, directory, "destructive", include_untrusted_text=True) as s:
+        before = await _description_of(s, kind, vmid)
+    if len(before) > DESCRIPTION_MAX or before.endswith(TRUNCATION_MARKER):
+        raise AssertionError(f"the description of {vmid} is too long to be put back: not changed")
+    try:
+        yield
+    finally:
+        async with live_session(live, directory, "destructive", include_untrusted_text=True) as s:
+            word = "vm" if kind == VM else "container"
+            await s.ok(
+                tool_for(kind, "update") + "_config",
+                node=live.node,
+                vmid=vmid,
+                description=before,
+                confirm=f"update {word} {vmid} on {live.node}",
+            )
+            assert await _description_of(s, kind, vmid) == before, "description not restored"
 
 
 async def snapshot_names(s: Session, kind: str, vmid: int) -> list[str]:

@@ -13,6 +13,17 @@ FIRST = b"Token secret (input is hidden): "
 SECOND = b"Enter it again: "
 
 
+def _readable(fd: int, wait: float) -> bool:
+    """Wait up to *wait* seconds for *fd*.
+
+    With ``poll``: ``select`` refuses descriptors from 1024 up, which a long-running test
+    worker reaches. The person's thread then died and the prompt waited for ever.
+    """
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return bool(poller.poll(wait * 1000))
+
+
 class Terminal:
     """A pseudo-terminal and the person at it: reads the screen, types lines."""
 
@@ -44,7 +55,7 @@ class Terminal:
                 time.sleep(0.1)
 
     def _drain(self, wait: float) -> None:
-        while select.select([self.master], [], [], wait)[0]:
+        while _readable(self.master, wait):
             try:
                 data = os.read(self.master, 4096)
             except OSError:
@@ -62,7 +73,7 @@ class Terminal:
         return bytes(self.screen)
 
     def unread_input(self) -> bool:
-        return bool(select.select([self.slave], [], [], 0.05)[0])
+        return _readable(self.slave, 0.05)
 
     def close(self) -> None:
         self.finish()
