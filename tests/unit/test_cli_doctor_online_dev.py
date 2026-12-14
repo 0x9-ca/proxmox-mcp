@@ -366,6 +366,13 @@ def test_d21_the_401_hint(
     hints = of(checks, "D-21", "info")
     assert "it does not say which" in hints[0]
     assert text in hints[1]
+    # T221-2: a match is between local files, so a stale secret stays a named cause.
+    if intent is not None and "{fp}" in intent:
+        assert "does not show that Proxmox still holds it" in hints[1]
+        assert "A stale secret is a likely cause" in hints[1]
+        assert "regenerated, or removed and added again" in hints[1]
+        assert lab.fingerprint() not in hints[1]
+    assert not any("mcp@pve" in hint or "another-secret" in hint for hint in hints)
     assert (len(hints) == 3) is expired
     if expired:
         assert "expired on 2020-01-02" in hints[2]
