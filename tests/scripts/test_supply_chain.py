@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -144,6 +145,21 @@ def test_package_contact_is_not_personal() -> None:
 def test_audit_uses_strict_hash_checked_mode() -> None:
     makefile = (REPO / "Makefile").read_text(encoding="utf-8")
     assert "pip-audit --strict --disable-pip --require-hashes" in makefile
+
+
+def test_check_runs_every_gate() -> None:
+    """The slow gates run side by side (T-229): none may drop out on the way."""
+    makefile = (REPO / "Makefile").read_text(encoding="utf-8")
+    first = re.search(r"^check:(.*)$", makefile, re.M)
+    beside = re.search(r"^PARALLEL_GATES :=(.*)$", makefile, re.M)
+    assert first
+    assert beside
+    assert first[1].split() + beside[1].split() == [
+        *("lockcheck", "depsdoc", "traceability", "wflint", "grep-gates", "lint"),
+        *("format-check", "typecheck", "test", "bandit", "audit"),
+    ]
+    assert re.search(r"^check:.*\n\t\+\$\(MAKE\) .*\$\(PARALLEL_GATES\)$", makefile, re.M)
+    assert not re.search(r"--keep-going|--ignore-errors|^\t-", makefile, re.M)
 
 
 def test_canary_pin_is_exact() -> None:

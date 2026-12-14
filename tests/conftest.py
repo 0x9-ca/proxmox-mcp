@@ -342,3 +342,16 @@ def _register_hypothesis_profiles() -> None:
 
 
 _register_hypothesis_profiles()
+
+
+def _fsync_without_the_disk(fd: Any) -> None:
+    """``os.fsync`` for the test process: still fails on a bad descriptor, never waits.
+
+    No test can see durability, and the fault sweep alone made thousands of real
+    syncs that queued behind the other workers' writes (T-229). Tests that make
+    fsync fail or watch it patch ``os.fsync`` themselves.
+    """
+    os.fstat(fd)
+
+
+os.fsync = _fsync_without_the_disk

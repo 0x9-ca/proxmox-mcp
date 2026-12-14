@@ -22,7 +22,9 @@ Use `uv sync --locked`. Do not use `--frozen` (it skips the lock check) or a pla
 
 ## What `make check` runs
 
-`make check` runs these targets in order. Any failure fails the build.
+`make check` runs these targets. Any failure fails the build. Steps 1 to 4 and
+`traceability` and `wflint` run first, one at a time; `typecheck`, `test`, `bandit`
+and `audit` then run side by side, and each prints its output when it ends.
 
 | Step | Target | What it checks |
 |---|---|---|
