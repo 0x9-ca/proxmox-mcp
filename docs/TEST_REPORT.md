@@ -459,3 +459,16 @@ by `doctor` as over-privileged, which is correct.)
 | T221-3 | Info | `PROXMOX_SETUP.md` section 11 says the ACL drop "has not been tried on a node". It has now, on both | update the sentence |
 
 T221-1 is fixed by T-223; its PVE 8 rotation commands passed live.
+
+**Live suite, PVE 9 node:** all tiers, delete tests on, over-privileged token set: **49 passed,
+1 failed, 1 xfailed (F-2), 7 min 13 s.** The failure was the test's and the tester's:
+`test_tasks_list_status_log_wait` took the newest task of a guest and required it to have
+succeeded, and the newest was the `qmstart` the tester had just aborted with `pve_stop_task`.
+It now takes the newest task that ended `OK` (test-only); that test passes on a rerun.
+
+**Final state, both nodes:** the three tier tokens and their ACLs as handed over (`doctor
+--online` 0 failures, 0 warnings for all six configs); all throwaway users, tokens, ACL entries
+and the extra pool removed; no lock; the deleted guests rebuilt with `pve-lab.sh setup`; guests
+9101, 9111, 9114 and container 200 running. Not tested: the client programs that
+`print-client-config` targets, a cluster, and `token export` as a server command (the export
+is `pve-lab.sh export`).
