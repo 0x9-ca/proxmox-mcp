@@ -11,11 +11,12 @@ Version 1.0.0. Licence: Apache-2.0. The **read**,
 own task) and
 **destructive** (rollback, delete snapshot, delete guest, config update) tools
 are implemented. Destructive tools ask for confirmation through MCP elicitation;
-lifecycle tools, including hard stop, do not. Tested live against Proxmox VE
-9.2 only; PVE 8 is untested ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). The
+lifecycle tools, including hard stop, do not. Tested live on single,
+non-clustered Proxmox VE 8.4, 9.2 and 9.3 nodes
+([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). The
 40 tools (22 at `read`, 34 at `lifecycle`,
-40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). The additions
-since 1.0.0 are not yet verified against a live node. See [CHANGELOG.md](CHANGELOG.md).
+40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Changes since
+1.0.0, including the setup commands, are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security posture
 
@@ -50,55 +51,78 @@ residual risks. The threat model and requirements are in [docs/security/](docs/s
 
 ## Quickstart
 
-1. **Prepare Proxmox.** Follow [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md):
-   create a dedicated user, the least-privilege roles, a privilege-separated
-   expiring token, and the ACLs.
-2. **Configure the server.** Follow [docs/CONFIGURATION.md](docs/CONFIGURATION.md):
-   write a config file (URL, token ID, secret file, tier, allowlists).
-3. **Install.** From a checkout, with [uv](https://docs.astral.sh/uv/)
+You end up with a `read`-tier setup in which the token secret is never typed,
+copied or shown, and nothing is edited by hand. The commands run on the Linux
+machine that runs your MCP client, except where they go to a Proxmox node over
+`ssh`. Replace `pve1.example.lan` with a name of your node that its certificate
+covers.
+
+1. **Install**, from a checkout, with [uv](https://docs.astral.sh/uv/)
    (Python 3.12):
 
    ```sh
-   uv sync --locked
+   uv sync --locked --no-dev
+   . .venv/bin/activate
    ```
 
-   The command is `proxmox-mcp`; it must be on the MCP client's `PATH`, or
-   referenced by absolute path.
-4. **Add it to your MCP client.** The command takes no arguments; point it at
-   the config file with `PROXMOX_MCP_CONFIG` (absolute path). The token secret
-   lives in the file named by `token_secret_file` in that config (mode `0600`,
-   owned by you), so the client configuration holds only paths:
+2. **Create the user, pool and roles** on a node, once per cluster
+   ([setup guide](docs/PROXMOX_SETUP.md), sections 2 to 4). Do not create the
+   token yet. Connect by `ssh` at least once by hand and check the host key.
 
-   ```toml
-   # /home/you/.config/proxmox-mcp/read.toml
-   base_url          = "https://pve1.example.lan:8006"
-   token_id          = "mcp@pve!read"
-   token_secret_file = "/home/you/.config/proxmox-mcp/token-read.secret"
-   ca_bundle         = "/home/you/.config/proxmox-mcp/pve-root-ca.pem"
-   tier              = "read"
+3. **Fetch the cluster CA** into a private directory:
+
+   ```sh
+   mkdir -p -m 0700 ~/.config/proxmox-mcp && chmod 700 ~/.config/proxmox-mcp
+   scp root@pve1.example.lan:/etc/pve/pve-root-ca.pem ~/.config/proxmox-mcp/
+   chmod 600 ~/.config/proxmox-mcp/pve-root-ca.pem
    ```
 
-   ```json
-   {
-     "mcpServers": {
-       "proxmox": {
-         "command": "proxmox-mcp",
-         "env": {
-           "PROXMOX_MCP_CONFIG": "/home/you/.config/proxmox-mcp/read.toml"
-         }
-       }
-     }
-   }
+4. **Create the token and the config in one step.** The secret goes from
+   `pveum` through `ssh` into a `0600` file:
+
+   ```sh
+   ssh -T root@pve1.example.lan 'pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
+     | proxmox-mcp init --name read --from pveum-json \
+         --base-url https://pve1.example.lan:8006 \
+         --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
    ```
 
-   Do not put the secret in the client's `env`. To run two tiers, add a second
-   entry with another name, config file and token. Read
-   [docs/DEPLOYMENT_HARDENING.md](docs/DEPLOYMENT_HARDENING.md) before using
-   `lifecycle` or `destructive`.
+   It asks for the tier (Enter for `read`) and the allowlists (Enter for none),
+   shows what it will write and waits for `yes`. If it stops after the token was
+   made, the secret is gone: the message says how to get a new one.
+
+5. **Set the permissions**: on the node, run the ACL lines of
+   [section 6](docs/PROXMOX_SETUP.md#6-set-the-acls) of the guide for the user
+   (with `MCPGuestRead` for a read-only setup) and for the `read` token. A new
+   privilege-separated token has none.
+
+6. **Check it.** Fix every `[WARN]` and `[FAIL]` line:
+
+   ```sh
+   proxmox-mcp doctor --online --config ~/.config/proxmox-mcp/read.toml
+   ```
+
+7. **Add it to your MCP client.** This prints the entry (it holds paths, never
+   the secret); add it to the client yourself:
+
+   ```sh
+   proxmox-mcp print-client-config --client claude-code \
+     --config "$HOME/.config/proxmox-mcp/read.toml" --command "$(command -v proxmox-mcp)"
+   ```
+
+   Other clients: `claude-desktop`, `kiro`, `opencode`, `json`.
+
+Already have a token secret? `proxmox-mcp init --name read` asks for it at a
+hidden prompt instead. To rotate, see
+[the guide, section 11](docs/PROXMOX_SETUP.md#rotate). All commands and options
+are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md#command-line). Read
+[docs/DEPLOYMENT_HARDENING.md](docs/DEPLOYMENT_HARDENING.md) before using
+`lifecycle` or `destructive`.
 
 ## Troubleshooting
 
-The server exits before connecting on any configuration error; the MCP client's
+Start with `proxmox-mcp doctor --online --config PATH`: it runs the server's own
+start-up checks and says what to fix. The server exits before connecting on any configuration error; the MCP client's
 server log shows the message (never the secret). Exit codes: 2 usage, 3 config,
 4 secret, 5 TLS, 6 Proxmox unreachable, 7 authentication failed, 8 token refused
 by the privilege check.

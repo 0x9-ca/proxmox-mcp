@@ -196,7 +196,10 @@ Notes:
 
 ## 5. Create the tokens
 
-Pick an expiry. 90 days is a reasonable default; the value is a Unix
+You can create a token and store its secret in one step, without the secret
+ever being on a screen: see [section 10](#10-store-the-token-secret) and use its
+pipeline instead of the command below. Otherwise, pick an expiry. 90 days is a
+reasonable default; the value is a Unix
 timestamp in seconds. `date -d` is GNU date, which Proxmox nodes have.
 
 ```sh
@@ -209,9 +212,14 @@ pveum user token add mcp@pve destructive --privsep 1 --expire "$EXPIRE" --commen
 
 Each command prints the full token ID (`mcp@pve!read`) and the secret
 (`value`, a UUID). **The secret is shown only once** and cannot be
-retrieved later. Put it straight into the secret file
-([section 10](#10-store-the-token-secret)). Don't paste it into a chat
+retrieved later. Give it straight to the hidden prompt of
+[section 10](#10-store-the-token-secret). Don't paste it into a chat
 window, an MCP client prompt, a ticket or a shell history.
+
+The printed secret also stays in the terminal's scrollback, and in any `tmux`,
+`script` or console log of that session. The pipeline of
+[section 10](#10-store-the-token-secret) avoids this; after running the command
+by hand, clear the scrollback.
 
 `--privsep 1` is the default, but write it anyway so the intent is explicit.
 If `--expire` is omitted the token expires with the user, which by default
@@ -381,9 +389,14 @@ server that file as its CA bundle.
 Copy it to the machine that runs the server:
 
 ```sh
-mkdir -p ~/.config/proxmox-mcp
+mkdir -p -m 0700 ~/.config/proxmox-mcp && chmod 700 ~/.config/proxmox-mcp
 scp root@pve1:/etc/pve/pve-root-ca.pem ~/.config/proxmox-mcp/pve-root-ca.pem
+chmod 600 ~/.config/proxmox-mcp/pve-root-ca.pem
 ```
+
+The modes matter: the commands that write there refuse a secret directory that
+is not `0700`, and `init` refuses (and `doctor` warns about) a CA file that others can
+write, which a umask of 002 would give you.
 
 The CA certificate is public, so it doesn't need to be secret, but make sure
 it is the right one. Compare the fingerprint with the one on the node,
@@ -442,60 +455,78 @@ the first request. Certificate fingerprint pinning is not in v1 (D-01.2).
 ## 10. Store the token secret
 
 The server reads the token secret from either a file or an environment
-variable. **Use the file.**
+variable. **Use the file**, and let `proxmox-mcp` write it: no hand-edited
+file, no `chmod`, no secret on a command line or in the clipboard. Run these
+steps as the user that runs the server (usually your desktop user, because the
+MCP client launches the server as a child process). The commands need Linux;
+they are not written or tested for macOS or Windows.
 
-### Recommended: secret file, mode 0600
+### Recommended: create and store in one step
 
-The file must be a regular file owned by the user that runs the server,
-with mode `0600` or `0400`. The server refuses to start otherwise (SR-02),
-including for group-readable files and symlinks to files owned by someone
-else. It strips one trailing newline.
-
-Run these steps as the user that runs the server (usually your desktop user,
-because the MCP client launches the server as a child process).
-
-#### With `token import`
-
-[`proxmox-mcp token import`](CONFIGURATION.md#token-import) writes the secret
-file (and, with `--base-url`, a `read`-tier config) with the right modes. To
-type or paste the secret at a hidden prompt:
-
-```sh
-proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
-    --base-url https://pve.example.com:8006
-```
-
-Or create the token and store it in one step, so that the secret is never on
-a screen. This replaces the `pveum user token add` line of
-[section 5](#5-create-the-tokens); still set its ACLs as in
-[section 6](#6-set-the-acls):
+Copy the CA first ([section 9](#9-tls-trust-the-cluster-ca)), and connect to the
+node once by hand so that you verify its SSH host key. Then:
 
 ```sh
 ssh -T root@pve.example.com 'pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
-  | proxmox-mcp token import --name read --from pveum-json \
-      --base-url https://pve.example.com:8006
+  | proxmox-mcp init --name read --from pveum-json \
+      --base-url https://pve.example.com:8006 \
+      --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
 ```
 
-Connect to the node once by hand first, so that you verify its SSH host key.
-The command then prints the `proxmox-mcp doctor` line to check the result. If
-the node's certificate comes from the cluster CA, add `ca_bundle` to the config
-([section 9](#9-tls-trust-the-cluster-ca)). Higher tiers need `tier` and the
-allowlists added by hand.
+This replaces the `pveum user token add` line of
+[section 5](#5-create-the-tokens); you still set the token's ACLs
+([section 6](#6-set-the-acls)). The token ID and expiry come from the JSON, so
+neither can be mistyped. [`init`](CONFIGURATION.md#init) asks for the tier and
+the allowlists at the terminal and writes `read.toml`, `token-read.secret` and
+`read.intent` (mode 0600) in `~/.config/proxmox-mcp`. It never overwrites a
+file.
 
-#### With `init`
+The token is created on the node whether or not the local command succeeds. If
+it refuses, the secret is lost, and you make a new one
+([rotate](#rotate)). So check first that `~/.config/proxmox-mcp` holds no
+`read.toml`, `token-read.secret` or `read.intent` already.
 
-[`proxmox-mcp init`](CONFIGURATION.md#init) stores the secret the same way and
-also asks for the tier, the allowlists and the CA file, so that there is nothing
-to edit:
+Then check the result, after setting the ACLs:
 
 ```sh
-proxmox-mcp init --name lifecycle
+proxmox-mcp doctor --online --config ~/.config/proxmox-mcp/read.toml
 ```
 
-It also takes the piped form above (`--from pveum-json`); you answer its
-questions on the terminal.
+[`doctor`](CONFIGURATION.md#doctor) runs the server's own start-up checks and
+only sends `GET` requests. Last, print the entry for your MCP client, which
+holds paths only ([`print-client-config`](CONFIGURATION.md#print-client-config)):
 
-#### From the lab script
+```sh
+proxmox-mcp print-client-config --client claude-code \
+  --config "$HOME/.config/proxmox-mcp/read.toml"
+```
+
+The client must find `proxmox-mcp` on its own `PATH`; otherwise add
+`--command /absolute/path/to/proxmox-mcp`.
+
+### From a secret you already have
+
+Run `init` without a pipe. It asks its questions, then for the secret twice, at
+a hidden prompt:
+
+```sh
+proxmox-mcp init --name read
+```
+
+To store only the secret, for a config you write yourself, use
+[`token import`](CONFIGURATION.md#token-import). With `--base-url` it also
+writes a `read`-tier config, without `ca_bundle` or allowlists:
+
+```sh
+proxmox-mcp token import --name read --token-id 'mcp@pve!read'
+```
+
+It prints the lines your config needs.
+
+A secret pasted into the prompt has been in your clipboard, and any clipboard
+manager may have kept it. The one-step pipeline avoids that.
+
+### From the lab script
 
 For the disposable lab of [`scripts/lab/pve-lab.sh`](../scripts/lab/README.md),
 `setup` prints one command per tier. It moves the secret, the tier, the
@@ -515,43 +546,28 @@ must be one the node's certificate covers ([section 9](#9-tls-trust-the-cluster-
 To rotate, run the same pipeline with `--replace` and without `--base-url`.
 The format and its rules are in [CONFIGURATION.md](CONFIGURATION.md#the-bundle).
 
-#### By hand
-
-Paste the secret, press Enter, then Ctrl-D:
+### By hand, where the commands do not run
 
 ```sh
 mkdir -p -m 0700 ~/.config/proxmox-mcp
-( umask 077 && cat > ~/.config/proxmox-mcp/token-read.secret )
-stat -c '%a %U %F' ~/.config/proxmox-mcp/token-read.secret   # expect: 600 <you> regular file
+( umask 077 && IFS= read -rsp 'Token secret: ' s && printf '%s' "$s" > ~/.config/proxmox-mcp/token-read.secret )   # bash; paste, Enter
 ```
 
-Typing the secret into `cat` keeps it out of shell history and the process
-list, which `echo SECRET > file` would not.
+`read -s` does not echo the secret, so it does not stay in the scrollback or in a
+`tmux` or `script` log, and it stays out of shell history and the process list,
+which `echo SECRET > file` would not. The line needs bash. Then name the file in
+your config:
 
 ```toml
+base_url          = "https://pve.example.com:8006"
 tier              = "read"
 token_id          = "mcp@pve!read"
 token_secret_file = "/home/you/.config/proxmox-mcp/token-read.secret"
 ```
 
-The MCP client configuration then only contains a path, no secret. The
-server finds its config file through `PROXMOX_MCP_CONFIG`:
-
-```json
-{
-  "mcpServers": {
-    "proxmox": {
-      "command": "proxmox-mcp",
-      "env": {
-        "PROXMOX_MCP_CONFIG": "/home/you/.config/proxmox-mcp/config.toml"
-      }
-    }
-  }
-}
-```
-
-The config file must be owned by you (or root), must not be group- or
-world-writable, and must not be a symlink. All keys are in
+The server requires a regular file owned by the user that runs it, mode `0600`
+or `0400` (SR-02). The config file must be owned by you (or root), must not be
+group- or world-writable, and must not be a symlink. All keys are in
 [CONFIGURATION.md](CONFIGURATION.md).
 
 ### Weaker: environment variable
@@ -586,12 +602,11 @@ pveum user token add mcp@pve read --privsep 1 --expire "$(date -d '+90 days' +%s
 **Removing a token drops its ACLs**, so set the token's ACLs again (the
 `--tokens` lines of [section 6](#6-set-the-acls) for this token, including
 `MCPPoolAudit` if you use `allowed_pools`), then check them
-([section 7](#7-verify-effective-permissions)). This rests on the
-`pve-access-control` source, which ignores ACL entries of a token that does not
-exist; the Proxmox manual does not say it and it has not been tried on a node.
-Setting the ACLs again is harmless if they are still there. The old secret stops
-working at the `remove`, so the server fails until you have stored the new one,
-set the ACLs and restarted it.
+([section 7](#7-verify-effective-permissions), or `proxmox-mcp doctor --online`).
+This was confirmed on PVE 8.4 and 9.3 ([TEST_REPORT.md](TEST_REPORT.md)): a
+token added again under the same ID has no privileges until its ACLs are set
+again. The old secret stops working at the `remove`, so the server fails until
+you have stored the new one, set the ACLs and restarted it.
 
 The new secret is shown once, as on creation. Store it with the same
 `proxmox-mcp token import` command as before, adding `--replace` and leaving

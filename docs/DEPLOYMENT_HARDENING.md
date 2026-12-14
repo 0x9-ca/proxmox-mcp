@@ -7,9 +7,9 @@ or manipulated model small. Key names are those of
 
 ## Tested Proxmox version
 
-Live testing (see [TEST_REPORT.md](TEST_REPORT.md)) covered **Proxmox VE 9.2**
-(`pve-manager/9.2.4`), one node, not clustered, ZFS storage, TLS verified against
-the cluster CA. **PVE 8 is untested.** Not covered either: clusters, HA-managed
+Live testing (see [TEST_REPORT.md](TEST_REPORT.md)) covered **Proxmox VE 8.4,
+9.2 and 9.3**, each a single node, not clustered, ZFS guest storage, TLS verified
+against the cluster CA. Not covered: clusters, HA-managed
 guests, unusual ACL paths, `PVEAuditor` with `VM.GuestAgent.Audit`, and a
 real MCP client showing the confirmation to a person. Try on non-critical guests
 first.
@@ -114,6 +114,57 @@ not `PROXMOX_MCP_TOKEN_SECRET` (client configs are plain text and
 history, chat windows and backups. Code running as the same user can read the
 token: the server does not defend against that.
 
+### Where a token secret can leak
+
+| Path | What protects you | What is left to you |
+|---|---|---|
+| Shell history, process list | No `proxmox-mcp` command takes a secret as an argument, and parse errors do not repeat what you typed. | Never `echo SECRET > file` or put a secret in an option of any tool. |
+| Environment (`/proc/<pid>/environ`) | The operator commands never take a secret to store from a variable. | Do not use `PROXMOX_MCP_TOKEN_SECRET`; `doctor` warns (D-06) if your shell has it. |
+| Terminal, scrollback, `tmux` or `script` logs | The hidden prompt does not echo; `pve-lab.sh export` refuses a terminal. | `pveum user token add` on a terminal prints the secret: use the [one-step pipeline](PROXMOX_SETUP.md#10-store-the-token-secret). |
+| Clipboard managers | The pipelines do not use the clipboard. | A secret you copy and paste into the prompt may be kept. |
+| MCP client config files | `print-client-config` writes paths only. | Do not add the secret to the client's `env`. |
+| Backups, sync folders, git | Files are 0600 in a 0700 directory; `doctor` warns (D-04) about a git working tree or a known sync folder. | It cannot see every backup agent. Exclude the secret directory from backups and dotfile repositories. |
+| Editors | `token import --replace` rotates without opening the file. | Do not open a secret file in an editor: swap and backup files copy it. |
+| SSH transfer | The bundle is checked and written all or nothing. | Verify the node's host key once by hand; never set `StrictHostKeyChecking=no`. |
+| Core dumps, swap, memory | The server and the commands set `RLIMIT_CORE` to 0. | A piped crash handler can ignore that limit, and Python cannot zero every copy in memory. Encrypt swap if it matters. |
+| Another program running as you | Nothing: it can read any 0600 file of yours. | Short expiry, the lowest tier, narrow allowlists; a separate user (or sandbox) for a coding agent with a shell. |
+
+`init` asks for a typed phrase before it writes a tier above `read` or a wide
+VMID list, and reads it from the controlling terminal only. That stops a program
+without a terminal from using `init` to widen access. It is not a sandbox: a
+program running as you can make its own terminal or edit the config file.
+
+`token import --from bundle` has no such confirmation: with `--base-url` it
+writes a new config with the bundle's tier and allowlists, which can be above
+`read`, without a phrase or a terminal. It never rewrites an existing config,
+and whoever produces the bundle chooses what goes in, within the token's own
+privileges. Do not auto-approve `proxmox-mcp token import` or `proxmox-mcp init`
+in a coding agent's permission rules.
+
+### systemd credentials
+
+This applies only when a systemd unit starts the server or a wrapper of it; MCP
+clients normally start the server themselves. No setting is needed:
+`LoadCredential=` provides a read-only copy of the file, and `token_secret_file`
+names it:
+
+```ini
+# in the unit
+LoadCredential=token:/home/you/.config/proxmox-mcp/token-read.secret
+```
+
+```toml
+# in the config; the path depends on the unit name and user
+token_secret_file = "/run/user/1000/credentials/proxmox.service/token"
+```
+
+The TOML file does not expand variables such as `$CREDENTIALS_DIRECTORY`. This
+was checked with `doctor` in a transient **user** unit (systemd 255), where the
+credential is a `0400` file owned by the user. A **system** unit with `User=` was
+not tested: the server needs that user to own the file and the mode to be `0400`
+or `0600`, so run `doctor` inside the unit before you rely on it. There is no
+keychain support.
+
 ## 8. Client approval settings and the elicitation residual
 
 Destructive tools ask the human through MCP elicitation, and are refused when
@@ -157,3 +208,4 @@ security control. F-1, F-3 and F-4 are fixed.
 6. Dedicated unprivileged user.
 7. No auto-approve for this server; elicitation-capable client; `confirm_destructive` left at `require`.
 8. Not run against production-critical guests until you have tested your own setup.
+9. `proxmox-mcp doctor --online` passes, with no warning you have not decided to accept.

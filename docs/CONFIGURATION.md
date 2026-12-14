@@ -41,7 +41,13 @@ their logs. No option takes the token secret; see
 
 The operator commands `doctor`, `token import`, `init` and
 [`print-client-config`](#print-client-config) are described below. Every command except `doctor` removes
-`PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it.
+`PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it. They are
+written and tested for Linux only.
+
+A new setup goes: `init` (or `token import`), then `doctor --online`, then
+`print-client-config`. The
+[setup guide, section 10](PROXMOX_SETUP.md#10-store-the-token-secret) has the
+full pipeline from `pveum` to a checked config.
 
 ### `print-client-config`
 
@@ -168,9 +174,12 @@ an earlier step fails.
 | D-20 | Scope preview: how many guests the token sees, how many the allowlists leave, at most 20 of their VMIDs and pool names. |
 | D-21 | After a 401, what it can mean, and whether the secret's fingerprint is the one the intent file records. |
 
-Proxmox answers 401 in the same way for an expired token, a disabled or expired
-user and a wrong secret or token ID, so `doctor` cannot say which one it is
-(this is read from the Proxmox source; it has not been checked on a live node).
+Proxmox answers 401 in the same way for an expired token, a removed token, a
+disabled user, and a wrong or regenerated secret (checked on PVE 8.4 and 9.3,
+except regeneration, which only 9 has; [TEST_REPORT.md](TEST_REPORT.md)), so `doctor` cannot say which one it is. A
+fingerprint that matches the intent file only shows that the file is the one
+that was imported, not that Proxmox still accepts it: after a token was
+regenerated, or removed and added again, the old file still matches.
 
 No guest name, description or other free text from Proxmox is printed. The
 D-18 lines repeat ACL paths and privilege names as the server writes them to
@@ -553,10 +562,10 @@ the secret. At startup the server checks (SR-02):
 
 Error messages name the path, never the content.
 
-```sh
-mkdir -p -m 0700 ~/.config/proxmox-mcp
-( umask 077 && cat > ~/.config/proxmox-mcp/token-read.secret )   # paste, Enter, Ctrl-D
-```
+[`init`](#init) and [`token import`](#token-import) write such a file without
+the secret reaching a command line or your screen
+([setup guide, section 10](PROXMOX_SETUP.md#10-store-the-token-secret), which
+also gives the manual way).
 
 ### Environment variable (weaker)
 

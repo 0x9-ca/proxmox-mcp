@@ -75,9 +75,9 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
 
 ## Residual risks
 
-- **Tested on Proxmox VE 9.2 only.** PVE 8, clusters and HA-managed guests are
-  untested ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). Try it on non-critical
-  guests first.
+- **Tested on single nodes only** (Proxmox VE 8.4, 9.2 and 9.3). Clusters and
+  HA-managed guests are untested ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). Try
+  it on non-critical guests first.
 - **Elicitation does not protect against the client.** It guards against the
   model, not the MCP client or its host: a client may approve automatically or
   let a model answer, and the server cannot tell. A client that abandons a call
