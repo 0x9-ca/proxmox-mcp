@@ -8,14 +8,39 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Final
 
 from proxmox_mcp.server import server_path_entered
 
 __all__ = ["OutputError", "abandon_stdout", "emit"]
 
+_FULL: Final = "it cannot take the output (a full disk or a closed pipe)"
+_CLOSED: Final = "it is closed"
+_ENCODING: Final = (
+    "it cannot show a character of the output in its encoding; "
+    "set PYTHONIOENCODING=utf-8 or use another terminal"
+)
+
 
 class OutputError(Exception):
-    """Standard output could not be written: a full disk, a closed pipe (T-231)."""
+    """Standard output could not be written (T-231).
+
+    *why* completes "standard output: ..."; *dirty* says that buffered text is
+    left in a stream that cannot take it (`settle` deals with that).
+    """
+
+    def __init__(self, why: str, *, dirty: bool = False) -> None:
+        super().__init__(why)
+        self.why = why
+        self.dirty = dirty
+
+    def message(self) -> str:
+        return f"cannot write to standard output: {self.why}"
+
+    def settle(self) -> None:
+        """Make the interpreter's own flush at exit harmless, where it would fail."""
+        if self.dirty:
+            abandon_stdout()
 
 
 def emit(text: str) -> None:
@@ -27,11 +52,16 @@ def emit(text: str) -> None:
     if server_path_entered():
         msg = "stdout is reserved for MCP frames in a server process"
         raise RuntimeError(msg)
+    stream = sys.stdout
+    if stream is None:  # the descriptor was closed before the process started
+        raise OutputError(_CLOSED)
     try:
-        sys.stdout.write(f"{text}\n")
-        sys.stdout.flush()
+        stream.write(f"{text}\n")
+        stream.flush()
+    except UnicodeEncodeError:
+        raise OutputError(_ENCODING) from None
     except (OSError, ValueError):  # ValueError: a closed stream
-        raise OutputError from None
+        raise OutputError(_FULL, dirty=True) from None
 
 
 def abandon_stdout() -> None:

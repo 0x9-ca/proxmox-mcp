@@ -50,7 +50,7 @@ from pydantic import SecretStr
 from proxmox_mcp import logsetup
 from proxmox_mcp.auth import ApiToken, TokenId, secret_fingerprint
 from proxmox_mcp.cli.bundle import Bundle, parse_bundle
-from proxmox_mcp.cli.emit import OutputError, abandon_stdout, emit
+from proxmox_mcp.cli.emit import OutputError, emit
 from proxmox_mcp.cli.files import (
     SecretDir,
     ca_exposure,
@@ -148,11 +148,11 @@ _CA_FILE_LIMIT: Final = 64 * 1024
 """The most bytes read from a ``--ca-bundle`` file."""
 
 
-def files_written_note(written: list[Path]) -> str:
+def files_written_note(written: list[Path], error: OutputError) -> str:
     """What to tell when the report could not be printed: the files are all there (T-231)."""
-    names = ", ".join(str(path) for path in written)
+    names = ", ".join(ascii(str(path)) for path in written)
     return (
-        "cannot write the report to standard output (full disk or closed pipe). "
+        f"{error.message()}. "
         f"The files were written, all of them: {names}. Check them with 'proxmox-mcp doctor'"
     )
 
@@ -729,8 +729,8 @@ def run(args: argparse.Namespace, say: Say) -> int:
             say(_CONSUMED_BUNDLE if args.source == "bundle" else _lost(consumed))
     try:
         _report(args, directory, received, fingerprint, written)
-    except OutputError:
-        abandon_stdout()
-        say(files_written_note(written))
+    except OutputError as exc:
+        exc.settle()
+        say(files_written_note(written, exc))
         return ExitCode.OUTPUT
     return ExitCode.OK

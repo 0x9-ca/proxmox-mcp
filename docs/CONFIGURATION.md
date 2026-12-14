@@ -130,7 +130,7 @@ the fingerprint. The secret is never printed.
 | 8 | The token is refused: `root@pam`; online, also the privilege check, or a permissions answer that cannot be used. |
 | 9 | Warnings only, with `--strict`. |
 | 70 | Internal error (no details, a correlation id only). |
-| 74 | Standard output could not be written (a full disk, a closed pipe). The report is incomplete and the real status is not known; run it again to a file or a terminal. |
+| 74 | Standard output could not be written (a full disk, a closed pipe or descriptor, a character its encoding cannot show). The report is incomplete and the real status is not known; run it again to a file or a terminal. |
 | 130 | Interrupted. |
 
 Each line of the report is `[OK]`, `[INFO]`, `[WARN]` or `[FAIL]`, a check
@@ -306,7 +306,7 @@ issued the secret, make a new one and import it
 | 4 | The secret, the `pveum` JSON or the bundle was rejected. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
-| 74 | Standard output could not be written (a full disk, a closed pipe). The files are all written; stderr names them. Check them with `doctor`. |
+| 74 | Standard output could not be written (a full disk, a closed pipe or descriptor, a character its encoding cannot show). The files are all written; stderr names them. Check them with `doctor`. |
 | 130 | Interrupted. |
 
 On success it prints the files, the fingerprint and the `doctor` command to run.
@@ -422,7 +422,7 @@ import` warn.
 | 4 | The secret or the `pveum` JSON was rejected, or the secret also appears in a name or value. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
-| 74 | Standard output could not be written (a full disk, a closed pipe). The files are all written; stderr names them. Check them with `doctor`. |
+| 74 | Standard output could not be written (a full disk, a closed pipe or descriptor, a character its encoding cannot show). The files are all written; stderr names them. Check them with `doctor`. |
 | 130 | Interrupted. |
 
 ## Sources and precedence

@@ -35,7 +35,7 @@ from typing import Final
 from proxmox_mcp.auth import TokenId
 from proxmox_mcp.cli.ask import Terminal, controlling_terminal
 from proxmox_mcp.cli.bundle import WIDE_VMIDS, vmid_width
-from proxmox_mcp.cli.emit import OutputError, abandon_stdout, emit
+from proxmox_mcp.cli.emit import OutputError, emit
 from proxmox_mcp.cli.files import default_secret_dir, secret_file_name, validate_name
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
 from proxmox_mcp.cli.refusal import RefusedError
@@ -445,8 +445,8 @@ def run(args: argparse.Namespace, say: Say) -> int:
         if args.source == "pveum-json":
             emit(f"expires: {received.expires or 'never'}")
         emit(f"check it with: proxmox-mcp doctor --config {shlex.quote(str(directory / config))}")
-    except OutputError:
-        abandon_stdout()
-        say(files_written_note(written))
+    except OutputError as exc:
+        exc.settle()
+        say(files_written_note(written, exc))
         return ExitCode.OUTPUT
     return ExitCode.OK

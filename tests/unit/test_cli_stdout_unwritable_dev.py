@@ -17,7 +17,6 @@ from pathlib import Path
 import pytest
 from tests.fakes.canary import LeakChecker
 
-from proxmox_mcp import cli
 from proxmox_mcp.__main__ import main
 from proxmox_mcp.cli import emit as emit_module
 from proxmox_mcp.server import ExitCode
@@ -29,14 +28,24 @@ TOKEN_ID = "mcp@pve!read"  # noqa: S105 - token ID, not a secret
 needs_dev_full = pytest.mark.skipif(not Path("/dev/full").exists(), reason="no /dev/full")
 
 
-def run_full(*argv: str, home: Path, data: str = "") -> subprocess.CompletedProcess[str]:
+def run_full(
+    *argv: str, home: Path, data: str = "", target: str = "/dev/full", **env_changes: str
+) -> subprocess.CompletedProcess[str]:
+    """Run a command with standard output at *target*; ``"closed"`` closes descriptor 1."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PROXMOX_MCP_")}
     env["HOME"] = str(home)
-    with Path("/dev/full").open("w") as full:
+    env.update(env_changes)
+    command = [sys.executable, "-s", "-P", "-m", "proxmox_mcp", *argv]
+    if target == "closed":
+        command = ["sh", "-c", 'exec "$@" >&-', "sh", *command]
+        out: object = subprocess.DEVNULL
+    else:
+        out = Path(target).open("w")  # noqa: SIM115 - closed below
+    try:
         return subprocess.run(  # noqa: S603 - fixed argv of this project
-            [sys.executable, "-I", "-m", "proxmox_mcp", *argv],
+            command,
             input=data,
-            stdout=full,
+            stdout=out,  # type: ignore[arg-type]
             stderr=subprocess.PIPE,
             text=True,
             env=env,
@@ -44,13 +53,14 @@ def run_full(*argv: str, home: Path, data: str = "") -> subprocess.CompletedProc
             timeout=60,
             check=False,
         )
+    finally:
+        if hasattr(out, "close"):
+            out.close()  # type: ignore[attr-defined]
 
 
 def assert_clean(done: subprocess.CompletedProcess[str]) -> None:
     assert done.returncode == ExitCode.OUTPUT, done.stderr
-    assert "cannot write to standard output" in done.stderr or "cannot write the report" in (
-        done.stderr
-    )
+    assert "cannot write to standard output" in done.stderr
     assert "internal error" not in done.stderr
     assert "Exception ignored" not in done.stderr
     assert "Traceback" not in done.stderr
@@ -120,7 +130,7 @@ def test_in_process_status_and_message(
 
     abandoned: list[bool] = []
     monkeypatch.setattr(sys, "stdout", Broken())
-    monkeypatch.setattr(cli, "abandon_stdout", lambda: abandoned.append(True))
+    monkeypatch.setattr(emit_module, "abandon_stdout", lambda: abandoned.append(True))
     assert main(["doctor", "--config", str(tmp_path / "none.toml")]) == ExitCode.OUTPUT
     assert abandoned == [True]  # the interpreter's own flush is made harmless
     leak_check.check()
@@ -167,3 +177,70 @@ def test_emit_refuses_in_a_server_process(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(emit_module, "server_path_entered", lambda: True)
     with pytest.raises(RuntimeError, match="reserved for MCP frames"):
         emit_module.emit("x")
+
+
+def _import_args(keys: Path) -> list[str]:
+    return [
+        *("token", "import", "--name", "lab", "--from", "stdin", "--token-id", TOKEN_ID),
+        *("--base-url", URL, "--dir", str(keys)),
+    ]
+
+
+def test_a_closed_standard_output_is_an_output_error(tmp_path: Path) -> None:
+    """S3: no descriptor 1 at all (``>&-``): status 74, the files named, not "internal error"."""
+    keys = tmp_path / "keys"
+    done = run_full(*_import_args(keys), home=tmp_path, data=SECRET, target="closed")
+    assert_clean(done)
+    assert "it is closed" in done.stderr
+    assert sorted(p.name for p in keys.iterdir()) == ["lab.intent", "lab.toml", "token-lab.secret"]
+    assert str(keys / "lab.toml") in done.stderr
+    assert SECRET not in done.stderr
+
+
+def test_a_closed_standard_output_does_not_hide_doctor_either(tmp_path: Path) -> None:
+    done = run_full(
+        "doctor", "--config", str(tmp_path / "none.toml"), home=tmp_path, target="closed"
+    )
+    assert_clean(done)
+
+
+def test_a_character_that_stdout_cannot_encode_is_not_a_full_disk(tmp_path: Path) -> None:
+    keys = tmp_path / "k\u00e9ys"
+    done = run_full(
+        *_import_args(keys),
+        home=tmp_path,
+        data=SECRET,
+        target=os.devnull,
+        PYTHONIOENCODING="ascii",
+    )
+    assert_clean(done)
+    assert "full disk" not in done.stderr
+    assert "cannot show a character" in done.stderr
+    assert (keys / "lab.toml").exists()
+    assert "\\xe9" in done.stderr  # the path is named, escaped
+
+
+def test_an_encoding_failure_and_a_closed_stream_do_not_touch_descriptor_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    touched: list[bool] = []
+    monkeypatch.setattr(emit_module, "abandon_stdout", lambda: touched.append(True))
+
+    class Ascii(_Full):
+        def write(self, text: str) -> int:
+            return len(text.encode("ascii"))
+
+    monkeypatch.setattr(sys, "stdout", Ascii())
+    with pytest.raises(emit_module.OutputError) as encoding:
+        emit_module.emit("caf\u00e9")
+    monkeypatch.setattr(sys, "stdout", None)
+    with pytest.raises(emit_module.OutputError) as closed:
+        emit_module.emit("x")
+    for error in (encoding.value, closed.value):
+        error.settle()
+    assert touched == []
+    monkeypatch.setattr(sys, "stdout", _Full())
+    with pytest.raises(emit_module.OutputError) as full:
+        emit_module.emit("x")
+    full.value.settle()
+    assert touched == [True]
