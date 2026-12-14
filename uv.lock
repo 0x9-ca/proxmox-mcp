@@ -1237,7 +1237,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "ruff" },
-    { name = "shellcheck-py" },
+    { name = "shellcheck-py", marker = "platform_machine == 'x86_64' or sys_platform != 'linux'" },
 ]
 
 [package.metadata]
@@ -1258,7 +1258,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = ">=0.17.6" },
-    { name = "shellcheck-py", specifier = ">=0.11.0.1" },
+    { name = "shellcheck-py", marker = "platform_machine == 'x86_64' or sys_platform != 'linux'", specifier = ">=0.11.0.1" },
 ]
 
 [[package]]
