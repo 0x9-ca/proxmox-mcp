@@ -3,9 +3,10 @@
 Stores one API token secret that Proxmox VE has already issued: the secret file
 ``token-<name>.secret``, the advisory intent file ``<name>.intent`` and, with
 ``--base-url``, a new server configuration ``<name>.toml`` (tier ``read``, no
-allowlists). A bundle (`proxmox_mcp.cli.bundle`) also says the tier and the
-allowlists, which go into the configuration, and may carry the cluster CA,
-stored as ``<name>.ca.pem`` and never replaced (T-199). All are 0600 files in a
+allowlists; with ``--ca-bundle`` it names that CA file, T-228). A bundle
+(`proxmox_mcp.cli.bundle`) also says the tier and the allowlists, which go into
+the configuration, and may carry the cluster CA, stored as ``<name>.ca.pem`` and
+never replaced (T-199). All are 0600 files in a
 0700 directory, written by `proxmox_mcp.cli.files`. Nothing is sent to Proxmox.
 ``--replace`` covers the secret and the intent file: a configuration that
 exists is never rewritten, and asking for that is refused before the secret is
@@ -37,6 +38,7 @@ import json
 import os
 import re
 import shlex
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +52,7 @@ from proxmox_mcp.cli.bundle import Bundle, parse_bundle
 from proxmox_mcp.cli.emit import emit
 from proxmox_mcp.cli.files import (
     SecretDir,
+    ca_exposure,
     default_secret_dir,
     make_default_parent,
     open_secret_dir,
@@ -61,8 +64,9 @@ from proxmox_mcp.cli.intent import IntentError, read_intent
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
 from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.tomlemit import render_config, render_toml
-from proxmox_mcp.errors import ProxmoxMCPError, TokenRefused
+from proxmox_mcp.errors import ProxmoxMCPError, TLSError, TokenRefused
 from proxmox_mcp.server import ExitCode
+from proxmox_mcp.tls import ca_certificates
 
 __all__ = [
     "CONSUMED",
@@ -74,6 +78,7 @@ __all__ = [
     "add_arguments",
     "fingerprint_of",
     "receive",
+    "require_ca_bundle",
     "require_openly_storable",
     "require_usable_directory",
     "run",
@@ -151,6 +156,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--base-url", help="https://host:8006; also write a new <name>.toml (tier read)"
     )
     parser.add_argument(
+        "--ca-bundle",
+        help="absolute path of the cluster CA certificate (PEM) for a private CA; "
+        "written to the new <name>.toml as ca_bundle (needs --base-url)",
+    )
+    parser.add_argument(
         "--replace",
         action="store_true",
         help="overwrite the secret and intent files (a config is never rewritten)",
@@ -206,11 +216,42 @@ def _lines(directory: Path, name: str, token_id: str, bundle: Bundle | None) -> 
     return values
 
 
+def require_ca_bundle(text: str) -> None:
+    """Refuse a ``--ca-bundle`` value that is not a usable trust anchor (T-228).
+
+    The path must be absolute and name a regular file of CA certificates, one of
+    them valid now, that no other local user could change. No message holds the
+    path or the file's content.
+    """
+    if not text.isprintable() or not os.path.isabs(text):  # noqa: PTH117 - a plain string
+        raise RefusedError("the CA bundle path must be absolute")
+    path = Path(text)
+    try:
+        certificates = ca_certificates(path)
+    except TLSError as exc:
+        raise RefusedError(exc.safe_message()) from None
+    now = time.time()
+    if not any(starts <= now < ends for _, starts, ends in certificates):
+        raise RefusedError("no CA certificate in that file is valid now")
+    if (exposed := ca_exposure(path)) is not None:
+        raise RefusedError(
+            f"another user could change that CA file: {exposed}; "
+            "keep a copy that only you can write (chmod go-w), in a directory of yours"
+        )
+
+
 def _config(
-    directory: Path, name: str, base_url: str, token_id: str, bundle: Bundle | None = None
+    directory: Path,
+    name: str,
+    base_url: str,
+    token_id: str,
+    bundle: Bundle | None = None,
+    ca_bundle: str | None = None,
 ) -> str:
     values = {"base_url": base_url, "tier": "read", **_lines(directory, name, token_id, bundle)}
-    # ca_bundle must exist for the server's rules and is written just before this file.
+    if ca_bundle is not None:  # a file that exists now, so the server's rules check it too
+        return render_config(values | {"ca_bundle": ca_bundle})
+    # A bundle's ca_bundle must exist for the server's rules and is written just before this file.
     checked = render_config({k: v for k, v in values.items() if k != "ca_bundle"})
     return render_toml(values) if "ca_bundle" in values else checked
 
@@ -227,10 +268,25 @@ def _directory(args: argparse.Namespace) -> Path:
         raise RefusedError("--token-id is required with this source")
     else:
         TokenId(args.token_id)
+    if args.ca_bundle is not None:
+        if args.base_url is None:
+            raise RefusedError("--ca-bundle goes into the new config: it needs --base-url")
+        if args.source == "bundle":
+            raise RefusedError(
+                "--ca-bundle is not used with bundle: the bundle carries its own CA "
+                "certificate (or none)"
+            )
+        require_ca_bundle(args.ca_bundle)
     directory: Path = default_secret_dir() if args.dir is None else args.dir
     require_usable_directory(directory)
     if args.base_url is not None:  # with a stand-in token ID where the input will name it
-        _config(directory, args.name, args.base_url, args.token_id or "check@pve!check")
+        _config(
+            directory,
+            args.name,
+            args.base_url,
+            args.token_id or "check@pve!check",
+            ca_bundle=args.ca_bundle,
+        )
     return directory
 
 
@@ -360,7 +416,13 @@ def _plan(
     """The fingerprint and everything to be written, the secret first; nothing is written."""
     fingerprint = fingerprint_of(received)
     bundle = received.bundle
-    shown = [args.name, str(directory), args.base_url or "", str(received.token_id)]
+    shown = [
+        args.name,
+        str(directory),
+        args.base_url or "",
+        args.ca_bundle or "",
+        str(received.token_id),
+    ]
     if bundle is not None:
         shown += [bundle.ca or "", *(item for items in bundle.lists.values() for item in items)]
     require_openly_storable(shown)
@@ -384,7 +446,9 @@ def _plan(
     if bundle is not None and bundle.ca is not None:  # before the config that names it
         files.append((_ca_file_name(args.name), bundle.ca.encode("ascii"), False))
     if args.base_url is not None:
-        text = _config(directory, args.name, args.base_url, str(received.token_id), bundle)
+        text = _config(
+            directory, args.name, args.base_url, str(received.token_id), bundle, args.ca_bundle
+        )
         config = _config_path(directory, args.name).name
         files.append((config, text.encode("utf-8"), False))  # never replaced
     return fingerprint, files
@@ -463,6 +527,8 @@ def _report(
             emit("no CA certificate in the bundle: the system CA store is trusted")
         elif anchor not in written:
             emit(f"kept {anchor}: it already holds this CA certificate")
+    if args.ca_bundle is not None:
+        emit(f"ca_bundle: {args.ca_bundle}")
     emit(f"fingerprint: {fingerprint}")
     if args.source == "pveum-json":
         emit(f"expires: {received.expires or 'never'}")

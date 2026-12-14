@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `proxmox-mcp token import --ca-bundle FILE` (with `--base-url`) writes
+  `ca_bundle` into the new config for a private CA, so no hand edit is needed.
+  The file must be an absolute path to a regular file of CA certificates, one of
+  them valid now, that other users cannot change; it is checked before the
+  secret is read. TLS verification stays on and no option turns it off.
+
 ## 1.0.0 (2026-12-14)
 
 First release. Licence: Apache-2.0.

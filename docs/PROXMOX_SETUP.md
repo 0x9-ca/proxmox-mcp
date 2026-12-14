@@ -515,13 +515,20 @@ proxmox-mcp init --name read
 
 To store only the secret, for a config you write yourself, use
 [`token import`](CONFIGURATION.md#token-import). With `--base-url` it also
-writes a `read`-tier config, without `ca_bundle` or allowlists:
+writes a `read`-tier config without allowlists. For a node with its own CA,
+copy the CA first ([section 9](#9-tls-trust-the-cluster-ca)) and add
+`--ca-bundle`, which writes `ca_bundle` into that config, so no hand edit is
+needed:
 
 ```sh
-proxmox-mcp token import --name read --token-id 'mcp@pve!read'
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+  --base-url https://pve.example.com:8006 \
+  --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
 ```
 
-It prints the lines your config needs.
+The CA file is checked before the secret is read (absolute path, a CA
+certificate valid now, not writable by others). TLS verification stays on.
+Without `--base-url` it prints the lines your config needs.
 
 A secret pasted into the prompt has been in your clipboard, and any clipboard
 manager may have kept it. The one-step pipeline avoids that.

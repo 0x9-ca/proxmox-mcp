@@ -227,7 +227,7 @@ value.
 
 ```
 proxmox-mcp token import --name NAME [--from prompt|stdin|pveum-json|bundle]
-    [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL]
+    [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL [--ca-bundle FILE]]
     [--replace] [--allow-nonstandard-secret]
 ```
 
@@ -244,7 +244,8 @@ Proxmox. No option takes the secret itself.
 | `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json` and `bundle`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
 | `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
-| `--replace` | Overwrite the secret and intent files. A config is never rewritten. |
+| `--ca-bundle FILE` | For a private CA (a Proxmox node's own certificate, for example): write `ca_bundle = FILE` into the new `<name>.toml`. Needs `--base-url`, is refused with `--from bundle` (the bundle carries its own CA), and is absent from the config when you leave it out (the system CA store). The file is checked before the secret is read: an absolute path to a regular file of CA certificates, one valid now, that [others cannot change](#a-ca-file-others-can-change); otherwise status 2. The file is referenced where it is, not copied. TLS verification stays on: no option turns it off. |
+| `--replace` | Overwrite the secret and intent files. A config is never rewritten, so a `ca_bundle` in it stays. |
 | `--allow-nonstandard-secret` | Accept a secret that is not 36 characters of `0-9`, `a-f` and `-`. |
 
 Files written, each with mode 0600:
@@ -254,7 +255,7 @@ Files written, each with mode 0600:
 | `token-<name>.secret` | The secret, without a newline. |
 | `<name>.intent` | The token ID, the secret's fingerprint, from `pveum-json` or a bundle the expiry, and from a bundle the tier and allowlists ([intent file](#the-intent-file)). |
 | `<name>.ca.pem` | Only from a bundle that carries a CA certificate. |
-| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`. No allowlist and no `ca_bundle`: add them by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
+| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`, and `ca_bundle` with `--ca-bundle`. No allowlist: add one by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
 
 Without a bundle, for a `lifecycle` or `destructive` token, set `tier` and the
 allowlists in the config yourself; the server refuses a token that holds more

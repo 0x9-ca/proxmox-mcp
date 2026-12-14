@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +36,7 @@ from proxmox_mcp.auth import TokenId
 from proxmox_mcp.cli.ask import Terminal, controlling_terminal
 from proxmox_mcp.cli.bundle import WIDE_VMIDS, vmid_width
 from proxmox_mcp.cli.emit import emit
-from proxmox_mcp.cli.files import ca_exposure, default_secret_dir, secret_file_name, validate_name
+from proxmox_mcp.cli.files import default_secret_dir, secret_file_name, validate_name
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
 from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.token_import import (
@@ -47,15 +46,15 @@ from proxmox_mcp.cli.token_import import (
     Received,
     fingerprint_of,
     receive,
+    require_ca_bundle,
     require_openly_storable,
     require_usable_directory,
     write_files,
 )
 from proxmox_mcp.cli.tomlemit import render_config
 from proxmox_mcp.config import Settings, Tier, VmidRange
-from proxmox_mcp.errors import ProxmoxMCPError, TLSError, TokenRefused
+from proxmox_mcp.errors import ProxmoxMCPError, TokenRefused
 from proxmox_mcp.server import ExitCode
-from proxmox_mcp.tls import ca_certificates
 
 __all__ = ["DESCRIPTION", "add_arguments", "run"]
 
@@ -159,20 +158,7 @@ def _allowlist(key: str) -> Callable[[str], list[str] | None]:
 def _ca_bundle(text: str) -> str | None:
     if not text:
         return None
-    if not text.isprintable() or not os.path.isabs(text):  # noqa: PTH117 - a plain string
-        raise RefusedError("the CA bundle path must be absolute")
-    try:
-        certificates = ca_certificates(Path(text))
-    except TLSError as exc:
-        raise RefusedError(exc.safe_message()) from None
-    now = time.time()
-    if not any(starts <= now < ends for _, starts, ends in certificates):
-        raise RefusedError("no CA certificate in that file is valid now")
-    if (exposed := ca_exposure(Path(text))) is not None:
-        raise RefusedError(
-            f"another user could change that CA file: {exposed}; "
-            "keep a copy that only you can write (chmod go-w), in a directory of yours"
-        )
+    require_ca_bundle(text)
     _check_setting("ca_bundle", text)
     return text
 

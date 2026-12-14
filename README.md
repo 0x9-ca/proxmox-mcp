@@ -145,6 +145,15 @@ ssh -T root@pve1.example.lan 'pveum user token add mcp@pve read --privsep 1 --ex
       --dir "$HOME/.config/proxmox-mcp"
 ```
 
+If you already have the secret and only want the files, `token import` writes the
+same CA into the config ([details](docs/CONFIGURATION.md#token-import)):
+
+```sh
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+  --base-url https://pve1.example.lan:8006 \
+  --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
+```
+
 `--dir` is where the files go. Without it `init` uses `.config/proxmox-mcp` in the
 home directory of your account in the system's user database, which is not
 `$HOME` when that is changed (under `sudo`, in some containers); give `--dir` so
