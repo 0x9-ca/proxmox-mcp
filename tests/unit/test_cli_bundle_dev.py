@@ -391,6 +391,25 @@ def test_the_secret_copies_are_wiped(
     assert [bytes(buf).strip(b"\x00") for buf in seen] == [b"", b"", b""]
 
 
+def test_the_split_lines_of_a_bundle_are_wiped(
+    keys: Path, ca: Cert, leak_check: LeakChecker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line and the value that hold the secret are copies of their own."""
+    copies: list[bytearray] = []
+    real = bundle._fields
+
+    def fields_of(lines: list[bytearray], found: dict[str, bytearray]) -> list[bytearray]:
+        rest = real(lines, found)
+        copies.extend((*lines, *found.values()))
+        assert any(leak_check.canary.secret.encode() in copy for copy in copies)
+        return rest
+
+    monkeypatch.setattr(bundle, "_fields", fields_of)
+    assert run(_good(leak_check.canary.secret, ca), keys) == ExitCode.OK
+    assert copies
+    assert [copy for copy in copies if copy.strip(b"\x00")] == []
+
+
 # ---------------------------------------------------------------- files that exist
 
 
@@ -412,7 +431,10 @@ def test_rotating_keeps_the_same_ca_and_takes_the_new_scope(
     assert intent.allowed_nodes is None, "nothing of the old intent file is carried over"
 
 
-@pytest.mark.parametrize("how", ["other content", "writable by all", "symlink", "directory"])
+@pytest.mark.parametrize(
+    "how",
+    ["other content", "longer", "writable by all", "writable by group", "symlink", "directory"],
+)
 @pytest.mark.parametrize("replace", [[], ["--replace"]], ids=["new", "replace"])
 def test_a_trust_anchor_is_never_replaced(
     keys: Path,
@@ -428,9 +450,12 @@ def test_a_trust_anchor_is_never_replaced(
     if how == "other content":
         anchor.write_text("the operator's")
         anchor.chmod(0o600)  # only the content differs
-    elif how == "writable by all":
+    elif how == "longer":  # a second certificate after the expected one
+        anchor.write_text(pem(ca) * 2)
+        anchor.chmod(0o600)
+    elif how.startswith("writable"):
         anchor.write_text(pem(ca))
-        anchor.chmod(0o666)
+        anchor.chmod(0o666 if how == "writable by all" else 0o620)
     elif how == "symlink":
         (tmp_path / "real.pem").write_text(pem(ca))
         (tmp_path / "real.pem").chmod(0o600)  # only the link is wrong

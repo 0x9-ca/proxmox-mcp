@@ -381,6 +381,36 @@ def test_replace_only_replaces_a_regular_file_of_ours(
     assert target.is_symlink() == (kind == "symlink")
 
 
+@pytest.mark.parametrize(
+    ("content", "bits", "owner", "held"),
+    [
+        (OLD, 0o600, "me", True),
+        (OLD, 0o644, "me", True),
+        (OLD + b"more", 0o600, "me", False),
+        (OLD[:-1], 0o600, "me", False),
+        (OLD, 0o620, "me", False),
+        (OLD, 0o602, "me", False),
+        (OLD, 0o600, "other", False),
+    ],
+    ids=["same", "readable", "longer", "shorter", "group writes", "all write", "other owner"],
+)
+def test_holds_wants_the_whole_content_in_a_file_only_we_can_write(
+    secrets_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: bytes,
+    bits: int,
+    owner: str,
+    held: bool,
+) -> None:
+    (secrets_dir / NAME).write_bytes(content)
+    (secrets_dir / NAME).chmod(bits)
+    with open_secret_dir(secrets_dir) as opened, monkeypatch.context() as m:
+        if owner == "other":
+            uid = os.geteuid() + 1
+            m.setattr(os, "geteuid", lambda: uid)
+        assert opened.holds(NAME, OLD) is held
+
+
 @pytest.mark.parametrize("name", ["", ".", "..", ".hidden", "a/b", "../x", "a\n", "x" * 129])
 def test_file_names_are_checked(secrets_dir: Path, name: str) -> None:
     with open_secret_dir(secrets_dir) as opened, pytest.raises(RefusedError, match="file name"):
