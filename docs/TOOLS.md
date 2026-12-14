@@ -496,6 +496,11 @@ Volumes in one storage.
   server sends the plain request and returns what Proxmox answers, so an empty
   list does not prove that a storage holds no disks or backups. Listing backups
   needs a privileged role and is a separate decision (see the product backlog).
+  **With the optional backup roles** (`backup_tools = true`, section 13 of
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md)) Proxmox does list backup volumes to the
+  token, and this tool returns them: metadata only (volume ID, owner VMID, size,
+  time; notes under `untrusted_text` with free text on), filtered by the existing
+  allowlists, with no strict volume-ID or owner check beyond them.
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.

@@ -4,8 +4,8 @@
 
 ### Added
 - `allowed_storages` allowlist (list of storage IDs, unset by default): when set,
-  `pve_list_storage` shows only the listed storages and `pve_list_storage_content`
-  refuses any other (`target_not_allowed`, before any request).
+  `pve_list_storage` and the storage rows of `pve_list_cluster_resources` show only
+  the listed storages and `pve_list_storage_content` refuses any other (`target_not_allowed`, before any request).
 - `backup_tools` setting (file only, default `false`), the policy half of the
   optional backup roles `MCPBackupStorage` (`Datastore.AllocateSpace` on listed
   storages) and `MCPGuestBackup` (`VM.Backup` on guest paths). With it off, a
@@ -14,7 +14,10 @@
   non-empty (the server refuses to start otherwise, no override), and a warning is
   logged on every start: in Proxmox the pair also deletes backups, reads their
   content, starts backups, restores over the guest and allocates disk images on the
-  storage. No backup tool is added yet. See `docs/PROXMOX_SETUP.md` section 13 and
+  storage. No dedicated backup tool is added yet, but with the roles granted the
+  existing `pve_list_storage_content` shows backup volumes (metadata only).
+  `PROXMOX_MCP_ALLOWED_STORAGES` is refused from the environment while the switch
+  is on. See `docs/PROXMOX_SETUP.md` section 13 and
   `docs/CONFIGURATION.md`.
 
 ### Documented

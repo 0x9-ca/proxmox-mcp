@@ -326,3 +326,23 @@ def test_the_settings_are_frozen() -> None:
     with pytest.raises(Exception, match=r"frozen|immutable"):
         s.backup_tools = True  # type: ignore[misc]
     assert isinstance(s, Settings)
+
+
+def test_the_storage_list_must_come_from_the_file_while_the_switch_is_on(tmp_path: Path) -> None:
+    """Mutation: let the environment supply or widen the list (T-170a F3)."""
+    on = _file(tmp_path, 'backup_tools = true\nallowed_storages = ["backups"]\n')
+    for value in ("backups", "backups,other", "other"):
+        with pytest.raises(ConfigError, match=r"ALLOWED_STORAGES.*config file"):
+            load_settings(on, environ={"PROXMOX_MCP_ALLOWED_STORAGES": value})
+    # no list in the file: still refused, the variable cannot supply the mandatory list
+    bare = _file(tmp_path, "backup_tools = true\n")
+    with pytest.raises(ConfigError, match=r"ALLOWED_STORAGES.*config file"):
+        load_settings(bare, environ={"PROXMOX_MCP_ALLOWED_STORAGES": "backups"})
+
+
+def test_the_environment_may_still_set_the_list_with_the_switch_off(tmp_path: Path) -> None:
+    off = _file(tmp_path, 'allowed_storages = ["backups"]\n')
+    s = load_settings(off, environ={"PROXMOX_MCP_ALLOWED_STORAGES": "other1"})
+    assert s.allowed_storages == frozenset({"other1"})
+    s = load_settings(environ={**ENV, "PROXMOX_MCP_ALLOWED_STORAGES": "other1"})
+    assert s.backup_tools is False

@@ -53,7 +53,8 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
 * ``allowed_storages`` (list of storage IDs, unset = every storage the token sees; env
   ``PROXMOX_MCP_ALLOWED_STORAGES``, comma separated): SR-35, SR-37. When set it narrows the
   storage read tools to the listed storages. **Mandatory and non-empty when
-  ``backup_tools`` is true.** Each entry is a storage ID; at most 1024; duplicates collapse.
+  ``backup_tools`` is true**, and then it must come from the file: the environment variable
+  is refused while the switch is on. Each entry is a storage ID; at most 1024; duplicates collapse.
 * ``backup_tools`` (bool, false): accept the optional backup privilege pair
   (``Datastore.AllocateSpace`` on the listed storages, ``VM.Backup`` on guest paths) at start-up
   (SR-35, SR-37). Needs ``allowed_storages``. File only; warned. With it off, the privilege
@@ -864,7 +865,13 @@ def load_settings(
         if not config_path.is_absolute():
             raise _fail("Config file path must be absolute.")
         values.update(_read_config_file(config_path))
-    values.update(_from_env(env))
+    from_env = _from_env(env)
+    if values.get("backup_tools") is True and "allowed_storages" in from_env:
+        raise _fail(
+            f"{ENV_PREFIX}ALLOWED_STORAGES is not accepted from the environment while "
+            "backup_tools is true; set allowed_storages in the config file."
+        )
+    values.update(from_env)
     try:
         settings = Settings.model_validate(values)
     except ValidationError as exc:

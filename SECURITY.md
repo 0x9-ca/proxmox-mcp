@@ -138,6 +138,15 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
 - **Snapshot privilege.** Proxmox `VM.Snapshot` also permits rollback and
   snapshot deletion. For a `lifecycle` token only this server prevents them; a
   stolen token is not so limited.
+- **Backup roles (optional `backup_tools`).** Off by default. With it on, the token
+  holds `Datastore.AllocateSpace` on the listed storages and `VM.Backup` on guests.
+  In Proxmox that pair also deletes backups, reads their content, starts backups,
+  restores over the guest and fills the storage; the server offers none of these,
+  so for these privileges the boundary is the server's only. The existing
+  `pve_list_storage_content` then also shows backup volumes (metadata only). Use a
+  storage that holds backups only and a token of its own
+  ([docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 13); leave the switch off
+  if this is not acceptable.
 - **Environment-variable secret.** MCP client configs often store it in plain
   text, and `/proc/<pid>/environ` keeps it after the server removes it from its
   environment. Prefer the secret file.

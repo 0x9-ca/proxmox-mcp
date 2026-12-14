@@ -717,9 +717,14 @@ prefix, so it handles both versions.
 ## 13. Optional: the backup roles (`backup_tools`)
 
 Off by default and not part of any tier. Do this section only if you want the
-server to accept a token that can see backups. **No backup tool exists yet:**
-this release adds the start-up policy for the roles, so that the tools of a
-later release have a boundary to stand on. With `backup_tools = false` (the
+server to accept a token that can see backups. **No dedicated backup tool
+exists yet:** this release adds the start-up policy for the roles, so that the
+tools of a later release have a boundary to stand on. **But the existing
+`pve_list_storage_content` already shows backup volumes once the roles are
+granted** (Proxmox then lists them to the token): volume ID, owner VMID, size,
+time and, with free text on, notes, filtered only by the existing allowlists
+(`allowed_vmids`, `allowed_pools`, `allowed_storages`). It reads no backup
+content. With `backup_tools = false` (the
 default) the token must hold neither privilege below, and the server refuses to
 start if it does (section 12).
 
@@ -784,6 +789,10 @@ What the start-up check does with `backup_tools = true`:
   `VM.Backup` at all, is a warning: the backup tools would list nothing.
 - `backup_tools = true` without a non-empty `allowed_storages` stops the server
   at configuration load, with no override.
-- `allowed_storages` also narrows the existing storage tools to the listed
-  storages (an unlisted storage is refused, `pve_list_storage` shows only the
-  listed ones).
+- `backup_tools = true` refuses `PROXMOX_MCP_ALLOWED_STORAGES` from the
+  environment: the list that decides where `Datastore.AllocateSpace` is accepted
+  comes from the file.
+- `allowed_storages` also narrows the three existing storage tools to the listed
+  storages: `pve_list_storage` and the storage rows of
+  `pve_list_cluster_resources` show only the listed ones, and
+  `pve_list_storage_content` refuses an unlisted storage.

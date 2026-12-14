@@ -66,3 +66,50 @@ async def test_the_match_is_exact(harness: HarnessFactory, fake_pve: FakePVE) ->
     result = await h.call("pve_list_storage_content", {"node": NODE, "storage": "local-lvm"})
     assert h.error_code(result) == "target_not_allowed"
     fake_pve.assert_no_requests()
+
+
+async def test_backup_rows_are_listed_under_the_switch_with_the_old_filters_only(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """With the backup roles granted Proxmox lists backups, and this tool returns them.
+
+    Pinned so the documents stay true (T-170a F1): metadata only, filtered by the VMID and
+    storage allowlists. The strict volume-ID and owner checks belong to the backup tool.
+    """
+    fake_pve.set_json(
+        "GET",
+        _content_path("local-lvm"),
+        [
+            {
+                "volid": "local-lvm:backup/vzdump-qemu-100-2026_12_01-03_00_00.vma.zst",
+                "content": "backup",
+                "vmid": 100,
+                "size": 1024,
+                "ctime": 1764558000,
+                "notes": "keep this one",
+            },
+            {
+                "volid": "local-lvm:backup/vzdump-qemu-101-x.vma.zst",
+                "content": "backup",
+                "vmid": 101,
+            },
+        ],
+    )
+    h = harness(backup_tools=True, allowed_storages=["local-lvm"], allowed_vmids=[100])
+    out = h.ok(await h.call("pve_list_storage_content", {"node": NODE, "storage": "local-lvm"}))
+    assert [v["vmid"] for v in out["volumes"]] == [100]
+    assert out["volumes"][0]["content"] == "backup"
+    assert out["volumes"][0].get("untrusted_text") is None  # notes stay off by default
+    assert "keep this one" not in str(out)
+
+
+async def test_the_cluster_resources_tool_applies_the_storage_list(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutation: skip the filter in the ``storage`` branch -> ``local`` leaks (T-170a F2)."""
+    plain = harness().ok(await harness().call("pve_list_cluster_resources", {"type": "storage"}))
+    assert {r["storage"] for r in plain["resources"]} >= {"local", "local-lvm"}
+    h = harness(allowed_storages=["local-lvm"])
+    out = h.ok(await h.call("pve_list_cluster_resources", {"type": "storage"}))
+    assert {r["storage"] for r in out["resources"]} == {"local-lvm"}
+    assert out["total"] == len(out["resources"])
