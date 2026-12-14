@@ -176,7 +176,7 @@ an earlier step fails.
 
 Proxmox answers 401 in the same way for an expired token, a removed token, a
 disabled user, and a wrong or regenerated secret (checked on PVE 8.4 and 9.3,
-[TEST_REPORT.md](TEST_REPORT.md)), so `doctor` cannot say which one it is. A
+except regeneration, which only 9 has; [TEST_REPORT.md](TEST_REPORT.md)), so `doctor` cannot say which one it is. A
 fingerprint that matches the intent file only shows that the file is the one
 that was imported, not that Proxmox still accepts it: after a token was
 regenerated, or removed and added again, the old file still matches.

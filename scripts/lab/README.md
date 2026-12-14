@@ -263,10 +263,6 @@ on a live run (T-135) and report differences:
    certificate, have not been recorded as tried.
 10. **Cluster behaviour**: on a clustered node the overlap check, pool and ACL
    handling have not been tried.
-11. **shellcheck** was not installed on the development machine, so the script
-    was reviewed by hand against its usual rules but not linted. Run
-    `shellcheck scripts/lab/pve-lab.sh`; the test suite runs it when it is
-    installed.
 
 If setup fails half-way, run `teardown` (it removes whatever exists) and fix
 the cause; a plain re-run of `setup` completes a half-built lab.

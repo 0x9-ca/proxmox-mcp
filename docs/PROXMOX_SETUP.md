@@ -216,6 +216,11 @@ retrieved later. Give it straight to the hidden prompt of
 [section 10](#10-store-the-token-secret). Don't paste it into a chat
 window, an MCP client prompt, a ticket or a shell history.
 
+The printed secret also stays in the terminal's scrollback, and in any `tmux`,
+`script` or console log of that session. The pipeline of
+[section 10](#10-store-the-token-secret) avoids this; after running the command
+by hand, clear the scrollback.
+
 `--privsep 1` is the default, but write it anyway so the intent is explicit.
 If `--expire` is omitted the token expires with the user, which by default
 means never.
@@ -389,8 +394,8 @@ scp root@pve1:/etc/pve/pve-root-ca.pem ~/.config/proxmox-mcp/pve-root-ca.pem
 chmod 600 ~/.config/proxmox-mcp/pve-root-ca.pem
 ```
 
-The modes matter: the operator commands refuse a secret directory that is not
-`0700`, and `init` refuses (and `doctor` warns about) a CA file that others can
+The modes matter: the commands that write there refuse a secret directory that
+is not `0700`, and `init` refuses (and `doctor` warns about) a CA file that others can
 write, which a umask of 002 would give you.
 
 The CA certificate is public, so it doesn't need to be secret, but make sure
@@ -545,11 +550,13 @@ The format and its rules are in [CONFIGURATION.md](CONFIGURATION.md#the-bundle).
 
 ```sh
 mkdir -p -m 0700 ~/.config/proxmox-mcp
-( umask 077 && cat > ~/.config/proxmox-mcp/token-read.secret )   # paste, Enter, Ctrl-D
+( umask 077 && IFS= read -rsp 'Token secret: ' s && printf '%s' "$s" > ~/.config/proxmox-mcp/token-read.secret )   # bash; paste, Enter
 ```
 
-Typing the secret into `cat` keeps it out of shell history and the process
-list, which `echo SECRET > file` would not. Then name the file in your config:
+`read -s` does not echo the secret, so it does not stay in the scrollback or in a
+`tmux` or `script` log, and it stays out of shell history and the process list,
+which `echo SECRET > file` would not. The line needs bash. Then name the file in
+your config:
 
 ```toml
 base_url          = "https://pve.example.com:8006"

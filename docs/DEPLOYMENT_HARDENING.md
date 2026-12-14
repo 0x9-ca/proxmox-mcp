@@ -134,6 +134,13 @@ VMID list, and reads it from the controlling terminal only. That stops a program
 without a terminal from using `init` to widen access. It is not a sandbox: a
 program running as you can make its own terminal or edit the config file.
 
+`token import --from bundle` has no such confirmation: with `--base-url` it
+writes a new config with the bundle's tier and allowlists, which can be above
+`read`, without a phrase or a terminal. It never rewrites an existing config,
+and whoever produces the bundle chooses what goes in, within the token's own
+privileges. Do not auto-approve `proxmox-mcp token import` or `proxmox-mcp init`
+in a coding agent's permission rules.
+
 ### systemd credentials
 
 This applies only when a systemd unit starts the server or a wrapper of it; MCP

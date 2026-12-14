@@ -61,7 +61,7 @@ covers.
    (Python 3.12):
 
    ```sh
-   uv sync --locked
+   uv sync --locked --no-dev
    . .venv/bin/activate
    ```
 
