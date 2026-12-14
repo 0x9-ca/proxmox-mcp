@@ -47,7 +47,8 @@ supply a path or query string.
 | `storage` | Storage ID: starts with a letter, then letters, digits, `.`, `_`, `-`; ends with a letter or digit; at most 100 characters. |
 | `upid` | Proxmox task ID (`UPID:node:...`), at most 512 characters. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
 
-Integers are strict (no strings or floats). Values are validated before any
+Integers are strict (no strings or floats), and so are booleans: only JSON `true` and
+`false` are accepted (not `"yes"`, `"true"`, `1` or `"1"`). Values are validated before any
 request is made, so an invalid value never reaches Proxmox. An argument the
 tool does not declare is rejected, not ignored.
 

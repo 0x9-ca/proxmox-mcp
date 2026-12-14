@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Annotated, Final, Literal
 
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
@@ -179,7 +179,7 @@ async def list_tasks(
     limit: ListLimit = 50,
     start: LogStart = 0,
     vmid: VMID | None = None,
-    errors_only: bool = False,
+    errors_only: StrictBool = False,
 ) -> TaskList:
     params: dict[str, str | int | bool] = {"limit": limit, "start": start}
     if vmid is not None:
