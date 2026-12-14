@@ -789,6 +789,9 @@ without a symlink and sits under a parent nobody else can write, and it says so
 stdout, stderr, `--json`, logs, exceptions and files other than the secret file contain
 neither the secret nor any substring of it, nor a hash of it longer than 8 hex characters.
 The only secret-derived output is `secret_fp`.
+One limit (T-202): a secret that the operator also wrote into the token ID, which is printed,
+is masked when the command has loaded it, or when it is UUID-shaped in the token name. A
+command that did not load it cannot recognise any other form.
 - Verify: a canary secret is run through every command, every failure path and `--json` and
   searched for in all sinks (argv, environ of children is not applicable, stdout,
   stderr, log records, temp directory, the written non-secret files). This is the T-201
@@ -803,7 +806,8 @@ registry; it has no flag that changes URL, tier, TLS settings or secret source; 
 Proxmox free text. Offline, two verdicts are `doctor`'s own prediction of a failure the server
 would meet later, with the server's exit status: a `ca_bundle` with no CA certificate valid now,
 expired or not yet valid (exit 5 on the first connection) and an audit log path the server could not open
-(exit 3 at registration), judged read-only (`reviews/T-193.md`).
+(exit 3 at registration), judged read-only (`reviews/T-193.md`). For these two the exit status
+is the same as the server's and the wording need not be (T201-2, `reviews/T-202.md`).
 - Verify: a differential test runs every config in the existing config-loading test corpus through
   both and compares exit codes; the fake-PVE records only the three GETs; a mutation
   that makes doctor skip one server check fails the differential test.

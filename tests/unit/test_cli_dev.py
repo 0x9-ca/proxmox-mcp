@@ -253,6 +253,11 @@ def test_no_tool_mentions_the_commands() -> None:
     words = re.compile(r"doctor|print.client.config|token.import|proxmox-mcp init", re.I)
     assert REGISTRY.specs
     assert [s.name for s in REGISTRY.specs if words.search(f"{s.name} {s.description}")] == []
+    # What a client is sent, argument descriptions included (SR-43, T192-8). The golden
+    # test holds these files equal to the real surface.
+    surfaces = sorted((Path(__file__).parents[1] / "security").glob("mcp_surface*.golden.json"))
+    assert len(surfaces) == 3
+    assert [p.name for p in surfaces if words.search(p.read_text(encoding="utf-8"))] == []
 
 
 # ---------------------------------------------------------------- cli/emit.py
