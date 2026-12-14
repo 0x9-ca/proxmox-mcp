@@ -1573,6 +1573,8 @@ none without an assertion, no two identical. **Nothing removed.** Limits seen:
 
 ## M6.1 QA sign-off (2026-12-14)
 
+*Superseded by the second sign-off after T-229, at the end of this file.*
+
 **Verdict: NOT PASSED.** One Definition of Done item fails, the test runtime budget. Nothing
 in the tests, the live results or the open defects blocks. It becomes a pass when the PO
 records a new budget with the reason (no further QA work), or when a speed-up is re-timed
@@ -1662,3 +1664,63 @@ Needed: 6 s at the median, about 15 s for some margin. Savings are estimates.
 Recommended: 1, then re-time; add 2 and 3 if needed; put 4 in T-229. Dropping coverage would
 save far more (132 s against 182 s in one earlier pair of runs) and the DoD forbids it. Temporary
 files on `/dev/shm` are no help: 146 lab-script tests fail there and the sweep gains under 2 s.
+
+## M6.1 QA sign-off, second (after T-229, 2026-12-14)
+
+**Verdict: PASSED**, with one new Low finding open (T229-1, below). The one failing item of the
+first sign-off, the runtime budget, is met and the other items still hold. This replaces the
+first verdict.
+
+Checked on `m6.1-qa-signoff-2` from `4cd53c3` (T-229 merged; `src/` and `scripts/` are unchanged
+from the first sign-off, so its tests, live results and duplicate audit stand). Same limit as
+before: the acting QA Lead wrote T-201, and T-229 is the developer's.
+
+### Budget
+
+| Run | Load before | Wall | pytest | Result |
+|---|---|---|---|---|
+| `make check PYTEST_WORKERS=4`, nothing else running | 1.7 (1 min) | 164.9 s | 159.2 s | 11698 passed, 59 skipped, 1 xfailed |
+| `make check`, default workers (8), nothing else running | 1.7 | 117.0 s | 111.4 s | the same |
+| `make check PYTEST_WORKERS=4`, **another agent's full suite started 47 s in** | 1.9 | 207.4 s | 201.9 s | 1 failed (T229-1), the rest the same; not a valid timing |
+
+Budgets (`WORKING_AGREEMENT.md`): 180 s at 4 workers, 150 s idle with default workers. Both
+met. The developer's three runs (162 to 163 s) and the manager's (162.7 s) agree with the 164.9 s
+here. Caution: the 180 s row is written for "other agents active". The 207 s run shows that
+with a second full suite beside it the budget is not met. I read the budget as the figure with no
+other suite running, as the first sign-off did; the PO may wish to say so in the agreement.
+
+### No coverage lost
+
+* Coverage: the same table before (`7644e1a`) and after: 7396 statements, 54 missed, 2064
+  branches, 41 partly covered, 99 %, and the same missing lines in all 53 modules (`diff` of the
+  two reports is empty; `src/` did not change). All 53 coverage gates pass.
+* Tests: compared by name and result with the junit of the first sign-off: 11757 before, 11758
+  after; none gone, one new (`test_check_runs_every_gate`, which pins the list of gates).
+* The three T-229 changes, each checked by breaking it:
+  * `make check` runs the slow gates side by side: `typecheck`, `test`, `bandit` and `audit` all
+    ran. A gate that fails fails `make check` (planted failing gate: exit 2, its output printed).
+  * One nested pytest session for the nine safety-net self-tests: same nine tests, same plants.
+    With the egress check, the canary check or the server-mark reset each disabled in
+    `tests/conftest.py`, the matching test fails (3 of 3 killed).
+  * `os.fsync` is replaced by an `fstat` in the test process. The product's two calls still run,
+    can still be faulted by the sweep and the files tests, and are still seen in order. Removing
+    the file sync or the directory sync from `cli/files.py`: both killed. One narrow loss: the
+    stand-in accepts a descriptor that real `fsync` refuses (one opened `O_PATH` passes `fstat`
+    and fails with `EBADF`). Nothing in the product does that now; the cheapest repair is for the
+    stand-in to refuse a descriptor that is not a regular file or a directory opened for reading.
+    Not made here. Subprocess tests still use the real `fsync`.
+
+### Finding
+
+| ID | Sev | Finding | Reproduce |
+|---|---|---|---|
+| T229-1 | Low | `pve-lab.sh teardown` can leave a lab role on the node and still exit 0 with no message. `printf '%s\n' "$rows" \| grep -Fxq -- "$role" \|\| continue` (line 1324) runs under `set -o pipefail`; `grep -q` stops at the first match, `printf` (a builtin that writes line by line) is killed by SIGPIPE, the pipeline reports 141, and `\|\| continue` treats the role as absent. The role has no ACL or user left, so it grants nothing. Since T-140 (also on `main`); not caused by M6.1 or T-229 | Seen once in the invalid 207 s run (`test_a_pool_audit_role_from_the_setup_guide_is_kept`: `MCPLabGuestLifecycle` left). 5 misses in 4000 runs of that line pinned to one CPU, none on eight; with a pause between two writes the status is 141. Fix: read the variable with a here-string, as the line below it does (`grep ... <<<"$acls"`) |
+
+It makes `make check` fail now and then (seen once in about eight full runs since T-201; the
+others were green), so it needs the one-line fix soon. It is not caused by a test.
+Not fixed here (product code); for the PO to schedule.
+
+### Open defects now
+
+T229-1 (Low, above); the Info items of the first sign-off; T-228 (`ca_bundle` by hand with a
+private CA) and T-233 (test harness debt), both backlog.

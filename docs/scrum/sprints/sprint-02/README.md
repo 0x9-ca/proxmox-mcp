@@ -9,7 +9,7 @@ Integration branch: `m6.1`.
 - **Backlog source:** `docs/security/reviews/T-191-token-ux-design.md` section 9;
   requirements SR-43 to SR-50 (`SECURITY_REQUIREMENTS.md` section M).
 - **Committed stories:** T-192 to T-202 (46 points). Descope order: T-199, then T-198.
-- **Committed / completed points:** 46 / 46, provisional on the runtime-budget ruling (see
+- **Committed / completed points:** 46 / 46; the runtime budget is met since T-229 (see
   `../../VELOCITY.md`).
 - **Security gate:** T-202, PASS.
 
