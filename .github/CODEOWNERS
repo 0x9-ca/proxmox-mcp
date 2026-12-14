@@ -1,0 +1,10 @@
+# Review is requested from the owners below. Later lines override earlier ones.
+*                    @0x9-ca
+/src/                @0x9-ca
+/tests/security/     @0x9-ca
+/tests/fixtures/     @0x9-ca
+/docs/security/      @0x9-ca
+/.github/            @0x9-ca
+/SECURITY.md         @0x9-ca
+/pyproject.toml      @0x9-ca
+/uv.lock             @0x9-ca
