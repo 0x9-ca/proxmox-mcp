@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-49 (T-130; M6 added at T-164, M6.1 at T-192 to T-198)
+# SR traceability: SR-01 to SR-50 (T-130; M6 added at T-164, M6.1 at T-192 to T-199)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -47,9 +47,13 @@ T197-4 and T197-5 (Info) are open for T-198, T197-6 is accepted.
 and T195-1 are closed. The lines marked `(T-198)` in SR-44 to SR-46, SR-48 and SR-49 are the
 developer's; Security re-ran a sample (`reviews/T-198.md`).
 
+**M6.1 (T-199).** `pve-lab.sh export` and `token import --from bundle` exist, so SR-50 is added.
+The lines marked `(T-199)` in SR-44 to SR-46, SR-48 and SR-50 are the developer's; Security has
+not yet re-run any. No real Proxmox node or `ssh` connection was used.
+
 ## 1. Summary
 
-49 SRs are mapped (SR-01 to SR-49): 41 `covered`, 3 `partial` (SR-03, SR-35, SR-46),
+50 SRs are mapped (SR-01 to SR-50): 42 `covered`, 3 `partial` (SR-03, SR-35, SR-46),
 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
@@ -120,6 +124,7 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | covered | strong |  |
 | SR-49 | Client configuration output carries paths only | covered | strong |  |
+| SR-50 | The transfer is framed, bounded, all-or-nothing and uses no weakened ssh option | covered | strong | not run on a real node |
 
 ## 2. Findings
 
@@ -556,6 +561,10 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: (T-198) `src/proxmox_mcp/cli/init.py::run`, `src/proxmox_mcp/cli/init.py::add_arguments`
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_a_secret_among_the_options_is_not_stored`, `tests/unit/test_cli_init_dev.py::test_a_bad_secret_writes_nothing`
 - Mutation (T-198): containment checks removed: killed.
+- Code: (T-199) `scripts/lab/pve-lab.sh::cmd_export`, `src/proxmox_mcp/cli/bundle.py::parse_bundle`
+- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_puts_the_secret_nowhere_but_its_output`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_terminal_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_an_ssh_session_with_a_terminal`, `tests/scripts/test_pve_lab_export.py::test_export_does_not_trace`, `tests/unit/test_cli_bundle_dev.py::test_no_terminal_is_opened_in_bundle_mode`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`
+- Mutation (T-199): no terminal or `SSH_TTY` check; tracing left on; external `printf`; here-string
+  hashed: all killed.
 
 ### SR-45 Secret files are written atomically, owner-only, and never loosened
 
@@ -586,6 +595,12 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_an_existing_file_stops_init_before_any_question_or_secret`, `tests/unit/test_cli_init_dev.py::test_a_file_that_appears_later_is_not_overwritten`, `tests/unit/test_cli_init_dev.py::test_a_failure_part_way_says_what_is_there`
 - Mutation (T-198): existence check removed, following symlinks or config only; secret, intent or
   config written with replace: all killed.
+- Code: (T-199) `src/proxmox_mcp/cli/files.py::SecretDir.holds`, `scripts/lab/pve-lab.sh::write_secret`, `scripts/lab/pve-lab.sh::write_intent`, `scripts/lab/pve-lab.sh::prepare_secrets_dir`
+- Tests: (T-199) `tests/unit/test_cli_bundle_dev.py::test_a_trust_anchor_is_never_replaced`, `tests/unit/test_cli_bundle_dev.py::test_the_ca_is_written_before_the_config_that_names_it`, `tests/unit/test_cli_bundle_dev.py::test_rotating_keeps_the_same_ca_and_takes_the_new_scope`, `tests/scripts/test_pve_lab_export.py::test_setup_tightens_its_own_directory`, `tests/scripts/test_pve_lab_export.py::test_a_directory_of_another_owner_is_not_tightened`, `tests/scripts/test_pve_lab_export.py::test_a_symlink_with_the_dedicated_name_is_not_tightened`, `tests/scripts/test_pve_lab_export.py::test_setup_writes_no_intent_through_a_symlink`, `tests/scripts/test_pve_lab_export.py::test_teardown_removes_its_own_intent_files_only`
+- Mutation (T-199): CA file replaced, its mode, link or content not checked; CA written after the
+  config; any directory tightened; setgid kept; foreign owner accepted; `mv` without `-T`: all killed.
+- Note (T-199): the lab script, unlike the Python commands, changes the mode of an existing
+  directory: only tighter, only its own `mcp-lab-secrets` (design 4.5).
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 
@@ -594,7 +609,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: `tests/unit/test_cli_emitter_dev.py::test_a_string_reads_back_as_itself_and_nothing_else`, `tests/unit/test_cli_emitter_dev.py::test_control_characters_are_refused`, `tests/unit/test_cli_emitter_dev.py::test_the_round_trip_check_stops_a_broken_escape`, `tests/unit/test_cli_emitter_dev.py::test_settings_a_command_never_writes`, `tests/unit/test_cli_emitter_dev.py::test_what_the_server_would_refuse_is_not_rendered`, `tests/unit/test_cli_emitter_dev.py::test_an_invalid_intent_is_refused_by_key`
 - Mutation (T-196): non-printables written; quote or backslash not escaped; round trip dropped or
   blind to types, length or keys; any setting writable; `Settings` not applied: all killed.
-- Code: (T-198) `src/proxmox_mcp/cli/init.py::_gather`, `src/proxmox_mcp/cli/init.py::_phrases`, `src/proxmox_mcp/cli/init.py::_width`, `src/proxmox_mcp/cli/init.py::_unattended`, `src/proxmox_mcp/cli/ask.py::controlling_terminal`, `src/proxmox_mcp/cli/ask.py::Terminal.ask`
+- Code: (T-198) `src/proxmox_mcp/cli/init.py::_gather`, `src/proxmox_mcp/cli/init.py::_phrases`, `src/proxmox_mcp/cli/bundle.py::vmid_width`, `src/proxmox_mcp/cli/init.py::_unattended`, `src/proxmox_mcp/cli/ask.py::controlling_terminal`, `src/proxmox_mcp/cli/ask.py::Terminal.ask`
 - Tests: (T-198) `tests/unit/test_cli_init_dev.py::test_the_defaults_give_a_read_tier_config`, `tests/unit/test_cli_init_dev.py::test_a_higher_tier_without_an_allowlist_is_refused`, `tests/unit/test_cli_init_dev.py::test_only_the_exact_phrase_confirms_a_tier`, `tests/unit/test_cli_init_dev.py::test_more_than_1000_vmids_need_their_number_typed`, `tests/unit/test_cli_init_dev.py::test_a_pasted_phrase_is_not_a_confirmation`, `tests/unit/test_cli_init_dev.py::test_a_terminal_on_stdin_is_not_the_controlling_terminal`, `tests/unit/test_cli_init_dev.py::test_a_process_without_a_controlling_terminal_takes_no_phrase_from_stdin`, `tests/unit/test_cli_init_dev.py::test_non_interactive_refuses_before_the_secret_is_read`, `tests/unit/test_cli_init_dev.py::test_hostile_option_values_write_nothing`, `tests/unit/test_cli_init_dev.py::test_the_config_goes_through_the_round_trip_check`, `tests/unit/test_cli_init_dev.py::test_no_option_weakens_the_server_or_overwrites`
 - Mutation (T-198): allowlist rule off; phrase off, compared loosely or only the first asked; width
   off by one, overlaps counted twice or widest range only; no input flush; end of input taken as
@@ -603,6 +618,13 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Proof: strong. The width is the number of different IDs in `allowed_vmids`, which is stricter than
   one range of more than 1000; a VMID below 100 is refused by the server's rules, so no phrase allows
   it. Residual: a same-user program can make its own pseudo-terminal or edit the file (T-CLI-1).
+- Code: (T198-1) `src/proxmox_mcp/cli/files.py::ca_exposure`
+- Tests: (T198-1) `tests/unit/test_cli_ca_exposure_dev.py::test_an_exposed_ca_file_is_reported`, `tests/unit/test_cli_ca_exposure_dev.py::test_a_ca_of_another_user_is_reported`, `tests/unit/test_cli_ca_exposure_dev.py::test_init_refuses_an_exposed_ca_and_writes_nothing`, `tests/unit/test_cli_ca_exposure_dev.py::test_doctor_warns_about_an_exposed_ca_under_d09`
+- Mutation (T198-1): file mode ignored or world-write only; owner ignored; directory mode ignored or
+  sticky excused; links not resolved or written path not walked; unexaminable accepted; `init` or
+  `doctor` not asking: all killed.
+- Tests: (T198-2) `tests/unit/test_cli_init_dev.py::test_hostile_answers_write_nothing`
+- Mutation (T198-2): a tier, token ID or list rule keeping only the first word: all killed.
 
 ### SR-46 No command prints a secret or a derived value beyond 32 bits
 
@@ -618,6 +640,10 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T-197) `tests/unit/test_cli_token_import_dev.py::test_stdin_writes_the_three_files`, `tests/unit/test_cli_token_import_dev.py::test_a_secret_that_is_also_an_argument_is_not_stored_in_the_open`, `tests/unit/test_cli_token_import_dev.py::test_an_unexpected_failure_shows_nothing_and_writes_nothing`, `tests/unit/test_cli_token_import_dev.py::test_the_buffers_are_wiped`
 - Mutation (T-197): containment check removed or narrowed; exception text shown; a buffer left
   unwiped: all killed.
+- Code: (T-199) `src/proxmox_mcp/cli/bundle.py::parse_bundle`, `scripts/lab/pve-lab.sh::fingerprint`
+- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_status_shows_the_fingerprint_the_server_side_computes`, `tests/scripts/test_pve_lab_export.py::test_status_hashes_nothing_that_is_not_a_secret_and_follows_no_link`, `tests/unit/test_cli_bundle_dev.py::test_a_secret_in_a_value_that_is_stored_openly_is_refused`, `tests/unit/test_cli_bundle_dev.py::test_the_secret_copies_are_wiped`
+- Mutation (T-199): fingerprint without its prefix, keeping CR, or of any file; `status` following a
+  link; containment check over lists and CA removed; value copies not wiped: all killed.
 
 ### SR-47 `doctor` reproduces the server's decisions and is read-only
 
@@ -639,3 +665,20 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation (T-198, T195-1): secret form not refused, matched case-sensitively or only as the whole
   name; leading `-` or `_` accepted: all killed.
 - Proof: strong. Client formats: see the module docstring; `claude-desktop` and `json` are unverified.
+
+### SR-50 The transfer is framed, bounded, all-or-nothing and uses no weakened ssh option
+
+- Status: covered
+- Code: (T-199) `scripts/lab/pve-lab.sh::cmd_export`, `scripts/lab/pve-lab.sh::ca_blocks`, `scripts/lab/pve-lab.sh::load_intent`, `scripts/lab/pve-lab.sh::print_summary`, `src/proxmox_mcp/cli/bundle.py::parse_bundle`, `src/proxmox_mcp/tls.py::ca_certificates_from_pem`, `src/proxmox_mcp/cli/token_import.py::_from_bundle`
+- Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_writes_exactly_the_bundle`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_and_writes_nothing`, `tests/scripts/test_pve_lab_export.py::test_only_certificate_blocks_leave_with_the_bundle`, `tests/scripts/test_pve_lab_export.py::test_a_bad_ca_file_stops_the_export`, `tests/scripts/test_pve_lab_export.py::test_setup_prints_one_command_per_tier`, `tests/scripts/test_pve_lab_export.py::test_the_printed_remote_command_is_the_export`, `tests/scripts/test_pve_lab_export.py::test_the_bundle_of_the_script_imports_and_passes_doctor`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`, `tests/unit/test_cli_bundle_dev.py::test_the_exact_limit_of_width_is_accepted`
+- Mutation (T-199, script): secret or intent file or directory not checked; intent content or
+  unknown lines accepted; secret shape unchecked; all CA lines sent; junk, unterminated CA or no
+  size limit; `BatchMode` printed; secrets directory not printed; export without a tier: all killed.
+- Mutation (T-199, importer): header, character set, digest, final newline, key order, required
+  keys, tier-needs-list, width, date form, block grammar, CA validity or CA-only rule removed: all
+  killed.
+- Proof: strong against the stub CLIs. Not verified: a real node, `ssh`, the `expire` field of
+  `pveum user token list`, `/etc/pve/pve-root-ca.pem`; shellcheck is not installed. The checksum
+  finds damage and does not authenticate the sender (that is `ssh`). The importer writes the tier
+  and allowlists the bundle gives without a typed phrase (design T-192 section 7): a T-CLI-1
+  residual, bounded by the token's ACLs (SR-37).
