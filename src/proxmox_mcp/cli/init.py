@@ -41,6 +41,7 @@ from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_inten
 from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.token_import import (
     CONSUMED,
+    NOT_READ,
     SOURCES,
     Files,
     Received,
@@ -48,6 +49,7 @@ from proxmox_mcp.cli.token_import import (
     receive,
     require_ca_bundle,
     require_openly_storable,
+    require_targets_free,
     require_usable_directory,
     write_files,
 )
@@ -324,9 +326,13 @@ def _check_arguments(args: argparse.Namespace) -> Path:
     return directory
 
 
+def _new_file_names(name: str) -> tuple[str, str, str]:
+    return f"{name}.toml", secret_file_name(name), intent_file_name(name)
+
+
 def _require_new_files(directory: Path, name: str) -> None:
     """Refuse before a question or a secret: ``init`` never overwrites (T197-1)."""
-    for file_name in (f"{name}.toml", secret_file_name(name), intent_file_name(name)):
+    for file_name in _new_file_names(name):
         if os.path.lexists(directory / file_name):
             raise RefusedError(
                 f"{directory / file_name} exists and init never overwrites a file; give "
@@ -380,15 +386,23 @@ def run(args: argparse.Namespace, say: Say) -> int:
     piped = args.source != "prompt" and not os.isatty(0)
     written: list[Path] = []
     received: Received | None = None
+    consumed = False
     stage = ExitCode.USAGE
     try:
         directory = _check_arguments(args)
         stage = ExitCode.CONFIG
         _require_new_files(directory, args.name)
+        # Before any secret is read: a refusal now must not use it up (T-243).
+        require_targets_free(
+            directory,
+            [(name, False) for name in _new_file_names(args.name)],
+            default=args.dir is None,
+        )
         stage = ExitCode.USAGE
         answers = _unattended(args) if args.non_interactive else None
         if args.source != "prompt":
             stage = ExitCode.SECRET
+            consumed = True
             received = receive(args, say)
         if answers is None:
             stage = ExitCode.USAGE
@@ -403,6 +417,7 @@ def run(args: argparse.Namespace, say: Say) -> int:
                 _confirm(terminal, answers, str(token_id), directory, args.name)
         if received is None:
             stage = ExitCode.SECRET
+            consumed = True
             received = receive(
                 argparse.Namespace(**{**vars(args), "token_id": answers.token_id}), say
             )
@@ -420,7 +435,7 @@ def run(args: argparse.Namespace, say: Say) -> int:
         if received is not None:
             received.secret.wipe()
         if piped and not written:
-            say(CONSUMED)
+            say(CONSUMED if consumed else NOT_READ)
     emit(f"created a tier {answers.tier.value} configuration for {received.token_id}")
     for path in written:
         emit(f"wrote {path}")

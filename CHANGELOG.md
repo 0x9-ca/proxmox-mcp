@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+- `init` and `token import` check the directory (its parents, owner and mode)
+  and the files in the way before they read the secret, as they already did for
+  the arguments and the CA file. A refusal says that the pipe was not read.
+
 ### Added
 - `proxmox-mcp token import --ca-bundle FILE` (with `--base-url`) writes
   `ca_bundle` into the new config for a private CA, so no hand edit is needed.

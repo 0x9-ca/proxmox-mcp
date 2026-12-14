@@ -483,8 +483,11 @@ file.
 
 The token is created on the node whether or not the local command succeeds. If
 it refuses, the secret is lost, and you make a new one
-([rotate](#rotate)). So check first that `~/.config/proxmox-mcp` holds no
-`read.toml`, `token-read.secret` or `read.intent` already.
+([rotate](#rotate)). `init` refuses what it can see before it reads the pipe
+(the CA file, the directory and its parents, files already there), and then says
+that the pipe was not read; it cannot stop `ssh` from having made the token. So
+check first that `~/.config/proxmox-mcp` holds no `read.toml`, `token-read.secret`
+or `read.intent` already, and that the CA file is yours and not writable by others.
 
 Then check the result, after setting the ACLs:
 

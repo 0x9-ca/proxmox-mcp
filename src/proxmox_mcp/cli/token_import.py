@@ -53,6 +53,7 @@ from proxmox_mcp.cli.emit import emit
 from proxmox_mcp.cli.files import (
     SecretDir,
     ca_exposure,
+    check_secret_dir,
     default_secret_dir,
     make_default_parent,
     open_secret_dir,
@@ -72,6 +73,7 @@ __all__ = [
     "CONSUMED",
     "DESCRIPTION",
     "IMPORT_SOURCES",
+    "NOT_READ",
     "SOURCES",
     "Files",
     "Received",
@@ -110,6 +112,14 @@ CONSUMED: Final = (
     "issued the secret, it cannot be read again: for a new one, " + _HOW_TO_ROTATE
 )
 
+NOT_READ: Final = (
+    "the piped input was not read and no secret is confirmed as stored. If a command made "
+    "the secret as it was piped in (pveum on the node), it is lost with the pipe: for a new one, "
+    + _HOW_TO_ROTATE
+    + ". If it came from a file or something else you can repeat, put the cause right "
+    "and run the command again"
+)
+
 _CONSUMED_BUNDLE: Final = (
     "no secret is confirmed as stored. The token and its secret file on the Proxmox node "
     "are unchanged: put the cause right and run the export pipeline again"
@@ -131,6 +141,11 @@ _IN_THE_OPEN: Final = (
 )
 
 Say = Callable[[str], None]
+
+
+def _lost(consumed: bool) -> str:
+    """What to tell about a pipe when no secret was stored: read or not."""
+    return CONSUMED if consumed else NOT_READ
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -477,6 +492,22 @@ def _missing(opened: SecretDir, files: Files, anchor: str | None) -> Files:
     return wanted
 
 
+def require_targets_free(
+    directory: Path, names: Iterable[tuple[str, bool]], *, default: bool
+) -> None:
+    """Refuse now whatever `write_files` would refuse without seeing the secret (T-243).
+
+    The directory (its parents, owner, mode) and every file in *names*, each with
+    whether it may be replaced. Nothing is created. What depends on the secret's
+    content, or on a bundle's CA, is checked when the files are written.
+    """
+    with check_secret_dir(directory, default=default) as opened:
+        if opened is None:
+            return
+        for file_name, replace in names:
+            opened.check_target(file_name, replace=replace)
+
+
 def write_files(
     directory: Path,
     files: Files,
@@ -546,13 +577,21 @@ def run(args: argparse.Namespace, say: Say) -> int:
     # A pipe cannot be read again, and what fed it may have just made the secret.
     piped = args.source != "prompt" and not os.isatty(0)
     written: list[Path] = []
+    consumed = False
     stage = ExitCode.USAGE
     try:
         directory = _directory(args)
+        stage = ExitCode.CONFIG
         if args.base_url is not None:
-            stage = ExitCode.CONFIG
             _require_new_config(directory, args.name)
+        # Before the secret is read: a refusal now must not use it up (T-243).
+        targets = [
+            (secret_file_name(args.name), args.replace),
+            (intent_file_name(args.name), args.replace),
+        ]
+        require_targets_free(directory, targets, default=args.dir is None)
         stage = ExitCode.SECRET
+        consumed = True
         received = receive(args, say)
         with received.secret:
             fingerprint, files = _plan(args, directory, received, say)
@@ -573,6 +612,6 @@ def run(args: argparse.Namespace, say: Say) -> int:
         return ExitCode.TOKEN_REFUSED if isinstance(exc, TokenRefused) else stage
     finally:  # an interrupt or an internal error too; the secret file is written first
         if piped and not written:
-            say(_CONSUMED_BUNDLE if args.source == "bundle" else CONSUMED)
+            say(_CONSUMED_BUNDLE if args.source == "bundle" else _lost(consumed))
     _report(args, directory, received, fingerprint, written)
     return ExitCode.OK

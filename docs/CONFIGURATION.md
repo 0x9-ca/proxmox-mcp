@@ -260,6 +260,11 @@ Files written, each with mode 0600:
 Without a bundle, for a `lifecycle` or `destructive` token, set `tier` and the
 allowlists in the config yourself; the server refuses a token that holds more
 than its tier.
+Before the secret is read, the command checks everything that does not depend on
+it: the arguments, the CA file, the directory (its parents, owner and mode) and
+the files in the way (status 3, 2 for an argument). A refusal then says that the
+piped input was not read. What depends on the secret itself or on a bundle's CA
+is checked after the read.
 The command never rewrites a config file, whose tier, allowlists and audit
 settings are yours: with `--base-url`, if `<name>.toml` exists, it stops before
 the secret is read, with or without `--replace`. To rotate a secret, use
