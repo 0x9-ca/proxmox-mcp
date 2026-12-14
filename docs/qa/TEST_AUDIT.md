@@ -1512,6 +1512,39 @@ dependency change. Not run: anything against a node.
 | `tests/security/test_pool_names_private.py` | T164-1 | SR-41 |
 | `tests/harness/test_live_restores.py`, `tests/integration/live/` | T162-6: the live config tests put descriptions back; the live test functions themselves are run against `FakePVE` | |
 
+### Fixed: an order-dependent failure in the suite (test code)
+
+`server.startup` marks the process as a server for good, and `cli.emit` refuses in a server
+process. Tests that ran `startup` left the mark set, so a command test given to the same
+`xdist` worker afterwards exited 70 (`INTERNAL`). Which tests shared a worker is chance, so
+it looked like a flake: seen twice in repeated runs of the terminal tests.
+`pytest tests/unit/test_server_dev.py tests/unit/test_cli_init_dev.py -n0` failed 22 tests,
+reliably (both files predate this story; `test_pool_names_private.py` added another source).
+`tests/conftest.py` now clears the mark around every test
+(`_server_path_isolation`), guarded by
+`test_safety_nets.py::test_the_server_path_mark_does_not_reach_the_next_test` (fails with the
+two `clear()` calls removed). The per-file fixtures that did the same are now redundant.
+
+### Fixed: a test run that hung for ever (test code)
+
+Two of three full `make check` runs on this branch hung near the end. The pty person
+(`tests/fakes/terminal.py`) used `select()`, which refuses descriptors from 1024 up; in a
+worker that had accumulated that many, its thread died with `ValueError` and the command
+waited for ever at the hidden prompt (seen in the new keystroke cases, but any pty test
+could land there). The harness now uses `poll()`;
+`tests/harness/test_terminal_fds.py` puts the pty above 1100 and fails on the old harness.
+The descriptors accumulate across the whole suite (hundreds per worker, much of it from
+tests older than this story) and are not fixed. `select()` also remains in
+`tests/scripts/test_pve_lab_export.py` and `tests/integration/test_stdio_smoke.py`, where it
+would raise rather than hang a command; not changed.
+
+### Runtime
+
+`make check PYTEST_WORKERS=4` on this branch: 189 s wall, pytest 178.6 s, 11668 passed,
+60 skipped, 3 xfailed (load average 2 to 5, 8 cores). The 180 s budget is exceeded by the
+whole target. The baseline before this story was 202 s wall at load about 5, so the figure
+depends on load more than on these tests (the new test files take about 10 s on their own).
+
 Mutation proof: the lines in `security/TRACEABILITY.md` (SR-41, SR-46). Parity: audit refusal
 downgraded, CA refusal dropped, privilege verdict skipped, secret refusal downgraded: all
 killed. Restore test on the previous live tests: 4 of 4 failed.
