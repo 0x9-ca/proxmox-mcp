@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import IO
 
 import pytest
 from tests.fakes.canary import LeakChecker
@@ -36,16 +37,17 @@ def run_full(
     env["HOME"] = str(home)
     env.update(env_changes)
     command = [sys.executable, "-s", "-P", "-m", "proxmox_mcp", *argv]
+    out: int | IO[str]
     if target == "closed":
         command = ["sh", "-c", 'exec "$@" >&-', "sh", *command]
-        out: object = subprocess.DEVNULL
+        out = subprocess.DEVNULL
     else:
         out = Path(target).open("w")  # noqa: SIM115 - closed below
     try:
         return subprocess.run(  # noqa: S603 - fixed argv of this project
             command,
             input=data,
-            stdout=out,  # type: ignore[arg-type]
+            stdout=out,
             stderr=subprocess.PIPE,
             text=True,
             env=env,
@@ -54,8 +56,8 @@ def run_full(
             check=False,
         )
     finally:
-        if hasattr(out, "close"):
-            out.close()  # type: ignore[attr-defined]
+        if not isinstance(out, int):
+            out.close()
 
 
 def assert_clean(done: subprocess.CompletedProcess[str]) -> None:
