@@ -1217,7 +1217,7 @@ wheels = [
 ]
 
 [[package]]
-name = "proxmox-mcp"
+name = "proxmox-mcp-0x9"
 version = "1.0.0"
 source = { editable = "." }
 dependencies = [

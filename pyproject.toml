@@ -1,5 +1,5 @@
 [project]
-name = "proxmox-mcp"
+name = "proxmox-mcp-0x9"
 version = "1.0.0"
 description = "A secure-by-default Model Context Protocol (MCP) server for the Proxmox VE API"
 readme = "README.md"
@@ -38,6 +38,10 @@ proxmox-mcp = "proxmox_mcp.__main__:main"
 [build-system]
 requires = ["uv_build>=0.11.28,<0.12.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The distribution is proxmox-mcp-0x9; the import package stays proxmox_mcp.
+module-name = "proxmox_mcp"
 
 [dependency-groups]
 dev = [

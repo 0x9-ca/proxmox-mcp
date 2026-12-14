@@ -92,7 +92,7 @@ jobs:
     # tag-only deployment rule. Without approval this job never starts.
     environment:
       name: pypi
-      url: https://pypi.org/project/proxmox-mcp/
+      url: https://pypi.org/project/proxmox-mcp-0x9/
     permissions:
       contents: read
       id-token: write # Trusted Publishing (OIDC) and build attestations
