@@ -52,12 +52,11 @@ def emit(text: str) -> None:
     if server_path_entered():
         msg = "stdout is reserved for MCP frames in a server process"
         raise RuntimeError(msg)
-    stream = sys.stdout
-    if stream is None:  # the descriptor was closed before the process started
+    if sys.stdout is None:  # the descriptor was closed before the process started
         raise OutputError(_CLOSED)
     try:
-        stream.write(f"{text}\n")
-        stream.flush()
+        sys.stdout.write(f"{text}\n")
+        sys.stdout.flush()
     except UnicodeEncodeError:
         raise OutputError(_ENCODING) from None
     except (OSError, ValueError):  # ValueError: a closed stream
