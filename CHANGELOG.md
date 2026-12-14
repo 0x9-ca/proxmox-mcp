@@ -2,8 +2,8 @@
 
 ## 1.1.0 (unreleased)
 
-Checked against a live PVE 9.2 node; the fixes made after that check have not yet
-run against one.
+Checked on live single nodes running PVE 8.4, 9.2 and 9.3
+(docs/TEST_REPORT.md).
 
 ### Added
 - `allowed_pools` allowlist: only guests in a listed Proxmox pool, read on every

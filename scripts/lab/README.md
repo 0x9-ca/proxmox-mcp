@@ -6,9 +6,9 @@ also creates the service user, roles, tokens and ACLs exactly as
 [`docs/PROXMOX_SETUP.md`](../../docs/PROXMOX_SETUP.md) describes, so the live
 run exercises that guide too.
 
-**Status: the script has run on fresh PVE 8.4 and 9.3 installs. `export` has not
-run on a real node, and neither have the changes made after that run.** See
-[Not verified on real PVE](#not-verified-on-real-pve) before you trust it.
+**Status: `setup`, `status` and `export` have run on PVE 8.4 and 9.3 nodes
+([test report](../../docs/TEST_REPORT.md), T-221). Not everything was checked
+item by item;** see [Not verified on real PVE](#not-verified-on-real-pve).
 Try `--dry-run` first.
 
 ## Quick start
@@ -36,6 +36,16 @@ It stores the secret, the tier and allowlists, the expiry and the cluster CA,
 writes the config and checks it (`docs/CONFIGURATION.md`, "The bundle").
 Connect once by hand first and check the SSH host key. `ssh` may ask for the
 password. To rotate, add `--replace` and leave `--base-url` out.
+
+Optionally, for a machine that fetches a token unattended, a dedicated SSH key
+can be limited to one export in the node's `authorized_keys`:
+
+```
+command="bash /root/pve-lab.sh export --tier lifecycle",restrict ssh-ed25519 AAAA... comment
+```
+
+Such a key can do nothing else, but whoever holds it can fetch that token.
+This form has not been tried on a node. A password login works without it.
 
 `export` writes the secret to standard output, so it refuses a terminal, a
 file (`export > file`) and an `ssh` session with a terminal (use `ssh -T`). It changes nothing, needs root, and reads
@@ -247,10 +257,10 @@ on a live run (T-135) and report differences:
 7. **Graceful shutdown** of the containers and of any `--iso` guest (above).
 8. **The storage types** (`type` in `pvesh get /storage`): a type the script
    does not know gets a warning, and `setup` may then stop half-way.
-9. **`export` and the intent files** (T-199): the `expire` field of `pveum user
-   token list` (read for a kept token's expiry), `/etc/pve/pve-root-ca.pem` and
-   its mode, `SSH_TTY` under `ssh` and `ssh -T`, the printed pipeline with a
-   password prompt, and that the node's certificate verifies against the CA sent.
+9. **`export`** (T-199): the pipeline, its refusals of a terminal and a file,
+   and `doctor --online` against the CA sent passed on PVE 8.4 and 9.3. The
+   printed pipeline with an `ssh` password prompt, and a custom or ACME node
+   certificate, have not been recorded as tried.
 10. **Cluster behaviour**: on a clustered node the overlap check, pool and ACL
    handling have not been tried.
 11. **shellcheck** was not installed on the development machine, so the script
