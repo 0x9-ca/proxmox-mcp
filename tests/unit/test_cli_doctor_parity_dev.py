@@ -33,6 +33,8 @@ from tests.unit.test_cli_doctor_dev import make_cert
 from proxmox_mcp import cli
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.__main__ import main
+from proxmox_mcp.audit import AuditLogger, check_audit_path
+from proxmox_mcp.errors import ConfigError
 from proxmox_mcp.server import ExitCode
 
 SECRET_VAR = "PROXMOX_MCP_TOKEN_SECRET"  # noqa: S105 - variable name
@@ -292,7 +294,52 @@ def _upstream_corpus() -> Iterator[Case]:
     yield Case("upstream-pool-audit-missing", pools, upstream=acl({"/vms": {"VM.Audit": 1}}))
 
 
-CORPUS = [*_config_corpus(), *_secret_corpus(), *_later_step_corpus(), *_upstream_corpus()]
+def _path_shape_corpus() -> Iterator[Case]:
+    """T-201: paths of the wrong shape, and two faults at once (the first one decides)."""
+    base = config_tests.BASE
+
+    def audit(path: str) -> str:
+        return base + f'audit_log_path = "{{dir}}/{path}"\n'
+
+    def folder(name: str, mode: int = 0o700) -> Callable[[Path, str], None]:
+        return lambda directory, _s: (directory / name).mkdir(mode=mode)
+
+    def plain(name: str, data: bytes) -> Callable[[Path, str], None]:
+        return lambda directory, _s: (directory / name).write_bytes(data)
+
+    yield Case("audit-is-a-directory", audit("a"), prepare=folder("a"))
+    yield Case("audit-parent-missing", audit("none/a.log"))
+    yield Case("audit-parent-is-a-file", audit("f/a.log"), prepare=plain("f", b""))
+    yield Case("audit-parent-read-only", audit("ro/a.log"), prepare=folder("ro", 0o500))
+    with_ca = base + 'ca_bundle = "{dir}/ca.pem"\n'
+    yield Case("ca-absent", with_ca)
+    yield Case("ca-is-a-directory", with_ca, prepare=folder("ca.pem"))
+    yield Case("ca-empty", with_ca, prepare=plain("ca.pem", b""))
+
+    def junk_ca(directory: Path, _s: str) -> None:
+        (directory / "ca.pem").write_bytes(b"junk")
+        (directory / "a.log").touch()
+        (directory / "a.log").chmod(0o640)  # refused only when the server opens it, last
+
+    both = with_ca + 'audit_log_path = "{dir}/a.log"\n'
+    yield Case("ca-and-audit", both, prepare=junk_ca)
+    yield Case("ca-and-secret", with_ca, prepare=junk_ca, env_secret="short")  # noqa: S106
+    yield Case("config-is-a-directory", prepare=folder("d"), argv=("--config", "{dir}/d"))
+    for label, data in (("not-utf8", b"\xff\xfe"), ("bom", b"\xef\xbb\xbf")):
+        yield Case(
+            f"config-{label}",
+            prepare=plain("b.toml", data + base.encode()),
+            argv=("--config", "{dir}/b.toml"),
+        )
+
+
+CORPUS = [
+    *_config_corpus(),
+    *_secret_corpus(),
+    *_later_step_corpus(),
+    *_upstream_corpus(),
+    *_path_shape_corpus(),
+]
 
 # One case per start-up status, pinned so that the corpus cannot drift into one outcome.
 PINNED = {
@@ -310,6 +357,9 @@ PINNED = {
     "upstream-above-tier": ExitCode.TOKEN_REFUSED,
     "upstream-above-tier-override": ExitCode.OK,
     "upstream-500-guests": ExitCode.OK,
+    "audit-is-a-directory": ExitCode.CONFIG,
+    "ca-and-audit": ExitCode.TLS,
+    "ca-and-secret": ExitCode.SECRET,
 }
 
 _REFUSAL = re.compile(r"proxmox-mcp: startup failed \([a-z]+\): (.*) \[code=\S+, correlation_id=")
@@ -422,3 +472,14 @@ def test_the_corpus_reaches_every_start_up_status() -> None:
         ExitCode.AUTH,
         ExitCode.TOKEN_REFUSED,
     }
+
+
+@pytest.mark.xfail(strict=True, reason="T201-2: doctor words this refusal differently (SR-47)")
+def test_a_fifo_as_audit_log_is_refused_in_the_servers_words(tmp_path: Path) -> None:
+    path = tmp_path / "audit.fifo"
+    os.mkfifo(path, 0o600)
+    with pytest.raises(ConfigError) as predicted:
+        check_audit_path(path)
+    with pytest.raises(ConfigError) as real:
+        AuditLogger(tls_verify=True, token_id="mcp@pve!qa", path=path, to_stderr=False)  # noqa: S106
+    assert predicted.value.safe_message() == real.value.safe_message()

@@ -9,7 +9,6 @@ The developers' tests cover each refusal by itself. This adds what none of them 
 * the init answer corpus against the other two writers of a config, pveum JSON and bundle.
 """
 
-# ruff: noqa: S106 - token IDs, not secrets
 from __future__ import annotations
 
 import argparse
@@ -31,7 +30,7 @@ from typing import Any
 import pytest
 from tests.fakes.canary import SecretCanary, log_record_text
 from tests.fakes.fastbuild import fast_build
-from tests.fakes.terminal import FIRST, SECOND, Terminal, typed
+from tests.fakes.terminal import FIRST, SECOND, Terminal
 from tests.unit.test_cli_bundle_dev import fields as bundle_fields
 from tests.unit.test_cli_bundle_dev import make as make_bundle
 from tests.unit.test_cli_bundle_dev import pem
@@ -186,7 +185,10 @@ class _Faults:
     """Stands in for ``os`` in the command line's modules; call number *at* fails."""
 
     CALLS = frozenset(
-        "open read readv write fsync rename link unlink stat fstat fchmod mkdir listdir close".split()
+        {
+            *("open", "read", "readv", "write", "fsync", "rename", "link"),
+            *("unlink", "stat", "fstat", "fchmod", "mkdir", "listdir", "close"),
+        }
     )
 
     def __init__(self, at: int | None, error: Callable[[], BaseException]) -> None:
