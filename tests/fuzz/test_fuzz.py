@@ -368,6 +368,8 @@ def test_strip_controls_is_clean_and_a_fixed_point(text: str, multiline: bool) -
     max_len=st.integers(len(TRUNCATION_MARKER) + 1, 400),
     multiline=st.booleans(),
 )
+@example(text="0000000000000\r", max_len=13, multiline=False)  # only the trim: no marker
+@example(text="00000000000000\r", max_len=13, multiline=False)  # one over: marker
 def test_sanitize_text_is_bounded_clean_and_marks_truncation(
     text: str, max_len: int, multiline: bool
 ) -> None:
@@ -375,14 +377,15 @@ def test_sanitize_text_is_bounded_clean_and_marks_truncation(
     assert len(out) <= max_len
     body = out.removesuffix(TRUNCATION_MARKER)
     assert forbidden_chars(body, multiline=multiline) == []
+    # A single-line field is also trimmed, which is not truncation.
+    kept = strip_controls(text, multiline=multiline)
+    if not multiline:
+        kept = kept.strip()
     if out.endswith(TRUNCATION_MARKER):  # a marker never appears from nowhere
-        stripped = strip_controls(text, multiline=multiline)
         assert (
-            len(stripped) > max_len
-            or len(text) > max_len * 4 + 64
-            or stripped.strip().endswith(TRUNCATION_MARKER)
+            len(kept) > max_len or len(text) > max_len * 4 + 64 or kept.endswith(TRUNCATION_MARKER)
         )
-    if len(strip_controls(text, multiline=multiline)) > max_len:
+    if len(kept) > max_len:
         assert out.endswith(TRUNCATION_MARKER)  # clipping is always visible
 
 
