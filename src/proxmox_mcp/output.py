@@ -231,6 +231,14 @@ def _clip(text: str, max_len: int) -> tuple[str, bool]:
     return text[: max_len - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER, True
 
 
+def _mask_secrets(text: str) -> str:
+    """Mask registered secrets and token headers, as the log redactor does."""
+    # Deferred: logsetup imports errors.py, which imports this module.
+    from proxmox_mcp.logsetup import redact_text
+
+    return redact_text(text)
+
+
 def sanitize_text_ex(text: str, *, max_len: int, multiline: bool = False) -> tuple[str, bool]:
     """Like `sanitize_text` but also return whether the value was truncated."""
     if not isinstance(text, str):
@@ -241,7 +249,9 @@ def sanitize_text_ex(text: str, *, max_len: int, multiline: bool = False) -> tup
     pre_truncated = len(text) > pre_cap
     if pre_truncated:
         text = text[:pre_cap]
-    cleaned = strip_controls(text, multiline=multiline)
+    # Mask registered secrets after stripping (invisible characters cannot split a
+    # literal past the redactor) and before clipping (a cut cannot leave half of one).
+    cleaned = _mask_secrets(strip_controls(text, multiline=multiline))
     if not multiline:
         cleaned = cleaned.strip()
     clipped, truncated = _clip(cleaned, max_len)

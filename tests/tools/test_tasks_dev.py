@@ -812,3 +812,19 @@ async def test_list_exit_text_non_string_is_invalid(
     h = harness()
     result = await h.call("pve_list_tasks", {"node": "pve1"})
     assert h.error_code(result) == "upstream_invalid_data"
+
+
+async def test_task_log_masks_registered_secret(harness: HarnessFactory, fake_pve: FakePVE) -> None:
+    from proxmox_mcp import logsetup
+
+    secret = "feedface-1111-2222-3333-444455556666"  # noqa: S105
+    logsetup.register_redaction_literal(secret)
+    task = fake_pve.add_task("pve1", "qmstart", "100", log=[f"token {secret}", "TASK OK"])
+    h = harness(include_untrusted_text=True)
+    out = h.ok(
+        await h.call(
+            "pve_get_task_log", {"node": "pve1", "upid": task.upid, "start": 0, "limit": 5}
+        )
+    )
+    assert secret not in str(out)
+    assert out["lines"][1]["untrusted_text"]["text"] == "TASK OK"
