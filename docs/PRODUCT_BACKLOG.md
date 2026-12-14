@@ -46,7 +46,7 @@ G0-2 is a small code and docs change and goes first, or earlier if the tag shoul
 | 5 | T-239 | Hygiene bundle: T-230 (`doctor` words FIFO/foreign audit path as the server; strict xfail turns green; refused report has no `connected` line, T194-2), T-231 (unwritable stdout gives a documented status, not 120), T-232 (`client.py` docstring, `CONFIGURATION.md` on retried GETs) | P2 | Small and accepted by Security as Info; one batch, one review |
 | 6 | T-233 | Test harness debt: no `select()`, find the descriptor build-up, stuck-test traceback (RA-16) | P1 | Contributors will run `make check`; a flaky or slow gate turns away the first outside PR |
 | 7 | T-166 | Explain F-2 (storage content lists nothing on the lab): cause recorded, limit documented | P0 for 1.1.0 | Answered: not a server bug; Proxmox lists guest disks and backups only to a privileged caller |
-| 8 | T-170 | `pve_list_backups` (deferred) | blocked until T-165 passes | Proxmox lists backup volumes only for a caller with `Datastore.AllocateSpace` and `VM.Backup`, which SR-35 forbids for the current roles. Decision D3 is yes: it returns under an optional, more privileged role after the Security pre-review (T-165) |
+| 8 | T-170 | `pve_list_backups`: needs an optional, more privileged role. Proxmox lists a backup volume only to a caller with `Datastore.AllocateSpace` on the storage and `VM.Backup` on the guest, which the standard roles never hold (SR-35). Starts only after the Security pre-review of the backup tools (T-165) passes, and then only under that optional role. | on hold until T-165 passes | High value, medium risk. Decision D3 is yes, so it returns under the optional role only |
 | 9 | T-165 | Security pre-review of M7 (clone, backup, restore) | P1, started (D3 is yes) | Needed to plan the clone and backup work; docs only, no risk |
 | 10 | T-240 | First-user feedback loop: a README "if something goes wrong" section (`doctor`, `--json`), triage labels and a weekly look at new issues by the PO | P1 | Closes the loop between T-236 and the backlog |
 
@@ -57,8 +57,8 @@ has to be cut.
 
 | Release | Content | Ranking reason |
 |---------|---------|----------------|
-| 1.1.0 | No longer carries list-backups alone (T-170 is blocked, see rank 8). If D3 is yes, the M7 foundations that do not yet touch privilege (T-167 golden-first, T-168 `allowed_storages`, new-VMID target) | Read-only first, user value early, nothing a token needs more for |
-| 1.2.0 | `pve_clone_vm`, `pve_clone_container`, `pve_create_backup` (T-169, T-171, T-173 role `MCPGuestProvision`, QA, live check T-176, gate T-178) | Highest requested feature after backups; privilege grows (`VM.Clone`, `VM.Backup`, `Datastore.AllocateSpace`); needs the pre-review and D3 |
+| 1.1.0 | T-166 closed as a documented limit (cause and exact privileges recorded); `pve_list_backups` under the optional role once T-165 passes (rank 8); first backup-role groundwork if the pre-review allows (T-167 golden-first, T-168 `allowed_storages`, new-VMID target) | Read-only first, user value early; the privileged role is added only after the Security pre-review |
+| 1.2.0 | `pve_clone_vm`, `pve_clone_container`, `pve_create_backup` under the same optional role (T-169, T-171, T-173 role `MCPGuestProvision`, QA, live check T-176, gate T-178) | Highest requested feature after backups; privilege grows (`VM.Clone`, `VM.Backup`, `Datastore.AllocateSpace`); needs the pre-review and D3 (yes, after the pre-review) |
 | 1.3.0 | `pve_restore_vm`, `pve_restore_container` (T-172, T-175) at `destructive` | Highest risk of the set (confused deputy, arbitrary archive content). Last, separately decided, own security gate |
 | 1.4.0 | Transport trust: TLS fingerprint pinning (T-179 to T-182), HA read tools (T-183 to T-185), PVE 8 and cluster verification (T-186, T-187), workflow lint (T-188) | Pinning helps self-signed users but `ca_bundle` plus T-228 already covers them; a long spike with a stop rule; ranked after the clone and backup user value |
 
@@ -73,7 +73,7 @@ Ranked by user value then risk. None crosses into code before a Security pre-rev
 
 | Rank | Candidate | Value | Risk | PO position |
 |------|-----------|-------|------|-------------|
-| 1 | List backups (T-170) | High | Medium: needs privileged role; behind D3 | Deferred with clone and backup (D3) |
+| 1 | List backups (T-170) | High | Medium risk: needs the optional privileged role (`Datastore.AllocateSpace`, `VM.Backup`) | Accepted after the Security pre-review (D3) |
 | 2 | Clone to a new VMID, full clone only | High | Medium (new guests, storage use) | Accept after D3 |
 | 3 | Create one backup (snapshot mode, allowlisted storage) | High | Medium (storage exhaustion, backup lock) | Accept after D3 |
 | 4 | HA state of guests (`hastate` in existing outputs; `pve_list_ha_resources`) | Medium | Low (read) | Accept; `hastate` first, `ha/status/current` needs `Sys.Audit`, decline unless a spike shows otherwise |
@@ -186,16 +186,15 @@ lost (the test count and the mutation proofs of the changed tests are stated).
 - T-166: the cause of the empty content listing is recorded with the exact privileges
   (guest disks: `Datastore.Audit` and `VM.Config.Disk`; backups: `Datastore.AllocateSpace`
   and `VM.Backup`; ISOs and templates: `Datastore.Audit`) in `TOOLS.md`,
-  `TEST_REPORT.md` and `DEPLOYMENT_HARDENING.md`; the strict xfail is replaced by a test of
-  the written limit. The server cannot hold those privileges (SR-35), so T-170 is deferred.
-- T-170 is deferred: no work in this sprint. If D3 is yes, it is re-planned with the
-  privileged role (it is no longer "no new privilege") as in `BACKLOG_V1X.md`: filtered by
-  allowlists and by the volume id; `notes` only under untrusted text; list cap. The surface,
-  registry and output-model goldens change only with Security.
-
-**T-165 pre-review.** As in `BACKLOG_V1X.md`; the PO adds that it must answer D3 and D3b in
-writing (the restore tier and whether `allowed_storages` is mandatory) so the clone and
-backup work can be planned from it.
+  `TEST_REPORT.md` and `DEPLOYMENT_HARDENING.md`; the strict xfail is replaced by a written
+  limit. The server cannot hold those privileges under the standard roles (SR-35).
+- T-170: ships only under the optional role; the standard read, lifecycle and destructive
+  roles gain no new privilege; `privcheck` accepts the backup privileges only for tokens
+  configured with that role; docs say what the role grants and what storage exposure it
+  adds. Filtered by allowlists and by the volume id; `notes` only under untrusted text; list
+  cap. The surface, registry and output-model goldens change only with Security.
+- T-165 (pre-review) answers: which privileges the role holds, whether `allowed_storages` is
+  mandatory, the restore tier, and what changes in SR-35 and SR-37.
 
 ## 4. Decisions
 
@@ -203,9 +202,9 @@ backup work can be planned from it.
 |---|----------|----------------|-----------|
 | D1 | The PyPI distribution name (`proxmox-mcp` is taken; the pending publisher is `proxmox-mcp-0x9`). | Publish as `proxmox-mcp-0x9`; keep the command `proxmox-mcp` and the import name; do not wait for a name transfer. | Before the tag |
 | D2 | Add the required reviewer and the `v*` rule to the `pypi` environment; enable secret scanning with push protection and Dependabot alerts. | Yes, all of it, before any tag. A tag publishes without approval until then. | Before the tag |
-| D3 | Cross the v1 non-goals "no provisioning" and "no backup/restore" for clone and backup (the M7 group), with the new optional role `MCPGuestProvision` and the new `allowed_storages` list. D3b: restore, on top, at `destructive` tier. | Yes to clone and create-backup after the Security pre-review (T-165); yes to restore only as the last step and only after a second look at the pre-review's confused-deputy findings. Reword the non-goal to "no provisioning except clone and restore into a new, allowlisted VMID". | Before T-165 |
-| D4 | Contribution policy now that the repository is public: external pull requests and discussions. | Issues and pull requests welcome; features start as an issue; docs and bug fixes may go straight to a PR; GitHub Discussions off; every merge needs a maintainer review; no response-time promise beyond "best effort". | With T-236 |
-| D5 | The support and versioning promise: SemVer, latest release only, Proxmox 8.4 and 9.x as tested, no backports, a new privilege requirement is never a patch. | Adopt as written in T-238. | With T-238 |
+| D3 | Cross the v1 non-goals "no provisioning" and "no backup/restore" for clone and backup (the M7 group), with the new optional role `MCPGuestProvision` and the new `allowed_storages` list. D3b: restore, on top, at `destructive` tier. | Decided: yes, for clone and create-backup only, under the optional role and after the Security pre-review (T-165). Restore is a separate later decision (D3b), taken only after a second look at the pre-review's confused-deputy findings. The non-goal now reads "no provisioning except clone and restore into a new, allowlisted VMID". | Decided 2026-12-14 |
+| D4 | Contribution policy now that the repository is public: external pull requests and discussions. | Decided, as recommended: issues and pull requests welcome; features start as an issue; docs and bug fixes may go straight to a PR; GitHub Discussions off; every merge needs a maintainer review; no response-time promise beyond "best effort". | Decided 2026-12-14 |
+| D5 | The support and versioning promise: SemVer, latest release only, Proxmox 8.4 and 9.x as tested, no backports, a new privilege requirement is never a patch. | Decided, as recommended: adopted as written in T-238. | Decided 2026-12-14 |
 | D6 | Theme of the next release: first-user experience and release hygiene (ranks 1 to 10), then clone and backup, before pinning. | Yes (as above). Swap to pinning first only if transport trust is valued over features. | Before the next release is scoped |
 | D7 | Keep guest-agent reads (for example guest IPs) out of scope. | Keep out of scope for 1.x; reconsider on a concrete request with its own threat model. | Not urgent |
 
