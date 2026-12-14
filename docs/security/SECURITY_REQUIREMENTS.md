@@ -594,7 +594,7 @@ forks; releases via PyPI Trusted Publishing with build provenance/attestations.
 - Rationale: T-SC-2.
 - Verify: lint workflows with `zizmor` or equivalent in CI; review checklist item.
 
-## L. Operations scope (M6, v1.1)
+## L. Operations scope (M6)
 
 ### SR-41 Pool-scoped allowlist (`allowed_pools`)
 `allowed_pools` is an optional list of pool IDs (SR-07), set in the config file or
