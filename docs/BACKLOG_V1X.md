@@ -246,6 +246,20 @@ T-198.
 
 The P0/P1/P2 column is the SM's inference from D-29 (order and descope order).
 
+Status 2026-12-14: T-192 to T-202 delivered, Security gate PASS
+([`review`](scrum/sprints/sprint-02/review.md)).
+
+### Carried from Sprint 2 (proposed by the SM; PO to prioritise, not yet estimated by the team)
+
+| ID | Item | Pri | Pts | Source | Role |
+|----|------|-----|-----|--------|------|
+| T-228 | `token import --base-url` can set `ca_bundle`, so no hand edit is needed with a private CA | P2 | 2 | T-221 | dev |
+| T-229 | Bring `make check` within the runtime budget, or the PO records a new one | P1 | 3 | T-201, review | qa |
+| T-230 | `doctor`: same words as the server for FIFO or foreign audit paths (strict xfail); test that a refused report has no `connected` line | P2 | 2 | T201-2, T194-2 | dev |
+| T-231 | A command with unwritable stdout ends with a documented status, not "internal error" 120 | P2 | 1 | T201-3 | dev |
+| T-232 | Correct the `client.py` docstring on proxy and test transport; `CONFIGURATION.md` on retried GETs | P2 | 1 | T193-5, T194-1 | dev, docs |
+| T-233 | Test harness: replace the remaining `select()` uses, find the descriptor build-up, set a stuck-test traceback | P1 | 3 | T-201, RA-16 | qa |
+
 ---
 
 ## Sprint 3 - M7 v1.2 "Clone and backup"
