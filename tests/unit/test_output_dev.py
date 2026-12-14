@@ -3,7 +3,7 @@
 import enum
 import traceback
 import unicodedata
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
 import pytest
 from hypothesis import given
@@ -789,3 +789,74 @@ def test_ob1_tag_validator_needs_the_capped_item_type() -> None:
     uncapped = Annotated[list[str], validator]
     with pytest.raises(TypeError, match="capped list"):
         _model(UntrustedRecord, {"__annotations__": {"tags": uncapped}})
+
+
+# ---------------------------------------------------------------- QS-TEST-11: mutation gaps
+
+
+def _nested(depth: int, *, lists: bool) -> object:
+    value: object = "leaf"
+    for _ in range(depth):
+        value = [value] if lists else {"k": value}
+    return value
+
+
+def _depth_kept(value: object) -> int:
+    depth = 0
+    while isinstance(value, list | dict):
+        value = value[0] if isinstance(value, list) else value["k"]
+        depth += 1
+    return depth
+
+
+@pytest.mark.parametrize("lists", [True, False], ids=["lists", "mappings"])
+def test_redact_counts_every_level_of_nesting(lists: bool) -> None:
+    """What sits 32 levels deep is kept, the 33rd level is replaced: lists count like mappings."""
+    whole = {"top": _nested(31, lists=lists)}  # "top" is level 1, the leaf level 32
+    assert redact(whole) == whole
+    cut = redact({"top": _nested(32, lists=lists)})["top"]
+    assert _depth_kept(cut) == 32
+    assert "leaf" not in repr(cut)
+    assert REDACTED in repr(cut)
+    deep = redact({"top": _nested(5000, lists=lists)})  # and no RecursionError
+    assert _depth_kept(deep["top"]) == 32
+
+
+def test_project_keeps_the_fields_after_one_it_drops() -> None:
+    out = project(
+        {"a": ["not", "a", "name"], "b": "kept", "c": 7},
+        {"a": FieldKind.NAME, "b": FieldKind.NAME, "c": FieldKind.INT},
+    )
+    assert out == {"b": "kept", "c": 7}
+
+
+def test_exactly_the_tag_limit_is_not_marked_truncated() -> None:
+    tags = ";".join(f"t{i}" for i in range(TAGS_MAX))
+    out = project({"tags": tags}, {"tags": FieldKind.TAGS})
+    assert len(cast("list[str]", out["tags"])) == TAGS_MAX
+    assert "_truncated_fields" not in out
+    more = project({"tags": tags + ";one-more"}, {"tags": FieldKind.TAGS})
+    assert more["_truncated_fields"] == ["tags"]
+
+
+_NAME_VALIDATOR = get_args(NameStr)[1]
+_BOOL_VALIDATOR = get_args(PveBool)[1]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        Annotated[int, _NAME_VALIDATOR],
+        Annotated[bool, _NAME_VALIDATOR],
+        Annotated[float, _BOOL_VALIDATOR],
+        Annotated[Literal["a", "b"], _NAME_VALIDATOR],
+        Annotated[_Color, _NAME_VALIDATOR],
+        Annotated[_Vm, _NAME_VALIDATOR],
+        Annotated[get_args(TagList)[0], _NAME_VALIDATOR, Field(max_length=10)],
+    ],
+    ids=["int", "bool", "float", "literal", "enum", "record", "list"],
+)
+def test_a_sanitizing_validator_on_the_wrong_type_is_refused(annotation: Any) -> None:
+    """OB-1: a text validator on a field that is not text would rewrite or pass a raw value."""
+    with pytest.raises(TypeError, match="conflicting or misplaced"):
+        _define(UntrustedRecord, field=annotation)
