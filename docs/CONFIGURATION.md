@@ -409,10 +409,15 @@ to widen access. They are not a sandbox: a program running as you can create a
 terminal for itself, or edit the file directly (see
 [DEPLOYMENT_HARDENING.md](DEPLOYMENT_HARDENING.md)).
 
-With a `pveum` pipe, `init` reads the whole pipe before the first question (so
-an `ssh` password prompt is finished), and a refusal after that loses the
-secret: make a new one ([rotation](PROXMOX_SETUP.md#rotate)). Without an expiry in the JSON, `init` and `token
-import` warn.
+With a `pveum` pipe, `init` asks every question and takes your confirmation
+before it reads the pipe, so nothing it asks can refuse after the secret is used
+up (the confirmation names the token as "the one in the piped JSON"; the result
+names it). The questions and an `ssh` password prompt would share the terminal:
+use an `ssh` key or agent, or give every answer as an option with
+`--non-interactive`. A refusal after the read (a secret that is also in an
+answer, a write that fails) loses the secret, if a command made it as it was piped
+in: make a new one ([rotation](PROXMOX_SETUP.md#rotate)). Without an expiry in the
+JSON, `init` and `token import` warn.
 
 | Status | Meaning |
 |---|---|
