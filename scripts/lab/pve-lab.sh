@@ -1321,7 +1321,8 @@ teardown_plan() {
         fi
     done < <(acl_plan)
     for role in "${ALL_ROLES[@]}"; do
-        printf '%s\n' "$rows" | grep -Fxq -- "$role" || continue
+        # Not `printf | grep -q`: under pipefail, grep stopping at the match kills the writer.
+        has_line "$rows" "$role" || continue
         keep=0
         while IFS='|' read -r ugid rid _; do
             [[ -n $rid ]] || continue
