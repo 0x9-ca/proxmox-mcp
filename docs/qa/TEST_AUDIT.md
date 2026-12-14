@@ -1497,3 +1497,43 @@ Ratings (one line each): QA `tests/fuzz` (QA m5b) good, two boundary holes fixed
 gates good; dev `test_pve_lab.py` strong, but slow by construction; dev `test_trace_gaps.py` good, one slow case;
 QA `test_leakage_e2e.py` excellent (self-testing sieve); dev `test_leakage_stdio.py` good; `test_live_shapes.py` good;
 `test_log_correlation_dev.py` good; `integration/live` well structured and fenced.
+
+## T-201: M6.1 leak sweep, parity and test audit (2026-12-14)
+
+Branch `m6.1-T-201-qa-sweep`, on `m6.1` (`7777d09`). No product code changed. No golden or
+dependency change. Not run: anything against a node.
+
+### Added
+
+| File | What it proves that no earlier test did | SR |
+|---|---|---|
+| `tests/security/test_cli_sweep.py` | every value option of the parser given the secret; every `os` call of `token import` (stdin, pveum JSON, bundle, `--replace`) and `init` failing in turn (OS error, Ctrl-C, unexpected exception) with logs at DEBUG: no leak, whole 0600 files only, no temporary file, the lost-pipe warning; 14 keystroke sequences at the hidden prompt through the command; the `init` answer corpus through pveum JSON and bundle; a directory name full of metacharacters | SR-44 to SR-46, SR-48 |
+| `tests/unit/test_cli_doctor_parity_dev.py` (extended) | 12 more start-up situations: audit and CA paths of the wrong shape, an unreadable config, two faults at once | SR-47 |
+| `tests/security/test_pool_names_private.py` | T164-1 | SR-41 |
+| `tests/harness/test_live_restores.py`, `tests/integration/live/` | T162-6: the live config tests put descriptions back; the live test functions themselves are run against `FakePVE` | |
+
+Mutation proof: the lines in `security/TRACEABILITY.md` (SR-41, SR-46). Parity: audit refusal
+downgraded, CA refusal dropped, privilege verdict skipped, secret refusal downgraded: all
+killed. Restore test on the previous live tests: 4 of 4 failed.
+
+### Findings (product; not fixed here)
+
+| ID | Sev | Finding | Reproduce |
+|---|---|---|---|
+| T201-1 | Low | `doctor` (text and `--json`) prints the token secret, exit 0, if it was put into the token name as well as the secret file. D-07 is redacted when it is added, which is before the secret is loaded. Fix idea: redact again when rendering | `token_id = "user@realm!<secret>"` (the secret must start with a letter), `doctor --config` |
+| T201-2 | Info | SR-47 "same message": for a FIFO or socket as `audit_log_path`, or a file of another user, `doctor` and the server word the refusal differently. Exit status is the same (3) | `mkfifo`, point `audit_log_path` at it |
+| T201-3 | Info | With stdout unwritable (full disk, closed pipe) a command ends with "internal error" and status 120, which is in no table; `token import` has by then stored the files | `... >/dev/full` |
+
+Both strict xfails (T201-1, T201-2) turn red when the defect is fixed: remove the marker then.
+T-198 Info gap T198-2 is closed (`0aa8102`): the injection is typed into every question.
+
+### Audit of the M6.1 developer tests
+
+371 developer test functions in `tests/unit/test_cli_*.py` and `tests/scripts/test_pve_lab_export.py`:
+none without an assertion, no two identical. **Nothing removed.** Limits seen:
+
+* Command-level canary tests see log records of WARNING and above only, because the command
+  sets the root level (shown by mutation: a DEBUG line with part of the secret survived the
+  `token import`, bundle and `init` tests). The sweep forces DEBUG.
+* `test_cli_files_dev.py::test_a_failure_at_any_step_leaves_old_or_new_and_no_temp` skips 6 of
+  its combinations by design; not vacuous.

@@ -116,12 +116,12 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-38 | Dependency control | ci-only | adequate | T130-8 |
 | SR-39 | Security gates in CI | ci-only | adequate | T130-3 |
 | SR-40 | CI and release hardening (SHOULD) | ci-only | adequate | repository settings, zizmor run (T-133, T-136) |
-| SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
+| SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong |  |
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
 | SR-43 | Operator CLI is separate from the server | covered | strong |  |
 | SR-44 | No secret on argv, in the environment or in an error | covered | strong |  |
 | SR-45 | Secret files written atomically, owner-only, never loosened | covered | strong |  |
-| SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor, `token import`) | other commands; sweep: T-201 |
+| SR-46 | No command prints a secret or more than 32 derived bits | partial | strong | T201-1 |
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | covered | strong |  |
 | SR-49 | Client configuration output carries paths only | covered | strong |  |
@@ -522,7 +522,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: `src/proxmox_mcp/config.py::_pool_list`, `src/proxmox_mcp/config.py::Settings.pool_allowed`, `src/proxmox_mcp/pools.py::GuestSnapshot.scoped`, `src/proxmox_mcp/pools.py::GuestSnapshot.require`, `src/proxmox_mcp/pools.py::CallGuests.renew`, `src/proxmox_mcp/policy.py::Policy.check_targets`, `src/proxmox_mcp/privcheck.py::_pools_without_audit`
 - Tests: `tests/tools/test_pools.py::test_pool_name_is_matched_exactly`, `tests/tools/test_pools.py::test_any_of_the_listed_pools_admits_and_every_other_list_still_applies`, `tests/tools/test_pools.py::test_a_failed_snapshot_read_never_becomes_an_allow`, `tests/tools/test_pools.py::test_two_rows_for_one_vmid_are_invalid_data`, `tests/tools/test_pools.py::test_the_node_argument_must_be_the_guests_node`, `tests/tools/test_pools.py::test_a_mutation_reads_the_pool_twice_before_the_one_request`, `tests/tools/test_pools.py::test_a_guest_that_leaves_the_pool_while_the_human_decides_is_not_deleted`, `tests/tools/test_pools.py::test_nothing_that_outlives_a_call_remembers_a_guest_or_pool`, `tests/tools/test_pools.py::test_a_node_level_task_is_refused_while_pools_are_set`, `tests/tools/test_pools.py::test_every_tool_has_a_hand_written_pool_treatment`, `tests/tools/test_pools.py::test_an_out_of_scope_guest_answers_the_same_whatever_is_wrong_with_its_rows`, `tests/tools/test_pools.py::test_proxmox_shows_a_pool_only_to_a_token_with_pool_audit_on_it`, `tests/unit/test_pools_config.py::test_bad_values_stop_start_up_and_never_echo_the_value`
 - Mutation (T-164): check removed; case-folded match; prefix match; missing pool allowed; failed read allowed; first of duplicate rows taken; node cross-check off; union with the VMID list; re-check removed; re-check on the old snapshot; snapshot never renewed; list filter off; list helper skipping silently; node-level task allowed; empty list accepted; summary showing names; pool names in the refusal text: all killed. Pool names written to the debug log or the audit record: **SURVIVED** (T164-1).
-- Proof: strong for enforcement. "No pool name in log or audit" rests on a one-off check at T-164 (T164-1). Live: `TEST_REPORT.md` F8.
+- Tests: (T-201) `tests/security/test_pool_names_private.py::test_pool_names_reach_neither_the_logs_nor_the_audit_record`
+- Mutation (T-201): pool names added to a debug line; a pool name added to the audit record: both killed (T164-1 closed).
+- Proof: strong. Live: `TEST_REPORT.md` F8.
 
 ### SR-42 Stop-task scope (`pve_stop_task`)
 
@@ -636,7 +638,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: (T-194) `src/proxmox_mcp/cli/online.py::check_online`
 - Tests: (T-194) `tests/unit/test_cli_doctor_online_dev.py::test_canary_in_no_sink_online`, `tests/unit/test_cli_doctor_online_dev.py::test_no_proxmox_free_text_is_printed`
 - Mutation (T-194): guest rows, the secret or the version answer added to the report: all killed.
-- Proof: strong for `doctor`. Partial until the other commands exist and T-201 sweeps them all.
+- Proof: strong for `doctor`. The other commands are swept by T-201, below.
 - Code: (T-197) `src/proxmox_mcp/cli/token_import.py::_plan`
 - Tests: (T-197) `tests/unit/test_cli_token_import_dev.py::test_stdin_writes_the_three_files`, `tests/unit/test_cli_token_import_dev.py::test_a_secret_that_is_also_an_argument_is_not_stored_in_the_open`, `tests/unit/test_cli_token_import_dev.py::test_an_unexpected_failure_shows_nothing_and_writes_nothing`, `tests/unit/test_cli_token_import_dev.py::test_the_buffers_are_wiped`
 - Mutation (T-197): containment check removed or narrowed; exception text shown; a buffer left
@@ -645,6 +647,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_status_shows_the_fingerprint_the_server_side_computes`, `tests/scripts/test_pve_lab_export.py::test_status_hashes_nothing_that_is_not_a_secret_and_follows_no_link`, `tests/unit/test_cli_bundle_dev.py::test_a_secret_in_a_value_that_is_stored_openly_is_refused`, `tests/unit/test_cli_bundle_dev.py::test_the_secret_copies_are_wiped`
 - Mutation (T-199): fingerprint without its prefix, keeping CR, or of any file; `status` following a
   link; containment check over lists and CA removed; value copies not wiped: all killed.
+- Tests: (T-201) `tests/security/test_cli_sweep.py::test_the_secret_as_any_option_value_is_neither_shown_nor_stored`, `tests/security/test_cli_sweep.py::test_a_fault_at_any_system_call_leaks_nothing`, `tests/security/test_cli_sweep.py::test_nothing_typed_at_the_hidden_prompt_is_shown`, `tests/security/test_cli_sweep.py::test_hostile_values_in_piped_input_write_nothing`
+- Mutation (T-201): temporary file not removed; file created 0644; write not atomic; lost-pipe message off; part of the secret in a debug line (the developer tests of `token import` and `init` let this one through, they log at WARNING); the secret-in-a-value refusal off in `token import`, `init` and `print-client-config`; echo left on; terminal not restored; a bundle value written to stderr: all killed.
+- Gap (T201-1, Low): `doctor` prints a secret that was put into the token name (`token_id = "user@realm!<secret>"`) as well as into the secret file: D-07 is added before the secret is loaded, so the redactor does not know it yet. Strict xfail: `tests/security/test_cli_sweep.py::test_doctor_hides_a_secret_that_was_put_into_the_token_name`.
 
 ### SR-47 `doctor` reproduces the server's decisions and is read-only
 
