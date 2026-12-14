@@ -814,6 +814,35 @@ def test_a_pool_audit_role_from_the_setup_guide_is_kept(lab: Lab) -> None:
     assert "KEPT role MCPPoolAudit" in r.out
 
 
+def test_teardown_finds_a_lab_role_in_a_long_role_list(lab: Lab) -> None:
+    """T229-1: `printf rows | grep -q` under pipefail fails when grep stops at the match.
+
+    With the role near the top of a list far larger than a pipe holds, the writer is
+    always still writing when grep exits, so the old line lost the role every time
+    (with a short list it did so only now and then).
+    """
+    padding = {f"padding-role-{n:05d}": "VM.Audit" for n in range(40_000)}
+    lab.update(roles={"MCPLabNodeAudit": "Sys.Audit", **padding})
+    r = lab.run("teardown", "--yes")
+    assert r.code == 0, r.err + r.out
+    assert "MCPLabNodeAudit" not in lab.state()["roles"]
+    assert len(lab.state()["roles"]) == len(padding)
+    assert [c for c in lab.mutating() if c[:3] == ("pveum", "role", "delete")] == [
+        ("pveum", "role", "delete", "MCPLabNodeAudit")
+    ]
+
+
+def test_no_pipeline_ends_in_an_early_exiting_grep() -> None:
+    """`x | grep -q` under `set -o pipefail` fails when grep quits before x has finished (T229-1).
+
+    Read the variable with a here-string instead (`grep -q ... <<<"$x"`, or `has_line`).
+    """
+    code = [ln for ln in SCRIPT.read_text().splitlines() if not ln.lstrip().startswith("#")]
+    assert "set -euo pipefail" in code
+    bad = [ln for ln in code if re.search(r"\|\s*grep\s+-[A-Za-z]*q", ln)]
+    assert bad == []
+
+
 def test_teardown_keeps_a_pool_audit_role_that_differs(lab: Lab) -> None:
     lab.update(roles={"MCPPoolAudit": "Pool.Audit,VM.Audit"})
     r = lab.run("teardown", "--yes")
