@@ -357,3 +357,50 @@ Both nodes: the rest or all of the live suite, pool allowlists and CT 200, the `
 refusal, suspend/resume and `pve_stop_task` of a running task, metrics, running tasks, `doctor`
 and `doctor --online` (V-7), expired and regenerated tokens, `init`, `print-client-config`.
 `token export` / `token bundle` is not built yet and is out of scope.
+
+### Block 2: after the nodes came back (code `m6.1` at 2eddd3f)
+
+The nodes returned as on-demand machines. Health checks and `doctor --online` with all three
+lab configs on each node: 0 failures, 0 warnings. (This supersedes "Not run yet" above.)
+
+**Live suite, PVE 8 node, complete:** all tiers, delete tests on, over-privileged token set:
+**50 passed, 1 xfailed (F-2), 0 failed, 0 skipped, 9 min 6 s.** First full run on PVE 8. What
+Proxmox did matched 9.2: rollback of a RAM-state snapshot starts the VM; rolling back a running
+container leaves it stopped; a protected guest can be rolled back; Proxmox itself refuses DELETE
+of running and protected guests; a lifecycle token can roll back and delete snapshots (D-01.3);
+a stale digest is refused. `pve-lab.sh setup` rebuilt the two deleted guests.
+
+**T-199 lab export and bundle, both nodes: pass.**
+
+| Step | PVE 8 and PVE 9 nodes |
+|---|---|
+| `setup --dry-run --storage local` | refused (cannot snapshot containers) |
+| `setup --dry-run` (default `local-lvm`, absent) | refused, lists the storages there |
+| `setup --dry-run --storage labzfs`; `setup --storage labzfs` | dry run says nothing was changed; setup keeps the three tokens |
+| `status` | fingerprints equal `doctor` D-15 on the workstation; expiry shown |
+| `export` to a terminal (`ssh -tt`); redirected to a file; `ssh -tt` with a remote pipe | all refused, nothing written |
+| `export --tier <each>` piped over `ssh -T` into `token import --from bundle`, then `doctor --online` | config, intent, CA and secret files 0600 in a 0700 directory; secret identical to the node's lab token; 0 failures, 0 warnings |
+| same again without `--replace`; with `--replace` and no `--base-url` | refused (exit 3); replaced |
+| bundle cut short; one line altered | refused (exit 4, sha256), no file written |
+
+**Pool allowlists, PVE 9 node: pass**, with the first live guest outside the pool (CT 200, the
+tokens given a temporary ACL on it).
+
+| Case | Result |
+|---|---|
+| `Pool.Audit` removed while a server runs | next call `target_not_allowed`, lists empty (fails closed) |
+| Start without `Pool.Audit`, `allowed_pools` set, each tier | exit 8, names `Pool.Audit` on the pool; `doctor --online` exit 8 with the same line; without `allowed_pools` it starts |
+| CT 200 visible to the token, no allowlist (control) | all reads and lists show it |
+| Range only; pool only; pool plus a range that includes 200 | five reads and nine mutations on 200 refused `target_not_allowed`, task status and log refused, `pve_stop_task` `policy_denied`; lists and task lists omit it; node access log: no request naming guest 200; guest unchanged, no new task |
+| 200 in another pool, with and without `Pool.Audit` there | refused |
+| Both pools listed (positive control) | allowed |
+| 200 moved into the listed pool and out again, one session | allowed, then refused, on the next call |
+
+**Tasks and metrics, PVE 9 node: pass.** Suspend and resume (`qmpause`, `qmresume`) and their
+no-op repeats; on a stopped VM or a container VMID HTTP 500 as `outcome_unknown` (T162-9).
+`pve_stop_task` aborted tasks **still running**, the node recording `received interrupt`:
+`qmpause`, `qmstart`, `vzstart` (each held back by a lock on the node) and `qmshutdown`. This
+closes the gap left by F8 (no `qmpause` had been caught in flight). `qmresume` does not wait for
+the lock, so none was caught. `pve_list_tasks` lists a running task first; `errors_only` does not.
+`pve_wait_for_task` times out cleanly. A lifecycle token is refused (`policy_denied`) another
+token's running task. `timeframe=day`: 1440 points thinned to 500 over 24 h (T162-2 fixed).
