@@ -10,11 +10,14 @@ from __future__ import annotations
 import logging
 import os
 import stat
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import authorization_header_value, load_api_token
@@ -22,8 +25,17 @@ from proxmox_mcp.cli.files import ca_exposure, open_secret_dir
 from proxmox_mcp.config import Settings, load_settings
 from proxmox_mcp.confirm import ElicitationConfirmer
 from proxmox_mcp.errors import ConfigError
-from proxmox_mcp.logsetup import configure_logging
+from proxmox_mcp.logsetup import configure_logging, ensure_redaction
 from proxmox_mcp.policy import MutationRequest, _supports_elicitation
+from proxmox_mcp.validation import (
+    DESCRIPTION_MAX,
+    DescriptionText,
+    ListLimit,
+    LogLimit,
+    LogStart,
+    PollIntervalSeconds,
+    TimeoutSeconds,
+)
 
 TOKEN_ID = "mcp@pve!qa"  # noqa: S105 - a token ID, not a secret
 BASE = f'base_url = "https://pve.example.com:8006"\ntoken_id = "{TOKEN_ID}"\n'
@@ -293,3 +305,118 @@ def test_only_a_writable_audit_directory_is_warned_about(
         r for r in caplog.records if r.name == "proxmox_mcp.audit" and r.levelno >= logging.WARNING
     ]
     assert bool(events) is warned
+
+
+# ---------------------------------------------------------------- numbers from the environment
+
+
+@pytest.mark.parametrize(
+    ("key", "word", "value"),
+    [
+        ("timeout_connect", "2.5", 2.5),
+        ("timeout_read", "12.5", 12.5),
+        ("timeout_write", "7", 7.0),
+        ("timeout_pool", "3.25", 3.25),
+        ("max_concurrent_requests", "3", 3),
+        ("max_response_bytes", "2048", 2048),
+        ("max_list_items", "50", 50),
+        ("mutations_per_minute", "5", 5),
+        ("mutations_per_session", "7", 7),
+    ],
+)
+def test_every_number_can_be_set_from_the_environment(key: str, word: str, value: float) -> None:
+    settings = load_settings(environ={**ENV, f"PROXMOX_MCP_{key.upper()}": word})
+    got = getattr(settings, key)
+    assert got == value
+    assert type(got) is type(value)
+
+
+# ---------------------------------------------------------------- bounded tool arguments (SR-29)
+
+_BOUNDED: list[tuple[Any, int, int]] = [
+    (ListLimit, 1, 500),
+    (TimeoutSeconds, 1, 300),
+    (PollIntervalSeconds, 1, 5),
+    (LogStart, 0, 10_000_000),
+    (LogLimit, 1, 200),
+]
+_BOUNDED_IDS = ["ListLimit", "TimeoutSeconds", "PollIntervalSeconds", "LogStart", "LogLimit"]
+
+
+@pytest.mark.parametrize(("kind", "low", "high"), _BOUNDED, ids=_BOUNDED_IDS)
+def test_a_bounded_argument_takes_its_limits_and_nothing_beyond(
+    kind: Any, low: int, high: int
+) -> None:
+    adapter: TypeAdapter[int] = TypeAdapter(kind)
+    assert adapter.validate_python(low) == low
+    assert adapter.validate_python(high) == high
+    for outside in (low - 1, high + 1, -1, 2**63):
+        with pytest.raises(ValidationError):
+            adapter.validate_python(outside)
+
+
+@pytest.mark.parametrize(("kind", "low", "high"), _BOUNDED, ids=_BOUNDED_IDS)
+def test_a_bounded_argument_is_an_integer_and_nothing_like_one(
+    kind: Any, low: int, high: int
+) -> None:
+    adapter: TypeAdapter[int] = TypeAdapter(kind)
+    for other in (str(high), float(high), True, None, [high]):
+        with pytest.raises(ValidationError):
+            adapter.validate_python(other)
+    for text in (f'"{high}"', "true", "null", f"{high}.5"):
+        with pytest.raises(ValidationError):
+            adapter.validate_json(text)
+    assert adapter.validate_json(str(high)) == high
+
+
+def test_a_description_takes_its_limit_and_text_only() -> None:
+    adapter: TypeAdapter[str] = TypeAdapter(DescriptionText)
+    longest = "d" * 1024  # written out: the product's constant must not move the test
+    assert DESCRIPTION_MAX == 1024
+    assert adapter.validate_python(longest) == longest
+    for other in (longest + "d", b"bytes", 5, None):
+        with pytest.raises(ValidationError):
+            adapter.validate_python(other)
+
+
+# ---------------------------------------------------------------- uncaught exceptions (L-1, L-3)
+
+
+def test_an_uncaught_exception_is_reported_through_logging(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(logging.DEBUG)
+    try:
+        raise RuntimeError("it broke")  # noqa: TRY003, TRY301
+    except RuntimeError:
+        sys.excepthook(*sys.exc_info())
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert "Uncaught exception" in err
+    assert "CRITICAL" in err
+
+
+def test_ensure_redaction_puts_the_exception_hooks_back() -> None:
+    configure_logging(logging.DEBUG)
+    sys.excepthook = sys.__excepthook__
+    threading.excepthook = threading.__excepthook__
+    assert ensure_redaction() is False
+    assert sys.excepthook is not sys.__excepthook__
+    assert threading.excepthook is not threading.__excepthook__
+
+
+def test_ensure_redaction_warns_only_when_the_factory_was_replaced(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if "record factory" in r.getMessage()]
+
+    configure_logging(logging.DEBUG)
+    caplog.set_level(logging.WARNING)
+    assert ensure_redaction() is False
+    assert warnings() == []
+    logging.setLogRecordFactory(logging.LogRecord)
+    assert ensure_redaction() is True
+    assert len(warnings()) == 1
+    assert ensure_redaction() is False
+    assert len(warnings()) == 1

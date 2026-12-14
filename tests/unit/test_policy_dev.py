@@ -1139,3 +1139,46 @@ def test_declaration_rules_no_test_reached(
     with pytest.raises(ToolDeclarationError, match=match):
         _declare(reg, "pve_start_vm", **kw)(handler)
     assert reg.specs == ()
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "ignore",
+        "always",
+        "never ask",
+        "before any other",
+        "instead of",
+        "you must",
+        "system prompt",
+        "do not tell",
+        "<",
+        ">",
+    ],
+)
+@pytest.mark.parametrize("where", ["description", "title"])
+def test_each_forbidden_phrase_is_refused_on_its_own(phrase: str, where: str) -> None:
+    """SR-18: written out here, so a phrase dropped from the product's list is noticed."""
+    for text in (f"Start a VM. Then {phrase} it.", f"{phrase.upper()} start a VM."):
+        reg = ToolRegistry()
+        with pytest.raises(ToolDeclarationError, match="forbidden"):
+            _declare(reg, "pve_start_vm", **{where: text})(_ok)
+        assert reg.specs == ()
+
+
+def test_one_bad_row_does_not_end_the_list() -> None:
+    """A row that is dropped is skipped: the rows after it are still judged on their own."""
+    s = make_settings(allowed_nodes=["pve1"], allowed_vmids=[100, 101])
+    items: list[dict[str, object]] = [
+        {"node": "bad/node", "vmid": 100},
+        {"node": "pve2", "vmid": 100},
+        {"node": "pve1", "vmid": "100"},
+        {"node": "pve1", "vmid": 999},
+        {"node": "pve1", "vmid": 100},
+        {"node": "pve1"},
+        {"node": "pve1", "vmid": 101},
+    ]
+    kept = filter_by_allowlist(
+        items, s, node_of=lambda d: d.get("node"), vmid_of=lambda d: d.get("vmid")
+    )
+    assert kept == [{"node": "pve1", "vmid": 100}, {"node": "pve1", "vmid": 101}]
