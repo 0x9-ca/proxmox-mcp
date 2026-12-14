@@ -113,3 +113,29 @@ traceability gaps). New ratings use the new labels.
 
 Manager note: one developer was launched with an unfilled placeholder instead of the team
 rules, and one brief misstated a ruling. Check each brief before launching.
+
+## Sprint 2 (M6.1), PROPOSED by the SM 2026-12-14, not decided
+
+Draft for the manager. 16 agents here plus the SM's own rating (left to the manager): 2 proposed
+Exceeds of 17 (12 %), no Below. The manager is not rated here.
+
+| Agent | Tasks | Proposed | Evidence |
+|-------|-------|----------|----------|
+| Security (sec-s2) | T-192 to T-200 reviews, T-202 | Exceeds | Stopped T197-1 (Medium: `--replace --base-url` dropped a config's allowlists) before merge; found the sdist build fallback in T-224; gate with its own mutants. One own miss, found and closed by itself (T192-8) |
+| qa-live-s2 | T-221 | Exceeds | First PVE 8 runs; found T221-1 (Medium, a printed command that does not exist); first live guest outside a pool allowlist. Its red results caused by its own leftovers were identified as such |
+| qa-sweep | T-201 | Meets | Close to Exceeds: T201-1 secret leak, the hang and the order flake traced to causes, carried T164-1 and T162-6 done. Runtime ended over budget (reported, not hidden) |
+| dev-cli | T-192 | Meets | Approved first time, two Low fixed in T-193; fixed E-1 |
+| dev-doctor | T-193 | Meets | 479-case parity test; three Low in review |
+| dev-online | T-194 | Meets | Approved with Info only |
+| dev-client | T-195 | Meets | Checked the OpenCode shape against the program; no High, Medium or Low |
+| dev-writer-lib | T-196 | Meets | Two Low (leftover secret temp file, `chmod` advice) |
+| dev-import | T-197 | Meets | One Medium needed a changes-required round; fixed with the two Low |
+| dev-init | T-198 | Meets | One Low, one Info; stated the limit of the typed confirmation |
+| dev-lab-export | T-199 | Meets | Note: four shellcheck findings reached CI (no local tool). Claimed mutants killed before reading the output, then corrected it unprompted |
+| dev-fixes | T-223 | Meets | All four closed and passed live |
+| dev-ci | T-224 to T-227 | Meets | Fast CI recovery and clear limits stated; T-224 needed one Security change |
+| docs-m61 | T-200 | Meets | Ran the commands and found the CA-mode trap; three Low and three Info from review |
+| lab-ops | two lab nodes | Meets | Both labs built and handed over; own `pipefail` stumble, self-reported |
+| SM, planning (T-212) | refinement, planning | Meets | Flagged over-commitment and light Security points; both proved fair. Refinement written without the other roles (disclosed) |
+| SM, close (scrum-s2) | review, retro | left to the manager | |
+
