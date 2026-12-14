@@ -310,3 +310,50 @@ again cleared the `description` of 9100, 9102 and 9110 without restoring it (the
 T162-6, still open); the tester restored them with `pve_update_*_config`. Residue no tool can undo:
 `vmgenid` of guests that were rolled back changes, and the tasks stay in the node's task history.
 No guest was deleted and no guest outside 9100-9199 was touched.
+
+## M6.1 live check on two nodes (T-221, 2026-12-14)
+
+Two disposable lab nodes, called here the **PVE 8 node** (`pve-manager` 8.4.21) and the
+**PVE 9 node** (9.3.1), each built by `scripts/lab/pve-lab.sh` with a ZFS pool as guest storage
+and one extra container, VMID 200, outside the pool and the VMID range. Code under test: `m6.1`
+at 17228da plus test-only changes. TLS verification stayed on. The nodes are preemptible cloud
+machines and can be taken away during a run, so results are written per block.
+
+### Block 1: live suite on the PVE 8 node, first run (first PVE 8 test ever)
+
+All tiers, delete tests on, over-privileged token set. **The run is incomplete:** the node was
+reclaimed part way through. 17 passed, 1 xfailed, 33 failed in 9 min 25 s; every failure is
+"could not connect" or a time-out after that moment, not a product result.
+
+| Passed before the node went | |
+|---|---|
+| Preflight, all read-tier tests | 10 passed; storage content is empty on PVE 8 too (F-2, xfail) |
+| Lifecycle | tool set; read token refused (403); start/stop of a stopped VM; hard stop and restart of a running VM; a VM without an OS does not shut down gracefully (task `error`) |
+| Not run | the rest of lifecycle, all destructive, checklist and delete tests |
+
+The over-privileged token test also reported a pass, but it ran after the node was gone: it
+accepted any start-up failure. It now requires the `token_refused` exit reason (test-only).
+
+After the restart the guests, snapshots, ACLs and tokens on both nodes were as before the run.
+
+### V-1, V-7: what is answered so far
+
+- **V-1 on PVE 8, `token add`: pass.** The `--output-format json` output of
+  `pveum user token add`, piped over ssh into `token import --from pveum-json`, was accepted
+  (secret file 0600, expiry read, warnings for `--privsep 0` and for no expiry). No secret was
+  shown. Only the import was checked, not a start with that token.
+- **V-1 on PVE 8, `token modify --regenerate`: the option does not exist** (T221-1).
+- An empty pipe (the ssh side failed) was refused and nothing was stored.
+
+### Findings so far
+
+| ID | Sev | Observed | Reproduce / note |
+|---|---|---|---|
+| T221-1 | Medium | PVE 8.4 (`libpve-access-control` 8.2.3) has no `pveum user token modify --regenerate`: `Unknown option: regenerate`. The product tells the operator to use it: `PROXMOX_SETUP.md` section 11 (Option A), `CONFIGURATION.md`, and the recovery messages of `token import`, `init` and `print-client-config`. On PVE 8 that rotation and recovery path fails (safely: the old secret is untouched by the refused command; the pipe stores nothing). 9.3 lists the option | on a PVE 8 node: `pveum user token modify <user> <tokenid> --regenerate 1`. Suggested: say that PVE 8 needs a new token (Option B, or remove and add, with the ACLs checked) |
+
+### Not run yet
+
+Both nodes: the rest or all of the live suite, pool allowlists and CT 200, the `Pool.Audit`
+refusal, suspend/resume and `pve_stop_task` of a running task, metrics, running tasks, `doctor`
+and `doctor --online` (V-7), expired and regenerated tokens, `init`, `print-client-config`.
+`token export` / `token bundle` is not built yet and is out of scope.
