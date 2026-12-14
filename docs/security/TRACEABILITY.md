@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-48 (T-130; M6 added at T-164, M6.1 at T-192, T-193, T-194 and T-196)
+# SR traceability: SR-01 to SR-49 (T-130; M6 added at T-164, M6.1 at T-192 to T-197)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -32,7 +32,7 @@ intake: library code under `proxmox_mcp.cli` that no command calls yet. The muta
 so no record and not counted: SR-49 (T-195), SR-50 (T-199).
 
 **M6.1 (T-195).** `print-client-config` exists and SR-49 is `covered`. Its mutation lines are the
-developer's.
+developer's; Security re-ran a sample (`reviews/T-195.md`).
 
 **M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
 lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
