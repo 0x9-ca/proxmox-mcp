@@ -14,9 +14,9 @@ No High finding. No document tells the reader to weaken a setup, and no privileg
 documents differs from the code. Two Medium findings: one is fixed on this branch
 (QS-DOC-2, stale "unverified" statements about the destructive tools), one is a release-order
 item (QS-DOC-1, the Quickstart clones a tag that does not exist yet). One Medium gap in
-evidence: the online half of the Quickstart has never been run as written on a node
-(QS-DOC-3); a paired run with qsec-live2 was requested and its result is not in this record
-yet.
+evidence, now closed: the online half of the Quickstart had never been run as written on a
+node (QS-DOC-3). qsec-live2 ran it on PVE 8.4 and 9.3 for this audit; it works as printed
+(section 6).
 
 ## 2. What was done
 
@@ -42,11 +42,11 @@ beyond its header and a staleness search; anything that needs a node (section 6)
 | Step | As written? | Notes |
 |---|---|---|
 | 1 Install | **No**: `git clone --branch v1.0.0` fails, "Remote branch v1.0.0 not found" (QS-DOC-1). With the branch in its place: `uv sync --locked --no-dev` and `proxmox-mcp --version` print as README says (`proxmox-mcp 1.0.0`) | Guess needed: README does not say where the commands of later steps run when the clone is removed (QS-DOC-7) |
-| 2 Prepare Proxmox | Not run (node). Read against PROXMOX_SETUP.md: same commands | QS-DOC-3 |
+| 2 Prepare Proxmox | Yes, by qsec-live2 on PVE 8.4 and 9.3: every command exits 0 with no output | Section 6 |
 | 3 Fetch the CA | Local commands behave as written (directory 0700, file 0600 under umask 002) | With `HOME` under `/tmp`, step 4 refuses the CA ("it lies under a world-writable directory") after the pipe was read, exactly the loss README warns of. `/tmp` is named in CONFIGURATION.md; a reader who tries the Quickstart in a scratch directory under `/tmp` loses a real token. Info |
 | 4 `init` | Works. Output matched README except one line the sample left out, "Allowlists limit what the server may reach. Enter leaves one unset." (fixed, QS-DOC-5) | Files and modes as stated: three files 0600. The summary lines README shortens to `...` are `allowed_nodes`, `allowed_vmids`, `allowed_pools`, `CA` and `files` |
-| 5 Token ACLs | Not run (node) | QS-DOC-3 |
-| 6 `doctor --online` | Failure path only: an unreachable host gives `[FAIL] D-17 Could not connect to Proxmox.` and exit 6, as the failure table says. Three `WARNING proxmox_mcp.client: proxmox transport failure` log lines come first, which README does not show | Success output not seen (node). Offline `doctor`: 0 failures, 0 warnings |
+| 5 Token ACLs | Yes, by qsec-live2 on both versions | Section 6 |
+| 6 `doctor --online` | Failure path only: an unreachable host gives `[FAIL] D-17 Could not connect to Proxmox.` and exit 6, as the failure table says. Three `WARNING proxmox_mcp.client: proxmox transport failure` log lines come first, which README does not show | Success output seen by qsec-live2 on both versions: the last line and the D-16, D-17, D-18 and D-20 lines are as README quotes them (section 6). Offline `doctor`: 0 failures, 0 warnings |
 | 7 `print-client-config` | As written for all five clients; paths only | The printed path is the `proxmox-mcp` inside the clone's `.venv` (QS-DOC-7) |
 | 8 Try it | Not run (client and node) | |
 
@@ -58,7 +58,7 @@ Severity is for the reader of the public repository. "Fixed" means on this branc
 |---|---|---|---|---|
 | QS-DOC-1 | Medium | The Quickstart cannot be started today: step 1 clones tag `v1.0.0`, which does not exist. SECURITY.md ("Version 1.0.0 is the current release") and CHANGELOG.md ("1.0.0 (2026-12-14)") also speak of a release that has not happened | README.md:75; section 3 | Release order, for the Senior Manager: the repository is public now, so until the tag exists a stranger's first command fails. Either tag soon, or put one sentence above step 1 until then ("1.0.0 is not tagged yet; clone `main`"). Check the CHANGELOG date on the day of the tag. README line is left as it is |
 | QS-DOC-2 | Medium | docs/TOOLS.md said the destructive tools were "verified only against a fake Proxmox server", that the metrics series on a live node is "unverified" and that suspend and resume "Live behaviour is unverified". TEST_REPORT.md records all three on live PVE 8.4, 9.2 and 9.3. A reader deciding whether to trust the delete tools was told less than is known; the remaining gaps (cluster, HA, disks after delete) were not named there | TOOLS.md (old lines 347, 698, 764); TEST_REPORT.md "Results against the T-135 list", "Suspend and resume", "Metrics", T-221 blocks 2 and 3 | **Fixed**: the three places now say what was run and what was not |
-| QS-DOC-3 | Medium (evidence gap) | No record shows README steps 2, 4 (over `ssh`), 5, 6 (success) and 8 run as written on a node. The T-235 review ran steps 3 and 4 offline; TEST_REPORT.md lists "SR-36 setup guide: not run by this harness"; the lab script builds the same roles under other names (`MCPLab...`, `mcp-lab@pve`). So the exact role, user and ACL commands a stranger pastes as root are proven only by reading | docs/security/reviews/T-235.md section 2; TEST_REPORT.md:78, :90 | Requested from qsec-live2 through mgr-qsec: a verbatim run on PVE 8.4 and 9.3 with throwaway names (section 6). Record the result here and in TEST_REPORT.md |
+| QS-DOC-3 | Medium (evidence gap) | No record shows README steps 2, 4 (over `ssh`), 5, 6 (success) and 8 run as written on a node. The T-235 review ran steps 3 and 4 offline; TEST_REPORT.md lists "SR-36 setup guide: not run by this harness"; the lab script builds the same roles under other names (`MCPLab...`, `mcp-lab@pve`). So the exact role, user and ACL commands a stranger pastes as root are proven only by reading | docs/security/reviews/T-235.md section 2; TEST_REPORT.md:78, :90 | **Closed by a live run** (section 6): steps 2, 4, 5 and 6 work as written on PVE 8.4 and 9.3. Step 8 (a client) is still not run. Proposed: one line in TEST_REPORT.md by the runner |
 | QS-DOC-4 | Low | CONFIGURATION.md said every setting "except the two insecure-TLS flags" can be an environment variable; four keys are file-only (`ca_bundle` and `proxy` too), as its own table and `config._FILE_ONLY_KEYS` say. The wrong sentence understated a protection | CONFIGURATION.md "Environment variables"; config.py:130 | **Fixed** |
 | QS-DOC-5 | Low | README step 4 sample output lacked one line `init` prints; PROXMOX_SETUP.md section 10 gave the same pipeline without `--dir`, which README explains is needed when `$HOME` is not the account's home (the next commands of that section use `~`) | Section 3; PROXMOX_SETUP.md section 10 | **Fixed** (both) |
 | QS-DOC-6 | Low | docs/ARCHITECTURE.md module map had no `cli/` package (all four operator commands) and said `__main__.py` only calls `server.main`. DEPLOYMENT_HARDENING.md: the tier table left suspend, resume and `pve_stop_task` out of `lifecycle`, and checklist item 2 left out `allowed_pools` | `src/proxmox_mcp/cli/`, `__main__.py` | **Fixed** |
@@ -72,7 +72,7 @@ Severity is for the reader of the public repository. "Fixed" means on this branc
 | QS-DOC-14 | Low | What a stranger sees first. The GitHub repository has an empty description and no topics. README has no line on where to ask a question or report an ordinary bug, and makes no statement on support (issues are enabled, there is no template). SECURITY.md gives the private reporting path and supported version, but no time within which a report is acknowledged. Licence, "as is" notice, tested versions (8.4, 9.2, 9.3, single node) and non-goals are stated and match | `gh repo view` on 2026-12-14; README.md; SECURITY.md | Owner: set the description (pyproject has one: "A secure-by-default Model Context Protocol (MCP) server for the Proxmox VE API") and topics. Proposed README section "Support": "Bugs and questions: GitHub issues. Vulnerabilities: SECURITY.md, never an issue. This is a small project: no response time is promised." Wording is the owner's to approve |
 | QS-DOC-15 | Info | PyPI name. On `main`, docs/RELEASING.md names the PyPI project `proxmox-mcp` and promises that "a person approves" a release; both are corrected on `rename-pypi-proxmox-mcp-0x9` (b302b50), which also adds the lookalike warning to README, SECURITY.md, CONTRIBUTING.md, CHANGELOG.md and DEPENDENCIES.md. I found no other place that uses `proxmox-mcp` as a PyPI name: every other use is the command, the repository or the product. No document on `main` has a `pip install` or `uv tool install` line | Search for `pip install`, `uvx`, `uv tool`, `pypi` | Nothing to do beyond that branch |
 | QS-DOC-16 | Info | Safety of the instructions. Checked every command block in README, PROXMOX_SETUP.md, CONFIGURATION.md, DEPLOYMENT_HARDENING.md and scripts/lab/README.md: no secret is passed as an argument or `echo`ed; the one command that prints a secret on a terminal (`pveum user token add` in PROXMOX_SETUP.md section 5) is marked, with the pipeline as the recommended way and advice on scrollback; the manual way uses `read -s` under `umask 077`; no step disables TLS checks, sets `StrictHostKeyChecking=no`, uses a `root@pam` token, a `--privsep 0` token or a built-in admin role; `root` over `ssh` is used only to administer the node. The documents say not to paste a secret into a chat or MCP client prompt and not to auto-approve `init` or `token import` for a coding agent | Files named | None. One wish under QS-DOC-7 (b) |
-| QS-DOC-17 | Info (unverified) | Two statements I could not check without a node: PROXMOX_SETUP.md section 5 gives `pvesh set /cluster/options --token-policy max-lifetime=7776000` ("if your PVE version has a datacenter token policy"), and section 11 calls `token remove` an alias of `token delete` | PROXMOX_SETUP.md sections 5 and 11 | In the request to qsec-live2 (read-only checks) |
+| QS-DOC-17 | Low | PROXMOX_SETUP.md section 5 offered `pvesh set /cluster/options --token-policy ...` "if your PVE version has a datacenter token policy" without saying which: 9.3 has it, 8.4 has no such option. Section 11's statement that `token remove` is an alias of `token delete` is right on both | Section 6, items 4 and 5 | **Fixed**: the sentence now names PVE 9 |
 
 ## 5. Changes on this branch
 
@@ -82,23 +82,28 @@ Documentation only; no code, test, golden file or rename-owned line.
 |---|---|---|
 | docs/TOOLS.md | Three stale "unverified" statements replaced by what the live runs showed and what they did not cover | QS-DOC-2 |
 | docs/CONFIGURATION.md | Four file-only keys named; charter cites removed where they collided with `doctor` check numbers | QS-DOC-4, 9 |
-| README.md | One missing line in the step 4 sample output | QS-DOC-5 |
-| docs/PROXMOX_SETUP.md | `--dir` in the section 10 pipeline, with the reason | QS-DOC-5 |
+| README.md | One missing line in the step 4 sample output; step 3 says that a CA file or `--dir` under `/tmp` is refused | QS-DOC-5, section 3 |
+| docs/PROXMOX_SETUP.md | `--dir` in the section 10 pipeline, with the reason; token policy is PVE 9 | QS-DOC-5, 17 |
 | docs/ARCHITECTURE.md | `cli/` row; `__main__.py` row | QS-DOC-6 |
 | docs/DEPLOYMENT_HARDENING.md | Lifecycle row; checklist item 2 | QS-DOC-6 |
 | scripts/lab/README.md | Four environment variables in the options table | QS-DOC-10 |
 | docs/TEST_REPORT.md | Note at the top on how to read the log | QS-DOC-11 |
 
-## 6. Open: live checks asked of qsec-live2
+## 6. Live checks by qsec-live2
 
-1. README step 2 as written, on PVE 8.4 and 9.3.
-2. Step 4 over `ssh` into `init`, step 5, step 6: the exact last line and the D-16, D-17,
-   D-18 and D-20 lines README quotes.
-3. Step 6 before step 5: the `[WARN] D-19 ... holds on no path` row of the failure table.
-4. Whether `/cluster/options` has `token-policy` on either version (read-only).
-5. Which of `pveum user token delete` and `remove` is the alias.
+Run on one PVE 8.4 and one PVE 9.3 lab node, with throwaway names removed afterwards. The
+two versions behaved the same unless said. I did not touch the nodes; these are the runner's
+reported results.
 
-Results: not received when this record was written.
+| Check | Result |
+|---|---|
+| 1. README step 2 as written | Every command exits 0 with no output |
+| 2. Step 4 over `ssh` into `init` on a terminal, then step 5 | Works; three files 0600 in a 0700 directory. The one difference from the README sample was the "Allowlists limit ..." line (QS-DOC-5, fixed). The final lines match |
+| 3. Step 6 after step 5 | Last line exactly `doctor: 0 failure(s), 0 warning(s), exit status 0. Online, a snapshot.`; `[OK] D-16 TLS handshake and host name verified against ca_bundle:<path>`, `[OK] D-17 GET /version answered`, `[OK] D-18 connected: Proxmox VE 8.4` (or 9.3), `[INFO] D-20 guests the token sees: 2; in the allowlists: 2` and two more D-20 lines. As README quotes |
+| 4. Step 6 before step 5 | Three `[WARN] D-19 tier read needs <privilege>, which the token holds on no path; ...` lines (`Datastore.Audit`, `Sys.Audit`, `VM.Audit`), D-20 sees 0 guests, exit status 0 with 3 warnings. As the failure table says |
+| 5. `--token-policy` under `/cluster/options` (read-only look) | PVE 9.3 only; 8.4 has no token option (QS-DOC-17, fixed) |
+| 6. `pveum user token delete` and `remove` | `delete` is the command, `remove` the alias, on both; README's `remove` works on both |
+| 7. `--dir` or CA under `/tmp` | `init` refuses the CA after the pipe was read (exit 2), as in my own trial; README step 3 now says so |
 
 ## 7. For the dev team (plan)
 

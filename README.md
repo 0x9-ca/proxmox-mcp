@@ -129,7 +129,9 @@ host in `base_url`. This fits a node with its default cluster certificate. If yo
 replaced it (ACME or your own CA), `pve-root-ca.pem` is not its issuer: use the CA
 that issued it ([setup guide, section 9](docs/PROXMOX_SETUP.md#9-tls-trust-the-cluster-ca)).
 Do this step first and carefully: if `init` refuses the CA after the pipe was
-started, the secret is lost and the token has to be removed and made again.
+started, the secret is lost and the token has to be removed and made again. It
+refuses a CA file or `--dir` under `/tmp` or any other world-writable directory,
+so keep both in your home directory, as here.
 
 ### 4. Create the token and the config in one step
 

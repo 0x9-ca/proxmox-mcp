@@ -225,9 +225,9 @@ by hand, clear the scrollback.
 If `--expire` is omitted the token expires with the user, which by default
 means never.
 
-If your PVE version has a datacenter token policy, you can enforce expiry
-and privilege separation cluster-wide. For example, a 90-day maximum
-lifetime:
+Proxmox VE 9 has a datacenter token policy (seen on 9.3; 8.4 has no such
+option), which can enforce expiry and privilege separation cluster-wide. For
+example, a 90-day maximum lifetime:
 
 ```sh
 pvesh set /cluster/options --token-policy max-lifetime=7776000
