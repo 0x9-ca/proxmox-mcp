@@ -31,8 +31,11 @@ run against one.
   `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
   the `doctor` command. `--replace` rotates a secret; a config is never
   rewritten.
-- Command names `init` and `print-client-config` are reserved. Neither is
-  implemented yet: each says so and exits with status 2.
+- `proxmox-mcp print-client-config`: prints the MCP client entry for one config
+  file (Claude Code, Kiro, OpenCode, Claude Desktop, generic JSON). It holds
+  paths only, writes no file and does not read the secret.
+- The command name `init` is reserved. It is not implemented yet: it says so and
+  exits with status 2.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on

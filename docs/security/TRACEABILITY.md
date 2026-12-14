@@ -31,6 +31,9 @@ intake: library code under `proxmox_mcp.cli` that no command calls yet. The muta
 `(T-196)` are the developer's; Security re-ran a sample (`reviews/T-196.md`). Not implemented yet,
 so no record and not counted: SR-49 (T-195), SR-50 (T-199).
 
+**M6.1 (T-195).** `print-client-config` exists and SR-49 is `covered`. Its mutation lines are the
+developer's.
+
 **M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
 lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
 are addressed. The grep gate G-1 gained a rule for `auth._unwrap`. Security re-ran a sample of the
@@ -42,7 +45,7 @@ T197-4 and T197-5 (Info) are open for T-198, T197-6 is accepted.
 
 ## 1. Summary
 
-48 SRs are mapped (SR-01 to SR-48): 36 `covered`, 7 `partial` (SR-03, SR-35, SR-43, SR-44,
+49 SRs are mapped (SR-01 to SR-49): 37 `covered`, 7 `partial` (SR-03, SR-35, SR-43, SR-44,
 SR-45, SR-46, SR-48), 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
@@ -112,6 +115,7 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor, `token import`) | other commands; sweep: T-201 |
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | partial | strong (emitter) | questions and confirmations: T-198 |
+| SR-49 | Client configuration output carries paths only | covered | strong |  |
 
 ## 2. Findings
 
@@ -608,3 +612,11 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation (T-193): a server refusal mapped to another status, only warned or reworded; client construction or audit check skipped; last failure deciding; audit file created: all killed.
 - Mutation (T-194): a step 6 or 7 refusal only warned or reworded; online checks skipped; a fourth request; the preview after a refusal; the audit log judged before step 6; CA dates given a verdict online; a file written: all killed. An authentication error no longer caught by the shared step 7 helper changes the server and `doctor` alike, so the parity test cannot see it; `test_a_refusal_has_the_servers_status[401-permissions]` does.
 - Proof: strong. Offline, the audit log is predicted from its permissions, not opened, and a CA bundle with no certificate valid now is `doctor`'s own verdict (T193-1 fixed; not-yet-valid included). D-19 and D-20 are advice and never decide the status. Not checked against a live node.
+
+### SR-49 Client configuration output carries paths only
+
+- Status: covered
+- Code: `src/proxmox_mcp/cli/client_config.py::render`, `src/proxmox_mcp/cli/client_config.py::run`, `src/proxmox_mcp/auth.py::check_secret_file`
+- Tests: `tests/unit/test_cli_client_config_dev.py::test_output_is_pinned`, `tests/unit/test_cli_client_config_dev.py::test_no_secret_from_any_source`, `tests/unit/test_cli_client_config_dev.py::test_the_secret_file_is_never_opened`, `tests/unit/test_cli_client_config_dev.py::test_nothing_is_written`, `tests/unit/test_cli_client_config_dev.py::test_a_config_the_server_would_refuse_prints_nothing`
+- Mutation (T-195): `autoApprove` or `enabled` added; config text or secret path printed; secret file read; a client file written; relative or control-character path accepted; secret-file rules skipped: all killed.
+- Proof: strong. Client formats: see the module docstring; `claude-desktop` and `json` are unverified.
