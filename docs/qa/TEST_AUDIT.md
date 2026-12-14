@@ -1570,3 +1570,95 @@ none without an assertion, no two identical. **Nothing removed.** Limits seen:
   `token import`, bundle and `init` tests). The sweep forces DEBUG.
 * `test_cli_files_dev.py::test_a_failure_at_any_step_leaves_old_or_new_and_no_temp` skips 6 of
   its combinations by design; not vacuous.
+
+## M6.1 QA sign-off (2026-12-14)
+
+**Verdict: NOT PASSED.** One Definition of Done item fails, the test runtime budget. Nothing
+in the tests, the live results or the open defects blocks. It becomes a pass when the PO
+records a new budget with the reason (no further QA work), or when a speed-up is re-timed
+under 180 s three times.
+
+Signed by the acting QA Lead for Sprint 2, on `m6.1-qa-signoff` from `7644e1a` (`m6.1` at
+`8bbaa6c` plus documents only). **Not independent for T-201:** the same agent wrote T-201. Its
+tests had no second QA reader; Security ran a mutation sample on them (T-202).
+
+### Definition of Done
+
+| Item | Result | Evidence |
+|---|---|---|
+| `make check` green | pass | three runs here: 11697 passed, 59 skipped, 1 xfailed; CI success on `8bbaa6c` |
+| Mutation proof per new security test | pass, with a record gap | proofs in `security/TRACEABILITY.md` and the reviews. The commit bodies of T-201, T-223, T-226 and T-227 (and the T-193 test commit) do not note them, as the DoD asks. Run now for T-226 and both T-223 message changes: 3 of 3 killed |
+| Duplicate audit | pass | all 28 test files changed since `main` (`de0f734`), 561 test functions: no two identical; the 11 without a plain `assert` check by other means (nested-run outcomes, "raises only", a live record). Nothing removed |
+| Security gate | pass | `security/reviews/T-202.md` |
+| Docs verified | pass | `security/reviews/T-200.md` |
+| No secrets in logs or reports | pass, within the SR-46 limit | T-202 section 3 |
+| Goldens | pass | `tests/security/*.golden.json` identical to `de0f734` |
+| Runtime budget, 180 s at 4 workers | **fail** | below |
+
+### Live results (`TEST_REPORT.md`, T-221)
+
+Enough for sign-off. PVE 8 full live suite 50 passed, 1 xfailed. PVE 9: 49 passed, 1 failed
+(a fault of the test, fixed, that test passed on a rerun; the whole suite was not rerun),
+1 xfailed. Pools, stop and suspend of running tasks, `doctor`, `token import`, `init`, the lab
+export and `print-client-config` pass on both. V-1, V-4, V-6 and V-7 are answered.
+
+Not shown live: the client programs, a cluster, and the changes made after the live code
+(`2eddd3f`): T-226 and T-227 (`doctor` output) and a shellcheck rewrite in `pve-lab.sh`
+(T-224; the offline lab tests cover it).
+
+### Open defects
+
+No High, Medium or Low finding is open. T221-1, T221-2, T221-3 and T201-1 are fixed. Open
+Info: T201-2 (the one xfail), T201-3, T193-5, T194-1, T194-2 (T-230 to T-232), and those
+accepted earlier (`T-202.md` section 4). Not a defect but short of the sprint goal: with a
+private CA, `token import --base-url` still needs `ca_bundle` added by hand (T-228).
+
+### Runtime
+
+`make check PYTEST_WORKERS=4`, three runs in a row, no other pytest run active, 8 cores:
+
+| Run | `uptime` load before (1, 5, 15 min) | Wall | pytest |
+|---|---|---|---|
+| 1 | 0.70, 3.06, 3.89 | 185.8 s | 177.1 s |
+| 2 | 4.08, 3.71, 4.01 | 189.8 s | 182.0 s |
+| 3 | 4.45, 4.22, 4.16 | 184.9 s | 175.3 s |
+
+The load before runs 2 and 3 is the previous run. Over budget by 5 to 10 s even from a quiet
+start, so the T-201 remark above that load matters more than the new tests is withdrawn.
+
+Slowest (`--durations=25`, ranges over the three runs):
+
+| Test | s |
+|---|---|
+| `test_leakage_e2e.py::test_no_canary_leaks_from_any_tool_at_debug` (2 cases) | 7.3 to 8.5 |
+| `test_pve_lab.py`, the teardown tests (about 15 cases) | 3.9 to 6.4 |
+| `test_trace_gaps.py::test_every_code_point_of_a_removed_category_is_stripped[Cn]` | 6.1 to 6.4 |
+| `test_leakage_e2e.py::test_no_canary_leaks_when_the_audit_log_goes_to_stderr` | 5.1 to 5.4 |
+| `test_pve_lab_export.py::test_a_rerun_keeps_the_expiry_of_a_kept_token` | 4.5 to 5.1 |
+
+New in M6.1 and over 5 s, so named as the DoD asks: the export test above (it runs the lab
+script's setup again for real), and `test_cli_sweep.py::test_a_fault_at_any_system_call_leaks_nothing`
+(15 cases; 8 took 5 to 9.6 s in a fourth run with `--junitxml`; each runs a command once per
+system call, about 60 times).
+
+Test time by file in that fourth run (673 s in all, shared by 4 workers): `test_pve_lab.py`
+125 s, `test_cli_sweep.py` 78 s, `test_untrusted_output.py` 47 s, `test_pve_lab_export.py`
+46 s, `test_leakage_e2e.py` 26 s, `test_stdio_smoke.py` 23 s, `test_safety_nets.py` 18 s. With
+`test_cli_sweep.py` left out, one run took 172.7 s in pytest, about 5 s less than the mean of
+the three above; runs differ by as much as 7 s by themselves.
+
+### Cheapest ways under 180 s (proposed, not done)
+
+Needed: 6 s at the median, about 15 s for some margin. Savings are estimates.
+
+| Order | Change | Saves | Cost |
+|---|---|---|---|
+| 0 | PO records 200 s at 4 workers (M6 and M6.1 grew the suite; 139 s at T-204) | n/a | a line; nothing gets faster |
+| 1 | `make check` runs lint, types, bandit and audit beside pytest (`make -j`, `--output-sync`) | up to 8 s (wall minus pytest is 8 to 10 s; half the cores are idle on a quiet machine) | `Makefile` only |
+| 2 | Sweep: rotate the error kind per system call instead of all three at each (900 command runs to 300) | 3 to 4 s | loses the full call-by-error product |
+| 3 | `test_safety_nets.py`: fewer nested pytest sessions | about 3 s | small test change |
+| 4 | `test_pve_lab*.py` (171 s, a quarter of all test time): cheaper stub processes or shared teardown runs | 10 s or more, unmeasured | the most work |
+
+Recommended: 1, then re-time; add 2 and 3 if needed; put 4 in T-229. Dropping coverage would
+save far more (132 s against 182 s in one earlier pair of runs) and the DoD forbids it. Temporary
+files on `/dev/shm` are no help: 146 lab-script tests fail there and the sweep gains under 2 s.
