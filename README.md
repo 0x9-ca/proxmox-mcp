@@ -289,8 +289,11 @@ by the privilege check.
   [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md). `root@pam` tokens are always refused.
 - **`permission_denied` from Proxmox:** the token lacks the ACL for that node,
   guest or storage. A deleted guest also reports `permission_denied`.
-- **`pve_list_storage_content` returns an empty list on ZFS storage:** known
-  issue seen on PVE 9.2 (F-2), cause unexplained; `pve_list_storage` works.
+- **`pve_list_storage_content` shows no guest disks or backups:** by design.
+  Proxmox lists them only to a caller with `VM.Config.Disk` (disks) or
+  `Datastore.AllocateSpace` and `VM.Backup` (backups), which the tool roles do not
+  hold. ISOs, templates and snippets are listed. See
+  [docs/TOOLS.md](docs/TOOLS.md).
 - **Matching a failure to the log:** the error and the stderr log lines carry
   the same `correlation_id` as the audit record.
 - **Destructive tool refused:** the client does not support form elicitation.
