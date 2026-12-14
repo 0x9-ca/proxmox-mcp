@@ -1540,9 +1540,9 @@ would raise rather than hang a command; not changed.
 
 ### Runtime
 
-`make check PYTEST_WORKERS=4` on this branch: 189 s wall, pytest 178.6 s, 11668 passed,
-60 skipped, 3 xfailed (load average 2 to 5, 8 cores). The 180 s budget is exceeded by the
-whole target. The baseline before this story was 202 s wall at load about 5, so the figure
+`make check PYTEST_WORKERS=4` on this branch, two clean runs: 189 s and 184 s wall, pytest
+178.6 s and 175.9 s, 11668 passed, 60 skipped, 3 xfailed (load average 2 to 5, 8 cores). The
+whole target is over the 180 s budget by 4 to 9 s. The baseline before this story was 202 s wall at load about 5, so the figure
 depends on load more than on these tests (the new test files take about 10 s on their own).
 
 Mutation proof: the lines in `security/TRACEABILITY.md` (SR-41, SR-46). Parity: audit refusal
