@@ -39,10 +39,46 @@ not repeat what you typed, because MCP clients keep the server's stderr in
 their logs. No option takes the token secret; see
 [The token secret](#the-token-secret).
 
-The operator commands `doctor`, `token import` and `init` are described below.
-`print-client-config` is reserved but **not implemented yet**: it says so
-and exits with status 2. Every command except `doctor` removes
+The operator commands `doctor`, `token import`, `init` and
+[`print-client-config`](#print-client-config) are described below. Every command except `doctor` removes
 `PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it.
+
+### `print-client-config`
+
+```
+proxmox-mcp print-client-config --client CLIENT --config /abs/path/NAME.toml [--name NAME] [--use-env] [--command /abs/path/proxmox-mcp]
+```
+
+It prints the entry that makes an MCP client start the server with that config,
+and nothing else, on stdout. It writes no file and reads no client file; add the
+output to the client yourself. The entry holds the command `proxmox-mcp` (or the path
+given with `--command`), a
+server name (default `proxmox-<tier>`, from the config) and the config's path,
+in `--config` or, with `--use-env`, in `PROXMOX_MCP_CONFIG`. It never holds a
+secret or an auto-approve setting. One config per tier can be used by any number
+of clients.
+
+| `--client` | Output | Where it goes | Checked against |
+|---|---|---|---|
+| `claude-code` | a `claude mcp add --scope user` command line | run it in a shell | Claude Code 2.1.346 |
+| `kiro` | `mcpServers` JSON | `~/.kiro/settings/mcp.json` | kiro-cli 2.20.2 |
+| `opencode` | `mcp.servers` JSON | `~/.config/opencode/opencode.jsonc` | OpenCode 2.5.1 and its documentation; 1.x used `mcp.<name>` instead |
+| `claude-desktop` | `mcpServers` JSON | `claude_desktop_config.json` | documentation only, not run |
+| `json` | `mcpServers` JSON | other clients | not verified against any |
+
+Merge JSON into what the file already holds; do not replace the file. The client
+must find `proxmox-mcp` on its own `PATH`, which for a desktop application is
+often not your shell's: if it does not, give the full path with `--command`
+(`command -v proxmox-mcp` prints it). It must be absolute, under the same
+rules as `--config`; whether the file exists is not checked.
+
+The config must load by the server's own rules, without this shell's
+`PROXMOX_MCP_*` variables, and name a `token_secret_file`. That file's owner,
+mode and type are checked without opening it (`doctor` checks the content). The
+path must be absolute, printable and free of `${`, `{env:` and `{file:`, which
+some clients replace. A name is letters, digits, `_` and `-`. Exit status: 0
+printed; 2 bad command line; 3 or 8 as the server for a config it refuses; 4 no
+usable secret file.
 
 ### `doctor`
 

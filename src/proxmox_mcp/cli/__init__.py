@@ -4,9 +4,9 @@
 `proxmox_mcp.__main__` imports this package only when the first argument is one
 of these commands; the server start-up path never does (SR-43). ``doctor``
 (`proxmox_mcp.cli.doctor`) checks a configuration, ``token import``
-(`proxmox_mcp.cli.token_import`) stores a token secret and ``init``
-(`proxmox_mcp.cli.init`) creates a configuration; ``print-client-config`` is not
-implemented yet, says so on stderr and exits with the usage status.
+(`proxmox_mcp.cli.token_import`) stores a token secret, ``init``
+(`proxmox_mcp.cli.init`) creates a configuration and ``print-client-config``
+(`proxmox_mcp.cli.client_config`) prints an MCP client entry.
 
 No command takes a secret as an argument. The token secret variable is removed
 from the environment first. Only ``doctor`` keeps the value, to judge it as the
@@ -32,7 +32,7 @@ from types import FrameType
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.auth import SECRET_ENV_VAR
-from proxmox_mcp.cli import doctor, init, token_import
+from proxmox_mcp.cli import client_config, doctor, init, token_import
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX
 from proxmox_mcp.errors import to_client_error
 from proxmox_mcp.server import (
@@ -82,10 +82,6 @@ def _parser() -> StderrArgumentParser:
     parser = StderrArgumentParser(prog="proxmox-mcp")
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
 
-    def command(group: argparse._SubParsersAction[StderrArgumentParser], name: str) -> None:
-        sub = group.add_parser(name, description="Not implemented yet.")
-        sub.set_defaults(command=sub.prog)
-
     check = commands.add_parser(
         "doctor",
         description="Check what the server would do with this configuration.",
@@ -117,7 +113,9 @@ def _parser() -> StderrArgumentParser:
     )
     token_import.add_arguments(importer)
     importer.set_defaults(command=importer.prog)
-    command(commands, "print-client-config")
+    printer = commands.add_parser("print-client-config", description=client_config.DESCRIPTION)
+    client_config.add_arguments(printer)
+    printer.set_defaults(command=printer.prog)
     return parser
 
 
@@ -140,8 +138,7 @@ def _run(argv: Sequence[str], env_secret: str | None) -> int:
         return token_import.run(args, _say)
     if args.command == "proxmox-mcp init":
         return init.run(args, _say)
-    _say(f"'{args.command}' is not implemented yet")
-    return ExitCode.USAGE
+    return client_config.run(args, _say)  # the parser knows no other command
 
 
 def main(argv: Sequence[str]) -> int:

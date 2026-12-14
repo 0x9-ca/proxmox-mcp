@@ -77,6 +77,7 @@ __all__ = [
     "ApiToken",
     "TokenId",
     "authorization_header_value",
+    "check_secret_file",
     "load_api_token",
     "read_secret_file",
     "secret_fingerprint",
@@ -248,23 +249,48 @@ def _strip_one_newline(raw: bytes) -> bytes:
     return raw
 
 
+def _lstat_secret_file(path: Path) -> os.stat_result:
+    """The rules that need no descriptor: absolute, reachable, a regular file, no symlink."""
+    shown = str(path)
+    if not path.is_absolute():
+        raise _fail(f"Token secret file must be an absolute path: {shown}")
+    try:
+        st = path.lstat()
+    except OSError:
+        raise _fail(f"Token secret file cannot be accessed: {shown}") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise _fail(f"Token secret file must not be a symlink: {shown}")
+    if not stat.S_ISREG(st.st_mode):
+        raise _fail(f"Token secret file must be a regular file: {shown}")
+    return st
+
+
+def _check_secret_metadata(st: os.stat_result, shown: str) -> None:
+    """Owner, mode and size of a secret file."""
+    if st.st_uid != os.geteuid():
+        raise _fail(f"Token secret file must be owned by the user running the server: {shown}")
+    if stat.S_IMODE(st.st_mode) not in _ALLOWED_SECRET_FILE_MODES:
+        raise _fail(f"Token secret file must have mode 0600 or 0400: {shown}")
+    if st.st_size > _SECRET_FILE_READ_MAX:
+        raise _fail(f"Token secret file is too large: {shown}")
+
+
+def check_secret_file(path: Path) -> None:
+    """The SR-02 rules that can be judged without opening the file.
+
+    For callers that must not read the secret (SR-49). The content is not checked.
+    """
+    _check_secret_metadata(_lstat_secret_file(path), str(path))
+
+
 def read_secret_file(path: Path) -> SecretStr:
     """Read and check a token secret file (SR-02); see the module docstring for the rules.
 
     Raises `ConfigError` naming *path* and the violated rule, never the content.
     """
     shown = str(path)
-    if not path.is_absolute():
-        raise _fail(f"Token secret file must be an absolute path: {shown}")
     # Pre-check without opening, so FIFOs/devices are never opened at all.
-    try:
-        pre = path.lstat()
-    except OSError:
-        raise _fail(f"Token secret file cannot be accessed: {shown}") from None
-    if stat.S_ISLNK(pre.st_mode):
-        raise _fail(f"Token secret file must not be a symlink: {shown}")
-    if not stat.S_ISREG(pre.st_mode):
-        raise _fail(f"Token secret file must be a regular file: {shown}")
+    pre = _lstat_secret_file(path)
 
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
     try:
@@ -276,12 +302,7 @@ def read_secret_file(path: Path) -> SecretStr:
         # From here on only fstat results of the open descriptor are trusted.
         if (st.st_dev, st.st_ino) != (pre.st_dev, pre.st_ino) or not stat.S_ISREG(st.st_mode):
             raise _fail(f"Token secret file changed while being opened: {shown}")
-        if st.st_uid != os.geteuid():
-            raise _fail(f"Token secret file must be owned by the user running the server: {shown}")
-        if stat.S_IMODE(st.st_mode) not in _ALLOWED_SECRET_FILE_MODES:
-            raise _fail(f"Token secret file must have mode 0600 or 0400: {shown}")
-        if st.st_size > _SECRET_FILE_READ_MAX:
-            raise _fail(f"Token secret file is too large: {shown}")
+        _check_secret_metadata(st, shown)
         try:
             raw = os.read(fd, _SECRET_FILE_READ_MAX + 1)
         except OSError:

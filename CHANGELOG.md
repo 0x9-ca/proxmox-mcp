@@ -36,8 +36,9 @@ run against one.
   phrase typed at the terminal, as does a VMID list of more than 1000 IDs.
   `--non-interactive` is limited to `read`. It never overwrites a file and
   cannot write a setting that weakens the server.
-- The command name `print-client-config` is reserved. It is not implemented
-  yet: it says so and exits with status 2.
+- `proxmox-mcp print-client-config`: prints the MCP client entry for one config
+  file (Claude Code, Kiro, OpenCode, Claude Desktop, generic JSON). It holds
+  paths only, writes no file and does not read the secret.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on

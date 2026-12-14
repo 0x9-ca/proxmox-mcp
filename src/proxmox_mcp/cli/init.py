@@ -66,6 +66,8 @@ DESCRIPTION: Final = (
 _WIDE: Final = 1000
 _ISSUED_BY: Final = "proxmox-mcp init"
 _LISTS: Final = ("allowed_nodes", "allowed_vmids", "allowed_pools")
+_STAND_IN_ID: Final = "check@pve!check"
+"""A valid token ID, to judge one other setting with."""
 
 Say = Callable[[str], None]
 
@@ -111,8 +113,8 @@ def _check_setting(key: str, value: object) -> None:
     """The server's own rule for one setting, on top of a stand-in config."""
     stand_in = {
         "base_url": "https://check.invalid",
-        "token_id": "check@pve!check",
-        "token_secret_file": "/check",
+        "token_id": _STAND_IN_ID,
+        "token_secret_file": os.devnull,  # any absolute path
         "tier": "read",
     }
     render_config(stand_in | {key: value})
@@ -281,7 +283,7 @@ def _summary(answers: _Answers, token_id: str, directory: Path, name: str) -> st
         {
             "base_url": answers.base_url,
             "token_id": token_id,
-            "token_secret_file": "/check",
+            "token_secret_file": os.devnull,
         }
     )
     lines = [

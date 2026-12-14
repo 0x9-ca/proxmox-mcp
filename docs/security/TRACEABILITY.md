@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-48 (T-130; M6 added at T-164, M6.1 at T-192, T-193, T-194, T-196 and T-198)
+# SR traceability: SR-01 to SR-49 (T-130; M6 added at T-164, M6.1 at T-192 to T-198)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -31,6 +31,9 @@ intake: library code under `proxmox_mcp.cli` that no command calls yet. The muta
 `(T-196)` are the developer's; Security re-ran a sample (`reviews/T-196.md`). Not implemented yet,
 so no record and not counted: SR-49 (T-195), SR-50 (T-199).
 
+**M6.1 (T-195).** `print-client-config` exists and SR-49 is `covered`. Its mutation lines are the
+developer's; Security re-ran a sample (`reviews/T-195.md`).
+
 **M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
 lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
 are addressed. The grep gate G-1 gained a rule for `auth._unwrap`. Security re-ran a sample of the
@@ -40,13 +43,13 @@ T197-4 and T197-5 (Info) are open for T-198, T197-6 is accepted.
 **M6.1 (T-194).** `doctor --online` exists and SR-47 is `covered`. The mutation lines marked
 `(T-194)` are the developer's; Security re-ran a sample (`reviews/T-194.md`).
 
-**M6.1 (T-198).** `init` exists, so SR-44, SR-45 and SR-48 are `covered`; T197-4 and T197-5 are
-closed. The lines marked `(T-198)` in SR-44 to SR-46 and SR-48 are the developer's and await
-Security review.
+**M6.1 (T-198).** `init` exists, so SR-43, SR-44, SR-45 and SR-48 are `covered`; T197-4, T197-5
+and T195-1 are closed. The lines marked `(T-198)` in SR-44 to SR-46, SR-48 and SR-49 are the
+developer's and await Security review.
 
 ## 1. Summary
 
-48 SRs are mapped (SR-01 to SR-48): 39 `covered`, 4 `partial` (SR-03, SR-35, SR-43, SR-46),
+49 SRs are mapped (SR-01 to SR-49): 41 `covered`, 3 `partial` (SR-03, SR-35, SR-46),
 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
@@ -110,12 +113,13 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-40 | CI and release hardening (SHOULD) | ci-only | adequate | repository settings, zizmor run (T-133, T-136) |
 | SR-41 | Pool-scoped allowlist (`allowed_pools`) | covered | strong | T164-1 |
 | SR-42 | Stop-task scope (`pve_stop_task`) | covered | strong |  |
-| SR-43 | Operator CLI is separate from the server | partial | strong (skeleton) | commands: T-193 to T-198 |
+| SR-43 | Operator CLI is separate from the server | covered | strong |  |
 | SR-44 | No secret on argv, in the environment or in an error | covered | strong |  |
 | SR-45 | Secret files written atomically, owner-only, never loosened | covered | strong |  |
 | SR-46 | No command prints a secret or more than 32 derived bits | partial | strong (doctor, `token import`) | other commands; sweep: T-201 |
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | covered | strong |  |
+| SR-49 | Client configuration output carries paths only | covered | strong |  |
 
 ## 2. Findings
 
@@ -524,14 +528,14 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 
 ### SR-43 Operator CLI is separate from the server (single purpose)
 
-- Status: partial
+- Status: covered
 - Code: `src/proxmox_mcp/__main__.py::CLI_COMMANDS`, `src/proxmox_mcp/cli/__init__.py::main`, `src/proxmox_mcp/cli/emit.py::emit`, `src/proxmox_mcp/server.py::server_path_entered`, `scripts/grep_gates.sh::cli/emit.py`
 - Tests: `tests/unit/test_cli_dev.py::test_server_never_imports_the_cli`, `tests/unit/test_cli_dev.py::test_the_import_check_sees_the_cli`, `tests/unit/test_cli_dev.py::test_no_tool_mentions_the_commands`, `tests/unit/test_cli_dev.py::test_emit_refuses_after_server_start_up`, `tests/unit/test_grep_gates_dev.py::test_emit_is_the_only_stdout_exception`
 - Mutation (T-192, re-run by Security): `cli` imported at the top of `__main__` or inside `startup`; server path not marked, or marked late; `emit` guard off; `emit.py` exception removed or widened to the other patterns: all killed. Dispatch on a command word in any position: **SURVIVED** (T192-2).
 - Code: (T-193) `scripts/grep_gates.sh::SR-43`
 - Tests: (T-193) `tests/unit/test_cli_dev.py::test_a_command_word_after_the_first_argument_is_the_servers`, `tests/unit/test_grep_gates_dev.py::test_the_server_may_not_import_the_command_line`, `tests/unit/test_grep_gates_dev.py::test_allowed_command_line_imports`, `tests/unit/test_cli_doctor_dev.py::test_emit_stays_closed_after_a_server_start`, `tests/unit/test_cli_doctor_dev.py::test_startup_marks_the_server_path_but_the_helpers_do_not`
 - Mutation (T-193): dispatch on a command word anywhere (T192-2, now killed); each gate alternative for the stdout forms and for importing `proxmox_mcp.cli` removed: all killed (T192-1 fixed).
-- Proof: strong for what exists. No dependency was added and no golden changed. Partial until the remaining commands are written (T-195 to T-198).
+- Proof: strong. No dependency was added and no golden changed. All four commands exist (T-198).
 
 ### SR-44 No secret on argv, in the environment or in an error
 
@@ -624,3 +628,11 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation (T-193): a server refusal mapped to another status, only warned or reworded; client construction or audit check skipped; last failure deciding; audit file created: all killed.
 - Mutation (T-194): a step 6 or 7 refusal only warned or reworded; online checks skipped; a fourth request; the preview after a refusal; the audit log judged before step 6; CA dates given a verdict online; a file written: all killed. An authentication error no longer caught by the shared step 7 helper changes the server and `doctor` alike, so the parity test cannot see it; `test_a_refusal_has_the_servers_status[401-permissions]` does.
 - Proof: strong. Offline, the audit log is predicted from its permissions, not opened, and a CA bundle with no certificate valid now is `doctor`'s own verdict (T193-1 fixed; not-yet-valid included). D-19 and D-20 are advice and never decide the status. Not checked against a live node.
+
+### SR-49 Client configuration output carries paths only
+
+- Status: covered
+- Code: `src/proxmox_mcp/cli/client_config.py::render`, `src/proxmox_mcp/cli/client_config.py::run`, `src/proxmox_mcp/auth.py::check_secret_file`
+- Tests: `tests/unit/test_cli_client_config_dev.py::test_output_is_pinned`, `tests/unit/test_cli_client_config_dev.py::test_no_secret_from_any_source`, `tests/unit/test_cli_client_config_dev.py::test_the_secret_file_is_never_opened`, `tests/unit/test_cli_client_config_dev.py::test_nothing_is_written`, `tests/unit/test_cli_client_config_dev.py::test_a_config_the_server_would_refuse_prints_nothing`
+- Mutation (T-195): `autoApprove` or `enabled` added; config text or secret path printed; secret file read; a client file written; relative or control-character path accepted; secret-file rules skipped: all killed.
+- Proof: strong. Client formats: see the module docstring; `claude-desktop` and `json` are unverified.
