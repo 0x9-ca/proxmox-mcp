@@ -1,4 +1,4 @@
-"""Self-tests for the suite-wide egress and canary nets (T-047).
+"""Self-tests for the suite-wide egress and canary nets (T-047) and server-path isolation.
 
 Each net is proven by running a planted violation in a nested pytest session
 (``pytester``) that reuses the real conftest, and checking it fails.
@@ -26,6 +26,7 @@ def nested(pytester: pytest.Pytester) -> pytest.Pytester:
         f"import sys\nsys.path.insert(0, {str(_CONFTEST.parents[1])!r})\n"
         + "from tests.conftest import *  # noqa: F401,F403\n"
         "from tests.conftest import _canary_net, _egress_net, _block_network  # noqa: F401\n"
+        "from tests.conftest import _server_path_isolation  # noqa: F401\n"
         "from tests.conftest import pytest_configure, pytest_runtest_makereport  # noqa: F401\n"
     )
     return pytester
@@ -116,3 +117,19 @@ def test_canary_net_opt_out_and_clean(nested: pytest.Pytester) -> None:
     res.assert_outcomes(passed=1)
     res = _run(nested, CANARY.format(marker="", expr="'hello'"))
     res.assert_outcomes(passed=1)
+
+
+SERVER_PATH = """
+    from proxmox_mcp import server
+
+    def test_a_marks_the_process_as_a_server():
+        server._SERVER_PATH.set()
+
+    def test_b_runs_next():
+        assert not server.server_path_entered()
+"""
+
+
+def test_the_server_path_mark_does_not_reach_the_next_test(nested: pytest.Pytester) -> None:
+    """Left set, `cli.emit` refuses and a later command test exits 70 (T-201)."""
+    _run(nested, SERVER_PATH).assert_outcomes(passed=2)

@@ -24,6 +24,10 @@ capped at WARNING, SR-21, as ``main()`` does first of all) and restores all logg
 state afterwards (root and named loggers, record factory, exception hooks, warnings
 capture, registered redaction literals). No test depends on what an earlier test left.
 
+Server-path isolation (T-201), autouse: ``_server_path_isolation`` clears the mark that
+``server.startup`` leaves on the process (SR-34). While it is set, ``cli.emit`` refuses,
+so a command test run by the same worker after a server test would exit 70.
+
 Safety net: an autouse fixture blocks outbound IP connections, so no test can
 reach a real Proxmox host by accident. Mark a test ``@pytest.mark.allow_network``
 to opt out (only the opt-in live suite, T-063, should need that).
@@ -47,6 +51,7 @@ import pytest
 from pydantic import SecretStr
 
 from proxmox_mcp import logsetup
+from proxmox_mcp import server as server_mod
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import ApiToken, TokenId
 from proxmox_mcp.cli import files as cli_files
@@ -177,6 +182,14 @@ def _logging_isolation() -> Iterator[None]:
     warnings.showwarning = showwarning
     sys.excepthook, threading.excepthook = excepthook, thread_hook
     logsetup._clear_registered_secrets()
+
+
+@pytest.fixture(autouse=True)
+def _server_path_isolation() -> Iterator[None]:
+    """A test starts, and leaves, the process not marked as a server (SR-34, SR-43)."""
+    server_mod._SERVER_PATH.clear()
+    yield
+    server_mod._SERVER_PATH.clear()
 
 
 _CANARY_KEY = pytest.StashKey[SecretCanary]()
