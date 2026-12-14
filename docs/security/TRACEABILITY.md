@@ -52,9 +52,13 @@ The lines marked `(T-199)` in SR-44 to SR-46, SR-48 and SR-50 are the developer'
 re-ran a sample (`reviews/T-199.md`; T199-1 to T199-3 closed at T-223). No real Proxmox node or `ssh`
 connection was used.
 
+**M6.1 gate (T-202, 2026-12-14, `m6.1` @ `aaafe24`).** PASS. T201-1 is fixed (T-227), so SR-46 is
+`covered`. The script now requires SR-01 to SR-50 (T192-8). The live record is `TEST_REPORT.md`
+(T-221). Gate record: `reviews/T-202.md`.
+
 ## 1. Summary
 
-50 SRs are mapped (SR-01 to SR-50): 42 `covered`, 3 `partial` (SR-03, SR-35, SR-46),
+50 SRs are mapped (SR-01 to SR-50): 43 `covered`, 2 `partial` (SR-03, SR-35),
 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
@@ -121,11 +125,13 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-43 | Operator CLI is separate from the server | covered | strong |  |
 | SR-44 | No secret on argv, in the environment or in an error | covered | strong |  |
 | SR-45 | Secret files written atomically, owner-only, never loosened | covered | strong |  |
-| SR-46 | No command prints a secret or more than 32 derived bits | partial | strong | T201-1 |
+| SR-46 | No command prints a secret or more than 32 derived bits | covered | strong | residual in T-CLI-2 |
 | SR-47 | `doctor` reproduces the server's decisions and is read-only | covered | strong |  |
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | covered | strong |  |
 | SR-49 | Client configuration output carries paths only | covered | strong |  |
 | SR-50 | The transfer is framed, bounded, all-or-nothing and uses no weakened ssh option | covered | strong | not run on a real node |
+
+`T130-n` in the Open column is historical: all were closed at T-139 (below).
 
 ## 2. Findings
 
@@ -639,7 +645,7 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 
 ### SR-46 No command prints a secret or a derived value beyond 32 bits
 
-- Status: partial
+- Status: covered
 - Code: `src/proxmox_mcp/auth.py::secret_fingerprint`, `src/proxmox_mcp/auth.py::_unwrap`, `src/proxmox_mcp/cli/doctor.py::render`, `src/proxmox_mcp/cli/doctor.py::_clean`, `src/proxmox_mcp/cli/intent.py::read_intent`
 - Tests: `tests/unit/test_cli_doctor_dev.py::test_canary_in_no_sink`, `tests/unit/test_cli_doctor_dev.py::test_every_line_is_redacted_and_cannot_be_forged`, `tests/unit/test_cli_doctor_dev.py::test_no_failure_prints_a_traceback`, `tests/unit/test_auth_dev.py::test_secret_fingerprint_is_the_documented_32_bits`, `tests/unit/test_auth.py::test_secret_unwrapped_in_one_place_only`, `tests/unit/test_cli_intent_dev.py::test_a_pasted_secret_is_never_in_the_error`
 - Mutation (T-193): 16 hex digits; secret added to the report; redactor off; intent file echoed; a value added to an intent error: all killed.
@@ -657,7 +663,10 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
   link; containment check over lists and CA removed; value copies not wiped: all killed.
 - Tests: (T-201) `tests/security/test_cli_sweep.py::test_the_secret_as_any_option_value_is_neither_shown_nor_stored`, `tests/security/test_cli_sweep.py::test_a_fault_at_any_system_call_leaks_nothing`, `tests/security/test_cli_sweep.py::test_nothing_typed_at_the_hidden_prompt_is_shown`, `tests/security/test_cli_sweep.py::test_hostile_values_in_piped_input_write_nothing`
 - Mutation (T-201): temporary file not removed; file created 0644; write not atomic; lost-pipe message off; part of the secret in a debug line (the developer tests of `token import` and `init` let this one through, they log at WARNING); the secret-in-a-value refusal off in `token import`, `init` and `print-client-config`; echo left on; terminal not restored; a bundle value written to stderr: all killed.
-- Gap (T201-1, Low): `doctor` prints a secret that was put into the token name (`token_id = "user@realm!<secret>"`) as well as into the secret file: D-07 is added before the secret is loaded, so the redactor does not know it yet. Strict xfail: `tests/security/test_cli_sweep.py::test_doctor_hides_a_secret_that_was_put_into_the_token_name`.
+- Tests: (T-227) `tests/security/test_cli_sweep.py::test_doctor_hides_a_secret_that_was_put_into_the_token_name`, `tests/security/test_cli_sweep.py::test_doctor_hides_a_secret_in_the_token_name_however_the_load_ends`, `tests/unit/test_cli_doctor_online_dev.py::test_online_output_hides_a_secret_in_the_token_name`
+- Mutation (T-227, Security): no second redaction at output; no UUID mask; the environment value not registered: all killed.
+- Note (T-202): the sweep's debug-line mutant is killed only before the intake registers the secret; after that the log redactor masks the same pieces, so the edit changes nothing a reader sees.
+- Residual (T-227, accepted at T-202): see the limit in SR-46.
 
 ### SR-47 `doctor` reproduces the server's decisions and is read-only
 

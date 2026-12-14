@@ -197,7 +197,9 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
 - **T-LOC-2:** Unsafe defaults (tier, TLS) widen power unintentionally.
   - Secure defaults; effective security posture logged at startup and exposed via a read-only `pve_server_status` tool (SR-01, SR-27).
 - **T-LOC-3:** Core dumps containing the token.
-  - Disable core dumps at startup where supported (SR-03).
+  - Disable core dumps at startup where supported (SR-03). Residual: the limit is not enforced
+    where `core_pattern` pipes dumps to a program (`core(5)`), so a crash handler may still
+    receive memory (T192-7).
 
 ### 5.10 Repudiation
 
@@ -209,7 +211,7 @@ Format: threat → mitigations (requirements). "Residual" notes what we accept.
 - **T-CLI-1 (EoP):** a prompt-injected coding agent uses `proxmox-mcp init` (or the CLI in general) to produce a destructive-tier config with an unrestricted allowlist.
   - Raising the tier or widening the scope needs a typed confirmation on a controlling terminal (`/dev/tty`); non-interactive mode is capped at `read` (SR-48). Residual: a same-user agent can still edit the file by hand, or give `init` a pseudo-terminal of its own and type the phrases (`reviews/T-198.md`); that is a sandboxing question. `token import --from bundle` also writes a configuration above `read`, with no phrase: it needs the token secret, names an allowlist, creates a new file only, and nothing uses that file until a client is pointed at it (`reviews/T-199.md`). Do not auto-approve `token import` or `init` in an agent's permission rules. The token's ACLs bound what any configuration can do (SR-37).
 - **T-CLI-2 (Info):** the CLI itself leaks the secret through argv, environment, an echoing prompt, an argument-parse error, a log, JSON output or a temp file.
-  - No option takes a secret, parse errors print no values, intake is a hidden prompt that refuses to continue if echo cannot be disabled, or a pipe; one canary sweep over every sink (SR-44, SR-46).
+  - No option takes a secret, parse errors print no values, intake is a hidden prompt that refuses to continue if echo cannot be disabled, or a pipe; one canary sweep over every sink (SR-44, SR-46). Residual: a value that is not UUID-shaped, written into the token ID as well as into a secret file that `doctor` refuses to read, is printed with the token ID (`reviews/T-202.md`).
 - **T-CLI-3 (Info):** `doctor` says OK where the server refuses, giving false assurance.
   - Same functions, same exit codes, a differential test (SR-47).
 - **T-CLI-4 (Info):** `doctor --online` sends the token to a host the operator did not intend.
