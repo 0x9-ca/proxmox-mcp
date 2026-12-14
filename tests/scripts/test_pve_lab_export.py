@@ -18,6 +18,7 @@ import select
 import shlex
 import stat
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +26,7 @@ from types import SimpleNamespace
 import pytest
 
 from proxmox_mcp import cli
+from proxmox_mcp import server as server_mod
 from proxmox_mcp.__main__ import main
 from proxmox_mcp.auth import ApiToken, TokenId, read_secret_file, secret_fingerprint
 from proxmox_mcp.cli.intent import read_intent
@@ -508,6 +510,8 @@ def test_the_bundle_of_the_script_imports_and_passes_doctor(
     for key in [k for k in os.environ if k.startswith("PROXMOX_MCP_")]:
         monkeypatch.delenv(key)
     monkeypatch.setattr(cli, "disable_core_dumps", lambda: None)
+    # A server test in the same worker leaves stdout reserved for MCP (SR-34).
+    monkeypatch.setattr(server_mod, "_SERVER_PATH", threading.Event())
     secret = ready(lab, tier)
     with_ca(lab, make_ca("lab cluster CA").pem.decode("ascii"))
     code, bundle, err = export(lab, tier)

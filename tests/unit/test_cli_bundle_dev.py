@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import threading
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from tests.unit.test_cli_token_import_dev import (
 )
 from tests.unit.test_tls import Cert, make_ca, make_leaf
 
+from proxmox_mcp import server as server_mod
 from proxmox_mcp.__main__ import main
 from proxmox_mcp.cli import bundle, intake
 from proxmox_mcp.cli.intent import read_intent
@@ -40,6 +42,12 @@ __all__ = ["fake_home", "keys"]  # fixtures
 TOKEN_ID = "mcp-lab@pve!lifecycle"
 FILES = ["lab.ca.pem", "lab.intent", "lab.toml", "token-lab.secret"]
 HEADER = "PROXMOX-MCP-BUNDLE 1\n"
+
+
+@pytest.fixture(autouse=True)
+def _not_a_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server test in the same worker leaves stdout reserved for MCP (SR-34)."""
+    monkeypatch.setattr(server_mod, "_SERVER_PATH", threading.Event())
 
 
 @pytest.fixture(scope="module")

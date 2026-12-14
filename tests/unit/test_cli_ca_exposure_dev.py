@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import stat
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ import pytest
 from tests.unit.test_cli_init_dev import fake_home, keys
 from tests.unit.test_tls import make_ca
 
+from proxmox_mcp import server as server_mod
 from proxmox_mcp.__main__ import main
 from proxmox_mcp.cli import files
 from proxmox_mcp.server import ExitCode
@@ -25,6 +27,12 @@ _REAL_WALK = files._directories_above
 
 GROUP = "writable by group or others"
 WORLD = "world-writable directory"
+
+
+@pytest.fixture(autouse=True)
+def _not_a_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server test in the same worker leaves stdout reserved for MCP (SR-34)."""
+    monkeypatch.setattr(server_mod, "_SERVER_PATH", threading.Event())
 
 
 def ca_file(directory: Path, mode: int = 0o644) -> Path:
