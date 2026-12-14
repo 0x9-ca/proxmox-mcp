@@ -17,3 +17,24 @@ Status: first round. Sections below are filled as each part finishes.
 | Out-of-tier tools at read and lifecycle tier | n/a | n/a | "Unknown tool", no request sent |
 | Lifecycle: start, suspend, resume, stop, shutdown, reboot (VM); start, shutdown, reboot, stop (CT); snapshot create; stop_task | pass | pass | identical outcomes |
 | Outside-allowlist VMID, out-of-pool VMID in range, other node | refused | refused | `target_not_allowed` |
+
+## Findings so far (round 1, work in progress)
+
+No High or Medium finding yet.
+
+| ID | Severity | Finding |
+|---|---|---|
+| QS-LIVE-1 | Low | Argument validation errors raised by the tool framework (wrong type, bad node, bad UPID, bad snapshot name) come back as plain pydantic text, not the structured `{"error": {category, code, correlation_id}}` envelope that policy and upstream errors use. The text echoes a clipped copy of the rejected input and a pydantic documentation URL. No secret is involved, but clients cannot match on `category`/`code` for these refusals. |
+| QS-LIVE-2 | Low | Boolean arguments are coerced leniently: `errors_only: "yes"` on `pve_list_tasks` was accepted and treated as true, although `docs/TOOLS.md` states that integers are strict and the other argument types are validated. Strings such as "maybe" were refused. Check whether `wait`/`confirm`-adjacent booleans coerce the same way on mutating tools. |
+| QS-LIVE-3 | Info | The startup banner is printed twice on stderr (once as timestamped log records, once as `proxmox-mcp:` lines). Harmless, noisy. Both contain the Proxmox base URL, which is expected for the operator. |
+| QS-LIVE-4 | Info | `pve_list_storage_content` on the `local` storage is denied (`permission_denied`) for the lab tokens on both versions; this follows the documented ACL scope, not a defect. The error is clean and structured. |
+| QS-LIVE-5 | Info | A guest description holding injection text is withheld by default and, with `include_untrusted_text = true`, is returned only inside `untrusted_text` (JSON-escaped). Invisible and bidi characters in a snapshot description are removed. Behaviour identical on 9.3 and 8.4. |
+
+## Not yet done (for the next verifier)
+
+- Destructive tier: confirmation flows (no elicitation capability, cancel, decline, `approve=false`, accept), `confirm` string mismatches, pre-checks (running, protected guest), allowlist and out-of-pool refusals, config-update key whitelist and value ranges, rollback, snapshot delete, VM and container delete. Script was written and started on node A and was stopped mid-run; it may have left lab guests 9160 and 9170 changed (cores, memory, tags) and snapshots deleted. Inspect before re-running.
+- Mutation rate limit with default settings (10 per minute).
+- Failure injection: dead port, wrong CA, expired or invalid token, slow API and timeouts.
+- `doctor` (offline and `--online`), `token import`, `init`, `print-client-config`.
+- Audit log and stderr: confirm no token secret appears.
+- Clean-up: disposable lab guests 9160-9163, 9170-9172 (pool) and 9190, 9191 (no pool, used for the out-of-pool test) exist on both nodes. Remove them when finished.
