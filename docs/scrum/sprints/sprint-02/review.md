@@ -33,12 +33,17 @@ Low finding open. No story descoped; the descope order (T-199, then T-198) was n
 |------|-------|
 | `make check` green | Yes. T-202: 11,697 passed, 59 skipped, 1 xfailed. SM rerun on `0f71a5e`: the same counts, exit 0 |
 | Mutation proofs for new security tests | Yes, by the story reviews and the T-202 sample |
-| QA sign-off with the QA Lead's duplicate audit | Partly. T-201 audited 371 developer tests (none removed); no separate QA Lead ran and no sign-off line is recorded |
+| QA sign-off with the QA Lead's duplicate audit | Recorded 2026-12-14: **not passed**, on the runtime budget only (verdict below; `qa/TEST_AUDIT.md`) |
 | Security gate | PASS |
 | Docs verified against the code | Yes (T-200 ran the commands; Security checked the claims) |
 | No secrets in logs, traces or reports | Yes within the accepted gap of T-227 (SR-46, T-CLI-2) |
 | Goldens | Unchanged against `main` (T-202) |
 | **Test runtime budget (180 s at 4 workers)** | **No.** T-201 measured 184 and 189 s. SM rerun: 231.8 s wall (pytest 207.6 s), load 4 to 5 on 8 cores, another test run active. The manager reports 182 s on a quieter machine (no record found) |
+
+**QA sign-off, M6.1: NOT PASSED** (acting QA Lead, 2026-12-14). One item fails: the runtime
+budget (three runs at `7644e1a` with no other test run: 185.8, 189.8, 184.9 s). Tests, live
+results and open defects do not block. It passes once the PO records a new budget, or a
+speed-up is re-timed under 180 s.
 
 The working agreement says an over-budget branch is not Done until it is faster or the PO
 records a new budget with the reason. **PO decision needed** (RA-17, backlog T-229).
@@ -78,7 +83,7 @@ Inferred by the SM from follow-up commits, not from agent-reported effort: **T-1
 changes-required round; **T-199** (5) led to T-223 and T-224; **T-201** (5) also had to repair the
 test harness; **T-202** (3 for eight stories) was light, as planning warned.
 
-Ratings: proposed in `../../../team/PERFORMANCE.md`; the PO decides.
+Ratings: decided by the manager on 2026-12-14, accepted as proposed; see `../../../team/PERFORMANCE.md` (5dd784c).
 Stakeholder feedback (reported by the manager): CI failure alerts for `m6.1`; a reminder that
 hands-on work is to be delegated.
 Backlog changes: T-228 to T-233 added (`BACKLOG_V1X.md`). Sprint 3 stays M7, not opened: its
