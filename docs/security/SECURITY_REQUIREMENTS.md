@@ -777,6 +777,10 @@ parents, removes its temp file on every failure path, and writes nothing until a
 validated.
 `--replace` covers the secret and its intent file: no command rewrites an existing server
 configuration file, whose tier, allowlists and audit settings are the operator's.
+One exception on the node: `pve-lab.sh setup` may set the mode of an existing directory to
+exactly 0700, only when it is named `mcp-lab-secrets`, belongs to the running user, is reached
+without a symlink and sits under a parent nobody else can write, and it says so
+(`reviews/T-199.md`). No command replaces an existing CA file.
 - Verify: fault-injection (write fails, rename fails, SIGINT between steps) leaves either the old
   file or the new one and no temp; mode is 0600 on the descriptor before the first byte
   is written; umask 000 and umask 077 both give 0700 and 0600.
@@ -813,6 +817,9 @@ only, with at most 1000 VMIDs; `init` never writes `tls_insecure_skip_verify`,
 `allow_overprivileged_token`, `include_untrusted_text`, `confirm_destructive = "client"` or
 `proxy`; every answer passes the `Settings` validators; the TOML is rendered by a fixed
 emitter and must round-trip through `tomllib` to the intended mapping before writing.
+The typed confirmation is `init`'s. `token import --from bundle` asks nothing (ssh may be asking
+for its password): it writes a new configuration with the bundle's tier and allowlists, holds
+it to the allowlist and 1000-VMID rules above, and never rewrites one (`reviews/T-199.md`).
 - Verify: injection corpus (newlines, quotes, `[table]` headers, unicode controls) in every
   answer; a no-TTY run requesting `lifecycle` fails; mutation: drop the round-trip
   check, the corpus fails.
@@ -833,7 +840,8 @@ the scripts and docs print contain no secret and no `StrictHostKeyChecking=no`,
 `UserKnownHostsFile=/dev/null` or `-t`. The printed command does not set `BatchMode=yes`:
 it must work with ssh's password prompt, which ssh reads from the controlling terminal and
 not from the pipe (PO ruling on V-4). No password is ever put in a command, a variable or a
-helper such as `sshpass`.
+helper such as `sshpass`. `export` also refuses a regular file as standard output (T199-1,
+open).
 - Verify: truncated, oversized, duplicate-key, bad digest and bad-CA inputs each produce no files;
   the printed command strings are scanned for the forbidden options and for the canary.
 
