@@ -1,5 +1,13 @@
 # Live test report (T-063 harness, first T-135 run)
 
+> **How to read this report.** It is a log in date order; later sections replace
+> earlier statements. The first section is the first run (server 0.1.0, PVE 9.2
+> only). PVE 8.4 and 9.3 were covered later, with the 40 tools of 1.0.0: see
+> [M6.1 live check on two nodes](#m61-live-check-on-two-nodes-t-221-2026-12-14),
+> whose blocks 2 and 3 replace its own "Findings so far" and "Not run yet" parts.
+> Still not covered anywhere: clusters, HA-managed guests, and an MCP client
+> showing the confirmation to a person.
+
 Run on a disposable lab (`scripts/lab/pve-lab.sh`), harness `tests/integration/live/`, branch
 `m5-T-063-live-harness`. One Proxmox VE: **9.2** (`pve-manager/9.2.4`), single node `pve`, not
 clustered, storage `local-zfs` (zfspool). TLS verified against the cluster root CA. Server

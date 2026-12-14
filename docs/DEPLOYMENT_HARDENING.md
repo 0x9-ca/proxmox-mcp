@@ -19,7 +19,7 @@ first.
 | Tier | Adds | Use when |
 |---|---|---|
 | `read` (default) | inspection tools only | monitoring, questions about the cluster |
-| `lifecycle` | start, shutdown, stop, reboot, create snapshot | the model must restart guests |
+| `lifecycle` | start, shutdown, stop, reboot, suspend and resume of VMs, create snapshot, stop own task | the model must restart guests |
 | `destructive` | rollback, delete snapshot, delete guest, config update | rarely; only for a short, supervised session |
 
 Tools above the tier are not registered, so the model never sees them. Start
@@ -206,7 +206,7 @@ security control. F-1, F-3 and F-4 are fixed.
 ## Checklist
 
 1. Lowest tier; one token and one config per tier; expiry set.
-2. `allowed_nodes` and `allowed_vmids` set.
+2. `allowed_nodes` and `allowed_vmids` set, or `allowed_pools` for a pool.
 3. `ca_bundle` set; no insecure flag.
 4. Secret in a `0600` file; client config holds only a path.
 5. `audit_log_path` in a private directory, rotation planned.

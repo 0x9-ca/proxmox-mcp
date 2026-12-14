@@ -455,15 +455,16 @@ at it.
 
 ## Environment variables
 
-Every setting except the two insecure-TLS flags can also be set as
-`PROXMOX_MCP_` + the key in upper case, for example `PROXMOX_MCP_TIER`.
+Every setting except the four file-only keys (`tls_insecure_skip_verify`,
+`i_understand_tls_risk`, `ca_bundle` and `proxy`; see the table) can also be set
+as `PROXMOX_MCP_` + the key in upper case, for example `PROXMOX_MCP_TIER`.
 Environment values override the file.
 
 | Rule | Detail |
 |---|---|
 | Unknown variables are fatal | Any `PROXMOX_MCP_*` variable that is not a known key stops the server. A typo such as `PROXMOX_MCP_TEIR` therefore fails instead of being silently ignored. |
 | Reserved names | `PROXMOX_MCP_CONFIG` (path of the config file) and `PROXMOX_MCP_TOKEN_SECRET` (the token secret; see [below](#the-token-secret)). |
-| File-only keys | `tls_insecure_skip_verify`, `i_understand_tls_risk`, `ca_bundle` and `proxy`. Setting the matching `PROXMOX_MCP_*` variable (for example `PROXMOX_MCP_TLS_INSECURE_SKIP_VERIFY` or `PROXMOX_MCP_PROXY`) stops the server (SR-27: no environment shortcut for changing the trust anchor or network path; D-09). |
+| File-only keys | `tls_insecure_skip_verify`, `i_understand_tls_risk`, `ca_bundle` and `proxy`. Setting the matching `PROXMOX_MCP_*` variable (for example `PROXMOX_MCP_TLS_INSECURE_SKIP_VERIFY` or `PROXMOX_MCP_PROXY`) stops the server (SR-27: no environment shortcut for changing the trust anchor or network path). |
 | Booleans | `true`, `false`, `1` or `0` (case-insensitive). Anything else (`yes`, `on`) is an error. |
 | Integers | Plain digits, e.g. `4194304`. |
 | Seconds | Plain decimal, e.g. `30` or `2.5` (up to 6 digits each side). |
@@ -609,7 +610,7 @@ The `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables are
 **ignored**, as are `truststore` and certifi. Nothing in the environment can
 change what the server trusts.
 
-**`ca_bundle` must be the CA, not the node certificate (D-07).** Use
+**`ca_bundle` must be the CA, not the node certificate.** Use
 `pve-root-ca.pem`, not `/etc/pve/nodes/<node>/pve-ssl.pem` or
 `pveproxy-ssl.pem`. The server does not enable partial-chain trust, so a
 leaf certificate in `ca_bundle` is not a trust anchor and verification
@@ -620,7 +621,7 @@ The hostname in `base_url` must appear in the node certificate's subject
 alternative names. Check with
 `openssl x509 -in /etc/pve/nodes/<node>/pve-ssl.pem -noout -ext subjectAltName`.
 
-Certificate fingerprint pinning is not available in v1 (D-01.2).
+Certificate fingerprint pinning is not available in v1.
 
 ## Settings that weaken security
 
@@ -666,7 +667,7 @@ users auto-approve tools, so this can mean no human check at all. Even with
 `require`, elicitation does not protect against the client itself, which may
 answer without showing a human ([SECURITY.md](../SECURITY.md)). The
 `confirm` echo argument the tools take is a guard against the model
-picking the wrong guest; it is **not** a security control (D-02).
+picking the wrong guest; it is **not** a security control.
 
 ### `include_untrusted_text = true`
 
