@@ -102,7 +102,7 @@ COMMANDS = [["doctor"], ["init"], ["token", "import"], ["print-client-config"]]
 
 
 @pytest.mark.usefixtures("unconfigured", "core_calls")
-@pytest.mark.parametrize("command", [["init"], ["print-client-config"]], ids=" ".join)
+@pytest.mark.parametrize("command", [["print-client-config"]], ids=" ".join)
 def test_command_says_it_is_not_implemented(
     capfd: pytest.CaptureFixture[str], command: list[str]
 ) -> None:

@@ -66,8 +66,10 @@ __all__ = [
     "Files",
     "Received",
     "add_arguments",
+    "fingerprint_of",
     "receive",
     "require_openly_storable",
+    "require_usable_directory",
     "run",
     "write_files",
 ]
@@ -184,11 +186,16 @@ def _directory(args: argparse.Namespace) -> Path:
     else:
         TokenId(args.token_id)
     directory: Path = default_secret_dir() if args.dir is None else args.dir
-    if not str(directory).isprintable() or not directory.is_absolute() or ".." in directory.parts:
-        raise RefusedError("--dir must be an absolute path without '..' or control characters")
+    require_usable_directory(directory)
     if args.base_url is not None:  # with a stand-in token ID where the JSON will name it
         _config(directory, args.name, args.base_url, args.token_id or "check@pve!check")
     return directory
+
+
+def require_usable_directory(directory: Path) -> None:
+    """Refuse a directory that cannot be opened or named in a config, before anything else."""
+    if not str(directory).isprintable() or not directory.is_absolute() or ".." in directory.parts:
+        raise RefusedError("--dir must be an absolute path without '..' or control characters")
 
 
 # ---------------------------------------------------------------- intake
@@ -288,14 +295,19 @@ def require_openly_storable(values: Iterable[str]) -> None:
         raise RefusedError(_IN_THE_OPEN)
 
 
+def fingerprint_of(received: Received) -> str:
+    """The secret's fingerprint (SR-46), the only value derived from it that is shown."""
+    token = ApiToken(
+        token_id=received.token_id, secret=SecretStr(str(received.secret.view(), "ascii"))
+    )
+    return secret_fingerprint(token)  # also makes the redactor know the secret
+
+
 def _plan(
     args: argparse.Namespace, directory: Path, received: Received, say: Say
 ) -> tuple[str, Files]:
     """The fingerprint and everything to be written, the secret first; nothing is written."""
-    token = ApiToken(
-        token_id=received.token_id, secret=SecretStr(str(received.secret.view(), "ascii"))
-    )
-    fingerprint = secret_fingerprint(token)  # also makes the redactor know the secret
+    fingerprint = fingerprint_of(received)
     require_openly_storable(
         (args.name, str(directory), args.base_url or "", str(received.token_id))
     )
@@ -321,7 +333,9 @@ def _plan(
     return fingerprint, files
 
 
-def write_files(directory: Path, files: Files, say: Say, written: list[Path], *, default: bool) -> None:
+def write_files(
+    directory: Path, files: Files, say: Say, written: list[Path], *, default: bool
+) -> None:
     """Write *files* and add each path to *written*, also when a later one fails."""
     if default:
         make_default_parent(directory)
