@@ -314,21 +314,21 @@ def test_a_fault_at_any_system_call_leaks_nothing(
 # ---------------------------------------------------------------- the hidden prompt
 
 # ``{s}`` is the secret; each pair is what is typed at the first and second prompt.
-KEYSTROKES: dict[str, tuple[bytes, bytes | None]] = {
+KEYSTROKES: dict[str, tuple[bytes, ...]] = {
     "line kill then again": (b"{s}\x15{s}\n", b"{s}\n"),
-    "word erase": (b"{s}\x17\n", None),
+    "word erase": (b"{s}\x17\n",),
     "literal next": (b"\x16{s}\n", b"{s}\n"),
     "reprint": (b"{s}\x12\n", b"{s}\n"),
-    "suspend and quit keys": (b"{s}\x1a\x1c\n", None),
-    "nul byte": (b"{s}\x00\n", None),
-    "not ascii": (b"{s}\xc3\xa9\n", None),
+    "suspend and quit keys": (b"{s}\x1a\x1c\n",),
+    "nul byte": (b"{s}\x00\n",),
+    "not ascii": (b"{s}\xc3\xa9\n",),
     "carriage return": (b"{s}\r", b"{s}\r"),
-    "far too long": (b"{s}" * 30 + b"\n", None),
+    "far too long": (b"{s}" * 30 + b"\n",),
     "pasted twice": (b"{s}\n{s}\n", b"{s}\n"),
-    "end of input": (b"\x04", None),
+    "end of input": (b"\x04",),
     "end of input again": (b"{s}\n", b"\x04"),
     "another second entry": (b"{s}\n", b"{s}0\n"),
-    "a shell command": (b"{s}; echo {s}\n", None),
+    "a shell command": (b"{s}; echo {s}\n",),
 }
 
 
@@ -337,13 +337,12 @@ def test_nothing_typed_at_the_hidden_prompt_is_shown(
     case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sinks: Sinks
 ) -> None:
     secret = sinks.canary.secret.encode()
-    first, second = (k and k.replace(b"{s}", secret) for k in KEYSTROKES[case])
+    typed_at = [keys.replace(b"{s}", secret) for keys in KEYSTROKES[case]]
     person = Terminal()
     monkeypatch.setattr(intake, "TTY_PATH", person.path)
     try:
         before = termios.tcgetattr(person.slave)
-        replies = [(FIRST, first)] + ([(SECOND, second)] if second else [])
-        person.type_at_prompts(*replies)
+        person.type_at_prompts(*zip((FIRST, SECOND), typed_at, strict=False))
         sinks.start()
         keys = tmp_path / "keys"
         argv = ["token", "import", "--name", "lab", "--token-id", TOKEN_ID, "--dir", str(keys)]

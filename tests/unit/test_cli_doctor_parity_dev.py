@@ -305,7 +305,10 @@ def _path_shape_corpus() -> Iterator[Case]:
         return lambda directory, _s: (directory / name).mkdir(mode=mode)
 
     def plain(name: str, data: bytes) -> Callable[[Path, str], None]:
-        return lambda directory, _s: (directory / name).write_bytes(data)
+        def prepare(directory: Path, _s: str) -> None:
+            (directory / name).write_bytes(data)
+
+        return prepare
 
     yield Case("audit-is-a-directory", audit("a"), prepare=folder("a"))
     yield Case("audit-parent-missing", audit("none/a.log"))
