@@ -467,7 +467,10 @@ def test_a_trust_anchor_is_never_replaced(
     assert run(data, keys, *replace) == ExitCode.CONFIG
     assert names(keys) == ["lab.ca.pem"]
     assert anchor.lstat().st_ino == before
-    assert "never replaces a trust anchor" in capfd.readouterr().err
+    err = capfd.readouterr().err
+    assert "never replaces a trust anchor" in err
+    assert "only you can write" in err  # also true when the content is the same
+    assert "something else" not in err
 
 
 def test_the_ca_is_written_before_the_config_that_names_it(

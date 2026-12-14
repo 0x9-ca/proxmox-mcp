@@ -564,6 +564,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Mutation (T-198): containment checks removed: killed.
 - Code: (T-199) `scripts/lab/pve-lab.sh::cmd_export`, `src/proxmox_mcp/cli/bundle.py::parse_bundle`
 - Tests: (T-199) `tests/scripts/test_pve_lab_export.py::test_export_puts_the_secret_nowhere_but_its_output`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_file_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_a_terminal_and_writes_nothing_to_it`, `tests/scripts/test_pve_lab_export.py::test_export_refuses_an_ssh_session_with_a_terminal`, `tests/scripts/test_pve_lab_export.py::test_export_does_not_trace`, `tests/unit/test_cli_bundle_dev.py::test_no_terminal_is_opened_in_bundle_mode`, `tests/unit/test_cli_bundle_dev.py::test_a_bad_bundle_writes_nothing_and_echoes_nothing`
+- Note (T199-3): the refusal names content and writability; restoring the old text is killed by
+  `test_a_trust_anchor_is_never_replaced`.
 - Mutation (T199-2): `holds` compares a prefix, ignores group write or the owner; split lines not
   wiped; `export` without `check_secrets_dir`: all killed.
 - Mutation (T199-1): no file check, or only `>` refused: killed.

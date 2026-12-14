@@ -398,8 +398,10 @@ def _missing(opened: SecretDir, files: Files, anchor: str | None) -> Files:
                 continue
             if os.path.lexists(opened.path / file_name):
                 raise RefusedError(
-                    f"{opened.path / file_name} holds something else and a command never "
-                    "replaces a trust anchor; move it away or give another --name"
+                    f"{opened.path / file_name} exists and is not the bundle's CA "
+                    "certificate in a file of yours that only you can write; a command never "
+                    "replaces a trust anchor: check it, then move it away, run 'chmod go-w' "
+                    "on it if only its mode is wrong, or give another --name"
                 )
         opened.check_target(file_name, replace=replace)
         wanted.append((file_name, data, replace))
