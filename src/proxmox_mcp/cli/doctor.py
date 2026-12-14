@@ -40,7 +40,7 @@ from proxmox_mcp import logsetup
 from proxmox_mcp.audit import check_audit_path
 from proxmox_mcp.auth import SECRET_ENV_VAR, ApiToken, secret_fingerprint
 from proxmox_mcp.cli.emit import emit
-from proxmox_mcp.cli.files import chmod_would_harm
+from proxmox_mcp.cli.files import ca_exposure, chmod_would_harm
 from proxmox_mcp.cli.intent import Intent, IntentError, intent_path, read_intent
 from proxmox_mcp.cli.online import check_online, listed
 from proxmox_mcp.client import ProxmoxClient
@@ -371,6 +371,12 @@ def _trust(
     elif settings.ca_bundle is None:
         report.info("D-09", "no ca_bundle: the operating system's CA store is trusted")
     else:
+        if (exposed := ca_exposure(settings.ca_bundle)) is not None:
+            report.warn(
+                "D-09",
+                f"another local user could change the trust anchor in ca_bundle: {exposed}",
+                "keep a copy that only you can write (chmod go-w), in a directory of yours",
+            )
         # Online, the handshake gives the verdict, in the server's words.
         _ca_dates(report, settings.ca_bundle, now, verdict=not online)
     return client

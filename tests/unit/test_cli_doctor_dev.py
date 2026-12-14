@@ -477,6 +477,7 @@ def make_cert(
     )
     pem = cert.public_bytes(serialization.Encoding.PEM)
     path.write_bytes((path.read_bytes() if append else b"") + pem)
+    path.chmod(0o644)  # any umask: a CA others can write is reported (T198-1)
     return path
 
 
@@ -546,6 +547,7 @@ def test_d09_validity_is_judged_now_as_the_handshake_does(
     ca = windowed_ca("Edge CA", now + window[0], now + window[1])
     leaf = tls_tests.make_leaf(ca)
     bundle = tls_tests.write(tmp_path / "ca.pem", ca.pem)
+    bundle.chmod(0o644)  # any umask (T198-1)
     with pytest.raises(ssl.SSLCertVerificationError):
         tls_tests.handshake(
             build_ssl_context(bundle, insecure=False), tls_tests.server_context(tmp_path, leaf)

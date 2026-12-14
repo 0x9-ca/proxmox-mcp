@@ -37,7 +37,7 @@ from proxmox_mcp.auth import TokenId
 from proxmox_mcp.cli.ask import Terminal, controlling_terminal
 from proxmox_mcp.cli.bundle import WIDE_VMIDS, vmid_width
 from proxmox_mcp.cli.emit import emit
-from proxmox_mcp.cli.files import default_secret_dir, secret_file_name, validate_name
+from proxmox_mcp.cli.files import ca_exposure, default_secret_dir, secret_file_name, validate_name
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
 from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.token_import import (
@@ -168,6 +168,11 @@ def _ca_bundle(text: str) -> str | None:
     now = time.time()
     if not any(starts <= now < ends for _, starts, ends in certificates):
         raise RefusedError("no CA certificate in that file is valid now")
+    if (exposed := ca_exposure(Path(text))) is not None:
+        raise RefusedError(
+            f"another user could change that CA file: {exposed}; "
+            "keep a copy that only you can write (chmod go-w), in a directory of yours"
+        )
     _check_setting("ca_bundle", text)
     return text
 
