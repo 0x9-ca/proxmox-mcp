@@ -147,6 +147,24 @@ def _large(tmp_path: Path) -> Path:
     return path
 
 
+def _trusted_block(tmp_path: Path) -> Path:
+    path = make_cert(tmp_path / "trusted.pem", "x")
+    path.write_text(
+        path.read_text()
+        .replace("BEGIN CERTIFICATE", "BEGIN TRUSTED CERTIFICATE")
+        .replace("END CERTIFICATE", "END TRUSTED CERTIFICATE")
+    )
+    return path
+
+
+def _with_a_key_block(tmp_path: Path) -> Path:
+    path = make_cert(tmp_path / "withkey.pem", "x")
+    path.write_text(
+        path.read_text() + "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+    )
+    return path
+
+
 def _writable(tmp_path: Path) -> Path:
     path = make_cert(tmp_path / "ca-writable.pem", "x")
     path.chmod(0o666)
@@ -167,6 +185,8 @@ REFUSED = {
     "expired CA hidden by a valid one": (_expired_and_valid, "not valid now"),
     "a node certificate beside a CA": (_leaf_and_ca, "only CA certificates"),
     "too large": (_large, "larger than 64 KiB"),
+    "a trusted-certificate block": (_trusted_block, "only CERTIFICATE blocks"),
+    "a key block beside the CA": (_with_a_key_block, "only CERTIFICATE blocks"),
     "writable by others": (_writable, "could change that CA file"),
 }
 
@@ -268,3 +288,56 @@ def test_the_stored_copy_is_what_was_checked(keys: Path, ca: Path, tmp_path: Pat
     ca.write_text("replaced afterwards")
     assert (keys / "lab.ca.pem").read_bytes() == before
     assert main(["doctor", "--strict", "--config", str(keys / "lab.toml")]) == ExitCode.OK
+
+
+def test_text_around_the_certificate_blocks_is_not_stored(keys: Path, tmp_path: Path) -> None:
+    path = make_cert(tmp_path / "annotated.pem", "x")
+    plain = path.read_bytes()
+    path.write_bytes(b"Certificate:\n  Data: a description\n" + plain + b"# trailing note\n")
+    path.chmod(0o644)
+    assert run(SECRET, keys, "--ca-bundle", str(path)) == ExitCode.OK
+    assert (keys / "lab.ca.pem").read_bytes() == plain
+
+
+def test_the_file_that_was_read_is_judged_not_its_name(
+    keys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leak_check: LeakChecker
+) -> None:
+    """The name check passes (as after a swap); the opened file is group-writable."""
+    path = _writable(tmp_path)
+    monkeypatch.setattr(token_import, "ca_exposure", lambda _path: None)
+    monkeypatch.setattr(token_import, "read_stdin", _never)
+    assert run(SECRET, keys, "--ca-bundle", str(path)) == ExitCode.USAGE
+    leak_check.check()
+    assert "could change that CA file" in leak_check.stderr
+    assert str(path) not in leak_check.stderr
+
+
+def test_a_stored_copy_that_others_can_read_is_not_kept(
+    keys: Path, ca: Path, monkeypatch: pytest.MonkeyPatch, leak_check: LeakChecker
+) -> None:
+    keys.mkdir(mode=0o700)
+    (keys / "lab.ca.pem").write_bytes(ca.read_bytes())
+    (keys / "lab.ca.pem").chmod(0o644)
+    monkeypatch.setattr(token_import, "read_stdin", _never)
+    assert run(SECRET, keys, "--ca-bundle", str(ca)) == ExitCode.CONFIG
+    leak_check.check()
+    assert "chmod 600" in leak_check.stderr
+    assert "bundle's" not in leak_check.stderr  # the file route does not talk of a bundle
+    assert "was not read" in leak_check.stderr
+
+
+def test_the_ca_file_is_opened_without_a_controlling_terminal(
+    keys: Path, ca: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flags: list[int] = []
+    real_open = os.open
+
+    def spy(path: object, flag: int, *rest: int, **kw: object) -> int:
+        if path == str(ca) or path == ca:
+            flags.append(flag)
+        return real_open(path, flag, *rest, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", spy)
+    assert run(SECRET, keys, "--ca-bundle", str(ca)) == ExitCode.OK
+    assert flags
+    assert all(flag & os.O_NOCTTY and flag & os.O_NONBLOCK for flag in flags)

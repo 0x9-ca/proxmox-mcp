@@ -288,28 +288,29 @@ def load_ca_file(text: str) -> str:
     if not text.isprintable() or not os.path.isabs(text):  # noqa: PTH117 - a plain string
         raise RefusedError("the CA bundle path must be absolute")
     path = Path(text)
-    try:  # O_NONBLOCK: a FIFO is judged by fstat, not waited for
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:  # O_NONBLOCK: a FIFO is judged by fstat, not waited for; O_NOCTTY: never a terminal
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
     except OSError:
         raise RefusedError("CA bundle file not found or not accessible.") from None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             raise RefusedError("CA bundle path is not a regular file.")
+        # The file that was opened is judged, not the name, which could be re-pointed.
+        if st.st_uid not in (0, os.geteuid()) or st.st_mode & 0o022:
+            raise RefusedError(_CA_FILE_CHANGEABLE)
         with os.fdopen(fd, "rb", closefd=False) as handle:
             data = handle.read(_CA_FILE_LIMIT + 1)
     except OSError:
         raise RefusedError("CA bundle file not found or not accessible.") from None
     finally:
         os.close(fd)
-    if (exposed := ca_exposure(path)) is not None:
-        raise RefusedError(
-            f"another user could change that CA file: {exposed}; "
-            "keep a copy that only you can write (chmod go-w), in a directory of yours"
-        )
+    if (exposed := ca_exposure(path)) is not None:  # the directories above it
+        raise RefusedError(f"another user could change that CA file: {exposed}; {_CA_ADVICE}")
     if len(data) > _CA_FILE_LIMIT:
         raise RefusedError("the CA bundle file is larger than 64 KiB")
     try:
-        pem_text = data.decode("ascii")
+        pem_text = _certificate_blocks(data.decode("ascii"))
         certificates = ca_certificates_from_pem(pem_text)
     except (UnicodeDecodeError, TLSError) as exc:
         message = exc.safe_message() if isinstance(exc, TLSError) else "expected PEM text"
@@ -318,6 +319,33 @@ def load_ca_file(text: str) -> str:
     if any(not starts <= now < ends for _, starts, ends in certificates):
         raise RefusedError("a CA certificate in that file is not valid now")
     return pem_text
+
+
+_CA_ADVICE: Final = "keep a copy that only you can write (chmod go-w), in a directory of yours"
+_CA_FILE_CHANGEABLE: Final = (
+    f"another user could change that CA file: it is writable by group or others, or "
+    f"belongs to another user; {_CA_ADVICE}"
+)
+_PEM_LABEL: Final = re.compile(r"-----BEGIN ([^-\r\n]*)-----")
+_PEM_CERTIFICATE: Final = re.compile(
+    r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n ]*?-----END CERTIFICATE-----"
+)
+
+
+def _certificate_blocks(text: str) -> str:
+    """The CERTIFICATE blocks of *text*, whole; any other PEM block is refused (S2).
+
+    The server loads the stored copy with a loader that also reads other block
+    kinds (a trusted certificate, a private key), so nothing but plain
+    certificates may reach the copy, and only the blocks themselves are kept.
+    """
+    labels = _PEM_LABEL.findall(text)
+    if any(label != "CERTIFICATE" for label in labels):
+        raise TLSError("only CERTIFICATE blocks may be in the file.")
+    blocks = _PEM_CERTIFICATE.findall(text)
+    if not blocks or len(blocks) != len(labels):
+        raise TLSError("the CA certificates could not be loaded (expected PEM).")
+    return "".join(f"{block}\n" for block in blocks)
 
 
 def _config(
@@ -556,10 +584,10 @@ def _missing(opened: SecretDir, files: Files, anchor: str | None) -> Files:
                 continue
             if os.path.lexists(opened.path / file_name):
                 raise RefusedError(
-                    f"{opened.path / file_name} exists and is not the bundle's CA "
-                    "certificate in a file of yours that only you can write; a command never "
-                    "replaces a trust anchor: check it, then move it away, run 'chmod go-w' "
-                    "on it if only its mode is wrong, or give another --name"
+                    f"{opened.path / file_name} exists and does not hold this CA "
+                    "certificate in a file of yours that only you can write or read; a command "
+                    "never replaces a trust anchor: check it, then move it away, run "
+                    "'chmod 600' on it if only its mode is wrong, or give another --name"
                 )
         opened.check_target(file_name, replace=replace)
         wanted.append((file_name, data, replace))

@@ -389,14 +389,14 @@ class SecretDir:
             )
 
     def holds(self, name: str, data: bytes | bytearray | memoryview) -> bool:
-        """True if *name* is a file of this user, not writable by others, with exactly *data*."""
+        """True if *name* is a file of this user, 0600 or tighter, with exactly *data*."""
         try:
             fd = os.open(name, _READ, dir_fd=self._fd)
         except OSError:
             return False
         try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
                 return False
             with open(fd, "rb", closefd=False) as handle:
                 return handle.read(len(data) + 1) == data
