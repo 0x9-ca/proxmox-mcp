@@ -83,7 +83,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         default="prompt",
         help="where the secret is read from (default: a hidden prompt)",
     )
-    parser.add_argument("--allow-nonstandard-secret", action="store_true")
+    parser.add_argument(
+        "--allow-nonstandard-secret",
+        action="store_true",
+        help="accept a secret that does not have the 36-character Proxmox form",
+    )
     parser.add_argument(
         "--non-interactive",
         action="store_true",
@@ -272,17 +276,17 @@ def _phrases(answers: _Answers) -> list[str]:
     return phrases
 
 
-def _summary(answers: _Answers, directory: Path, name: str) -> str:
+def _summary(answers: _Answers, token_id: str, directory: Path, name: str) -> str:
     settings = Settings.model_validate(
         {
             "base_url": answers.base_url,
-            "token_id": answers.token_id or "check@pve!check",
+            "token_id": token_id,
             "token_secret_file": "/check",
         }
     )
     lines = [
         f"\nProxmox:       {settings.host} port {settings.port}",
-        f"token ID:      {answers.token_id or 'named by the piped JSON'}",
+        f"token ID:      {token_id}",
         f"tier:          {answers.tier.value}",
     ]
     for key in _LISTS:
@@ -304,8 +308,10 @@ def _unattended(args: argparse.Namespace) -> _Answers:
     return answers
 
 
-def _confirm(terminal: Terminal, answers: _Answers, directory: Path, name: str) -> None:
-    terminal.say(_summary(answers, directory, name))
+def _confirm(
+    terminal: Terminal, answers: _Answers, token_id: str, directory: Path, name: str
+) -> None:
+    terminal.say(_summary(answers, token_id, directory, name))
     for phrase in _phrases(answers) or ["yes"]:
         if terminal.ask(f"Type '{phrase}' to confirm: ") != phrase:
             raise RefusedError("not confirmed; nothing was written")
@@ -406,11 +412,13 @@ def run(args: argparse.Namespace, say: Say) -> int:
             stage = ExitCode.USAGE
             with controlling_terminal() as terminal:
                 answers = _gather(args, terminal)
+                token_id = answers.token_id
                 if received is not None:  # before anything typed is shown back
+                    token_id = str(received.token_id)
                     stage = ExitCode.SECRET
-                    _require_secret_free(args, directory, str(received.token_id), answers)
+                    _require_secret_free(args, directory, token_id, answers)
                 stage = ExitCode.CONFIG
-                _confirm(terminal, answers, directory, args.name)
+                _confirm(terminal, answers, str(token_id), directory, args.name)
         if received is None:
             stage = ExitCode.SECRET
             received = receive(

@@ -375,7 +375,7 @@ def test_the_answers_are_never_read_from_stdin(
     assert recorded.expires == dt.date(2030, 3, 17)
     screen = person.finish().decode()
     assert "Token ID (" not in screen
-    assert "named by the piped JSON" in screen
+    assert "token ID:      mcp@pve!lifecycle" in screen  # what is being confirmed
     leak_check.check(screen)
     assert "expires: 2030-03-17" in leak_check.stdout
 
@@ -751,6 +751,14 @@ def test_missing_or_clashing_options(
     assert main(init_argv(keys, *argv)) == ExitCode.USAGE
     assert not keys.exists()
     assert message in capfd.readouterr().err
+
+
+def test_a_root_token_as_an_option_has_its_own_status(
+    keys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(token_import, "read_stdin", never)
+    assert unattended(keys, "--token-id", "root@pam!x1") == ExitCode.TOKEN_REFUSED
+    assert not keys.exists()
 
 
 # ---------------------------------------------------------------- never overwrite
