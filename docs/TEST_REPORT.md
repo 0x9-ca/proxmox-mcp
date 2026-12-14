@@ -404,3 +404,58 @@ closes the gap left by F8 (no `qmpause` had been caught in flight). `qmresume` d
 the lock, so none was caught. `pve_list_tasks` lists a running task first; `errors_only` does not.
 `pve_wait_for_task` times out cleanly. A lifecycle token is refused (`policy_denied`) another
 token's running task. `timeframe=day`: 1440 points thinned to 500 over 24 h (T162-2 fixed).
+
+### Block 3: the rest of M6 and the M6.1 commands, both nodes
+
+**Pool allowlists and tasks, PVE 8 node: pass**, every row of the two PVE 9 descriptions in
+block 2 (pool table, `Pool.Audit` refusal, CT 200, suspend/resume, `pve_stop_task` on running
+`qmpause`, `qmstart`, `vzstart` and `qmshutdown` tasks, running tasks listed, another token's
+task refused). One difference: on the PVE 8 node `timeframe=day` returns 70 points (about 34 h),
+not 1440, so nothing is thinned or marked truncated.
+
+**`doctor` and `doctor --online`, both nodes: pass.** The three lab configs: offline and online
+0 failures, 0 warnings; `--json --strict` exit 0; no secret in any output.
+
+**V-7, answered on both versions.** An expired token, a regenerated secret (PVE 9), a removed
+token, a disabled user and a wrong secret all give HTTP 401 after about 3 to 4 s; the node's
+proxy logs `access expired` for the expired one. `doctor --online` and the server both exit 7,
+and D-21 says it cannot tell the causes apart. With a past expiry in the intent file, D-14 and
+D-21 also say so. A stale file gives the D-15 fingerprint warning.
+
+**V-1, answered on both versions.**
+
+| Input piped over ssh into `token import` (secret never shown) | PVE 8 | PVE 9 |
+|---|---|---|
+| `token add --output-format json`, with `--base-url` | pass (`doctor` needs `ca_bundle` added: exit 5 until then) | pass, same |
+| `token modify --regenerate 1` | option absent; empty pipe refused, old secret untouched | pass (JSON keys `expire`, `full-tokenid`, `privsep`, `value`) |
+| the documented `remove && add` one-liner of `PROXMOX_SETUP.md` section 11 (T-223), `--replace` | **pass** | **pass** |
+| table output, existing files without `--replace`, failed upstream command | refused (exit 4, 3, 4); nothing written or shown | same |
+
+**T-223's claim that removing a token drops its ACLs: confirmed on both.** After `token remove`,
+`pveum acl list` no longer shows the token's entries. The lines stay in `user.cfg`, `pveum`
+warns `ignore invalid acl token`, and the next write drops them. A token added again under the
+same ID has no privileges (`token user permissions` is empty; `doctor` D-19 warns, D-20 sees 0
+guests) until the ACLs are set again. They are not revived.
+
+**Over-privileged token:** `doctor --online` refuses it (D-18, exit 8) on both.
+
+**`init` on a pty, both nodes: pass.** Read tier with the hidden prompt (secret not echoed,
+files 0600); existing name refused; higher tier needs the typed phrase and an allowlist; wide
+VMID range needs its phrase; input pasted ahead is discarded; Ctrl-C exits 130 and writes
+nothing; differing second entry exit 4; bad CA path asked again; `--from pveum-json` over ssh
+with questions on the terminal; `--non-interactive` writes read only; without a terminal it
+refuses. (The read configs made with the tester's destructive-capable token were then refused
+by `doctor` as over-privileged, which is correct.)
+
+**`print-client-config`, both nodes: pass.** All five client forms, with and without
+`--use-env`: the server started from exactly the printed command, arguments and environment
+(40 tools at the destructive tier). Client programs themselves were not run.
+
+### Findings added by blocks 2 and 3
+
+| ID | Sev | Observed | Reproduce / note |
+|---|---|---|---|
+| T221-2 | Low | After a secret is regenerated, or a token removed and added again, `doctor --online` D-21 says "the secret has the fingerprint the intent file records: check the expiry, the user and token_id first". The fingerprint only shows that the file is the one imported, not that Proxmox still holds it, so the hint points away from the real cause (a stale secret) | regenerate or re-add a token, keep the old file, `doctor --online`. Suggested: name a later regeneration or re-creation in that line |
+| T221-3 | Info | `PROXMOX_SETUP.md` section 11 says the ACL drop "has not been tried on a node". It has now, on both | update the sentence |
+
+T221-1 is fixed by T-223; its PVE 8 rotation commands passed live.
