@@ -133,7 +133,9 @@ def test_release_workflow_publishes_only_via_environment() -> None:
 )
 def test_check_release_version(tmp_path: Path, tag: str, ok: bool) -> None:
     pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text('[project]\nname = "proxmox-mcp-0x9"\nversion = "1.0.0"\n', encoding="utf-8")
+    pyproject.write_text(
+        '[project]\nname = "proxmox-mcp-0x9"\nversion = "1.0.0"\n', encoding="utf-8"
+    )
     assert (check_release_version.check(tag, pyproject) is None) is ok
 
 
