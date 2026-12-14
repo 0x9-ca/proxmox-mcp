@@ -101,6 +101,12 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
   keeping it is up to the MCP client.
 - **Other MCP servers** in the same client can influence how the model uses
   these tools.
+- **Operator commands.** `doctor`, `init`, `token import` and `print-client-config`
+  run from the command line only; no MCP tool starts them. `init` and
+  `token import --from bundle` can write a configuration above `read`, so do not
+  give a coding agent standing permission to run `proxmox-mcp init` or
+  `proxmox-mcp token import`
+  ([docs/DEPLOYMENT_HARDENING.md](docs/DEPLOYMENT_HARDENING.md)).
 
 Details: [threat model](docs/security/THREAT_MODEL.md) and
 [security requirements](docs/security/SECURITY_REQUIREMENTS.md).
