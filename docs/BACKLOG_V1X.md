@@ -2,7 +2,7 @@
 
 Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, team decision D-22
 (the team's internal records). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
-lifecycle / destructive). M6 and M6.1 ship in release 1.0.0 (the first public release; the planned "1.1" was folded into it). M7 is now planned as 1.1.0 and M8 as 1.2.0, and the Product Owner's current ordering is in [`PRODUCT_BACKLOG.md`](PRODUCT_BACKLOG.md), which supersedes the sprint order below where they differ. The v1 scope and non-goals are in section 5 of the internal v1 project plan;
+lifecycle / destructive). M6 and M6.1 ship in release 1.0.0 (the first public release; the planned "1.1" was folded into it). M7 is now planned as 1.1.0 and M8 as 1.2.0, and the Product Owner's current ordering is in [`PRODUCT_BACKLOG.md`](PRODUCT_BACKLOG.md), which supersedes the ordering below where they differ. The v1 scope and non-goals are in section 5 of the internal v1 project plan;
 the v1 backlog and its IDs are in the internal task list (last used: T-150; T-151 is this
 document). Requirements are `SR-xx` in
 [`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md). Proposed new
