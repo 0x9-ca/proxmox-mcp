@@ -354,7 +354,7 @@ otherwise nothing is written (status 3). To change a CA, remove the file first.
 #### A CA file others can change
 
 Whoever can change `ca_bundle` can impersonate your node and read the token.
-`doctor` warns (D-09), and `init` refuses, when the file is writable by group or
+`doctor` warns (D-09), and `init` and `token import --ca-bundle` refuse, when the file is writable by group or
 others, belongs to another user (not root), or lies under a directory that is
 world-writable (`/tmp` included, sticky or not) or belongs to another user, both
 as written and with links resolved. A umask of 002 creates group-writable files:
@@ -380,9 +380,11 @@ is sent to Proxmox.
 It asks on the terminal for what the options don't give: the URL, the token ID
 (not with `pveum-json`), the tier (default `read`), the three allowlists (comma
 separated, default none) and a CA certificate file (default: the system CA
-store). The CA file is referenced where it is, not copied; it must hold a CA
-certificate that is valid now, and it must not be
-[one that others can change](#a-ca-file-others-can-change). `init` does not take
+store). The CA file is copied to `<name>.ca.pem` in the secret directory (0600), as
+`token import --ca-bundle` does, and `ca_bundle` names the copy. It must hold only
+`CERTIFICATE` blocks of CA certificates, all valid now, and it must not be
+[one that others can change](#a-ca-file-others-can-change); an existing
+`<name>.ca.pem` with other content stops `init` before it reads the secret. `init` does not take
 `--from bundle`. Then it shows what it is about to write, and you
 type:
 

@@ -68,7 +68,7 @@ from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.tomlemit import render_config, render_toml
 from proxmox_mcp.errors import ProxmoxMCPError, TLSError, TokenRefused
 from proxmox_mcp.server import ExitCode
-from proxmox_mcp.tls import ca_certificates, ca_certificates_from_pem
+from proxmox_mcp.tls import ca_certificates_from_pem
 
 __all__ = [
     "CONSUMED",
@@ -79,10 +79,11 @@ __all__ = [
     "Files",
     "Received",
     "add_arguments",
+    "ca_file_name",
     "files_written_note",
     "fingerprint_of",
+    "load_ca_file",
     "receive",
-    "require_ca_bundle",
     "require_openly_storable",
     "require_usable_directory",
     "run",
@@ -229,7 +230,7 @@ def _require_new_config(directory: Path, name: str) -> None:
         )
 
 
-def _ca_file_name(name: str) -> str:
+def ca_file_name(name: str) -> str:
     return f"{validate_name(name)}.ca.pem"
 
 
@@ -249,32 +250,8 @@ def _lines(
         values |= {"tier": bundle.tier.value, **bundle.lists}
         ca = ca or bundle.ca is not None
     if ca:
-        values["ca_bundle"] = str(directory / _ca_file_name(name))
+        values["ca_bundle"] = str(directory / ca_file_name(name))
     return values
-
-
-def require_ca_bundle(text: str) -> None:
-    """Refuse a ``--ca-bundle`` value that is not a usable trust anchor (T-228).
-
-    The path must be absolute and name a regular file of CA certificates, one of
-    them valid now, that no other local user could change. No message holds the
-    path or the file's content.
-    """
-    if not text.isprintable() or not os.path.isabs(text):  # noqa: PTH117 - a plain string
-        raise RefusedError("the CA bundle path must be absolute")
-    path = Path(text)
-    try:
-        certificates = ca_certificates(path)
-    except TLSError as exc:
-        raise RefusedError(exc.safe_message()) from None
-    now = time.time()
-    if not any(starts <= now < ends for _, starts, ends in certificates):
-        raise RefusedError("no CA certificate in that file is valid now")
-    if (exposed := ca_exposure(path)) is not None:
-        raise RefusedError(
-            f"another user could change that CA file: {exposed}; "
-            "keep a copy that only you can write (chmod go-w), in a directory of yours"
-        )
 
 
 def load_ca_file(text: str) -> str:
@@ -556,7 +533,7 @@ def _plan(
     ]
     ca_pem = bundle.ca if bundle is not None else getattr(args, "ca_pem", None)
     if ca_pem is not None:  # before the config that names it
-        files.append((_ca_file_name(args.name), ca_pem.encode("ascii"), False))
+        files.append((ca_file_name(args.name), ca_pem.encode("ascii"), False))
     if args.base_url is not None:
         text = _config(
             directory,
@@ -656,13 +633,13 @@ def _report(
         emit(f"tier: {bundle.tier.value}")
         for key, items in bundle.lists.items():
             emit(f"{key}: {', '.join(items)}")
-        anchor = directory / _ca_file_name(args.name)
+        anchor = directory / ca_file_name(args.name)
         if bundle.ca is None:
             emit("no CA certificate in the bundle: the system CA store is trusted")
         elif anchor not in written:
             emit(f"kept {anchor}: it already holds this CA certificate")
     if args.ca_bundle is not None:
-        anchor = directory / _ca_file_name(args.name)
+        anchor = directory / ca_file_name(args.name)
         emit(f"ca_bundle: {anchor} (a copy of the CA certificate you named)")
         if anchor not in written:
             emit(f"kept {anchor}: it already holds this CA certificate")
@@ -697,12 +674,12 @@ def run(args: argparse.Namespace, say: Say) -> int:
         ]
         ca_pem = getattr(args, "ca_pem", None)
         if ca_pem is not None:
-            targets.append((_ca_file_name(args.name), ca_pem.encode("ascii"), False))
+            targets.append((ca_file_name(args.name), ca_pem.encode("ascii"), False))
         require_targets_free(
             directory,
             targets,
             default=args.dir is None,
-            anchor=_ca_file_name(args.name) if ca_pem is not None else None,
+            anchor=ca_file_name(args.name) if ca_pem is not None else None,
         )
         stage = ExitCode.SECRET
         consumed = True
@@ -716,7 +693,7 @@ def run(args: argparse.Namespace, say: Say) -> int:
                 say,
                 written,
                 default=args.dir is None,
-                anchor=_ca_file_name(args.name),
+                anchor=ca_file_name(args.name),
             )
     except RefusedError as exc:
         say(str(exc))

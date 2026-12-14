@@ -206,3 +206,29 @@ def test_a_missing_directory_that_can_be_made_is_not_made_by_the_check(
     assert code == ExitCode.SECRET
     assert "used up" in leak_check.stderr
     assert not keys.exists()
+
+
+@pytest.mark.parametrize("command", ["init", "token import"])
+def test_a_directory_that_cannot_be_written_is_refused_before_the_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    leak_check: LeakChecker,
+    command: str,
+) -> None:
+    """S6f: an existing 0700 directory that is not writable (a read-only file system)."""
+    keys = tmp_path / "keys"
+    keys.mkdir(mode=0o700)
+    real_access = os.access
+
+    def access(path: object, mode: int, **kwargs: object) -> bool:
+        if kwargs.get("dir_fd") is not None and path == ".":
+            return False
+        return real_access(path, mode, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "access", access)
+    monkeypatch.setattr(token_import, "read_stdin", _never)
+    with piped(SECRET.encode()):
+        assert main(_argv(command, keys, "stdin")) == ExitCode.CONFIG
+    leak_check.check()
+    assert "cannot open or create secret directory" in leak_check.stderr
+    assert "was not read" in leak_check.stderr

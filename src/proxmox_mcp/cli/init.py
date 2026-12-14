@@ -45,16 +45,17 @@ from proxmox_mcp.cli.token_import import (
     SOURCES,
     Files,
     Received,
+    ca_file_name,
     files_written_note,
     fingerprint_of,
+    load_ca_file,
     receive,
-    require_ca_bundle,
     require_openly_storable,
     require_targets_free,
     require_usable_directory,
     write_files,
 )
-from proxmox_mcp.cli.tomlemit import render_config
+from proxmox_mcp.cli.tomlemit import render_config, render_toml
 from proxmox_mcp.config import Settings, Tier, VmidRange
 from proxmox_mcp.errors import ProxmoxMCPError, TokenRefused
 from proxmox_mcp.server import ExitCode
@@ -161,7 +162,7 @@ def _allowlist(key: str) -> Callable[[str], list[str] | None]:
 def _ca_bundle(text: str) -> str | None:
     if not text:
         return None
-    require_ca_bundle(text)
+    load_ca_file(text)  # the checks of `token import --ca-bundle`; the copy is made later
     _check_setting("ca_bundle", text)
     return text
 
@@ -278,7 +279,8 @@ def _summary(answers: _Answers, token_id: str | None, directory: Path, name: str
     for key in _LISTS:
         items = getattr(answers, key)
         lines.append(f"{key + ':':<15}{'no limit' if items is None else ', '.join(items)}")
-    lines.append(f"CA:            {answers.ca_bundle or 'the system CA store'}")
+    ca = f"a copy of {answers.ca_bundle}" if answers.ca_bundle else "the system CA store"
+    lines.append(f"CA:            {ca}")
     lines.append(f"files:         {directory / name}.toml and its secret and intent files")
     return "\n".join(lines) + "\n"
 
@@ -349,8 +351,28 @@ def _require_secret_free(
     require_openly_storable((args.name, str(directory), token_id, *answers.shown()))
 
 
+def _ca_copy(args: argparse.Namespace, directory: Path, answers: _Answers) -> str | None:
+    """The PEM text of the CA to store as ``<name>.ca.pem``, checked before any secret is read.
+
+    The file is read again here, whole, so what is stored is what was just checked;
+    an existing ``<name>.ca.pem`` with other content is refused now.
+    """
+    if answers.ca_bundle is None:
+        return None
+    pem = load_ca_file(answers.ca_bundle)
+    name = ca_file_name(args.name)
+    targets: Files = [(n, b"", False) for n in _new_file_names(args.name)]
+    targets.append((name, pem.encode("ascii"), False))
+    require_targets_free(directory, targets, default=args.dir is None, anchor=name)
+    return pem
+
+
 def _plan(
-    args: argparse.Namespace, directory: Path, answers: _Answers, received: Received
+    args: argparse.Namespace,
+    directory: Path,
+    answers: _Answers,
+    received: Received,
+    ca_pem: str | None,
 ) -> tuple[str, str, Files]:
     """The fingerprint, the config's name and the files, the secret first; nothing is written."""
     token_id = str(received.token_id)
@@ -364,8 +386,9 @@ def _plan(
         "tier": answers.tier.value,
         **lists,
     }
-    if answers.ca_bundle is not None:
-        values["ca_bundle"] = answers.ca_bundle
+    checked = render_config(values)  # the server's rules, before a CA copy is named
+    if ca_pem is not None:
+        values["ca_bundle"] = str(directory / ca_file_name(args.name))
     intent = Intent(
         token_id=token_id,
         tier=answers.tier.value,
@@ -378,8 +401,10 @@ def _plan(
     files: Files = [
         (secret_file_name(args.name), received.secret.view(), False),
         (intent_file_name(args.name), render_intent(intent).encode("utf-8"), False),
-        (config, render_config(values).encode("utf-8"), False),
     ]
+    if ca_pem is not None:  # before the config that names it
+        files.append((ca_file_name(args.name), ca_pem.encode("ascii"), False))
+    files.append((config, (render_toml(values) if ca_pem is not None else checked).encode(), False))
     return fingerprint, config, files
 
 
@@ -395,18 +420,20 @@ def run(args: argparse.Namespace, say: Say) -> int:
         stage = ExitCode.CONFIG
         _require_new_files(directory, args.name)
         # Before any secret is read: a refusal now must not use it up (T-243).
-        require_targets_free(
-            directory,
-            [(name, b"", False) for name in _new_file_names(args.name)],
-            default=args.dir is None,
-        )
+        free: Files = [(name, b"", False) for name in _new_file_names(args.name)]
+        require_targets_free(directory, free, default=args.dir is None)
         stage = ExitCode.USAGE
         answers = _unattended(args) if args.non_interactive else None
-        if answers is None:  # every question and the confirmation come before the read (S4)
+        ca_pem: str | None = None
+        if answers is not None:
+            stage = ExitCode.CONFIG
+            ca_pem = _ca_copy(args, directory, answers)
+        else:  # every question and the confirmation come before the read (S4)
             stage = ExitCode.USAGE
             with controlling_terminal() as terminal:
                 answers = _gather(args, terminal)
                 stage = ExitCode.CONFIG
+                ca_pem = _ca_copy(args, directory, answers)
                 _confirm(terminal, answers, answers.token_id, directory, args.name)
         stage = ExitCode.SECRET
         consumed = True
@@ -417,9 +444,16 @@ def run(args: argparse.Namespace, say: Say) -> int:
             say,
         )
         stage = ExitCode.SECRET
-        fingerprint, config, files = _plan(args, directory, answers, received)
+        fingerprint, config, files = _plan(args, directory, answers, received, ca_pem)
         stage = ExitCode.CONFIG
-        write_files(directory, files, say, written, default=args.dir is None)
+        write_files(
+            directory,
+            files,
+            say,
+            written,
+            default=args.dir is None,
+            anchor=ca_file_name(args.name) if ca_pem is not None else None,
+        )
     except RefusedError as exc:
         say(str(exc))
         return stage

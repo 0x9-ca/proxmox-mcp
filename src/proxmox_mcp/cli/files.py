@@ -474,6 +474,8 @@ def check_secret_dir(path: Path, *, default: bool = False) -> Iterator[SecretDir
         yield None
         return
     try:
+        if not os.access(".", os.W_OK | os.X_OK, dir_fd=fd):  # a read-only file system, say
+            raise RefusedError(f"cannot open or create secret directory {_shown(path)}")
         yield SecretDir(fd, path)
     finally:
         os.close(fd)

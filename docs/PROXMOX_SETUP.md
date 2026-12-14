@@ -395,8 +395,8 @@ chmod 600 ~/.config/proxmox-mcp/pve-root-ca.pem
 ```
 
 The modes matter: the commands that write there refuse a secret directory that
-is not `0700`, and `init` refuses (and `doctor` warns about) a CA file that others can
-write, which a umask of 002 would give you.
+is not `0700`, and `init` and `token import --ca-bundle` refuse (and `doctor` warns
+about) a CA file that others can write, which a umask of 002 would give you.
 
 The CA certificate is public, so it doesn't need to be secret, but make sure
 it is the right one. Compare the fingerprint with the one on the node,
