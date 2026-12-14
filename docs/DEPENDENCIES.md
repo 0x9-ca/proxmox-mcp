@@ -124,6 +124,18 @@ None of these ship in the wheel.
   path builder and output sanitizer (T-022). Dev only, approved in D-02 Q4.
 - `ruff` (0.17.6): linter (including the flake8-bandit `S`, `T20` and
   `ASYNC` rules) and formatter.
+- `shellcheck-py` (0.11.0.1): puts the `shellcheck` binary in the venv, so
+  `make check` lints the shell scripts on every machine and in CI (T-224: the
+  check was skipped where `shellcheck` was not installed, and findings were
+  merged). Rejected: relying on a system install (version differs by machine,
+  and needs root), and a container or a download script (more to maintain).
+  Supply chain: a third-party repackaging (`shellcheck-py`, not the ShellCheck
+  authors) of the upstream release binaries; MIT wrapper, GPL-3.0 binary, run
+  only as a tool. `uv.lock` pins the wheels and sdist by hash. There is no
+  Linux aarch64 wheel: there (and on other unlisted platforms) the sdist is
+  built, which downloads the upstream binary from GitHub, checked against a
+  SHA-256 in the sdist, using the unpinned build requirement
+  `setuptools-download`. Security approval: pending.
 - `mypy` (2.4.1): static type checking in `--strict` mode, with the pydantic
   plugin.
 - `bandit` (1.9.4): security static analysis of `src/`.
@@ -153,6 +165,9 @@ Read from the installed package metadata of the locked environment
   `pathspec` (MPL-2.0). MPL-2.0 is file-level copyleft and applies only if we
   modify and redistribute those files; we do neither, and none of them is in
   the sdist or wheel (`uv build` packages only `src/proxmox_mcp`). Accepted.
+- **Development only, strong copyleft.** The ShellCheck binary in
+  `shellcheck-py` is GPL-3.0. It is run as a separate program, is not linked
+  to or shipped with our code, and is in neither the sdist nor the wheel.
 - **Development only, other.** `defusedxml` (PSF), `boolean.py` (BSD-2-Clause),
   `license-expression`, `cyclonedx-python-lib`, `pip-audit`, `bandit`,
   `pytest-asyncio`, `coverage` and `requests` (Apache-2.0), the rest MIT or

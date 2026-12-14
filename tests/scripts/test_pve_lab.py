@@ -268,11 +268,14 @@ def test_script_is_plain_bash_with_strict_mode_and_no_dangerous_constructs() -> 
     assert subprocess.run(["/bin/bash", "-n", str(SCRIPT)], check=False).returncode == 0
 
 
-def test_shellcheck_clean_when_installed() -> None:
+def test_shellcheck_clean() -> None:
+    # shellcheck-py (dev group) provides it, so a missing binary is a failure, not a skip.
     sc = shutil.which("shellcheck")
-    if sc is None:
-        pytest.skip("shellcheck not installed")
-    p = subprocess.run([sc, "-x", str(SCRIPT)], capture_output=True, text=True, check=False)
+    assert sc is not None, "shellcheck is not on PATH; run `uv sync --locked`"
+    others = sorted((REPO / "scripts").glob("*.sh"))
+    p = subprocess.run(
+        [sc, "-x", str(SCRIPT), *map(str, others)], capture_output=True, text=True, check=False
+    )
     assert p.returncode == 0, p.stdout
 
 
