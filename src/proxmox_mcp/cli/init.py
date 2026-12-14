@@ -395,7 +395,7 @@ def run(args: argparse.Namespace, say: Say) -> int:
         # Before any secret is read: a refusal now must not use it up (T-243).
         require_targets_free(
             directory,
-            [(name, False) for name in _new_file_names(args.name)],
+            [(name, b"", False) for name in _new_file_names(args.name)],
             default=args.dir is None,
         )
         stage = ExitCode.USAGE

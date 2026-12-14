@@ -38,6 +38,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -67,7 +68,7 @@ from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.tomlemit import render_config, render_toml
 from proxmox_mcp.errors import ProxmoxMCPError, TLSError, TokenRefused
 from proxmox_mcp.server import ExitCode
-from proxmox_mcp.tls import ca_certificates
+from proxmox_mcp.tls import ca_certificates, ca_certificates_from_pem
 
 __all__ = [
     "CONSUMED",
@@ -142,6 +143,9 @@ _IN_THE_OPEN: Final = (
 
 Say = Callable[[str], None]
 
+_CA_FILE_LIMIT: Final = 64 * 1024
+"""The most bytes read from a ``--ca-bundle`` file."""
+
 
 def _lost(consumed: bool) -> str:
     """What to tell about a pipe when no secret was stored: read or not."""
@@ -173,7 +177,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--ca-bundle",
         help="absolute path of the cluster CA certificate (PEM) for a private CA; "
-        "written to the new <name>.toml as ca_bundle (needs --base-url)",
+        "copied to <name>.ca.pem and named there by ca_bundle in the new <name>.toml "
+        "(needs --base-url)",
     )
     parser.add_argument(
         "--replace",
@@ -218,16 +223,23 @@ def _ca_file_name(name: str) -> str:
     return f"{validate_name(name)}.ca.pem"
 
 
-def _lines(directory: Path, name: str, token_id: str, bundle: Bundle | None) -> dict[str, object]:
-    """The settings a configuration for this token needs, without ``base_url``."""
+def _lines(
+    directory: Path, name: str, token_id: str, bundle: Bundle | None, *, ca: bool = False
+) -> dict[str, object]:
+    """The settings a configuration for this token needs, without ``base_url``.
+
+    *ca*: a CA certificate is stored as ``<name>.ca.pem`` (from ``--ca-bundle``;
+    a bundle's own CA is known from *bundle*).
+    """
     values: dict[str, object] = {
         "token_id": token_id,
         "token_secret_file": str(directory / secret_file_name(name)),
     }
     if bundle is not None:
         values |= {"tier": bundle.tier.value, **bundle.lists}
-        if bundle.ca is not None:
-            values["ca_bundle"] = str(directory / _ca_file_name(name))
+        ca = ca or bundle.ca is not None
+    if ca:
+        values["ca_bundle"] = str(directory / _ca_file_name(name))
     return values
 
 
@@ -255,18 +267,64 @@ def require_ca_bundle(text: str) -> None:
         )
 
 
+def load_ca_file(text: str) -> str:
+    """Read the file a ``--ca-bundle`` value names and return its PEM text (T-228).
+
+    The file is read once, and what is checked is what is stored: an absolute path,
+    a regular file that no other local user could change, only CA certificates, and
+    every one of them valid now (an expired CA hidden by another is refused). No
+    message holds the path or the file's content.
+    """
+    if not text.isprintable() or not os.path.isabs(text):  # noqa: PTH117 - a plain string
+        raise RefusedError("the CA bundle path must be absolute")
+    path = Path(text)
+    try:  # O_NONBLOCK: a FIFO is judged by fstat, not waited for
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise RefusedError("CA bundle file not found or not accessible.") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise RefusedError("CA bundle path is not a regular file.")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(_CA_FILE_LIMIT + 1)
+    except OSError:
+        raise RefusedError("CA bundle file not found or not accessible.") from None
+    finally:
+        os.close(fd)
+    if (exposed := ca_exposure(path)) is not None:
+        raise RefusedError(
+            f"another user could change that CA file: {exposed}; "
+            "keep a copy that only you can write (chmod go-w), in a directory of yours"
+        )
+    if len(data) > _CA_FILE_LIMIT:
+        raise RefusedError("the CA bundle file is larger than 64 KiB")
+    try:
+        pem_text = data.decode("ascii")
+        certificates = ca_certificates_from_pem(pem_text)
+    except (UnicodeDecodeError, TLSError) as exc:
+        message = exc.safe_message() if isinstance(exc, TLSError) else "expected PEM text"
+        raise RefusedError(f"CA bundle: {message}") from None
+    now = time.time()
+    if any(not starts <= now < ends for _, starts, ends in certificates):
+        raise RefusedError("a CA certificate in that file is not valid now")
+    return pem_text
+
+
 def _config(
     directory: Path,
     name: str,
     base_url: str,
     token_id: str,
     bundle: Bundle | None = None,
-    ca_bundle: str | None = None,
+    *,
+    ca: bool = False,
 ) -> str:
-    values = {"base_url": base_url, "tier": "read", **_lines(directory, name, token_id, bundle)}
-    if ca_bundle is not None:  # a file that exists now, so the server's rules check it too
-        return render_config(values | {"ca_bundle": ca_bundle})
-    # A bundle's ca_bundle must exist for the server's rules and is written just before this file.
+    values = {
+        "base_url": base_url,
+        "tier": "read",
+        **_lines(directory, name, token_id, bundle, ca=ca),
+    }
+    # A stored CA must exist for the server's rules and is written just before this file.
     checked = render_config({k: v for k, v in values.items() if k != "ca_bundle"})
     return render_toml(values) if "ca_bundle" in values else checked
 
@@ -291,7 +349,7 @@ def _directory(args: argparse.Namespace) -> Path:
                 "--ca-bundle is not used with bundle: the bundle carries its own CA "
                 "certificate (or none)"
             )
-        require_ca_bundle(args.ca_bundle)
+        args.ca_pem = load_ca_file(args.ca_bundle)
     directory: Path = default_secret_dir() if args.dir is None else args.dir
     require_usable_directory(directory)
     if args.base_url is not None:  # with a stand-in token ID where the input will name it
@@ -300,7 +358,7 @@ def _directory(args: argparse.Namespace) -> Path:
             args.name,
             args.base_url,
             args.token_id or "check@pve!check",
-            ca_bundle=args.ca_bundle,
+            ca=args.ca_bundle is not None,
         )
     return directory
 
@@ -458,11 +516,17 @@ def _plan(
         (secret_file_name(args.name), received.secret.view(), args.replace),
         (intent_file_name(args.name), render_intent(intent).encode("utf-8"), args.replace),
     ]
-    if bundle is not None and bundle.ca is not None:  # before the config that names it
-        files.append((_ca_file_name(args.name), bundle.ca.encode("ascii"), False))
+    ca_pem = bundle.ca if bundle is not None else getattr(args, "ca_pem", None)
+    if ca_pem is not None:  # before the config that names it
+        files.append((_ca_file_name(args.name), ca_pem.encode("ascii"), False))
     if args.base_url is not None:
         text = _config(
-            directory, args.name, args.base_url, str(received.token_id), bundle, args.ca_bundle
+            directory,
+            args.name,
+            args.base_url,
+            str(received.token_id),
+            bundle,
+            ca=ca_pem is not None,
         )
         config = _config_path(directory, args.name).name
         files.append((config, text.encode("utf-8"), False))  # never replaced
@@ -493,19 +557,20 @@ def _missing(opened: SecretDir, files: Files, anchor: str | None) -> Files:
 
 
 def require_targets_free(
-    directory: Path, names: Iterable[tuple[str, bool]], *, default: bool
+    directory: Path, files: Files, *, default: bool, anchor: str | None = None
 ) -> None:
     """Refuse now whatever `write_files` would refuse without seeing the secret (T-243).
 
-    The directory (its parents, owner, mode) and every file in *names*, each with
-    whether it may be replaced. Nothing is created. What depends on the secret's
-    content, or on a bundle's CA, is checked when the files are written.
+    The directory (its parents, owner, mode) and every file in *files* (only the
+    names and replace flags matter, except for the CA file *anchor*, whose content
+    is known when it comes from ``--ca-bundle``). Nothing is created. What depends
+    on the secret's content, or on a bundle's CA, is checked when the files are
+    written.
     """
     with check_secret_dir(directory, default=default) as opened:
         if opened is None:
             return
-        for file_name, replace in names:
-            opened.check_target(file_name, replace=replace)
+        _missing(opened, files, anchor)
 
 
 def write_files(
@@ -559,7 +624,10 @@ def _report(
         elif anchor not in written:
             emit(f"kept {anchor}: it already holds this CA certificate")
     if args.ca_bundle is not None:
-        emit(f"ca_bundle: {args.ca_bundle}")
+        anchor = directory / _ca_file_name(args.name)
+        emit(f"ca_bundle: {anchor} (a copy of the CA certificate you named)")
+        if anchor not in written:
+            emit(f"kept {anchor}: it already holds this CA certificate")
     emit(f"fingerprint: {fingerprint}")
     if args.source == "pveum-json":
         emit(f"expires: {received.expires or 'never'}")
@@ -567,7 +635,7 @@ def _report(
         emit(f"expires: {received.expires or 'not given'}")
     if args.base_url is None:
         emit(f"no config written; put these lines in {config} or your own config:")
-        lines = _lines(directory, args.name, str(received.token_id), bundle)
+        lines = _lines(directory, args.name, str(received.token_id), bundle)  # a bundle has its CA
         emit(render_toml(lines).rstrip("\n"))
     emit(f"check it with: proxmox-mcp doctor --config {shlex.quote(str(config))}")
 
@@ -585,11 +653,19 @@ def run(args: argparse.Namespace, say: Say) -> int:
         if args.base_url is not None:
             _require_new_config(directory, args.name)
         # Before the secret is read: a refusal now must not use it up (T-243).
-        targets = [
-            (secret_file_name(args.name), args.replace),
-            (intent_file_name(args.name), args.replace),
+        targets: Files = [
+            (secret_file_name(args.name), b"", args.replace),
+            (intent_file_name(args.name), b"", args.replace),
         ]
-        require_targets_free(directory, targets, default=args.dir is None)
+        ca_pem = getattr(args, "ca_pem", None)
+        if ca_pem is not None:
+            targets.append((_ca_file_name(args.name), ca_pem.encode("ascii"), False))
+        require_targets_free(
+            directory,
+            targets,
+            default=args.dir is None,
+            anchor=_ca_file_name(args.name) if ca_pem is not None else None,
+        )
         stage = ExitCode.SECRET
         consumed = True
         received = receive(args, say)

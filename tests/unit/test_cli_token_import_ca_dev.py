@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import stat
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,17 +67,21 @@ def test_the_flag_writes_ca_bundle_and_doctor_accepts_it(
     keys: Path, tmp_path: Path, ca: Path, leak_check: LeakChecker
 ) -> None:
     assert run(f"{leak_check.canary.secret}\n", keys, "--ca-bundle", str(ca)) == ExitCode.OK
-    assert names(keys) == sorted(FILES)
+    assert names(keys) == sorted([*FILES, "lab.ca.pem"])
+    stored = keys / "lab.ca.pem"  # a copy in the secret directory (L2), not the named file
+    assert stored.read_bytes() == ca.read_bytes()
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o600
     assert config(keys) == {
         "base_url": URL,
         "token_id": TOKEN_ID,
         "token_secret_file": str(keys / "token-lab.secret"),
         "tier": "read",
-        "ca_bundle": str(ca),
+        "ca_bundle": str(stored),
     }
     leak_check.check(files=open_files(tmp_path))
     out = leak_check.stdout.splitlines()
-    assert f"ca_bundle: {ca}" in out
+    assert f"ca_bundle: {stored} (a copy of the CA certificate you named)" in out
+    assert f"wrote {stored}" in out
     assert f"fingerprint: {fingerprint(leak_check.canary.secret)}" in out
     assert main(["doctor", "--strict", "--config", str(keys / "lab.toml")]) == ExitCode.OK
 
@@ -95,7 +100,8 @@ def test_replace_leaves_the_config_with_its_ca_bundle(keys: Path, ca: Path) -> N
     before = (keys / "lab.toml").read_bytes()
     assert run("11111111-1111-2222-3333-444444444444", keys, "--replace", url=False) == ExitCode.OK
     assert (keys / "lab.toml").read_bytes() == before
-    assert config(keys)["ca_bundle"] == str(ca)
+    assert config(keys)["ca_bundle"] == str(keys / "lab.ca.pem")
+    assert (keys / "lab.ca.pem").read_bytes() == ca.read_bytes()
 
 
 def test_replace_with_the_flag_cannot_rewrite_the_config(
@@ -121,6 +127,23 @@ def _fifo(tmp_path: Path) -> Path:
 def _text(tmp_path: Path) -> Path:
     path = tmp_path / "x.pem"
     path.write_text("hi")
+    path.chmod(0o644)
+    return path
+
+
+def _expired_and_valid(tmp_path: Path) -> Path:
+    path = make_cert(tmp_path / "mixed.pem", "old", days=-1)
+    return make_cert(path, "new", append=True)
+
+
+def _leaf_and_ca(tmp_path: Path) -> Path:
+    path = make_cert(tmp_path / "mixed2.pem", "node", ca=False)
+    return make_cert(path, "ca", append=True)
+
+
+def _large(tmp_path: Path) -> Path:
+    path = make_cert(tmp_path / "big.pem", "x")
+    path.write_bytes(path.read_bytes() + b"#" * 70_000)
     return path
 
 
@@ -135,12 +158,15 @@ REFUSED = {
     "relative": (lambda _tmp: Path("ca.pem"), "must be absolute"),
     "directory": (lambda tmp: tmp, "not a regular file"),
     "fifo": (_fifo, "not a regular file"),
-    "not a certificate": (_text, "expected PEM certificates"),
-    "leaf": (lambda tmp: make_cert(tmp / "leaf.pem", "x", ca=False), "holds no CA certificate"),
+    "not a certificate": (_text, "could not be loaded"),
+    "leaf": (lambda tmp: make_cert(tmp / "leaf.pem", "x", ca=False), "only CA certificates"),
     "expired": (
         lambda tmp: make_cert(tmp / "old.pem", "x", days=-1),
-        "no CA certificate in that file is valid now",
+        "not valid now",
     ),
+    "expired CA hidden by a valid one": (_expired_and_valid, "not valid now"),
+    "a node certificate beside a CA": (_leaf_and_ca, "only CA certificates"),
+    "too large": (_large, "larger than 64 KiB"),
     "writable by others": (_writable, "could change that CA file"),
 }
 
@@ -203,3 +229,42 @@ def test_the_refusal_does_not_name_the_path_or_the_file_content(
 def test_no_flag_turns_verification_off(keys: Path, flag: str, ca: Path) -> None:
     assert run(SECRET, keys, flag) == ExitCode.USAGE
     assert not keys.exists()
+
+
+def test_a_ca_that_is_already_stored_with_other_content_is_refused_before_the_read(
+    keys: Path, ca: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leak_check: LeakChecker
+) -> None:
+    keys.mkdir(mode=0o700)
+    other = make_cert(tmp_path / "other.pem", "other CA")
+    (keys / "lab.ca.pem").write_bytes(other.read_bytes())
+    (keys / "lab.ca.pem").chmod(0o600)
+    monkeypatch.setattr(token_import, "read_stdin", _never)
+    assert run(SECRET, keys, "--ca-bundle", str(ca)) == ExitCode.CONFIG
+    assert names(keys) == ["lab.ca.pem"]
+    assert (keys / "lab.ca.pem").read_bytes() == other.read_bytes()
+    leak_check.check()
+    assert "never replaces a trust anchor" in leak_check.stderr
+    assert "was not read" in leak_check.stderr
+
+
+def test_a_ca_that_is_already_stored_with_the_same_content_is_kept(
+    keys: Path, ca: Path, leak_check: LeakChecker
+) -> None:
+    keys.mkdir(mode=0o700)
+    (keys / "lab.ca.pem").write_bytes(ca.read_bytes())
+    (keys / "lab.ca.pem").chmod(0o600)
+    assert run(SECRET, keys, "--ca-bundle", str(ca)) == ExitCode.OK
+    leak_check.check()
+    assert f"kept {keys / 'lab.ca.pem'}: it already holds this CA certificate" in (
+        leak_check.stdout.splitlines()
+    )
+    assert config(keys)["ca_bundle"] == str(keys / "lab.ca.pem")
+
+
+def test_the_stored_copy_is_what_was_checked(keys: Path, ca: Path, tmp_path: Path) -> None:
+    """The file is read once: a later change to it does not reach the stored copy."""
+    assert run(SECRET, keys, "--ca-bundle", str(ca)) == ExitCode.OK
+    before = (keys / "lab.ca.pem").read_bytes()
+    ca.write_text("replaced afterwards")
+    assert (keys / "lab.ca.pem").read_bytes() == before
+    assert main(["doctor", "--strict", "--config", str(keys / "lab.toml")]) == ExitCode.OK

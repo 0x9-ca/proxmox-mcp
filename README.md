@@ -148,7 +148,7 @@ ssh -T root@pve1.example.lan 'pveum user token add mcp@pve read --privsep 1 --ex
 ```
 
 If you already have the secret and only want the files, `token import` writes the
-same CA into the config ([details](docs/CONFIGURATION.md#token-import)):
+same CA into the config, as a copy in the secret directory ([details](docs/CONFIGURATION.md#token-import)):
 
 ```sh
 proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
