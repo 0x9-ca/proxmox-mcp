@@ -155,6 +155,7 @@ allowlists; press Enter for each (tier `read`, no limit) and type `yes`:
 
 ```
 Tier: read, lifecycle or destructive [read]:
+Allowlists limit what the server may reach. Enter leaves one unset.
 allowed_nodes (comma separated) [no limit]:
 allowed_vmids (comma separated) [no limit]:
 allowed_pools (comma separated) [no limit]:

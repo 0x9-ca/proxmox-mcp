@@ -470,8 +470,13 @@ node once by hand so that you verify its SSH host key. Then:
 ssh -T root@pve.example.com 'pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \
   | proxmox-mcp init --name read --from pveum-json \
       --base-url https://pve.example.com:8006 \
-      --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
+      --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem" \
+      --dir "$HOME/.config/proxmox-mcp"
 ```
+
+Without `--dir`, `init` writes to `.config/proxmox-mcp` in the home directory of
+your account in the system's user database, which is not `$HOME` when that is
+changed (under `sudo`, in some containers).
 
 This replaces the `pveum user token add` line of
 [section 5](#5-create-the-tokens); you still set the token's ACLs
