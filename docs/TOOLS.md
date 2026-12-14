@@ -460,7 +460,8 @@ Storages configured on one node, with usage.
 - **Free text:** `untrusted_text.comment`, only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; checked before the request.
-  Storage IDs are re-validated raw. There is no storage allowlist; use ACLs.
+  Storage IDs are re-validated raw. With `allowed_storages` set, only the listed
+  storages are shown; otherwise there is no storage allowlist, so use ACLs.
 
 ### `pve_list_storage_content`
 
@@ -501,7 +502,8 @@ Volumes in one storage.
 - **Free text:** `untrusted_text.notes` (backup notes), only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; a given `vmid` must be in
-  `allowed_vmids`; both are checked before the request. Under a VMID
+  `allowed_vmids`; with `allowed_storages` set, `storage` must be listed
+  (`target_not_allowed`); all are checked before the request. Under a VMID
   allowlist, volumes of other guests are dropped, as are guest-type volumes
   (`images`, `rootdir`, `backup`) with no VMID. Volumes that are not
   guest-owned (ISOs, templates, snippets) stay visible.

@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `allowed_storages` allowlist (list of storage IDs, unset by default): when set,
+  `pve_list_storage` shows only the listed storages and `pve_list_storage_content`
+  refuses any other (`target_not_allowed`, before any request).
+- `backup_tools` setting (file only, default `false`), the policy half of the
+  optional backup roles `MCPBackupStorage` (`Datastore.AllocateSpace` on listed
+  storages) and `MCPGuestBackup` (`VM.Backup` on guest paths). With it off, a
+  token holding either privilege is refused at start-up, as before. With it on, the
+  pair is accepted on its own paths only, `allowed_storages` is mandatory and
+  non-empty (the server refuses to start otherwise, no override), and a warning is
+  logged on every start: in Proxmox the pair also deletes backups, reads their
+  content, starts backups, restores over the guest and allocates disk images on the
+  storage. No backup tool is added yet. See `docs/PROXMOX_SETUP.md` section 13 and
+  `docs/CONFIGURATION.md`.
+
+### Documented
+- `pve_list_storage_content` lists no guest disks and no backups with the tier roles:
+  Proxmox shows a volume only to a caller with `VM.Config.Disk` (disks) or
+  `Datastore.AllocateSpace` and `VM.Backup` (backups), which SR-35 keeps out of the
+  roles. This is a Proxmox rule, not a fault (`docs/TOOLS.md`).
+
 ## 1.0.0 (2026-12-14)
 
 First release. Licence: Apache-2.0.

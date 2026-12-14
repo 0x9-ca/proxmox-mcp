@@ -12,8 +12,8 @@ Sources and precedence
    file. Every ``PROXMOX_MCP_*`` variable must be a known key, except the
    reserved ``PROXMOX_MCP_CONFIG`` and ``PROXMOX_MCP_TOKEN_SECRET`` (the latter
    is read and scrubbed only by `proxmox_mcp.auth`, never by this module).
-   ``tls_insecure_skip_verify``, ``i_understand_tls_risk``, ``ca_bundle`` and
-   ``proxy`` are **file-only**: they change the trust anchor or network path,
+   ``tls_insecure_skip_verify``, ``i_understand_tls_risk``, ``ca_bundle``,
+   ``proxy`` and ``backup_tools`` are **file-only**: they change the trust anchor or network path,
    so setting them via env fails startup (SR-27, review T-030 C-1/C-2).
 
 Unknown keys (file or env) and unknown tiers fail startup with `ConfigError`
@@ -50,6 +50,14 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
   Each entry is a pool ID (1-64 of ``[A-Za-z0-9_.-]``, no ``/``); at most 1024;
   duplicates collapse; non-empty if set. Pool scoping is not node scoping: nodes,
   storages and cluster status stay governed by ``allowed_nodes``.
+* ``allowed_storages`` (list of storage IDs, unset = every storage the token sees; env
+  ``PROXMOX_MCP_ALLOWED_STORAGES``, comma separated): SR-35, SR-37. When set it narrows the
+  storage read tools to the listed storages. **Mandatory and non-empty when
+  ``backup_tools`` is true.** Each entry is a storage ID; at most 1024; duplicates collapse.
+* ``backup_tools`` (bool, false): accept the optional backup privilege pair
+  (``Datastore.AllocateSpace`` on the listed storages, ``VM.Backup`` on guest paths) at start-up
+  (SR-35, SR-37). Needs ``allowed_storages``. File only; warned. With it off, the privilege
+  check is exactly as before.
 * ``ca_bundle`` (absolute path, unset): PEM CA bundle, e.g.
   ``/etc/pve/pve-root-ca.pem`` (SR-26). Must exist. File only; the path in
   effect is in `Settings.startup_summary`.
@@ -109,7 +117,7 @@ from pydantic import (
 from proxmox_mcp.auth import SECRET_ENV_VAR, TokenId
 from proxmox_mcp.errors import ConfigError
 from proxmox_mcp.output import LIST_ITEMS_HARD_MAX
-from proxmox_mcp.validation import VMID, NodeName, PoolId
+from proxmox_mcp.validation import VMID, NodeName, PoolId, StorageId
 
 __all__ = [
     "CONFIG_ENV_VAR",
@@ -128,7 +136,7 @@ CONFIG_ENV_VAR: Final = "PROXMOX_MCP_CONFIG"
 """Env var naming the optional TOML config file."""
 _RESERVED_ENV: Final = frozenset({CONFIG_ENV_VAR, SECRET_ENV_VAR})
 _FILE_ONLY_KEYS: Final = frozenset(
-    {"tls_insecure_skip_verify", "i_understand_tls_risk", "ca_bundle", "proxy"}
+    {"tls_insecure_skip_verify", "i_understand_tls_risk", "ca_bundle", "proxy", "backup_tools"}
 )
 _CONFIG_FILE_MAX: Final = 1024 * 1024
 _ALLOWLIST_MAX: Final = 1024
@@ -326,6 +334,24 @@ def _node_list(value: object) -> frozenset[NodeName] | None:
     return frozenset(out)
 
 
+def _storage_list(value: object) -> frozenset[StorageId] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple | frozenset | set):
+        raise _Rule("must be a list of storage IDs")
+    if not value:
+        raise _Rule("must not be empty (omit the key to allow all storages)")
+    if len(value) > _ALLOWLIST_MAX:
+        raise _Rule(f"must have at most {_ALLOWLIST_MAX} entries")
+    out: set[StorageId] = set()
+    for item in value:
+        try:
+            out.add(StorageId(item))
+        except ValueError:
+            raise _Rule("each entry must be a valid storage ID") from None
+    return frozenset(out)
+
+
 def _pool_list(value: object) -> frozenset[PoolId] | None:
     if value is None:
         return None
@@ -447,6 +473,8 @@ class Settings(BaseModel):
     allowed_nodes: Annotated[frozenset[NodeName] | None, BeforeValidator(_node_list)] = None
     allowed_vmids: Annotated[tuple[VmidRange, ...] | None, BeforeValidator(_vmid_list)] = None
     allowed_pools: Annotated[frozenset[PoolId] | None, BeforeValidator(_pool_list)] = None
+    allowed_storages: Annotated[frozenset[StorageId] | None, BeforeValidator(_storage_list)] = None
+    backup_tools: Annotated[bool, Field(strict=True)] = False
 
     ca_bundle: Annotated[AbsPath, AfterValidator(_existing_file)] | None = None
     proxy: Annotated[str, BeforeValidator(_check_proxy)] | None = None
@@ -485,6 +513,8 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def _cross_checks(self) -> Self:
+        if self.backup_tools and not self.allowed_storages:
+            raise _Rule("backup_tools = true requires a non-empty allowed_storages (SR-37)")
         if self.tls_insecure_skip_verify and self.ca_bundle is not None:
             raise _Rule("ca_bundle and tls_insecure_skip_verify are mutually exclusive")
         if (
@@ -533,6 +563,21 @@ class Settings(BaseModel):
         """True if *vmid* passes the VMID allowlist (no allowlist = all visible guests)."""
         return self.allowed_vmids is None or any(vmid in r for r in self.allowed_vmids)
 
+    def storage_allowed(self, storage: object) -> bool:
+        """True if *storage* passes the storage allowlist (no allowlist = every storage).
+
+        Exact, case-sensitive match. Anything that is not a valid `StorageId` string is not
+        in the list.
+        """
+        if self.allowed_storages is None:
+            return True
+        if not isinstance(storage, str):
+            return False
+        try:
+            return StorageId(storage) in self.allowed_storages
+        except ValueError:
+            return False
+
     def pool_allowed(self, pool: object) -> bool:
         """True if *pool* passes the pool allowlist (SR-41; no allowlist = every pool).
 
@@ -570,6 +615,15 @@ class Settings(BaseModel):
         nodes = "all" if self.allowed_nodes is None else str(len(self.allowed_nodes))
         vmids = "all" if self.allowed_vmids is None else str(len(self.allowed_vmids))
         pools = "all" if self.allowed_pools is None else str(len(self.allowed_pools))
+        storages = (
+            ()
+            if self.allowed_storages is None and not self.backup_tools
+            else (
+                "storages: allowed_storages = "
+                f"{'all' if self.allowed_storages is None else len(self.allowed_storages)}, "
+                f"backup_tools = {'true' if self.backup_tools else 'false'}",
+            )
+        )
         return (
             f"tier = {self.effective_tier.value}",
             f"proxmox = {self.base_url}",
@@ -579,6 +633,7 @@ class Settings(BaseModel):
             f"mutations: {self.mutations_per_minute}/minute, {self.mutations_per_session}/session",
             f"confirm_destructive = {self.confirm_destructive.value}",
             f"audit log = {self.audit_log_path or 'stderr'}",
+            *storages,
         )
 
     def security_warnings(self) -> tuple[str, ...]:
@@ -616,6 +671,14 @@ class Settings(BaseModel):
                 "include_untrusted_text = true: Proxmox free text (descriptions, notes, "
                 "task logs) is returned to the model and may carry prompt injection."
             )
+        if self.backup_tools:
+            warnings.append(
+                "backup_tools = true: the token may hold Datastore.AllocateSpace on the listed "
+                "storages and VM.Backup on guests. In Proxmox that pair also deletes the "
+                "guest's backups, reads their content, starts backups, restores over the "
+                "guest and allocates disk images on the storage; the server's own controls "
+                "are the only boundary for these."
+            )
         if self.allow_overprivileged_token:
             warnings.append(
                 "allow_overprivileged_token = true: the server will start even if the API "
@@ -644,7 +707,9 @@ _INT_KEYS: Final = frozenset(
         "mutations_per_session",
     }
 )
-_LIST_KEYS: Final = frozenset({"allowed_nodes", "allowed_vmids", "allowed_pools"})
+_LIST_KEYS: Final = frozenset(
+    {"allowed_nodes", "allowed_vmids", "allowed_pools", "allowed_storages"}
+)
 _INT_RE: Final = re.compile(r"[0-9]{1,12}", re.ASCII)
 _FLOAT_RE: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6})?", re.ASCII)
 
