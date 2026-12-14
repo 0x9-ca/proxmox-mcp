@@ -39,8 +39,8 @@ not repeat what you typed, because MCP clients keep the server's stderr in
 their logs. No option takes the token secret; see
 [The token secret](#the-token-secret).
 
-The operator commands `doctor` and `token import` are described below. `init`
-and `print-client-config` are reserved but **not implemented yet**: each says so
+The operator commands `doctor`, `token import` and `init` are described below.
+`print-client-config` is reserved but **not implemented yet**: it says so
 and exits with status 2. Every command except `doctor` removes
 `PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it.
 
@@ -247,6 +247,68 @@ created or regenerated the token, regenerate it and import the new secret.
 | 130 | Interrupted. |
 
 On success it prints the files, the fingerprint and the `doctor` command to run.
+
+### `init`
+
+```
+proxmox-mcp init [--name NAME] [--dir DIR] [--from prompt|stdin|pveum-json]
+    [--non-interactive] [--base-url URL] [--token-id USER@REALM!TOKENID]
+    [--tier read|lifecycle|destructive] [--allowed-nodes LIST]
+    [--allowed-vmids LIST] [--allowed-pools LIST] [--ca-bundle FILE]
+    [--allow-nonstandard-secret]
+```
+
+It creates a new configuration: `<name>.toml`, `token-<name>.secret` and
+`<name>.intent` (which also records the tier and allowlists). The secret, the
+directory and the file rules are those of [`token import`](#token-import).
+`--name` defaults to `proxmox`. **No file is ever overwritten**: if any of the
+three exists, `init` stops before it asks anything or reads the secret. Nothing
+is sent to Proxmox.
+
+It asks on the terminal for what the options don't give: the URL, the token ID
+(not with `pveum-json`), the tier (default `read`), the three allowlists (comma
+separated, default none) and a CA certificate file (default: the system CA
+store). The CA file is referenced where it is, not copied; it must hold a CA
+certificate that is valid now. Then it shows what it is about to write, and you
+type:
+
+| Result | Type |
+|---|---|
+| Tier `read`, at most 1000 VMIDs listed or no VMID list | `yes` |
+| Tier `lifecycle` or `destructive` | `I allow lifecycle` or `I allow destructive` |
+| `allowed_vmids` covering more than 1000 IDs in total | `I allow N guests`, with the number it shows |
+
+A tier above `read` also needs at least one allowlist. Answers and
+confirmations are read from `/dev/tty` only, never from standard input, and
+input typed or pasted ahead of a question is discarded. Without a controlling
+terminal, `init` refuses.
+
+`--non-interactive` asks nothing, for scripts: it needs `--base-url` and `--from
+stdin` (with `--token-id`) or `--from pveum-json`, and writes only tier `read`
+with at most 1000 VMIDs listed. An empty option value is refused rather than
+read as "no limit".
+
+`init` cannot write `tls_insecure_skip_verify`, `allow_overprivileged_token`,
+`include_untrusted_text`, `confirm_destructive` or `proxy`; edit the file for
+those. The confirmations stop a program that has no terminal from using `init`
+to widen access. They are not a sandbox: a program running as you can create a
+terminal for itself, or edit the file directly (see
+[DEPLOYMENT_HARDENING.md](DEPLOYMENT_HARDENING.md)).
+
+With a `pveum` pipe, `init` reads the whole pipe before the first question (so
+an `ssh` password prompt is finished), and a refusal after that loses the
+secret: regenerate the token. Without an expiry in the JSON, `init` and `token
+import` warn.
+
+| Status | Meaning |
+|---|---|
+| 0 | The files are written. |
+| 2 | Bad command line, option or answer, or no controlling terminal. |
+| 3 | A file or the directory was refused or could not be written, or not confirmed. |
+| 4 | The secret or the `pveum` JSON was rejected, or the secret also appears in a name or value. |
+| 8 | A `root@pam` token. |
+| 70 | Internal error. |
+| 130 | Interrupted. |
 
 ## Sources and precedence
 

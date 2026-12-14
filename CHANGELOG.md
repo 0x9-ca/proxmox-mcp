@@ -30,9 +30,14 @@ run against one.
   atomically in a 0600 file in a 0700 directory, with an intent file and, with
   `--base-url`, a `read`-tier config. It prints the secret's fingerprint and
   the `doctor` command. `--replace` rotates a secret; a config is never
-  rewritten.
-- Command names `init` and `print-client-config` are reserved. Neither is
-  implemented yet: each says so and exits with status 2.
+  rewritten. It warns about a token without an expiry.
+- `proxmox-mcp init`: creates a new config, secret file and intent file from a
+  few questions. Tier `read` by default; a higher tier needs an allowlist and a
+  phrase typed at the terminal, as does a VMID list of more than 1000 IDs.
+  `--non-interactive` is limited to `read`. It never overwrites a file and
+  cannot write a setting that weakens the server.
+- The command name `print-client-config` is reserved. It is not implemented
+  yet: it says so and exits with status 2.
 
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on
