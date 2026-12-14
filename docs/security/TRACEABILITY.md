@@ -34,8 +34,8 @@ so no record and not counted: SR-49 (T-195), SR-50 (T-199).
 **M6.1 (T-197).** `token import` exists (prompt, stdin and `pveum` JSON; the bundle is T-199). The
 lines marked `(T-197)` in SR-20 and SR-43 to SR-46 are the developer's. T196-1 to T196-4 and T193-3
 are addressed. The grep gate G-1 gained a rule for `auth._unwrap`. Security re-ran a sample of the
-`(T-197)` mutations (`reviews/T-197.md`). T197-1 to T197-3 are addressed, awaiting Security's
-re-check; T197-4 to T197-6 (Info) are open.
+`(T-197)` mutations (`reviews/T-197.md`). T197-1 to T197-3 are closed (re-check, section 6);
+T197-4 and T197-5 (Info) are open for T-198, T197-6 is accepted.
 
 **M6.1 (T-194).** `doctor --online` exists and SR-47 is `covered`. The mutation lines marked
 `(T-194)` are the developer's; Security re-ran a sample (`reviews/T-194.md`).
