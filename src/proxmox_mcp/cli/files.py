@@ -35,6 +35,7 @@ from proxmox_mcp.cli.refusal import RefusedError
 
 __all__ = [
     "SecretDir",
+    "ca_exposure",
     "chmod_would_harm",
     "default_secret_dir",
     "make_default_parent",
@@ -49,6 +50,7 @@ _DIR_MODE: Final = 0o700
 _FILE_MODE: Final = 0o600
 _TRAVERSE: Final = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _OPEN_DIR: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_READ: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
 _CREATE: Final = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -70,6 +72,42 @@ def secret_file_name(name: str) -> str:
 def _shown(path: Path) -> str:
     text = str(path)
     return text if text.isprintable() else ascii(text)
+
+
+# ---------------------------------------------------------------- a named trust anchor
+
+
+def _directories_above(path: Path) -> list[Path]:
+    """Every directory on the way to *path*, as written and with links resolved."""
+    written = Path(os.path.abspath(path))  # noqa: PTH100 - keeps the links, unlike resolve()
+    return list(dict.fromkeys([*written.parents, *path.resolve().parents]))
+
+
+def ca_exposure(path: Path) -> str | None:
+    """How another local user could change the CA file *path*, or None (T198-1).
+
+    A file that others can write, or one under a directory where others can
+    create names, lets them put their own trust anchor there; with a network
+    position they can then read the token. A sticky directory counts too: what
+    was cleared out of a temporary directory can be created again by anyone.
+    Group-writable directories are not looked at. The answer names no path.
+    """
+    owners = {0, os.geteuid()}
+    try:
+        st = path.stat()
+        if st.st_mode & 0o022:
+            return "it is writable by group or others"
+        if st.st_uid not in owners:
+            return "it belongs to another user"
+        for directory in _directories_above(path):
+            above = directory.stat()
+            if above.st_mode & stat.S_IWOTH:
+                return "it lies under a world-writable directory"
+            if above.st_uid not in owners:
+                return "it lies under a directory of another user"
+    except (OSError, RuntimeError):
+        return "its permissions cannot be examined"
+    return None
 
 
 # ---------------------------------------------------------------- the directory
@@ -300,6 +338,23 @@ class SecretDir:
             raise RefusedError(
                 f"{shown} exists and is not a regular file of yours; it is not replaced"
             )
+
+    def holds(self, name: str, data: bytes | bytearray | memoryview) -> bool:
+        """True if *name* is a file of this user, not writable by others, with exactly *data*."""
+        try:
+            fd = os.open(name, _READ, dir_fd=self._fd)
+        except OSError:
+            return False
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+                return False
+            with open(fd, "rb", closefd=False) as handle:
+                return handle.read(len(data) + 1) == data
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
 
     def write(
         self, name: str, data: bytes | bytearray | memoryview, *, replace: bool = False

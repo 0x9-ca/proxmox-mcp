@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import py_compile
+import re
 import shutil
 import stat
 import subprocess
@@ -258,13 +259,12 @@ def test_script_is_plain_bash_with_strict_mode_and_no_dangerous_constructs() -> 
         "rm -r ",
         "curl",
         "wget",
-        "| sh",
-        "| bash",
         "eval ",
         "nc -l",
         "set -x",
     ):
         assert banned not in code, banned
+    assert re.search(r"\|\s*(ba|da)?sh\b", code) is None, "nothing is piped to a shell"
     assert subprocess.run(["/bin/bash", "-n", str(SCRIPT)], check=False).returncode == 0
 
 
@@ -551,8 +551,7 @@ def test_token_secrets_go_to_0600_files_and_are_never_shown(lab: Lab) -> None:
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert f.read_text() == SECRET
         assert str(f) in r.out
-        assert f'token_id          = "mcp-lab@pve!{tier}"' in r.out
-        assert f'token_secret_file = "{f}"' in r.out
+        assert f"export --tier {tier}" in r.out
     assert SECRET not in r.out + r.err
     assert not [c for c in lab.calls() if SECRET in " ".join(c)]
     assert not list(lab.secrets.glob("*.tmp*"))
@@ -828,6 +827,82 @@ def test_unknown_storage_node_or_template_storage_is_refused(lab: Lab) -> None:
     assert_refused_untouched(lab, lab.run("setup", "--yes", env={"PVE_LAB_NODE": "ghost"}), "ghost")
     lab.update(storages={"local-lvm": "iso"})
     assert_refused_untouched(lab, lab.run("setup", "--yes"), "VM disks")
+
+
+def _storage(lab: Lab, kind: str) -> None:
+    lab.update(
+        storages={"tank": "images,rootdir", "local": "iso,vztmpl,backup"},
+        storage_types={"tank": kind},
+    )
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["run", "dry run"])
+@pytest.mark.parametrize(
+    ("kind", "args", "needle"),
+    [
+        ("dir", (), "cannot snapshot containers"),
+        ("dir", ("--disk-format", "qcow2"), "cannot snapshot containers"),
+        ("nfs", (), "cannot snapshot containers"),
+        ("cifs", ("--no-lxc",), "add --disk-format qcow2"),
+        ("dir", ("--no-lxc", "--disk-format", "raw"), "add --disk-format qcow2"),
+        ("lvm", (), "cannot take the lab's snapshots"),
+        ("lvm", ("--no-lxc", "--disk-format", "qcow2"), "cannot take the lab's snapshots"),
+    ],
+)
+def test_a_storage_that_cannot_snapshot_is_refused_before_anything_is_made(
+    lab: Lab, kind: str, args: tuple[str, ...], needle: str, dry_run: bool
+) -> None:
+    """F1: found on a fresh install, where setup stopped half-way."""
+    _storage(lab, kind)
+    mode = "--dry-run" if dry_run else "--yes"
+    r = lab.run("setup", mode, "--storage", "tank", *args)
+    assert_refused_untouched(lab, r, needle, "--storage ID")
+    assert not lab.secrets.exists()
+
+
+@pytest.mark.parametrize(
+    ("kind", "args"),
+    [
+        ("lvmthin", ()),
+        ("zfspool", ()),
+        ("rbd", ()),
+        ("btrfs", ()),
+        ("dir", ("--no-lxc", "--disk-format", "qcow2")),
+    ],
+)
+def test_a_storage_that_can_snapshot_is_accepted_without_warning(
+    lab: Lab, kind: str, args: tuple[str, ...]
+) -> None:
+    _storage(lab, kind)
+    r = lab.run("setup", "--dry-run", "--storage", "tank", *args)
+    assert r.code == 0, r.err
+    assert "snapshot" not in r.err
+
+
+def test_a_storage_of_an_unknown_type_is_warned_about(lab: Lab) -> None:
+    _storage(lab, "somethingnew")
+    r = lab.run("setup", "--dry-run", "--storage", "tank")
+    assert r.code == 0, r.err
+    assert "cannot tell whether storage tank (type somethingnew)" in r.err
+
+
+def test_a_missing_default_storage_says_how_to_choose_one(lab: Lab) -> None:
+    """F1: Proxmox installed on Debian has no local-lvm."""
+    lab.update(storages={"local": "iso,vztmpl,backup,images,rootdir"})
+    r = lab.run("setup", "--yes")
+    assert_refused_untouched(
+        lab, r, "local-lvm not found", "--storage ID", "PVE_LAB_STORAGE", "Debian", "here: local"
+    )
+
+
+def test_a_dry_run_does_not_claim_that_a_lab_is_ready(lab: Lab) -> None:
+    """F2."""
+    r = lab.run("setup", "--dry-run")
+    assert r.code == 0, r.err
+    assert "Lab ready" not in r.out
+    assert "token import" not in r.out
+    assert r.out.rstrip().splitlines()[-1].startswith("Dry run: nothing was changed")
+    assert "Lab ready" in lab.run("setup", "--yes").out
 
 
 # ------------------------------------------------------------------------------ template

@@ -495,6 +495,26 @@ proxmox-mcp init --name lifecycle
 It also takes the piped form above (`--from pveum-json`); you answer its
 questions on the terminal.
 
+#### From the lab script
+
+For the disposable lab of [`scripts/lab/pve-lab.sh`](../scripts/lab/README.md),
+`setup` prints one command per tier. It moves the secret, the tier, the
+allowlists, the expiry and the cluster CA from the node into your secret
+directory, then checks them, with nothing to copy or edit:
+
+```sh
+ssh -T root@pve.example.com 'bash /root/pve-lab.sh export --tier lifecycle' \
+  | proxmox-mcp token import --from bundle --name lab-lifecycle --base-url https://pve.example.com:8006 \
+  && proxmox-mcp doctor --online --config ~/.config/proxmox-mcp/lab-lifecycle.toml
+```
+
+Connect to the node once by hand first and verify its SSH host key: the checksum
+in the bundle does not tell you who sent it. `ssh` may ask for the password. Keep
+`-T`; `export` refuses a session with a terminal. The host name in `--base-url`
+must be one the node's certificate covers ([section 9](#9-tls-trust-the-cluster-ca)).
+To rotate, run the same pipeline with `--replace` and without `--base-url`.
+The format and its rules are in [CONFIGURATION.md](CONFIGURATION.md#the-bundle).
+
 #### By hand
 
 Paste the secret, press Enter, then Ctrl-D:

@@ -577,14 +577,34 @@ def test_hostile_name_and_directory_are_refused(keys: Path, tmp_path: Path, opti
     assert names(tmp_path) == ["home"]
 
 
-@pytest.mark.parametrize("prompt", [b"Proxmox URL", b"allowed_pools (", b"CA certificate file"])
-def test_hostile_answers_write_nothing(person: Terminal, keys: Path, prompt: bytes) -> None:
+HOSTILE_ANSWERS: dict[bytes, str] = {  # each question, with a start its rule would accept
+    b"Proxmox URL": URL,
+    b"Token ID (": TOKEN_ID,
+    b"Tier: ": "read",
+    b"allowed_nodes (": "pve1",
+    b"allowed_vmids (": "100",
+    b"allowed_pools (": "pool",
+    b"CA certificate file": "/a",
+}
+
+
+@pytest.mark.parametrize(
+    "tail", ['"] tier = "destructive" \x1b[200~', ' tier = "destructive"'], ids=["escape", "plain"]
+)
+@pytest.mark.parametrize("prompt", list(HOSTILE_ANSWERS))
+def test_hostile_answers_write_nothing(
+    person: Terminal, keys: Path, prompt: bytes, tail: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """SR-48: the injection is typed into every question (T198-2)."""
     replies = script("yes", secret=None)
     at = next(i for i, (p, _) in enumerate(replies) if p == prompt)
-    value = b'/a"] tier = "destructive" \x1b[200~\n'
+    value = f"{HOSTILE_ANSWERS[prompt]}{tail}\n".encode()
     replies[at : at + 1] = [(prompt, value)] * 3
     assert interactive(person, keys, replies) == ExitCode.USAGE
     assert not keys.exists()
+    # The question's own rule refused it three times; nothing after it was asked.
+    assert "no usable answer" in capfd.readouterr().err
+    assert person.finish().count(prompt) == 3
 
 
 def test_the_config_goes_through_the_round_trip_check(

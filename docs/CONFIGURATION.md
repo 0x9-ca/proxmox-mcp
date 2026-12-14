@@ -142,7 +142,7 @@ opening it.
 | D-06 | `PROXMOX_MCP_TOKEN_SECRET` is set in this shell (warning). |
 | D-07 | `token_id` is well formed and not `root@pam`. |
 | D-08 | The token name ends in another tier's name (warning). |
-| D-09 | `ca_bundle` loads; a certificate has expired, is not valid yet or expires within 30 days (warning). |
+| D-09 | `ca_bundle` loads; a certificate has expired, is not valid yet or expires within 30 days (warning); [another local user could change the file](#a-ca-file-others-can-change) (warning). |
 | D-10 | Every weakening setting the server warns about. |
 | D-11 | Above `read`, no allowlist at all; or a VMID range wider than 1000 IDs (warning). |
 | D-12 | Summary of the settings in effect (nodes and pools are counted, not listed), and the audit log path. |
@@ -217,7 +217,7 @@ value.
 ### `token import`
 
 ```
-proxmox-mcp token import --name NAME [--from prompt|stdin|pveum-json]
+proxmox-mcp token import --name NAME [--from prompt|stdin|pveum-json|bundle]
     [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL]
     [--replace] [--allow-nonstandard-secret]
 ```
@@ -231,7 +231,8 @@ Proxmox. No option takes the secret itself.
 | `--from prompt` | Default. A hidden prompt on the terminal, asked twice. |
 | `--from stdin` | The secret alone, piped in (one trailing newline is ignored). |
 | `--from pveum-json` | The piped output of `pveum user token add ...` or `pveum user token modify ... --regenerate 1`, with `--output-format json`. The token ID and expiry come from it. |
-| `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json`. |
+| `--from bundle` | The piped output of `pve-lab.sh export`: the secret with its token ID, expiry, tier, allowlists and the cluster CA ([the bundle](#the-bundle)). |
+| `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json` and `bundle`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
 | `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
 | `--replace` | Overwrite the secret and intent files. A config is never rewritten. |
@@ -242,17 +243,20 @@ Files written, each with mode 0600:
 | File | Content |
 |---|---|
 | `token-<name>.secret` | The secret, without a newline. |
-| `<name>.intent` | The token ID, the secret's fingerprint and, from `pveum-json`, the expiry ([intent file](#the-intent-file)). |
-| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`. No allowlist and no `ca_bundle`: add them by hand. |
+| `<name>.intent` | The token ID, the secret's fingerprint, from `pveum-json` or a bundle the expiry, and from a bundle the tier and allowlists ([intent file](#the-intent-file)). |
+| `<name>.ca.pem` | Only from a bundle that carries a CA certificate. |
+| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`. No allowlist and no `ca_bundle`: add them by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
 
-For a `lifecycle` or `destructive` token, set `tier` and the allowlists in the
-config yourself; the server refuses a token that holds more than its tier.
+Without a bundle, for a `lifecycle` or `destructive` token, set `tier` and the
+allowlists in the config yourself; the server refuses a token that holds more
+than its tier.
 The command never rewrites a config file, whose tier, allowlists and audit
 settings are yours: with `--base-url`, if `<name>.toml` exists, it stops before
 the secret is read, with or without `--replace`. To rotate a secret, use
 `--replace` and leave `--base-url` out.
 
-A replaced `<name>.intent` keeps the `tier` and allowlists recorded for the same
+A replaced `<name>.intent` keeps (except with a bundle, whose own tier and
+allowlists are recorded) the `tier` and allowlists recorded for the same
 token ID (or for no token ID), so `doctor` can still report a widened config.
 The expiry and fingerprint are those of the new secret. A warning says when
 something could not be kept (another token ID, or a file that cannot be read).
@@ -279,12 +283,61 @@ created or regenerated the token, regenerate it and import the new secret.
 | 0 | The files are written. |
 | 2 | Bad command line or option value; no secret was read. |
 | 3 | A file or the directory was refused or could not be written. |
-| 4 | The secret or the `pveum` JSON was rejected. |
+| 4 | The secret, the `pveum` JSON or the bundle was rejected. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
 | 130 | Interrupted. |
 
 On success it prints the files, the fingerprint and the `doctor` command to run.
+From a bundle it also prints the tier, the allowlists and the expiry.
+
+#### The bundle
+
+`pve-lab.sh export --tier T` ([lab script](../scripts/lab/README.md)) writes it
+and `token import --from bundle` reads it, typically across `ssh -T`:
+
+```
+PROXMOX-MCP-BUNDLE 1
+token_id=mcp-lab@pve!lifecycle
+tier=lifecycle
+expires=2027-03-01
+allowed_vmids=9100-9199
+allowed_pools=mcp-lab
+allowed_nodes=pve1
+secret=...
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+sha256=<64 hex digits of every byte above>
+```
+
+It is read all or nothing: nothing is written unless the whole input is right.
+
+| Rule | Detail |
+|---|---|
+| Form | Printable ASCII, every line ending in a newline, at most 16 KiB. The first line is the header, so a login message or other text in front is refused. |
+| Keys | In the order shown, each at most once; `token_id`, `tier` and `secret` are required. Lists are comma separated, without spaces around entries. |
+| Checksum | The last line must match, so a cut or changed bundle is refused. It detects damage; it does not authenticate the sender, which is `ssh`'s job. |
+| Scope | A tier above `read` needs at least one allowlist, and `allowed_vmids` may cover at most 1000 IDs. |
+| CA | Whole certificate blocks only, every one a CA certificate, at least one valid now. |
+
+No question is asked, so that `ssh` can ask for its password while the command
+waits: what you confirm is the command you typed. Whoever produces the bundle
+chooses the tier and allowlists that are written, within the token's own
+privileges; read the lines the command prints. Without an expiry it warns.
+
+An existing `<name>.ca.pem` is never replaced, not even with `--replace`: with
+the same content, owned by you and not writable by others, it is kept;
+otherwise nothing is written (status 3). To change a CA, remove the file first.
+
+#### A CA file others can change
+
+Whoever can change `ca_bundle` can impersonate your node and read the token.
+`doctor` warns (D-09), and `init` refuses, when the file is writable by group or
+others, belongs to another user (not root), or lies under a directory that is
+world-writable (`/tmp` included, sticky or not) or belongs to another user, both
+as written and with links resolved. A umask of 002 creates group-writable files:
+`chmod go-w FILE`. Group-writable directories are not looked at.
 
 ### `init`
 
@@ -307,7 +360,9 @@ It asks on the terminal for what the options don't give: the URL, the token ID
 (not with `pveum-json`), the tier (default `read`), the three allowlists (comma
 separated, default none) and a CA certificate file (default: the system CA
 store). The CA file is referenced where it is, not copied; it must hold a CA
-certificate that is valid now. Then it shows what it is about to write, and you
+certificate that is valid now, and it must not be
+[one that others can change](#a-ca-file-others-can-change). `init` does not take
+`--from bundle`. Then it shows what it is about to write, and you
 type:
 
 | Result | Type |
