@@ -1094,7 +1094,7 @@ async def test_a_refusal_that_cannot_be_audited_is_an_error_not_a_crash(h: Harne
 async def test_a_handler_that_returns_no_object_is_an_error(h: Harness) -> None:
     @_declare(h.registry, "pve_shutdown_vm")
     async def shutdown(env: ToolEnv, node: NodeName, vmid: VMID) -> dict[str, object]:
-        return cast("Any", ["not", "an", "object"])
+        return cast("dict[str, object]", ["not", "an", "object"])
 
     server, _ = h.build(settings=make_settings(tier="lifecycle"))
     async with Client(server) as c:
