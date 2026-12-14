@@ -91,6 +91,8 @@ async def test_overprivileged_token_is_refused_at_start_up(live: sup.LiveEnv, cf
     with pytest.raises(BaseException):  # noqa: B017, PT011 - any start-up failure of the child
         async with sup.live_session(live2, cfgdir, "read"):
             pass
+    # A start that fails for another reason (node unreachable, wrong secret) is not a pass.
+    assert any("code=token_refused" in p.read_text() for p in cfgdir.glob("*.stderr"))
 
 
 async def test_read_token_is_refused_at_the_destructive_tier(
