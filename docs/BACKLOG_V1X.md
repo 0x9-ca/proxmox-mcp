@@ -1,8 +1,8 @@
-# Product backlog — proxmox-mcp v1.1 to v1.3 (M6, M7, M8)
+# Product backlog — proxmox-mcp after the v1 scope (M6, M7, M8)
 
 Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, D-22
-([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: v1.0.0, 32 tools (17 / 26 / 32 at read /
-lifecycle / destructive). The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
+([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
+lifecycle / destructive). M6 and M6.1 ship in release 1.0.0. The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
 the v1 backlog and its IDs are in [`TASKS.md`](TASKS.md) (last used: T-150; T-151 is this
 document). Requirements are `SR-xx` in
 [`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md). Proposed new
@@ -54,7 +54,7 @@ stories would conflict. Rule for each sprint:
 
 ---
 
-## Sprint 1 - M6 v1.1 "Operations"
+## Sprint 1 - M6 "Operations"
 
 **Sprint goal:** an operator can scope the server by Proxmox pool, pause and resume VMs,
 abort a stuck guest task, and see guest metrics, pending config changes and a filtered
@@ -125,7 +125,7 @@ New tools: `pve_get_vm_metrics`, `pve_get_container_metrics`, `pve_get_vm_pendin
 | T-161 | **QA: lifecycle additions.** As QA, I verify suspend, resume and task stop (tiers, allowlists, locks, audit, foreign UPIDs). | P0 | 3 | - | SR-10, SR-11, SR-12, SR-18, SR-31, NEW SR-B | T-155, T-156 | qa |
 | T-162 | **Live lab check of M6.** As QA, I run M6 against the lab PVE 9 node: pool resolution, suspend/resume on a QEMU guest, stop of a real task, and the new read tools under a real read token. | P1 | 2 | - | SR-35 | T-160, T-161 | qa |
 | T-163 | **Docs for M6.** As a user, I want `TOOLS.md`, `CONFIGURATION.md`, `PROXMOX_SETUP.md` and the CHANGELOG to describe pools, the new tools and the LXC suspend limit. | P1 | 3 | - | SR-32 | T-154-T-159 | docs |
-| T-164 | **M6 security gate.** As the Security Engineer, I sign off v1.1 (`reviews/T-164.md`), including TRACEABILITY and goldens. | P0 | 3 | - | all | T-160-T-163 | sec |
+| T-164 | **M6 security gate.** As the Security Engineer, I sign off M6 (`reviews/T-164.md`), including TRACEABILITY and goldens. | P0 | 3 | - | all | T-160-T-163 | sec |
 
 AC (compact; QA expands each into tests):
 
@@ -191,7 +191,7 @@ AC (compact; QA expands each into tests):
   every call, refused when unresolvable); the eight new tools with tier, arguments and
   limits; the LXC suspend limit and `todisk` pinned 0 stated in `TOOLS.md`; the stoppable
   task-type list and the refusal of node-level tasks; any new permission noted in
-  `PROXMOX_SETUP.md` (or "none"); CHANGELOG 1.1.0 entry. Pass: totals read 40 / 22 / 34 / 40
+  `PROXMOX_SETUP.md` (or "none"); CHANGELOG entry (released as 1.0.0). Pass: totals read 40 / 22 / 34 / 40
   everywhere; every tool name, argument and limit stated in the docs is checked against the
   code and the surface golden and the check is listed in the report (RA-02); no secret or
   lab address in the docs; `make check` green (docs lint and links).
@@ -564,7 +564,7 @@ merges first, then T-184. No other golden story.
 
 | Sprint | Milestone | Stories | Points | Tools added | Total tools |
 |--------|-----------|---------|--------|-------------|-------------|
-| 1 | M6 v1.1 Operations | 13 (T-152-T-164) | 44 | 8 | 40 |
+| 1 | M6 Operations | 13 (T-152-T-164) | 44 | 8 | 40 |
 | 2 | M6.1 Operator setup | 11 (T-192-T-202) | 46 | 0 | 40 |
 | 3 | M7 v1.2 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
 | 4 | M8 v1.3 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |

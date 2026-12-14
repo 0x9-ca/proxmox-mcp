@@ -1,11 +1,32 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.0.0 (2026-12-14)
+
+First release. Licence: Apache-2.0.
 
 Checked on live single nodes running PVE 8.4, 9.2 and 9.3
 (docs/TEST_REPORT.md).
 
 ### Added
+- MCP server for Proxmox VE over stdio, authenticated with a Proxmox API token
+  (`proxmox-mcp`).
+- Three tiers enforced by tool registration: `read` (default), `lifecycle`
+  (start, shutdown, stop, reboot, create snapshot) and `destructive` (rollback,
+  delete snapshot, delete guest, config update). See docs/TOOLS.md.
+- Destructive tools ask for confirmation through MCP elicitation
+  (`confirm_destructive = "require"`, or `"client"`).
+- `allowed_nodes` and `allowed_vmids` allowlists.
+- Startup privilege check that refuses `root@pam` and over-privileged tokens.
+- TLS verification on by default, `ca_bundle` for the cluster CA; insecure
+  settings are file-only and warned.
+- Token secret from a `0600` file (`token_secret_file`) or, weaker, from
+  `PROXMOX_MCP_TOKEN_SECRET`.
+- JSON-lines audit log of mutating calls (`audit_log_path`).
+- Output projected onto field lists, sanitized, capped and labelled; free text
+  off by default.
+- Rate and session limits for mutating calls.
+- Documentation: PROXMOX_SETUP, CONFIGURATION, TOOLS, AUDIT_LOG, ARCHITECTURE,
+  DEPLOYMENT_HARDENING, security requirements and threat model.
 - `allowed_pools` allowlist: only guests in a listed Proxmox pool, read on every
   call; combines with `allowed_nodes` and `allowed_vmids` as an intersection.
   `pve_server_status` reports `pools_restricted` and `pool_count`.
@@ -56,6 +77,9 @@ Checked on live single nodes running PVE 8.4, 9.2 and 9.3
   file (Claude Code, Kiro, OpenCode, Claude Desktop, generic JSON). It holds
   paths only, writes no file and does not read the secret.
 
+### Changed
+- The correlation id now appears in stderr log lines.
+
 ### Fixed
 - A command line that can't be parsed no longer repeats the arguments on
   stderr, so a secret typed as an option doesn't reach the MCP client's log.
@@ -64,6 +88,11 @@ Checked on live single nodes running PVE 8.4, 9.2 and 9.3
   you to run `pveum user token modify --regenerate`, which PVE 8 does not have.
   They now say to remove the token, add it again and set its ACLs again, and
   name `--regenerate` for PVE 9 only.
+
+### Fixed (found in live testing)
+- `pve_get_cluster_status` with the documented read role (F-1), negative `cpu`
+  just after a start (F-3), `memory` type differing between VM and container
+  config (F-4).
 
 ### Notes
 - The new tools need no new Proxmox privilege. `allowed_pools` needs `Pool.Audit`
@@ -78,43 +107,7 @@ Checked on live single nodes running PVE 8.4, 9.2 and 9.3
   and the container still shut down.
 - LXC suspend is not offered.
 
-## 1.0.0
-
-First release. Licence: Apache-2.0.
-
-### Added
-- MCP server for Proxmox VE over stdio, authenticated with a Proxmox API token
-  (`proxmox-mcp`).
-- Three tiers enforced by tool registration: `read` (default), `lifecycle`
-  (start, shutdown, stop, reboot, create snapshot) and `destructive` (rollback,
-  delete snapshot, delete guest, config update). See docs/TOOLS.md.
-- Destructive tools ask for confirmation through MCP elicitation
-  (`confirm_destructive = "require"`, or `"client"`).
-- `allowed_nodes` and `allowed_vmids` allowlists.
-- Startup privilege check that refuses `root@pam` and over-privileged tokens.
-- TLS verification on by default, `ca_bundle` for the cluster CA; insecure
-  settings are file-only and warned.
-- Token secret from a `0600` file (`token_secret_file`) or, weaker, from
-  `PROXMOX_MCP_TOKEN_SECRET`.
-- JSON-lines audit log of mutating calls (`audit_log_path`).
-- Output projected onto field lists, sanitized, capped and labelled; free text
-  off by default.
-- Rate and session limits for mutating calls.
-- Documentation: PROXMOX_SETUP, CONFIGURATION, TOOLS, AUDIT_LOG, ARCHITECTURE,
-  DEPLOYMENT_HARDENING, security requirements and threat model.
-
-### Tested
-- Live against Proxmox VE 9.2 only (see docs/TEST_REPORT.md). PVE 8 is untested.
-
 ### Known issues
 - `pve_list_storage_content` returns an empty list on ZFS storage (F-2 in
   docs/TEST_REPORT.md), cause unexplained.
 - The status of a deleted guest gives `permission_denied`, not `not_found` (F-5).
-
-### Fixed (found in live testing)
-- `pve_get_cluster_status` with the documented read role (F-1), negative `cpu`
-  just after a start (F-3), `memory` type differing between VM and container
-  config (F-4).
-
-### Changed
-- The correlation id now appears in stderr log lines.

@@ -170,7 +170,7 @@ the holder can read that, but can't change anything with it. We accept
 this because node status and the task list need it; it is one more reason
 to keep token expiry short.
 
-The new tools of version 1.1 need **no new privilege**: suspend and resume use
+The pool, task and metrics tools (those added in M6) need **no new privilege**: suspend and resume use
 `VM.PowerMgmt`, the new read tools use `VM.Audit` (and the ACL filtering above),
 and `pve_stop_task` only aborts the token's own tasks, so never grant
 `Sys.Modify` for it (on PVE 9.2 a token stopped its own task without it). The one
