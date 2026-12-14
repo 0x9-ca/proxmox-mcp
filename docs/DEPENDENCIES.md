@@ -135,7 +135,18 @@ None of these ship in the wheel.
   Linux aarch64 wheel: there (and on other unlisted platforms) the sdist is
   built, which downloads the upstream binary from GitHub, checked against a
   SHA-256 in the sdist, using the unpinned build requirement
-  `setuptools-download`. Security approval: pending.
+  `setuptools-download`.
+  Security (T-224, 2026-12-14): **changes required**, not yet approved.
+  Verified: the x86_64 wheel and the sdist match the `uv.lock` hashes; the
+  wheel holds only the binary and metadata (no Python code, no `.pth`); the
+  binary is byte-identical to the one in the upstream `v0.11.0` release
+  archive; PyPI shows no provenance for these files, so this comparison is the
+  only tie to upstream and is to be repeated on every version bump. Required:
+  never build the sdist, because its build requirements (`setuptools`,
+  `setuptools-download`) are neither locked nor hashed. In `pyproject.toml`
+  add `[tool.uv] no-build-package = ["shellcheck-py"]` and give the dependency
+  the marker `sys_platform != 'linux' or platform_machine == 'x86_64'`, then
+  relock. Linux on other architectures then uses a system `shellcheck`.
 - `mypy` (2.4.1): static type checking in `--strict` mode, with the pydantic
   plugin.
 - `bandit` (1.9.4): security static analysis of `src/`.
