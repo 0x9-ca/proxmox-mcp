@@ -332,13 +332,39 @@ async def harness(
 
 
 def _register_hypothesis_profiles() -> None:
-    """``make fuzz`` selects the ``fuzz`` profile (T-132); ``make check`` keeps the default."""
+    """The three Hypothesis profiles, written down instead of inherited (QS-TEST-7).
+
+    ``ci``       GitHub Actions. Hypothesis loads the profile of this name by itself when
+                 it sees ``CI`` or ``GITHUB_ACTIONS``. Derandomized: the examples of a test
+                 depend on the test alone, so a red build is a change in the code, never
+                 a new draw, and a rerun shows the same. It explores nothing new.
+    ``default``  a local ``make check``: new random examples on every run (this is where
+                 the suite explores), the failing one kept in ``.hypothesis/`` and printed
+                 as a ``@reproduce_failure`` line. No deadline: the built-in 200 ms per
+                 example fails at random on a machine that is busy with other suites.
+    ``fuzz``     ``make fuzz`` (T-132): tens of thousands of examples a test.
+
+    ``tests/harness/test_hypothesis_profiles.py`` pins all three.
+    """
     from hypothesis import HealthCheck, settings
 
+    settings.register_profile(
+        "ci",
+        settings.get_profile("ci"),
+        derandomize=True,
+        database=None,
+        deadline=None,
+        print_blob=True,
+        suppress_health_check=[HealthCheck.too_slow],
+    )
+    settings.register_profile(
+        "default", settings.get_profile("default"), deadline=None, print_blob=True
+    )
     settings.register_profile(
         "fuzz",
         max_examples=int(os.environ.get("FUZZ_EXAMPLES", "20000")),
         deadline=None,
+        print_blob=True,
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
     )
 
