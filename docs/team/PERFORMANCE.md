@@ -114,12 +114,12 @@ traceability gaps). New ratings use the new labels.
 Manager note: one developer was launched with an unfilled placeholder instead of the team
 rules, and one brief misstated a ruling. Check each brief before launching.
 
-## Sprint 2 (M6.1), PROPOSED by the SM 2026-12-14, not decided
+## Sprint 2 (M6.1), decided by the manager 2026-12-14
 
-Draft for the manager. 16 agents here plus the SM's own rating (left to the manager): 2 proposed
-Exceeds of 17 (12 %), no Below. The manager is not rated here.
+Drafted by the SM and accepted by the manager as proposed. 18 rated, the manager included: 2
+Exceeds (11 %), no Below.
 
-| Agent | Tasks | Proposed | Evidence |
+| Agent | Tasks | Rating | Evidence |
 |-------|-------|----------|----------|
 | Security (sec-s2) | T-192 to T-200 reviews, T-202 | Exceeds | Stopped T197-1 (Medium: `--replace --base-url` dropped a config's allowlists) before merge; found the sdist build fallback in T-224; gate with its own mutants. One own miss, found and closed by itself (T192-8) |
 | qa-live-s2 | T-221 | Exceeds | First PVE 8 runs; found T221-1 (Medium, a printed command that does not exist); first live guest outside a pool allowlist. Its red results caused by its own leftovers were identified as such |
@@ -137,5 +137,6 @@ Exceeds of 17 (12 %), no Below. The manager is not rated here.
 | docs-m61 | T-200 | Meets | Ran the commands and found the CA-mode trap; three Low and three Info from review |
 | lab-ops | two lab nodes | Meets | Both labs built and handed over; own `pipefail` stumble, self-reported |
 | SM, planning (T-212) | refinement, planning | Meets | Flagged over-commitment and light Security points; both proved fair. Refinement written without the other roles (disclosed) |
-| SM, close (scrum-s2) | review, retro | left to the manager | |
+| SM, close (scrum-s2) | review, retro | Meets | |
+| Manager | merges, rulings, coordination | Meets | Misses recorded: merged a test fix without `make check` (CI red, RA-14); needed the user's reminder to delegate hands-on work (RA-18) |
 
