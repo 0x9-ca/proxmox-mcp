@@ -806,9 +806,10 @@ expired or not yet valid (exit 5 on the first connection) and an audit log path 
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 Defaults are the server defaults (tier `read`); tier above `read` requires at least one
-allowlist and a typed confirmation read from `/dev/tty`; a VMID range wider than 1000 IDs or
-starting below 100 needs an extra typed confirmation naming the width; non-interactive mode
-produces `read` only; `init` never writes `tls_insecure_skip_verify`,
+allowlist and a typed confirmation read from `/dev/tty`; an `allowed_vmids` that covers more
+than 1000 different IDs in total needs an extra typed confirmation naming that number; a VMID
+below 100 is refused by the server's own validators; non-interactive mode produces `read`
+only, with at most 1000 VMIDs; `init` never writes `tls_insecure_skip_verify`,
 `allow_overprivileged_token`, `include_untrusted_text`, `confirm_destructive = "client"` or
 `proxy`; every answer passes the `Settings` validators; the TOML is rendered by a fixed
 emitter and must round-trip through `tomllib` to the intended mapping before writing.
