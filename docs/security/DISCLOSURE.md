@@ -7,11 +7,20 @@ times are targets, there is no bounty, and only the latest release is fixed.
 ## Before you start
 
 - Reports arrive as GitHub **private vulnerability reports** (Security tab,
-  advisories). Make sure each maintainer's GitHub notifications for security
-  advisories are on, and that more than one maintainer can see them.
-- Work in the advisory itself and in a private fork (the "temporary private fork"
-  GitHub creates from the advisory) or a private branch. Do not discuss it in a
-  public issue, pull request, commit message or CI log until it is published.
+  advisories). Make sure the maintainer's GitHub notifications for security
+  advisories are on. With one maintainer, that person reads every report and
+  reviews every merge; nobody else reviews a fix, so re-read the diff against the
+  advisory before merging.
+- A report may arrive by another route anyway. A maintainer opens the draft
+  advisory by hand and moves the reporter there. If details were posted in a
+  public issue, treat them as public: an edit keeps its history, watchers are
+  mailed at once, and only a repository admin can delete the issue.
+- Work in the advisory itself and only in the advisory's temporary private fork,
+  or in a local clone that is not pushed. A public repository has no private
+  branch: any pushed branch is public, and CI runs on it with public logs. Actions
+  do not run in a temporary private fork, so run `make check` locally. Do not
+  discuss it in a public issue, pull request, commit message or CI log until it is
+  published.
 - Never ask for, store or forward a token secret.
 
 ## Steps
@@ -33,22 +42,34 @@ times are targets, there is no bounty, and only the latest release is fixed.
 4. **Fix in private.** Develop the fix and a regression test (for a refusal, a
    test that asserts no request reached the fake PVE) in the private fork.
    Changes to security goldens (`tests/security/*.golden.json`,
-   `tests/fixtures/tier_tools.json`) and to the endpoint registry need a second
-   maintainer's review. Run `make check`. Ask the reporter to test the fix.
+   `tests/fixtures/tier_tools.json`) and to the endpoint registry need
+   extra care: with one maintainer there is no second reviewer, so re-read the
+   diff against the advisory. Run `make check` locally. Ask the reporter to test the fix.
 5. **Decide the release.** Patch release, unless the fix needs a new Proxmox
    privilege (then minor; see [VERSIONING.md](../VERSIONING.md)). Prepare a
    `CHANGELOG.md` section with a "Security-relevant" entry and an upgrade step.
    Check the supported-version statement: only the latest release is fixed.
+   **Agree an embargo date** with the reporter and write it in the advisory. Do
+   not merge or tag before that date.
 6. **Request a CVE** from the advisory (GitHub is a CVE numbering authority) when
    the issue affects a released version. Fill in the affected range (versions
    from the first affected release up to the fixed one), the fixed version, the
    weakness type and a short description with no exploit detail beyond what a
    user needs to judge the risk.
-7. **Release.** Merge the private fix to `main`, then follow
-   [RELEASING.md](../RELEASING.md) (pre-tag checklist, tag, post-publish check).
-   Then publish the advisory so that it names the fixed version.
-   If the bad release is dangerous and a fix is not ready, yank it on PyPI and
-   say so in the advisory.
+7. **Release (embargo and release note).** The tag push is the publication: the
+   `pypi` environment has no required reviewer, so a pushed `v*` tag publishes
+   to PyPI automatically and cannot be recalled. The fix is public from the
+   moment it is merged, so:
+   - do not merge or tag before the agreed embargo date;
+   - do the merge, the version bump and the tag in one sitting, with neutral
+     commit and pull request text that does not describe the vulnerability;
+   - follow [RELEASING.md](../RELEASING.md) (pre-tag checklist, tag,
+     post-publish check);
+   - publish the advisory only after PyPI shows the release, so that it names
+     the fixed version;
+   - a wrong release is yanked
+     ([yank step](../RELEASING.md#yanking-a-release)) and replaced by a new
+     patch release.
 8. **Announce.** Publish the advisory, mention it in the GitHub release text,
    and link it from the changelog entry. Credit the reporter with the name or
    handle they chose, or nobody if they asked.
@@ -74,5 +95,4 @@ fast as the tests allow.
 - No response-time guarantee, no bounty, no backports to old releases.
 - No private patches handed to selected users before the release.
 - No contact through personal addresses. The only channels are GitHub's private
-  reporting and, for someone who cannot use it, the route described in
-  [SECURITY.md](../../SECURITY.md).
+  reporting, described in [SECURITY.md](../../SECURITY.md).

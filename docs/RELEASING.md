@@ -24,6 +24,12 @@ Do these once, before pushing a `v*` tag. Nothing publishes without them.
 3. GitHub, Settings, Tags: protect `v*` so only maintainers can create them.
 4. GitHub, Settings, Branches: protect `main` (the release workflow requires the
    tagged commit to be on `main`).
+5. GitHub, Issues, Labels: create every label in
+   [`.github/labels.yml`](../.github/labels.yml) before the issue forms go live,
+   in particular `needs-triage`, `setup-help`, `needs-info`, `security-relevant`,
+   `privilege-change`, `proxmox-8` and `proxmox-9`. A form that names a missing
+   label files the issue without it. Keep the forms' `labels:` in sync with
+   that file.
 
 Already done in the repository: workflow action SHAs are resolved
 (`make wflint`), `LICENSE` (Apache-2.0) and the `license` field exist, and the
@@ -125,7 +131,14 @@ Within a day of the tag:
 5. If anything is wrong, say so in the release text and fix it in a new patch
    release. Do not move or delete a tag, and do not re-upload a file: PyPI
    does not allow the same file name twice, and the attestations would no longer
-   match. If a release is dangerous, yank it on PyPI and say why in the release text.
+   match. If a release is dangerous, yank it (see below) and say why in the release text.
+
+## Yanking a release
+
+A yank hides a version from new installs without deleting it. On PyPI, open the
+project, Manage, the release, Options, Yank, and give a reason. Then publish a
+new patch release with the fix; never reuse the version or the tag. For a
+security release, see [DISCLOSURE.md](security/DISCLOSURE.md).
 
 ## Verify a release
 

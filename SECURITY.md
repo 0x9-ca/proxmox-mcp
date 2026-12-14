@@ -14,9 +14,14 @@ configuration with secrets, token ids, addresses and host names removed, the
 steps to reproduce, and the impact. **Never send a token secret.** If one may
 have leaked, revoke the token in Proxmox first.
 
-If you cannot use GitHub, open a public issue that says only "I have a security
-report and need a private way to send it", with no details. The maintainers
-will answer with a private route.
+GitHub private vulnerability reporting is the only way to report a
+vulnerability for now. Please do not send details by any other route.
+
+### Supported versions
+
+Only the latest release is supported and receives security fixes. There are no
+backports to older releases; upgrade to the latest release. See
+[docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### What to expect
 
