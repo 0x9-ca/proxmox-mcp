@@ -2,7 +2,7 @@
 
 Owner: Project Manager (author), Product Owner (priority and scope). Process: Scrum, D-22
 ([`TEAM_CHARTER.md`](TEAM_CHARTER.md)). Baseline: the v1 scope before M6, 32 tools (17 / 26 / 32 at read /
-lifecycle / destructive). M6 and M6.1 ship in release 1.0.0. The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
+lifecycle / destructive). M6 and M6.1 ship in release 1.0.0 (the first public release; the planned "1.1" was folded into it). M7 is now planned as 1.1.0 and M8 as 1.2.0, and the Product Owner's current ordering is in [`PRODUCT_BACKLOG.md`](PRODUCT_BACKLOG.md), which supersedes the sprint order below where they differ. The v1 scope and non-goals are in [`PLAN.md`](PLAN.md) section 5;
 the v1 backlog and its IDs are in [`TASKS.md`](TASKS.md) (last used: T-150; T-151 is this
 document). Requirements are `SR-xx` in
 [`security/SECURITY_REQUIREMENTS.md`](security/SECURITY_REQUIREMENTS.md). Proposed new
@@ -262,7 +262,7 @@ Status 2026-12-14: T-192 to T-202 delivered, Security gate PASS
 
 ---
 
-## Sprint 3 - M7 v1.2 "Clone and backup"
+## Sprint 3 - M7 release 1.1.0 "Clone and backup"
 
 **Sprint goal:** an operator can clone a guest, take and list a backup of one guest, and
 restore a backup into a new VMID, with every new VMID and storage target inside an
@@ -370,7 +370,7 @@ Without that decision this sprint cannot start; Sprint 4 does not depend on it.
 | T-175 | **QA: backup, list and restore.** As QA, I verify backups, listing and restore, including the confused-deputy cases (foreign source VMID, forged volid). | P0 | 8 | - | SR-13, SR-16, SR-30, NEW SR-D, E | T-170-T-172 | qa |
 | T-176 | **Live lab check of M7.** As QA, I run clone, vzdump and restore on the lab PVE 9 node and record UPID shapes and privileges. | P1 | 5 | - | SR-35 | T-174, T-175 | qa |
 | T-177 | **Docs for M7.** As a user, I want the new tools, `allowed_storages`, the role and the restore rules documented. | P1 | 5 | - | SR-32, SR-36 | T-169-T-173 | docs |
-| T-178 | **M7 security gate.** As the Security Engineer, I sign off v1.2 (`reviews/T-178.md`). | P0 | 5 | - | all | T-174-T-177 | sec |
+| T-178 | **M7 security gate.** As the Security Engineer, I sign off release 1.1.0 (`reviews/T-178.md`). | P0 | 5 | - | all | T-174-T-177 | sec |
 
 AC (compact):
 
@@ -426,7 +426,7 @@ golden. T-172 merges last because its model reuses the backup entry shape from T
 
 **Capacity warning:** this sprint is 73 points, 14 stories; the restore pair (T-172 and the
 restore part of T-175) is 16 points. If the M6 velocity is below about 45, move T-172 and the
-restore QA to the start of Sprint 4 (a v1.2.0 without restore, then v1.2.1) instead of
+restore QA to the start of Sprint 4 (a 1.1.0 without restore, then 1.1.1) instead of
 dropping QA depth. The PO decides at the M6 review.
 
 ### Open risks (Sprint 3, M7)
@@ -447,7 +447,7 @@ dropping QA depth. The PO decides at the M6 review.
 
 ---
 
-## Sprint 4 - M8 v1.3 "Transport trust"
+## Sprint 4 - M8 release 1.2.0 "Transport trust"
 
 **Sprint goal:** the server can verify the Proxmox TLS certificate by fingerprint before it
 sends any credential, can show HA state of allowlisted guests, and the v1.0 verification debt
@@ -508,7 +508,7 @@ New tools: `pve_list_ha_resources`, `pve_get_ha_status` (read).
 | T-187 | **Execute the PVE 8 and cluster verification.** As QA, I run the plan on a PVE 8 node and a two-node cluster (needs the hosts; see risks) and record results in `TEST_REPORT.md`. | P1 | 5 | - | SR-35, SR-36, SR-37 | T-186, T-181, T-184 | qa |
 | T-188 | **Workflow lint: zizmor and actionlint.** As a maintainer, I want both linters in CI, SHA-pinned, with findings fixed, so that the release pipeline is checked by real tools (T-139 only read it by hand). | P2 | 2 | - | SR-39, SR-40 | - | sec + dev |
 | T-189 | **Docs for M8.** As a user, I want a pinning guide (how to get the fingerprint, rotation, `tls_mode`), HA tool docs and the verified-versions table. | P1 | 5 | - | SR-27, SR-28, SR-32 | T-181, T-184, T-187 | docs |
-| T-190 | **M8 security gate.** As the Security Engineer, I sign off v1.3 (`reviews/T-190.md`). | P0 | 5 | - | all | T-182, T-185, T-187-T-189 | sec |
+| T-190 | **M8 security gate.** As the Security Engineer, I sign off release 1.2.0 (`reviews/T-190.md`). | P0 | 5 | - | all | T-182, T-185, T-187-T-189 | sec |
 
 AC (compact):
 
@@ -566,8 +566,8 @@ merges first, then T-184. No other golden story.
 |--------|-----------|---------|--------|-------------|-------------|
 | 1 | M6 Operations | 13 (T-152-T-164) | 44 | 8 | 40 |
 | 2 | M6.1 Operator setup | 11 (T-192-T-202) | 46 | 0 | 40 |
-| 3 | M7 v1.2 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
-| 4 | M8 v1.3 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |
+| 3 | M7 1.1.0 Clone and backup | 14 (T-165-T-178) | 73 | 6 | 46 |
+| 4 | M8 1.2.0 Transport trust | 12 (T-179-T-190) | 51 | 2 | 48 |
 
 Golden-change stories (Security-owned files): M6 T-153, T-156, T-157, T-158, T-159; M7
 T-167, T-169, T-170, T-171, T-172; M8 T-184 (registry and surface) with T-181 touching one
