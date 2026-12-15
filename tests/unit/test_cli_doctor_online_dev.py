@@ -872,3 +872,17 @@ def test_d22_is_read_only_and_a_failed_read_is_one_unclassified_warning(
     assert message.startswith("1 listed storage(s) could not be classified")
     assert code == ExitCode.OK
     assert {m for m, _p, _q in sent(fake)} == {"GET"}
+
+
+def test_d22_runs_with_the_clone_switch_alone_and_names_both_switches(
+    lab: Lab, fake: FakePVE
+) -> None:
+    """T-257 (review F-6). Mutants: the doctor reads storages for the backup switch only; the
+    text names the backup privilege only."""
+    _set_content(fake, "backup,images")
+    lab.write('clone_tools = true\nallowed_storages = ["local"]\nallowed_vmids = [100]\n')
+    _code, checks = lab.run()
+    (message,) = of(checks, "D-22", "warn")
+    assert message.startswith("1 listed storage(s) hold both backup and guest-disk content.")
+    assert "whichever of backup_tools and clone_tools is on" in message
+    assert "local" not in message.replace("listed storage", "")

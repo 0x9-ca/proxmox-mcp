@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from proxmox_mcp.config import Settings
 
 __all__ = [
+    "CLONE_MIXED_CONTENT_WARNING",
     "MIXED_CONTENT_WARNING",
     "UNCLASSIFIED_WARNING",
     "StorageClassification",
@@ -65,6 +66,13 @@ MIXED_CONTENT_WARNING: Final = (
     "(Datastore.AllocateSpace) also lets a direct API call allocate guest disks there. Use "
     "storages that hold only one kind where you can."
 )
+CLONE_MIXED_CONTENT_WARNING: Final = (
+    "{n} listed storage(s) hold both backup and guest-disk content. The privilege "
+    "Datastore.AllocateSpace lets the token write guest disks and backups there, whichever of "
+    "backup_tools and clone_tools is on. Use storages that hold only one kind where you can."
+)
+"""The mixed-content warning when ``clone_tools`` is on, alone or with ``backup_tools``
+(T-257, security review F-6)."""
 UNCLASSIFIED_WARNING: Final = (
     "{n} listed storage(s) could not be classified; clone and backup to them are refused."
 )
@@ -183,15 +191,18 @@ async def _read_rows(client: ProxmoxClient, settings: Settings) -> list[Mapping[
 async def storage_warnings(client: ProxmoxClient, settings: Settings) -> tuple[str, ...]:
     """The mixed-content and unclassified warnings for ``allowed_storages`` (counts only).
 
-    Empty with ``backup_tools`` off or no list. Never raises a `ProxmoxMCPError`.
+    Empty with both ``backup_tools`` and ``clone_tools`` off, or no list. With ``clone_tools``
+    on the mixed-content text names both switches (`CLONE_MIXED_CONTENT_WARNING`). Never raises
+    a `ProxmoxMCPError`.
     """
     listed = settings.allowed_storages
-    if not settings.backup_tools or not listed:
+    if not (settings.backup_tools or settings.clone_tools) or not listed:
         return ()
     result = classify_storages({str(s) for s in listed}, await _read_rows(client, settings))
     out: list[str] = []
     if result.mixed:
-        out.append(MIXED_CONTENT_WARNING.format(n=result.mixed))
+        text = CLONE_MIXED_CONTENT_WARNING if settings.clone_tools else MIXED_CONTENT_WARNING
+        out.append(text.format(n=result.mixed))
     if result.unclassified:
         out.append(UNCLASSIFIED_WARNING.format(n=result.unclassified))
     return tuple(out)

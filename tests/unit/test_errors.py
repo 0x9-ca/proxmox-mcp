@@ -65,6 +65,9 @@ STABLE_CODES: dict[str, tuple[str, str]] = {
     "UpstreamTimeout": ("upstream_timeout", "timeout"),
     "TLSError": ("tls_error", "tls"),
     "InternalError": ("internal_error", "internal"),
+    "CloneBusy": ("clone_busy", "forbidden"),
+    "SourceRunning": ("source_running", "forbidden"),
+    "CloneUnverified": ("clone_unverified", "upstream_error"),
 }
 
 

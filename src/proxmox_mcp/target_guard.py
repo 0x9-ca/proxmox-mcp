@@ -16,7 +16,7 @@ and give the expected form, as plain words, in the tool description, e.g.
 needed: `policy` compares the string after the allowlists and before the rate
 limit and the human is asked, and refuses a mismatch with `InputValidationError`.
 The handler never reads it. The tool needs an entry in `CONFIRM_FORMATS`, and
-parameters with the names in that entry (``node``, ``vmid``, ``snapname``,
+parameters with the names in that entry (``node``, ``vmid``, ``new_vmid``, ``snapname``,
 ``guest_type``), typed with their `validation` types.
 
 The comparison is exact: no case folding, trimming or Unicode normalizing. The
@@ -69,6 +69,8 @@ CONFIRM_FORMATS: Final[Mapping[str, str]] = MappingProxyType(
         "pve_delete_container": "delete container {vmid} on {node}",
         "pve_update_vm_config": "update vm {vmid} on {node}",
         "pve_update_container_config": "update container {vmid} on {node}",
+        "pve_clone_vm": "clone qemu {vmid} on {node} to {new_vmid}",
+        "pve_clone_container": "clone lxc {vmid} on {node} to {new_vmid}",
     }
 )
 """Canonical string per tool. ``{guest_type}`` is ``qemu`` or ``lxc``."""

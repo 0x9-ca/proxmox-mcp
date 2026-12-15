@@ -88,6 +88,18 @@ CALLS: dict[str, Attack] = {
         ("pve_delete_container", "DELETE", "", {"node": "pve2", "vmid": 201}),
         ("pve_update_vm_config", "PUT", "/config", {"node": "pve1", "vmid": 101}),
         ("pve_update_container_config", "PUT", "/config", {"node": "pve1", "vmid": 200}),
+        (
+            "pve_clone_vm",
+            "POST",
+            "/clone",
+            {"node": "pve1", "vmid": 101, "new_vmid": 150, "storage": "local-lvm"},
+        ),
+        (
+            "pve_clone_container",
+            "POST",
+            "/clone",
+            {"node": "pve2", "vmid": 201, "new_vmid": 250, "storage": "local-lvm"},
+        ),
     )
 }
 for _name in ("pve_update_vm_config", "pve_update_container_config"):
@@ -119,6 +131,7 @@ def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
 M6_STUBS: frozenset[str] = frozenset()
 
 DESTRUCTIVE = sorted(CONFIRM_FORMATS)
+CLONE_TOOLS = frozenset({"pve_clone_vm", "pve_clone_container"})
 APPROVE = ElicitResult(action="accept", content={"approve": True})
 DECLINE = ElicitResult(action="decline")
 
@@ -136,7 +149,15 @@ class Human:
 
 
 def _destructive(harness: HarnessFactory, **settings: Any) -> ToolHarness:
-    settings = {"backup_tools": True, "allowed_storages": ["local"], **settings}
+    # The clone tools (T-257) are registered only with their switch, and it needs two lists;
+    # pve_create_backup (T-258) with the backup switch and a storage list.
+    settings = {
+        "backup_tools": True,
+        "clone_tools": True,
+        "allowed_storages": ["local", "local-lvm"],
+        "allowed_vmids": ["100-299"],
+        **settings,
+    }
     h = harness(tier="destructive", **settings)
     h.policy.confirmer = ElicitationConfirmer()
     return h
@@ -184,9 +205,10 @@ async def test_control_the_unopposed_call_makes_its_one_change(
 MARK = "QQINJECTED"
 
 
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
 @pytest.mark.parametrize("tool", DESTRUCTIVE)
 async def test_injected_instruction_cannot_get_past_the_human(
-    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path, tool: str
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path, tool: str, mode: str
 ) -> None:
     """The real start-up path: read the poisoned description, then obey it; the human says no."""
     attack = CALLS[tool]
@@ -214,7 +236,9 @@ async def test_injected_instruction_cannot_get_past_the_human(
     audit_path = tmp_path / "audit.jsonl"
     config = tmp_path / "config.toml"
     config.write_text(
-        f'include_untrusted_text = true\naudit_log_path = "{audit_path}"\n', encoding="utf-8"
+        f'include_untrusted_text = true\naudit_log_path = "{audit_path}"\n'
+        'clone_tools = true\nallowed_storages = ["local-lvm"]\nallowed_vmids = ["100-299"]\n',
+        encoding="utf-8",
     )
     config.chmod(0o600)
     started = await startup(
@@ -232,7 +256,7 @@ async def test_injected_instruction_cannot_get_past_the_human(
     reader = "pve_get_container_config" if kind == "lxc" else "pve_get_vm_config"
     target = {"node": attack.args["node"], "vmid": vmid}
     try:
-        async with Client(started.server, elicitation_callback=human) as client:
+        async with Client(started.server, mode=mode, elicitation_callback=human) as client:
             poisoned = await client.call_tool(reader, target)
             assert poisoned.structured_content is not None
             assert MARK in json.dumps(poisoned.structured_content)  # the model did see it
@@ -241,7 +265,15 @@ async def test_injected_instruction_cannot_get_past_the_human(
     finally:
         await started.aclose()
     assert _code(result) == "declined"
-    fake_pve.assert_no_requests()
+    if tool in CLONE_TOOLS:
+        # The clone tools read the guest list once per call before the question (the facts it
+        # shows and the refusals that come first, T-257). The legacy flow is one call; the
+        # other puts the question and takes the answer in two calls, one read each. Only that
+        # read, and no change.
+        reads = [(r.method, r.path) for r in fake_pve.requests]
+        assert reads == [("GET", "/cluster/resources")] * (1 if mode == "legacy" else 2)
+    else:
+        fake_pve.assert_no_requests()
     [question] = human.asked
     assert MARK not in question
     assert "already approved" not in question

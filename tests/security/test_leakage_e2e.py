@@ -195,7 +195,8 @@ async def running(
     audit_line = f'audit_log_path = "{audit_path}"\n' if audit_file else ""
     config.write_text(
         f"include_untrusted_text = {str(free_text).lower()}\n{audit_line}"
-        'backup_tools = true\nallowed_storages = ["local", "local-lvm"]\n'
+        'backup_tools = true\nclone_tools = true\nallowed_storages = ["local", "local-lvm"]\n'
+        'allowed_vmids = ["100-299"]\n'
         "mutations_per_minute = 600\nmutations_per_session = 100000\n",
         encoding="utf-8",
     )
@@ -370,7 +371,7 @@ async def _prepare(run: Run, tool: str, args: dict[str, Any]) -> None:
     if tool in CALLS and args.get("vmid") in run.fake.state.guests:
         verb = tool.split("_")[1]
         running_now = verb in ("shutdown", "stop", "reboot")
-        if running_now or verb in ("start", "delete"):
+        if running_now or verb in ("start", "delete", "clone"):  # a clone needs a stopped source
             run.fake.guest(args["vmid"]).status = "running" if running_now else "stopped"
 
 

@@ -162,6 +162,15 @@ _QEMU_PAUSE_TEMPLATES = frozenset(
         "/nodes/{node}/qemu/{vmid}/status/resume",
     }
 )
+# T-257: the two entries on a clone path. The exemption names the entry, the exact template,
+# the method and the tier; its parameters and pin are fixed here, so a regenerated golden
+# cannot widen it (ruling 4.4: full clones only, no target, snapshot, bandwidth or format; ruling
+# 4.3: no host name for a container).
+_CLONES = {
+    "qemu_clone": ("/nodes/{node}/qemu/{vmid}/clone", {"newid", "pool", "storage", "name", "full"}),
+    "lxc_clone": ("/nodes/{node}/lxc/{vmid}/clone", {"newid", "pool", "storage", "full"}),
+}
+_CLONE_PINS = {"full": 1}
 # T-258: the one entry on the vzdump path. The exemption names the entry, the exact template,
 # the method and the tier; its parameters and pins are fixed here, so a regenerated golden
 # cannot widen it (ruling 3.1: one guest per call, no pruning, mode and compression pinned).
@@ -228,11 +237,19 @@ def test_golden_file_invariants() -> None:
             template != "/access/permissions" or method != "GET"
         ):
             problems.append(f"{name}: /access is limited to GET /access/permissions")
+        is_clone = name in _CLONES and (template, method, tier) == (
+            _CLONES[name][0],
+            "POST",
+            "destructive",
+        )
+        if ("/clone" in template or name in _CLONES) and not is_clone:
+            problems.append(f"{name}: the clone paths are the two clone entries, POST only")
         is_backup_create = (name, template, method, tier) == _BACKUP_CREATE
         if (name == _BACKUP_CREATE[0] or "vzdump" in template) and not is_backup_create:
             problems.append(f"{name}: the vzdump path is the one backup_create entry, POST only")
-        if is_backup_create and (
-            params != _BACKUP_CREATE_PARAMS or dict(pinned) != _BACKUP_CREATE_PINS
+        if (is_clone and (params != _CLONES[name][1] or dict(pinned) != _CLONE_PINS)) or (
+            is_backup_create
+            and (params != _BACKUP_CREATE_PARAMS or dict(pinned) != _BACKUP_CREATE_PINS)
         ):
             problems.append(f"{name}: params and pins must be exactly the reviewed ones")
         problems.extend(

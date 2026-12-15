@@ -265,7 +265,13 @@ def test_any_answer_gives_a_snapshot_or_an_upstream_error_and_no_scope_by_accide
 
 # ---------------------------------------------------------------- the echo guard (T-116)
 
-_ARGS: dict[str, object] = {"node": "pve1", "vmid": 100, "guest_type": "qemu", "snapname": "snap1"}
+_ARGS: dict[str, object] = {
+    "node": "pve1",
+    "vmid": 100,
+    "new_vmid": 150,
+    "guest_type": "qemu",
+    "snapname": "snap1",
+}
 _EXPECTED = {
     "pve_rollback_snapshot": "rollback qemu 100 on pve1 to snap1",
     "pve_delete_snapshot": "delete snapshot snap1 of qemu 100 on pve1",
@@ -273,6 +279,8 @@ _EXPECTED = {
     "pve_delete_container": "delete container 100 on pve1",
     "pve_update_vm_config": "update vm 100 on pve1",
     "pve_update_container_config": "update container 100 on pve1",
+    "pve_clone_vm": "clone qemu 100 on pve1 to 150",
+    "pve_clone_container": "clone lxc 100 on pve1 to 150",
 }
 
 

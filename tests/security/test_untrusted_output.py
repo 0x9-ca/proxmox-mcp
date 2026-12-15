@@ -135,6 +135,10 @@ class Scenario:
     """Guest state checked before the change: route to data. Planted too, never returned."""
     guard_reads: tuple[str, ...] = ()
     """Routes the tool reads for its own checks and that keep the fake's honest answer."""
+    upid: str = UPID
+    """The task the mutating route answers with (its task ID is the guest the call is about)."""
+    prepare: Callable[[FakePVE], None] | None = None
+    """Puts a guest in the state the call needs (a clone needs a stopped container)."""
 
 
 def _vm_path(kind: str, tail: str) -> str:
@@ -372,8 +376,8 @@ def _task_log(ps: Sequence[Plant]) -> Any:
     return [_x({"n": p.index + 1, "t": p.free}) for p in ps]
 
 
-def _task_path(tail: str) -> str:
-    return f"/nodes/{NODE}/tasks/{quote(UPID, safe='')}/{tail}"
+def _task_path(tail: str, upid: str = UPID) -> str:
+    return f"/nodes/{NODE}/tasks/{quote(upid, safe='')}/{tail}"
 
 
 SCENARIOS: dict[str, Scenario] = {
@@ -500,6 +504,66 @@ SCENARIOS["pve_create_backup"] = Scenario(
         f"/nodes/{NODE}/storage/local/content",
         f"/nodes/{NODE}/tasks",
     ),
+)
+
+
+# T-257: the guard reads (guest rows, storage list and content, the source config, running
+# tasks) keep the fake's own answers; what is planted is the status of the clone task.
+_CLONE_SETTINGS = {
+    **SCENARIOS["pve_create_snapshot"].settings,
+    "tier": "destructive",
+    "clone_tools": True,
+    "allowed_storages": ["local-lvm"],
+    "allowed_vmids": ["100-299"],
+    "confirm_destructive": "client",  # the harness client cannot show a question
+}
+_CLONE_GUARD_READS = (
+    "/cluster/resources",
+    f"/nodes/{NODE}/storage",
+    f"/nodes/{NODE}/qemu/{VMID}/config",
+    f"/nodes/{NODE}/tasks",
+)
+SCENARIOS["pve_clone_vm"] = Scenario(
+    {
+        "node": NODE,
+        "vmid": VMID,
+        "new_vmid": 150,
+        "storage": "local-lvm",
+        "confirm": f"clone qemu {VMID} on {NODE} to 150",
+        "wait": True,
+        "timeout_s": 1,
+    },
+    _task_path("status"),
+    _task_status,
+    has_free=False,  # the exit status is a fixed word, never the task's text
+    settings=_CLONE_SETTINGS,
+    task_post=f"/nodes/{NODE}/qemu/{VMID}/clone",
+    guard_reads=_CLONE_GUARD_READS,
+)
+_CT_CLONE_UPID = make_upid(NODE, "vzclone", "200")
+SCENARIOS["pve_clone_container"] = Scenario(
+    {
+        "node": NODE,
+        "vmid": 200,
+        "new_vmid": 250,
+        "storage": "local-lvm",
+        "confirm": f"clone lxc 200 on {NODE} to 250",
+        "wait": True,
+        "timeout_s": 1,
+    },
+    _task_path("status", _CT_CLONE_UPID),
+    _task_status,
+    has_free=False,  # the exit status is a fixed word, never the task's text
+    settings=_CLONE_SETTINGS,
+    task_post=f"/nodes/{NODE}/lxc/200/clone",
+    guard_reads=(
+        "/cluster/resources",
+        f"/nodes/{NODE}/storage",
+        f"/nodes/{NODE}/lxc/200/config",
+        f"/nodes/{NODE}/tasks",
+    ),
+    upid=_CT_CLONE_UPID,
+    prepare=lambda fake: setattr(fake.guest(200), "status", "stopped"),
 )
 
 
@@ -669,12 +733,14 @@ EXTRA_TOOL = "pve_list_cluster_resources"
 
 def _plant(fake: FakePVE, sc: Scenario, plants: Sequence[Plant]) -> None:
     fake.clear_injections()  # the first matching injection wins, so never stack them
+    if sc.prepare is not None:
+        sc.prepare(fake)
     if sc.path is not None:
         fake.set_json("GET", sc.path, sc.build(plants))
     for path, build in sc.pre_reads.items():
         fake.set_json("GET", path, build(plants[0]))
     if sc.task_post is not None:
-        fake.set_json(sc.task_method, sc.task_post, UPID)
+        fake.set_json(sc.task_method, sc.task_post, sc.upid)
     if sc.put is not None:
         fake.set_json("PUT", sc.put, sc.build(plants))
 
@@ -1105,7 +1171,7 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
     out = result.structured_content
     assert out is not None
     body = next(v for v in out.values() if isinstance(v, dict))
-    for key, expected in (("node", NODE), ("vmid", VMID), ("upid", sc.args.get("upid", UPID))):
+    for key, expected in (("node", NODE), ("vmid", VMID), ("upid", sc.args.get("upid", sc.upid))):
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)

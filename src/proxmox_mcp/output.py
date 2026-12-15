@@ -943,8 +943,16 @@ class ToolWarning(StrEnum):
     """A fixed warning a tool result may carry (an enum: never Proxmox or caller text)."""
 
     BUSY_CHECK_UNAVAILABLE = "busy_check_unavailable"
-    """The running-task list could not be read, so the busy check was skipped. The one
-    deliberate fail-open decision of the create-backup tool (T-258, ruling 3.2)."""
+    """The running-task list could not be read, so the busy check was skipped. A deliberate
+    fail-open decision (T-257 and T-258, ruling 3.2 step 4)."""
+    ONBOOT_COPIED = "onboot_copied"
+    """The source starts at boot, so its clone does too (T-257, ruling 4.3)."""
+    PROTECTED_COPY = "protected_copy"
+    """The source is protected, so its clone is protected (T-257, ruling 4.3)."""
+    DUPLICATE_HOSTNAME = "duplicate_hostname"
+    """A container clone keeps the source host name (T-257, ruling 4.3)."""
+    NETWORK_COPIED = "network_copied"
+    """The clone keeps the source's bridge and addresses, with a new MAC (T-257, ruling 4.3)."""
 
 
 class ToolOutput(BaseModel):

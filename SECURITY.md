@@ -118,7 +118,9 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
 
 - Network transports, or authentication of the MCP client.
 - Password or ticket login.
-- Guest provisioning, migration, backup and restore, and node, storage,
+- Guest provisioning (apart from the optional full clone of one guest, `clone_tools`),
+  migration, backup and restore (apart from the optional start of one backup, `backup_tools`),
+  and node, storage,
   network, firewall or access management.
 - Defence against a compromised MCP client, root, or malware running as your
   user, or against vulnerabilities in Proxmox itself.
@@ -154,6 +156,20 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
   storage that holds backups only and a token of its own
   ([docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 13); leave the switch off
   if this is not acceptable.
+- **Clone roles (optional `clone_tools`).** Off by default, tier `destructive` only. With it on,
+  the token holds `VM.Clone` on guest paths and `Datastore.AllocateSpace` on the listed
+  storages, and may hold `SDN.Use` on bridge paths. In Proxmox that lets a token copy any guest
+  it holds `VM.Clone` on into any pool it can allocate in, until the storage is full. The server offers one
+  full copy of one guest onto one listed storage under a new VMID that passes the allowlists, after
+  a question to a human; it cannot stop a clone and never removes a copy. `SDN.Use` (an optional
+  separate role, `MCPCloneNetwork`) lets a guest of the token attach to that bridge; the copy appears
+  on the same bridge as its source with the same addresses and a new MAC, and a container copy keeps
+  the source's host name. A protected source gives a protected copy. A container cloned onto a
+  storage that another writer fills during the copy can be reported by Proxmox as successful with an
+  unusable root file system, below the 1 percent threshold the server checks: verify a container
+  clone before use. Use a small `allowed_vmids` list and a storage of its own
+  ([docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 14); leave the switch off if this is not
+  acceptable.
 - **Environment-variable secret.** MCP client configs often store it in plain
   text, and `/proc/<pid>/environ` keeps it after the server removes it from its
   environment. Prefer the secret file.

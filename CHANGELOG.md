@@ -21,6 +21,21 @@
   be stopped by this server ...").
 - `doctor --online` D-22 and a start-up warning for listed storages that hold backups together with
   guest disks, or whose content cannot be read (counts only).
+- `pve_clone_vm` and `pve_clone_container` (destructive tier): make one full copy of one guest onto
+  one listed storage under a new VMID (`new_vmid`), start one task and return its ID. Registered
+  only with `clone_tools = true` (file only; needs `allowed_storages` and `allowed_vmids` or
+  `allowed_pools`). Both numbers must pass the allowlists, a human confirms
+  (`clone qemu 100 on pve1 to 150`), `full=1` is fixed, a running container is refused before the
+  clone request (`source_running`; one read of the guest list comes first), the storage must be active and offer `images` or `rootdir` with
+  enough space (the larger of the source's `maxdisk` and its disk sizes, plus 5 percent), and with
+  `wait` a finished task is read back (`clone_unverified` with a reason). Results carry fixed
+  warnings (`onboot_copied`, `protected_copy`, `duplicate_hostname`, `network_copied`). New errors:
+  `clone_busy`, `source_running`, `clone_unverified`. Docs: docs/TOOLS.md, docs/PROXMOX_SETUP.md
+  section 14.
+- Start-up and `doctor --online` accept the clone privileges with `clone_tools`: `VM.Clone` on pool
+  and guest paths, `Datastore.AllocateSpace` on the listed storages, and the optional
+  `SDN.Use` on bridge paths (`MCPCloneNetwork`). The mixed-content storage warning (D-22) also runs
+  with `clone_tools` and names both switches.
 
 ### Upgrade notes
 - Server start now refuses a `ca_bundle` that is group- or world-writable (exit status 5).
@@ -117,6 +132,34 @@
   `tests/security/mcp_surface_backup_lifecycle.golden.json`. With `backup_tools` off no existing
   golden changes.
 - `pve_stop_task` keeps refusing backup and clone tasks; only the refusal text is new.
+- Clone tools (T-257, optional `clone_tools`, tier `destructive`): two new endpoint-registry
+  entries, `POST /nodes/{node}/qemu/{vmid}/clone` and `POST /nodes/{node}/lxc/{vmid}/clone`
+  (privilege `VM.Clone` plus `VM.Allocate` plus `Datastore.AllocateSpace`, and `SDN.Use` for a
+  guest with a network device; parameters `newid`, `pool`, `storage`, and `name` for the VM only;
+  pin `full=1`), and a denylist exemption for exactly those two templates, POST only. Every other
+  `clone` path stays refused. The pin `full=1` is a security control: without it a template clone
+  to a storage is a linked clone, and Proxmox refuses it only by accident of its own checks.
+- The start-up privilege check accepts `VM.Clone` (pool and guest paths), `Datastore.AllocateSpace`
+  (listed storages) and `SDN.Use` (bridge or vnet path below a zone) with `clone_tools`; `SDN.Use`
+  on a whole zone is a warning, on `/`, `/sdn`, `/sdn/zones` or any other path it is refused, and a
+  token with no `SDN.Use` gets one info line. With `clone_tools` off nothing changes: every one
+  of them stays refused. `SDN.Use` lets a guest of the token attach to that bridge; the copy appears
+  on the same bridge as its source with the same addresses and a new MAC address. The role that
+  carries it, `MCPCloneNetwork`, is optional and separate from the clone role.
+- A copy of a container keeps the source's host name and addresses, and a copy of a protected guest
+  is protected. A container cloned onto a storage that another writer fills during the copy can be
+  reported as successful with an unusable root file system, below the 1 percent threshold the
+  read-back checks: verify a container clone before use.
+- New confirmation target `new_vmid`: the question and the `confirm` string name both numbers, and
+  both are locked while a clone runs.
+- Golden files that change: `tests/security/registry.golden.json` (two entries),
+  `tests/fixtures/tier_tools.json` (one group), `tests/security/output_models.golden.json` (two
+  models and the warning enum), `tests/fixtures/pool_treatment.json` (two rows), and the new
+  `tests/security/mcp_surface_clone_destructive.golden.json`. With `clone_tools` off no existing
+  golden changes. The surface invariant that no tool takes the argument `pool` has one exemption,
+  for the two clone tools.
+- The mixed-content storage warning (start-up and D-22) also runs with `clone_tools`, and its text
+  names both switches.
 
 ## 1.1.0 (2026-12-15)
 

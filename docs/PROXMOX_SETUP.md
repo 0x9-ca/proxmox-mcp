@@ -30,6 +30,7 @@ cluster-wide, so you only do it once.
 11. [Rotation and revocation](#11-rotation-and-revocation)
 12. [What never to grant](#12-what-never-to-grant)
 13. [Optional: the backup roles (`backup_tools`)](#13-optional-the-backup-roles-backup_tools)
+14. [Optional: the clone roles (`clone_tools`)](#14-optional-the-clone-roles-clone_tools)
 
 ## 1. Overview
 
@@ -686,11 +687,14 @@ start** if the token holds any of them (SR-35, SR-37), unless
 - Guests: `VM.Console`, `VM.Monitor` (PVE 8 and earlier only),
   `VM.GuestAgent.*`, `VM.Migrate`, `VM.Backup`, `VM.Clone`
   (`VM.Backup` only on the paths of [section 13](#13-optional-the-backup-roles-backup_tools),
-  and only with `backup_tools = true`)
+  and only with `backup_tools = true`; `VM.Clone` only on the paths of
+  [section 14](#14-optional-the-clone-roles-clone_tools), and only with `clone_tools = true`)
 - Storage and pools: `Datastore.Allocate`, `Datastore.AllocateTemplate`,
   `Pool.Allocate` (and `Datastore.AllocateSpace`, apart from the case in
-  [section 13](#13-optional-the-backup-roles-backup_tools))
-- SDN and mappings: `SDN.Allocate`, `Mapping.Modify`, `Mapping.Use`
+  [section 13](#13-optional-the-backup-roles-backup_tools), and on the storages in
+  [section 14](#14-optional-the-clone-roles-clone_tools))
+- SDN and mappings: `SDN.Allocate`, `Mapping.Modify`, `Mapping.Use` (and `SDN.Use`, apart from
+  the bridge paths of [section 14](#14-optional-the-clone-roles-clone_tools))
 - Built-in roles: `Administrator`, `PVEAdmin`, `PVEVMAdmin`
 
 Also never grant `Sys.Audit` on `/`, `/vms`, `/vms/<vmid>`, `/pool` or
@@ -711,6 +715,12 @@ What the startup check does with other findings:
 | `VM.Backup` or `Datastore.AllocateSpace` with `backup_tools = false` | Refuse (as above) |
 | The backup pair with `backup_tools = true`, on its own paths | Allowed; a warning if a listed storage lacks `Datastore.AllocateSpace` or no `VM.Backup` is held |
 | The backup pair with `backup_tools = true`, on any other path | Refuse; warning only with `allow_overprivileged_token = true` |
+| `VM.Clone`, `SDN.Use` with `clone_tools = false` | Refuse (as above) |
+| `VM.Clone` with `clone_tools = true`, on `/pool/<pool>` or `/vms/<id>` | Allowed; a warning if none is held |
+| `VM.Clone` with `clone_tools = true`, on any other path | Refuse; warning only with `allow_overprivileged_token = true` |
+| `SDN.Use` with `clone_tools = true`, on a bridge or vnet path below a zone | Allowed; one info line if no path holds `SDN.Use` |
+| `SDN.Use` with `clone_tools = true`, on a whole zone | Allowed with a warning |
+| `SDN.Use` with `clone_tools = true`, on `/`, `/sdn`, `/sdn/zones` or any other path | Refuse; warning only with `allow_overprivileged_token = true` |
 | `Pool.Audit` | Allowed silently. **Missing on a pool in `allowed_pools`: refuse, no override** |
 | Token of `root@pam`, or a malformed permissions response | Refuse, no override |
 
@@ -829,3 +839,85 @@ What the start-up check does with `backup_tools = true`:
   storages: `pve_list_storage` and the storage rows of
   `pve_list_cluster_resources` show only the listed ones, and
   `pve_list_storage_content` refuses an unlisted storage.
+
+## 14. Optional: the clone roles (`clone_tools`)
+
+Off by default and only at tier `destructive`. Do this section only if you want the server to
+accept a token that can make full copies of guests. **The switch adds two tools, `pve_clone_vm`
+and `pve_clone_container`** ([TOOLS.md](TOOLS.md)). Each makes one full copy of one guest onto one
+listed storage under a new VMID. With `clone_tools = false` (the default) the token must hold none
+of the privileges below on these paths, and the server refuses to start if it does (section 12).
+
+Proxmox needs `VM.Clone` on the source, `VM.Allocate` on the pool or guest path of the new guest
+(the destructive role already has it), `Datastore.AllocateSpace` on the target storage and, only
+when the source has a network device, `SDN.Use` on the bridge path. Two new small roles carry the
+first and the last; the storage privilege is the one `MCPBackupStorage` of
+[section 13](#13-optional-the-backup-roles-backup_tools) already carries, and one grant of it
+serves both switches (create the role as shown there if you do not use `backup_tools`):
+
+```sh
+pveum role add MCPGuestClone    --privs "VM.Clone"
+pveum role add MCPBackupStorage --privs "Datastore.AllocateSpace"   # as in section 13
+pveum role add MCPCloneNetwork  --privs "SDN.Use"                    # optional, see below
+
+# On the guest pool (or /vms/<id>), never on / or /vms
+pveum acl modify /pool/<pool> --tokens 'mcp@pve!clone' --roles MCPGuestRead,MCPGuestLifecycle,MCPGuestDestructive,MCPGuestClone
+# On each listed target storage only, never on / or /storage
+pveum acl modify /storage/<id> --tokens 'mcp@pve!clone' --roles MCPStorageAudit,MCPBackupStorage
+# On the bridge path of each bridge the guests to be cloned use (optional)
+pveum acl modify /sdn/zones/<zone>/<bridge> --tokens 'mcp@pve!clone' --roles MCPCloneNetwork
+```
+
+Grant the same roles on the same paths to the user as well (a token never has more than its
+user). The new guest joins the pool you name in the call (`pool`), so the token also needs
+`VM.Allocate` there; `Pool.Allocate` and `VM.Config.*` are not needed.
+
+**The network role is optional.** Without it, Proxmox refuses to clone any guest that has a network
+device, before anything is created, and the server returns `permission_denied` with a pointer to
+this section; guests with no network device clone with no extra grant. `SDN.Use` lets a guest of the
+token attach to that bridge. The copy appears on the **same bridge as its source with the same
+addresses and a new MAC address**, so a grant adds no reach the source guest does not already have;
+still, grant it on the bridge path of each bridge in use and never on a whole zone, `/sdn` or `/`.
+`SDN.Use` is never part of `MCPGuestClone`, `MCPGuestDestructive` or the storage roles.
+
+Server configuration (file only; an environment variable is refused):
+
+```toml
+clone_tools = true
+allowed_storages = ["vmdisks"]   # mandatory and non-empty with clone_tools
+allowed_vmids = ["100-299"]      # or allowed_pools; one of them is mandatory
+```
+
+What the copy keeps and what the server cannot control:
+
+- It keeps the source's start-at-boot flag, tags, protection, description and network settings. A
+  container copy keeps the **host name and the addresses** of the source: do not start both on one
+  network before changing them. A protected source gives a protected copy; clear protection in the
+  Proxmox web interface before deleting it.
+- The copy takes the space of every disk of the source on the target storage. The server refuses
+  a storage without enough free space (the larger of `maxdisk` and the sum of the disk sizes, plus
+  5 percent of the storage's total) and, after the task, a storage below 1 percent free. A storage
+  that another writer fills during the copy can still leave an unusable container copy that
+  no field shows, even though Proxmox reports success: **verify a container clone before use.**
+- A running container is not cloned (stop it first); a running VM is copied live and the copy is
+  crash-consistent. A clone cannot be stopped from the server (`pve_stop_task` refuses it); stop it
+  in the web interface. The task appears under the source guest in the Proxmox task views.
+- Full clones were tested onto a ZFS pool and a directory storage. Other types pass through
+  Proxmox's own checks.
+- Use storages that hold only one kind of content. A listed storage that holds backups together
+  with guest disks gets a warning at start and from `doctor --online` (D-22), with counts only,
+  because `Datastore.AllocateSpace` lets the token write both there.
+
+What the start-up check does with `clone_tools = true`:
+
+- `VM.Clone` is accepted on `/pool/<pool>` and `/vms/<id>`, refused on `/`, `/vms` and `/pool`.
+- `Datastore.AllocateSpace` is accepted on `/storage/<id>` for an ID in `allowed_storages`, as for
+  `backup_tools`.
+- `SDN.Use` is accepted on a bridge or vnet path below a zone (`/sdn/zones/<zone>/<bridge>`).
+  On a whole zone it is accepted with the warning "SDN.Use is granted on a whole zone. A cloned
+  guest can then use every bridge in that zone. Grant it on the bridge path instead." On `/`, `/sdn`,
+  `/sdn/zones` or any other path it is refused ("SDN.Use on this path is not accepted with
+  clone_tools. Grant it on a bridge path.").
+- With no `SDN.Use` held there is one info line and the server starts.
+- `clone_tools = true` without a non-empty `allowed_storages`, or without `allowed_vmids` or
+  `allowed_pools`, stops the server at configuration load, with no override.
