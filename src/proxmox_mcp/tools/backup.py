@@ -6,7 +6,9 @@ the handler applies them (the allowlists and the mutation guard ran before, in p
 
 1. the guest's row in ``/cluster/resources``: it exists, it is on the node given, it is in
    the pools, and its ``lock`` is empty. The request path has no guest ID, so this target
-   check, not the path, is what binds the guest (ruling 3.1, item 5);
+   check, not the path, is what binds the guest (ruling 3.1, item 5). The check runs a second
+   time on a new read as the last step before the request (T-258.1), because the storage,
+   count and task reads in between take time;
 2. the storage: one row on the node, ``active``, its ``content`` offers ``backup`` (the shared
    `storage_offers`), it has readable size fields and 5 percent or more of it is free
    (`storage_content`, ruling 3.1 and 4.5). Anything unreadable refuses;
@@ -248,6 +250,16 @@ async def create_backup(
         raise BackupBusy()
     if running is None or visible is None:
         warnings.append(ToolWarning.BUSY_CHECK_UNAVAILABLE)
+    # 5. The guest again, on a new read, as the last step before the request (T-258.1). The
+    #    snapshot of step 1 is as old as the storage, count and task reads since: a guest that
+    #    left the pool, changed node, vanished or was locked meanwhile is refused here and
+    #    nothing is sent. Policy renews the snapshot before the handler only with
+    #    `allowed_pools`; without it nothing does, so this renewal is the tool's own.
+    env.guests.renew()
+    snapshot = await env.guests.snapshot()
+    snapshot.require(int(vmid), env.settings, node=str(node))
+    if snapshot.is_locked(int(vmid)):
+        raise BackupBusy()
     upid = await api.start_task(
         EndpointId.BACKUP_CREATE,
         params={"vmid": int(vmid), "storage": str(storage)},
