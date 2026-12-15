@@ -198,7 +198,7 @@ async def list_storage_content(
         rows.append(dict(record))
     page = build_page(rows, StorageContentRecord, env.settings)
     return StorageContentList(
-        volumes=page.items, total=capped["total"] - page.dropped, truncated=capped["truncated"]
+        volumes=page.items, total=capped["total"], truncated=capped["truncated"]
     )
 
 

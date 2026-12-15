@@ -119,11 +119,13 @@ async def list_snapshots(
         vmid=vmid,
     )
     rows: list[dict[str, object]] = []
+    left_out = 0
     seen_current = False
     for record in upstream_records(data):
         name = record.get("name")
         # A name over its cap cannot be a snapshot name: the row is left out, not the call.
         if over_cap(name, SNAPSHOT_ID_MAX) or over_cap(record.get("parent"), SNAPSHOT_ID_MAX):
+            left_out += 1
             continue
         is_current = name == _CURRENT
         if is_current:
@@ -142,7 +144,7 @@ async def list_snapshots(
         if record.get("description") is not None:
             row[UNTRUSTED_KEY] = {"description": record["description"]}
         rows.append(row)
-    page = build_page(rows, SnapshotRecord, env.settings)
+    page = build_page(rows, SnapshotRecord, env.settings, left_out_before=left_out)
     return SnapshotList(snapshots=page.items, total=page.total, truncated=page.truncated)
 
 

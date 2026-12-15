@@ -19,6 +19,7 @@ applies the order every list tool must follow:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -104,13 +105,18 @@ def upstream_records(data: object) -> list[Mapping[str, object]]:
     return records
 
 
+_log = logging.getLogger(__name__)
+
+
 @dataclass(frozen=True, slots=True)
 class RecordPage[R: UntrustedRecord]:
     """One allowlist-filtered, capped page of output records (SR-13, SR-29)."""
 
     items: list[R]
     total: int
-    """Items that passed the allowlists, before the cap."""
+    """Items that passed the allowlists, before the cap, including the rows left out for an
+    over-cap identifier: with ``truncated`` false, a ``total`` above the rows listed means
+    rows were left out."""
     truncated: bool
     dropped: int = 0
     """Rows left out whole because an identifier was over its cap (never edited, T-256)."""
@@ -124,8 +130,13 @@ def build_page[R: UntrustedRecord](
     node_key: str | None = None,
     vmid_key: str | None = None,
     guests: GuestSnapshot | None = None,
+    left_out_before: int = 0,
 ) -> RecordPage[R]:
     """Turn an upstream list into a `RecordPage` of *model* records.
+
+    *left_out_before* is the number of rows the caller already left out whole for an
+    over-cap identifier, after its own allowlist decision. They count in ``total`` and
+    ``dropped`` and in the one log line (a count, never a value).
 
     *node_key* / *vmid_key* name the upstream field holding the item's node or
     VMID. When given, the allowlist uses it and every returned item's value is
@@ -139,12 +150,6 @@ def build_page[R: UntrustedRecord](
     (SR-41, P-9).
     """
     records = upstream_records(data)
-    pre_dropped = 0
-    if node_key is not None:
-        # A node name over its cap is not a node: the row is left out before any decision uses it.
-        within = [r for r in records if not over_cap(r.get(node_key), NODE_ID_MAX)]
-        pre_dropped = len(records) - len(within)
-        records = within
     kept = filter_by_allowlist(
         records,
         settings,
@@ -161,6 +166,10 @@ def build_page[R: UntrustedRecord](
         if len(items) >= max_items:
             break
         scanned += 1
+        if node_key is not None and over_cap(record.get(node_key), NODE_ID_MAX):
+            # Not a node name: the row is left out, after the allowlist decision.
+            dropped += 1
+            continue
         checked: dict[str, object] = dict(record)
         if node_key is not None:
             checked[node_key] = str(revalidate_upstream(NodeName, record.get(node_key)))
@@ -173,11 +182,14 @@ def build_page[R: UntrustedRecord](
             dropped += 1
         else:
             items.append(row)
+    left_out = left_out_before + dropped
+    if left_out:
+        _log.info("rows left out for an over-cap identifier: %d", left_out)
     return RecordPage(
         items=items,
-        total=len(kept) - dropped,
+        total=len(kept) + left_out_before,
         truncated=scanned < len(kept),
-        dropped=pre_dropped + dropped,
+        dropped=left_out,
     )
 
 

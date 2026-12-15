@@ -147,6 +147,10 @@ def _check_id_matches_upid(record: Mapping[str, object]) -> None:
         raise UpstreamDataError()
 
 
+def _over_cap_task(record: Mapping[str, object]) -> bool:
+    return over_cap(record.get("upid"), UPID_MAX) or over_cap(record.get("node"), NODE_ID_MAX)
+
+
 def _guest_id_valid(record: Mapping[str, object]) -> bool:
     """False for a task whose numeric ID is no valid VMID: the by-ID tools refuse it.
 
@@ -197,14 +201,10 @@ async def list_tasks(
     data = await api_client(env).request(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
-    # A task ID or node name over its cap cannot be one: that row is left out, not the call.
-    records = [
-        r
-        for r in upstream_records(data)
-        if not (over_cap(r.get("upid"), UPID_MAX) or over_cap(r.get("node"), NODE_ID_MAX))
-    ]
+    records = upstream_records(data)
     for record in records:
-        _check_id_matches_upid(record)
+        if not _over_cap_task(record):  # such a row is left out below, after the allowlists
+            _check_id_matches_upid(record)
     kept = filter_by_allowlist(
         records,
         env.settings,
@@ -221,7 +221,13 @@ async def list_tasks(
     kept = [r for r in kept if _guest_id_valid(r)]
     capped = cap_list(kept, env.settings.max_list_items)
     rows: list[dict[str, object]] = []
+    left_out = 0
     for record in capped["items"]:
+        if _over_cap_task(record):
+            # A task ID or node name over its cap cannot be one: the row is left out whole.
+            # It passed the allowlists, so total still counts it.
+            left_out += 1
+            continue
         revalidate_upstream(NodeName, record.get("node"))
         if str(record.get("node")) != str(node):
             raise UpstreamDataError()
@@ -244,10 +250,8 @@ async def list_tasks(
                 "untrusted_text": None if raw is None else {"status": raw},
             }
         )
-    page = build_page(rows, TaskSummary, env.settings)
-    return TaskList(
-        tasks=page.items, total=capped["total"] - page.dropped, truncated=capped["truncated"]
-    )
+    page = build_page(rows, TaskSummary, env.settings, left_out_before=left_out)
+    return TaskList(tasks=page.items, total=capped["total"], truncated=capped["truncated"])
 
 
 # ---------------------------------------------------------------- pve_get_task_status

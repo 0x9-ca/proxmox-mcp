@@ -69,7 +69,9 @@ async def test_snapshot_identifier_over_the_cap_removes_only_its_row(
     assert not result.is_error, result.structured_content
     names = [s["name"] for s in result.structured_content["snapshots"]]
     assert names == ["first", "third", "current"]
-    assert result.structured_content["total"] == 3
+    # total counts the row that was left out: total above the rows shown, truncated false
+    assert result.structured_content["total"] == 4
+    assert result.structured_content["truncated"] is False
     assert TOO_LONG_MARK not in _text(result)
     assert set(fake_pve.request_paths) == {SNAP_PATH}
 
@@ -117,7 +119,8 @@ async def test_volume_id_over_the_cap_removes_only_its_row(
     assert not result.is_error, result.structured_content
     volumes = result.structured_content["volumes"]
     assert [v["volid"] for v in volumes] == ["local:iso/a.iso", at_cap]
-    assert result.structured_content["total"] == 2
+    assert result.structured_content["total"] == 3
+    assert result.structured_content["truncated"] is False
     assert TOO_LONG_MARK not in _text(result)
     assert "truncated]" not in _text(result)
 
@@ -188,7 +191,8 @@ async def test_task_list_upid_over_the_cap_removes_only_its_row(
     result = await _call(harness, fake_pve, TASKS_PATH, rows, "pve_list_tasks", {"node": NODE})
     assert not result.is_error, result.structured_content
     assert [t["upid"] for t in result.structured_content["tasks"]] == [ok1, ok2]
-    assert result.structured_content["total"] == 2
+    assert result.structured_content["total"] == 3
+    assert result.structured_content["truncated"] is False
     assert TOO_LONG_MARK not in _text(result)
     assert set(fake_pve.request_paths) == {TASKS_PATH}
 
@@ -294,3 +298,39 @@ async def test_over_long_upstream_identifier_removes_its_row_and_is_never_shown(
                 if len(rows) >= len(poison.build("ok")):
                     problems.append(f"{bad.reason}: the row is still listed")
     assert not problems, problems[:10]
+
+
+# ------------------------------------------------------------------ total and the log line
+
+
+async def test_task_list_over_the_cap_row_outside_the_allowlist_adds_nothing_to_total(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    ok = make_upid(NODE, "qmstart", str(VMID), pid=0x1001)
+    junk = "UPID:" + "x" * 4096
+    rows = [_task_row(ok, str(VMID)), _task_row(junk, None)]
+    fake_pve.clear_injections()
+    fake_pve.set_json("GET", TASKS_PATH, rows)
+    async with Client(harness(allowed_vmids=[VMID]).server) as client:
+        result = await client.call_tool("pve_list_tasks", {"node": NODE})
+    assert not result.is_error, result.structured_content
+    assert [t["upid"] for t in result.structured_content["tasks"]] == [ok]
+    assert result.structured_content["total"] == 1  # the out-of-scope junk row is not counted
+
+
+async def test_one_log_line_with_the_count_and_no_value_per_call(
+    harness: HarnessFactory, fake_pve: FakePVE, caplog: pytest.LogCaptureFixture
+) -> None:
+    ok = make_upid(NODE, "qmstart", str(VMID), pid=0x1001)
+    junk = "UPID:" + TOO_LONG_MARK + "x" * 4096
+    rows = [
+        _task_row(ok, str(VMID)),
+        _task_row(junk, None),
+        _task_row(ok, str(VMID), node=_padded(TOO_LONG_MARK, NODE_CAP + 1)),
+    ]
+    with caplog.at_level("INFO", logger="proxmox_mcp.tools"):
+        result = await _call(harness, fake_pve, TASKS_PATH, rows, "pve_list_tasks", {"node": NODE})
+    assert not result.is_error, result.structured_content
+    lines = [r.getMessage() for r in caplog.records if "left out" in r.getMessage()]
+    assert lines == ["rows left out for an over-cap identifier: 2"]
+    assert TOO_LONG_MARK not in caplog.text
