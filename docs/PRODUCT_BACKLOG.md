@@ -62,6 +62,11 @@ G0-2 is a small code and docs change and goes first, or earlier if the tag shoul
 | 21 | T-258.3 | Live re-check on PVE 9.3 for `pve_create_backup`: the task-list read the busy check uses, and a backup of a guest with a running guest agent (freeze and thaw, and the PVE 9 guest clock step that was not observed in the lab). Then turn the "not observed" docs lines into confirmed ones. | Closed in Sprint 5 | Docs and test evidence only unless the lab shows a difference. Status: the live run of 2026-12-15 observed freeze and thaw with a running agent on PVE 8.4 and 9.3; the PVE 9 guest clock step was not observed on 9.3.1 with a real agent, so that docs line stays conditional; the empty task-list read was not reproduced in more than 700 reads on both versions, so nothing is left to re-check (the busy check keeps its warning for an unreadable list). |
 | 22 | T-267 | Clone: refuse a taken number of either kind before the request. A VM clone onto a number held by a hidden container is accepted and the task fails late (after the disk copy on PVE 8.4). Add a cluster-wide, kind-independent free-number pre-check (endpoint and privilege to be verified live on PVE 8.4 and 9.3), mapped to the fixed `target_not_allowed` text; new registry entry and golden regeneration (Security); live re-check of the visible and hidden cross-kind cases. | P3 | Sprint 6. Severity Low; Security sign-off on the endpoint |
 | 23 | T-268 | Polish for D-18 (`doctor` and start-up lines): `SDN.Use` granted at `/`, `/sdn` or `/sdn/zones` prints both the REFUSED line and the zone WARNING for the same grant. Print the zone warning only when no refused `SDN.Use` finding exists. | P3 | Sprint 6. Info, no security value, no release impact (Security ruling, sprint 5 Info 3) |
+| 24 | T-253 | Check-only mode for `init` and `token import`: every check and validation runs, nothing is written, the exit codes and refusal texts are the same as a real run. Acceptance: no file or directory is created (a test shows the file system untouched). | P2 | Stretch in Sprint 6. First-user value; touches the secrets path, so Security reviews it (CLI change) |
+| 25 | T-254 | Stricter test for the terminal check: a named mutant of the check must fail a test; the mutation proof is in the commit body. | P3 | Stretch in Sprint 6. Test only, no Security gate |
+| 26 | T-255 | Attestation and PEP 740 check of the published files (1.0.0, 1.1.0, 1.2.0) with `gh` 2.49 or newer; the result is written down generically, or the failure is recorded as a finding. Needs a newer `gh` than the one on the build machine (user-local install, approved as D-C). If it does not run, the "verify a release" text keeps its present caveat. | P2 | Sprint 6. Ops, no code; users are told to verify releases, so the team should have done it |
+| 27 | T-271 | Public wording in the output model golden: the `CloneHandle` description carries process wording ("the ruling's flat result"). Replace it with plain wording in the docstring; the golden description line changes (Security regenerates and reviews it). Check the other handle models for the same style. | P3 | Info from the Sprint 5 clone review (F-9); wording only, golden description change |
+| 28 | T-272 | A test that the stderr log line written when an audit write fails does not contain the supplied tool name (today only the envelope is tested; the code path does not include it). | P3 | Info from the Sprint 5 review of the unknown-tool audit record; test only |
 
 Ranks 1 to 3 (T-236, T-237, T-238) are never deferred; ranks 9 and 10 go first if the list
 has to be cut.
@@ -110,7 +115,7 @@ placed by severity, not by the order it arrives.
 | Medium | The next release, alongside planned work | wrong refusal category, missing audit field |
 | Low and Info | Batched (as T-239) and done before features are added on top | docstrings, wording, test gaps |
 
-Open Info items from the Security review of sprint 4 (batched as T-239 is):
+Info items from the Security review of sprint 4 (batched as T-239 is):
 
 | Item | Info finding | Status |
 |------|--------------|--------|
@@ -118,6 +123,26 @@ Open Info items from the Security review of sprint 4 (batched as T-239 is):
 | I-2 | A call to an unknown tool writes a log line but no audit record | Done (Sprint 5): one `denied` record, name not recorded |
 | I-3 | Add a comment on the `add_tool` guard that the private tool manager is outside the boundary | Done (Sprint 5) |
 | I-4 | The CA check-then-load gap is accepted: exploiting it needs write access, which the rule already excludes | Accepted risk; documented in CONFIGURATION.md (Sprint 5), no code change |
+
+Dispositions for the Info items from the Sprint 5 reviews that had none recorded (T-269).
+"Declined" means the Security reviewer accepted the behaviour and no change is planned.
+
+| Item | Info finding | Disposition |
+|------|--------------|-------------|
+| S5-1 | Clone, taken number: the audit lines carry the attempt record and `http_status` 500, where the pre-check refusals carry neither | Declined. Operator side only, truthful, no Proxmox text; the caller-visible answer is identical. T-267 removes most such cases by checking before the request |
+| S5-2 | The log field `cause_type` can read `UpstreamError` for the taken-number refusal (the cause is suppressed in display, not cleared) | Declined. A type name only |
+| S5-3 | A whole number inside a storage-volume wording (`vm-100-disk-0 already exists`) also maps to the taken-number refusal | Declined. The result is the harmless "not available" answer |
+| S5-4 | `Sys.Audit` granted at `/` still gets the start-up node-audit warning, and the check is not per node (a grant on one node passes it while a call for another node is refused at call time) | Declined as ruled: the warning is advisory, the call-time probe decides; documented as a start-up check |
+| S5-5 | D-18 prints both the refusal and the zone warning for one `SDN.Use` grant | Row T-268 |
+| S5-6 | The disk pattern left out the EFI `ms-cert` option; an ISO name with a space shows as `[unrecognised]` | Done (Sprint 5): `ms-cert` added as a closed set; the space case is in `TOOLS.md` |
+| S5-7 | Every call to an unregistered tool name writes one audit line and is not rate-limited, so a caller can grow the audit file at call speed | Declined. Same exposure as the existing denial records; records are small and fixed-size. Operators bound audit growth with log rotation (`AUDIT_LOG.md`) |
+| S5-8 | The audit field table did not name `unknown` as a tier value | Done (Sprint 5): `AUDIT_LOG.md` lists `unknown` for an unregistered tool name |
+| S5-9 | Failed audit write: no test that the stderr line is free of the supplied name | Row T-272 |
+| S5-10 | Backup: two concurrent calls for different guests can both pass the busy check | Row T-258.2 |
+| S5-11 | Backup: a task with an empty task ID is refused by the guest-required rule before the stop text, so the fixed stop text is not shown for it | Declined. Zero requests are sent either way |
+| S5-12 | Clone review: the guest-list read count in the abuse case, and the `SDN.Use` hint match by substring | Done (Sprint 5 follow-up): the hint matches Proxmox's own permission form; the abuse-case read count is pinned |
+| S5-13 | Clone: a source row with no `template` field shows as `template: no` to the human; a read failure during the read-back is an ordinary error with the generic outcome-unknown text (the task ID is in the audit); a synchronous "already exists" error is not mapped | Declined. Display only, or fail closed with no Proxmox text shown |
+| S5-14 | A golden description carries process wording | Row T-271 |
 
 No other findings are currently open against this backlog.
 
