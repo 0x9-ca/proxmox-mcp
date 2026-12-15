@@ -1396,6 +1396,18 @@ class _ToolServer(MCPServer[Any]):
     argument_refusal: Callable[[str, ValidationError], CallToolResult] | None = None
     unknown_tool_refusal: Callable[[], CallToolResult] | None = None
     registered_names: frozenset[str] | None = None
+    _registering: bool = False
+
+    def add_tool(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401 - the SDK signature
+        """Refuse any tool that does not come from `register_enabled` (fail closed, SR-14).
+
+        The SDK method is public; a tool added here, before or after startup, would sit
+        outside the policy wrapper and the registry's tier filter. The decorator
+        (`tool()`) goes through this method too.
+        """
+        if not self._registering:
+            raise ConfigError("Tools are registered only by register_enabled() (SR-14).")
+        super().add_tool(*args, **kwargs)
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
@@ -1458,6 +1470,8 @@ def register_enabled(
     _check_fixed_surface(server)
     if not isinstance(server, _ToolServer):
         raise ConfigError("MCP server must come from create_server().")
+    if server.registered_names is not None:
+        raise ConfigError("Tools were already registered on this MCP server.")
     policy = Policy(
         settings,
         client=client,
@@ -1478,13 +1492,17 @@ def register_enabled(
             continue
         parameters[spec.name] = frozenset(spec.signature.parameters)
         registered[spec.name] = spec
-        server.add_tool(
-            policy.make_tool_function(spec),
-            name=spec.name,
-            title=spec.annotations.title,
-            description=spec.description,
-            annotations=spec.annotations,
-            structured_output=False,
-        )
+        server._registering = True  # the one door the add_tool guard leaves open
+        try:
+            server.add_tool(
+                policy.make_tool_function(spec),
+                name=spec.name,
+                title=spec.annotations.title,
+                description=spec.description,
+                annotations=spec.annotations,
+                structured_output=False,
+            )
+        finally:
+            server._registering = False
     server.registered_names = frozenset(registered)
     return policy

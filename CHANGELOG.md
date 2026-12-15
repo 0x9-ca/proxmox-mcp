@@ -8,6 +8,9 @@
   Docs: docs/TOOLS.md.
 
 ### Changed
+- A server made by `create_server` refuses `add_tool` (and the `tool()` decorator) except
+  from `register_enabled`, so a tool cannot be added after startup or outside the registry,
+  and `register_enabled` runs once per server. Library use only; the stdio server is unchanged.
 - Calling an unknown tool name returns the standard error envelope with code `unknown_tool`
   and category `not_found`. It no longer repeats the supplied name, and a tool above the
   enabled tier looks the same as a name that does not exist. Docs: docs/TOOLS.md.
