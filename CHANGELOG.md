@@ -12,6 +12,12 @@
   writable by group or others, or under a world-writable directory) now stops the
   server at start with the TLS exit status; `doctor` D-09 fails the same way
   instead of warning. Docs: docs/CONFIGURATION.md.
+- A server made by `create_server` refuses `add_tool` (and the `tool()` decorator) except
+  from `register_enabled`, so a tool cannot be added after startup or outside the registry,
+  and `register_enabled` runs once per server. Library use only; the stdio server is unchanged.
+- Calling an unknown tool name returns the standard error envelope with code `unknown_tool`
+  and category `not_found`. It no longer repeats the supplied name, and a tool above the
+  enabled tier looks the same as a name that does not exist. Docs: docs/TOOLS.md.
 - `pve_list_storage_content` no longer returns backup volumes. With
   `content=backup` it answers an empty list without a request; unfiltered, backup
   volumes are dropped. Its backup `notes` output is removed. Backups are listed by
