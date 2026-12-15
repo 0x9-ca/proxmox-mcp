@@ -60,7 +60,7 @@ from proxmox_mcp import logsetup
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import ApiToken, TokenId
-from proxmox_mcp.cli import files as cli_files
+from proxmox_mcp import capath
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings
 from proxmox_mcp.policy import create_server, register_enabled
@@ -126,9 +126,9 @@ def _ca_under_tmp(
     rightly reports. Everything from pytest's base directory down is still judged.
     """
     base = tmp_path_factory.getbasetemp().resolve()
-    real = cli_files._directories_above
+    real = capath._directories_above
     monkeypatch.setattr(
-        cli_files,
+        capath,
         "_directories_above",
         lambda path: [d for d in real(path) if d == base or base in d.parents],
     )

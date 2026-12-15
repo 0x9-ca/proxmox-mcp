@@ -654,8 +654,8 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Proof: strong. The width is the number of different IDs in `allowed_vmids`, which is stricter than
   one range of more than 1000; a VMID below 100 is refused by the server's rules, so no phrase allows
   it. Residual: a same-user program can make its own pseudo-terminal or edit the file (T-CLI-1).
-- Code: (T198-1) `src/proxmox_mcp/cli/files.py::ca_exposure`
-- Tests: (T198-1) `tests/unit/test_cli_ca_exposure_dev.py::test_an_exposed_ca_file_is_reported`, `tests/unit/test_cli_ca_exposure_dev.py::test_a_ca_of_another_user_is_reported`, `tests/unit/test_cli_ca_exposure_dev.py::test_init_refuses_an_exposed_ca_and_writes_nothing`, `tests/unit/test_cli_ca_exposure_dev.py::test_doctor_warns_about_an_exposed_ca_under_d09`
+- Code: (T198-1) `src/proxmox_mcp/capath.py::ca_exposure`
+- Tests: (T198-1) `tests/unit/test_cli_ca_exposure_dev.py::test_an_exposed_ca_file_is_reported`, `tests/unit/test_cli_ca_exposure_dev.py::test_a_ca_of_another_user_is_reported`, `tests/unit/test_cli_ca_exposure_dev.py::test_init_refuses_an_exposed_ca_and_writes_nothing`, `tests/unit/test_cli_ca_exposure_dev.py::test_doctor_fails_on_an_exposed_ca_under_d09_as_the_server_start_does`
 - Mutation (T198-1): file mode ignored or world-write only; owner ignored; directory mode ignored or
   sticky excused; links not resolved or written path not walked; unexaminable accepted; `init` or
   `doctor` not asking: all killed.

@@ -8,6 +8,10 @@
   Docs: docs/TOOLS.md.
 
 ### Changed
+- A `ca_bundle` that another local user could change (not owned by you or root,
+  writable by group or others, or under a world-writable directory) now stops the
+  server at start with the TLS exit status; `doctor` D-09 fails the same way
+  instead of warning. Docs: docs/CONFIGURATION.md.
 - `pve_list_storage_content` no longer returns backup volumes. With
   `content=backup` it answers an empty list without a request; unfiltered, backup
   volumes are dropped. Its backup `notes` output is removed. Backups are listed by
