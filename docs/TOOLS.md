@@ -81,6 +81,21 @@ volumes), not to nodes or storages.
 - Every node name and VMID that Proxmox returns is re-validated in raw form
   before it is returned; malformed data is an upstream-data error.
 
+**HA task types.** How the server treats the tasks that Proxmox HA starts, from
+`_GUEST_TASK_TYPE` and `STOPPABLE_TASK_TYPES`. "Live check" says whether a live
+HA-managed guest has shown the type; until it says `confirmed`, the row is what
+the code does, not what was seen.
+
+| Task type | Treated as a guest task | Visible under `allowed_pools` and `allowed_vmids` | Stoppable by `pve_stop_task` | Live check |
+|---|---|---|---|---|
+| `hastart` | yes | yes, when its ID is an allowed guest | no | confirmed on PVE 8.4 and 9.3 |
+| `hastop` | yes | yes, when its ID is an allowed guest | no | confirmed on PVE 8.4 and 9.3 |
+| `hamigrate` | no | no (hidden, refused by ID) | no | pending |
+| `harelocate` | no | no (hidden, refused by ID) | no | pending |
+| `hashutdown` | no | no (hidden, refused by ID) | no | pending |
+| any other `ha*` type | no | no | no | not applicable |
+
+
 **Caps and truncation.** Lists are cut to `max_list_items` (default 500,
 range 1-10000) after allowlist filtering. List results carry:
 
@@ -110,6 +125,11 @@ section says "None" where it has no free-text field.
 client-safe code and a correlation ID. Proxmox error text is not returned by
 default. With `include_untrusted_text = true` it appears, sanitized and capped,
 under `untrusted_text.upstream_errors` with the untrusted-data notice.
+
+A call to a tool name this server did not register returns the same error shape with
+code `unknown_tool` and category `not_found`. The name you sent is not repeated, and a
+tool above the enabled tier, or one behind a switch that is off, gets exactly the same
+answer as a name that does not exist.
 
 ## Privileges required (SR-35)
 
@@ -787,7 +807,7 @@ confirmation** for these tools; approval is up to the MCP client.
 - **Endpoints:** `POST /nodes/{node}/qemu/{vmid}/status/{action}`, or `lxc` in
   place of `qemu` for containers. The shutdown and reboot timeouts are fixed.
 - **With `wait: false`, `ok` is not the task result.** It means only that Proxmox
-  accepted the request. Read the task with `pve_get_task_status` or
+  accepted the request (`task_status` is `null`). Read the task with `pve_get_task_status` or
   `pve_wait_for_task` before you rely on the outcome.
 - **Reboot of a VM with no OS agent.** The reboot can stay pending, and the VM can
   then restart after a later stop. Check the VM state after a reboot and after a

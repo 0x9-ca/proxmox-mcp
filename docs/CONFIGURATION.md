@@ -150,7 +150,7 @@ opening it.
 | D-06 | `PROXMOX_MCP_TOKEN_SECRET` is set in this shell (warning). |
 | D-07 | `token_id` is well formed and not `root@pam`. |
 | D-08 | The token name ends in another tier's name (warning). |
-| D-09 | `ca_bundle` loads; a certificate has expired, is not valid yet or expires within 30 days (warning); [another local user could change the file](#a-ca-file-others-can-change) (warning). |
+| D-09 | `ca_bundle` loads; a certificate has expired, is not valid yet or expires within 30 days (warning); [another local user could change the file](#a-ca-file-others-can-change) (failure, as at start). |
 | D-10 | Every weakening setting the server warns about. |
 | D-11 | Above `read`, no allowlist at all; or a VMID range wider than 1000 IDs (warning). |
 | D-12 | Summary of the settings in effect (nodes and pools are counted, not listed), and the audit log path. |
@@ -354,11 +354,13 @@ kept), it is kept; otherwise nothing is written (status 3). To change a CA, remo
 #### A CA file others can change
 
 Whoever can change `ca_bundle` can impersonate your node and read the token.
-`doctor` warns (D-09), and `init` and `token import --ca-bundle` refuse, when the file is writable by group or
-others, belongs to another user (not root), or lies under a directory that is
+The server refuses to start (exit status 5, the same as a TLS trust that cannot be
+loaded), `doctor` fails D-09 the same way, and `init` and `token import --ca-bundle`
+refuse, when the file is writable by group or others, belongs to another user (not root), or lies under a directory that is
 world-writable (`/tmp` included, sticky or not) or belongs to another user, both
 as written and with links resolved. A umask of 002 creates group-writable files:
-`chmod go-w FILE`. Group-writable directories are not looked at.
+`chmod go-w FILE` (upgrade note: with umask 002 a copied CA now stops the server at start until you run it). Read bits are fine: a CA is public. Group-writable directories
+are not looked at. The message names the reason, never the path or the content.
 
 ### `init`
 
@@ -525,7 +527,7 @@ grant anything the token can't already do.
 
 | Key | Type | Default | Rule | Env | Warned |
 |---|---|---|---|---|---|
-| `ca_bundle` | absolute path | unset (OS trust store) | PEM file with the CA certificate(s) to trust, normally `/etc/pve/pve-root-ca.pem` copied from a node. Must exist and contain at least one certificate. Cannot be combined with `tls_insecure_skip_verify`. | **no, file only** | no (the path in use is logged at startup) |
+| `ca_bundle` | absolute path | unset (OS trust store) | PEM file with the CA certificate(s) to trust, normally `/etc/pve/pve-root-ca.pem` copied from a node. Must exist, contain at least one certificate and be a file [others cannot change](#a-ca-file-others-can-change); the server refuses to start otherwise. Cannot be combined with `tls_insecure_skip_verify`. | **no, file only** | no (the path in use is logged at startup) |
 | `tls_insecure_skip_verify` | bool | `false` | **Disables** certificate and hostname verification (SR-27). Cannot be combined with `ca_bundle`. | **no, file only** | **yes**, plus a banner on stderr |
 | `i_understand_tls_risk` | bool | `false` | Required together with `tls_insecure_skip_verify` when `tier` is `lifecycle` or `destructive`; otherwise the server won't start. | **no, file only** | no |
 
