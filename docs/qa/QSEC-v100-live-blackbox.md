@@ -160,7 +160,7 @@ Not checked: clock skew (no tool for it on the test host).
 |---|---|---|---|
 | QS-LIVE-1 | Low | Argument errors raised by the tool framework (wrong type, bad node, bad task ID) come back as plain validation text, not as the structured error with code and correlation ID. | Wrap them, or document the second error form in `docs/TOOLS.md`. |
 | QS-LIVE-2 | Low | Read tools coerce booleans: `errors_only` accepts `"yes"`, `"true"` and `1`. Mutating tools are strict. `docs/TOOLS.md` reads as if all arguments were strict. | Make read-tool booleans strict or state the rule. |
-| QS-LIVE-6 | Low | An error answer can carry more text from Proxmox than `docs/TOOLS.md` says and than the `include_untrusted_text` setting suggests. The text is sanitised, capped and labelled as untrusted. Details are with the Security team. | Development and Security to decide: follow the setting, or correct the documentation. Live test added as an expected failure. |
+| QS-LIVE-6 | Low | An error answer can carry more text from Proxmox than `docs/TOOLS.md` says and than the `include_untrusted_text` setting suggests. The text is sanitised, capped and labelled as untrusted. Details are with the Security team. | Development and Security to decide: follow the setting, or correct the documentation. Fixed: the error text follows the setting; the live test no longer expects a failure. |
 | QS-LIVE-7 | Low | `docs/TOOLS.md` promises `_truncated_fields` beside a clipped string. It never appears in tool output; the clip marker does. | Emit it or remove the sentence. |
 | QS-LIVE-8 | Low | A connection reset during the TLS handshake is reported as `tls_error` "TLS verification ... failed". The cause was the network, not the certificate. Fails closed. | Report it as a connection error. |
 
@@ -191,7 +191,7 @@ Notes (no action required, or documentation only):
 `tests/integration/live/test_t6_blackbox.py` (opt-in live suite): every guest tool at the
 destructive tier refuses a guest outside the VMID range and a foreign node name, asks no
 confirmation, and leaves only `denied` audit records; an upstream error carries no Proxmox text
-by default (expected failure until QS-LIVE-6 is settled). Both run on both versions.
+unless `include_untrusted_text` is on (QS-LIVE-6, fixed: the behaviour follows the setting). Both run on both versions.
 
 ## 10. Lab state
 

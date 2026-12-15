@@ -1038,3 +1038,22 @@ def test_scoped_decides_the_pool_before_the_rest() -> None:
     shown = GuestSnapshot.from_upstream([{"vmid": 101, "node": "bad node", "pool": "prod"}])
     with pytest.raises(UpstreamDataError):
         shown.scoped(101, settings)
+
+
+@pytest.mark.parametrize("opt_in", [False, True], ids=["opt-in-off", "opt-in-on"])
+async def test_an_upstream_error_before_the_handler_follows_include_untrusted_text(
+    harness: HarnessFactory, fake_pve: FakePVE, opt_in: bool
+) -> None:
+    """SR-24: Proxmox text in an error from the pool read needs the opt-in, as any other."""
+    h = harness(allowed_pools=["prod"], include_untrusted_text=opt_in)
+    pooled(fake_pve)
+    marker = "upstream-marker-5c1e"
+    fake_pve.inject(Status(500, f"bad {marker}", errors={"vmid": marker}), path=RES)
+    result = await h.call("pve_get_vm_status", VM100)
+    assert result.is_error
+    error = result.structured_content["error"]
+    if opt_in:
+        assert marker in json.dumps(error["untrusted_text"])
+        assert marker not in json.dumps({k: v for k, v in error.items() if k != "untrusted_text"})
+    else:
+        assert marker not in json.dumps(error)
