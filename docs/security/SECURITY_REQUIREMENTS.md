@@ -274,6 +274,8 @@ Every string from Proxmox included in tool output passes a sanitizer that remove
 
 U+2028 and U+2029 become `\n` in multi-line fields and a space otherwise. The text is then NFKC-normalized and stripped again. Finally it is truncated to a per-field cap with an explicit `…[truncated]` marker: names and tags 128, other short fields 256, free text 2048.
 
+Identifier-valued fields are the exception (T-256): a value that names an object and may be used in a later call is never truncated. The node name (63), snapshot name and parent (40), pool ID (64), task `id` (128), task ID (256) and volume ID (256; 200 for a backup) are refused when over their cap. In a list the row is left out whole and the call succeeds; in a single-object result the call fails as upstream-invalid. Scoping and policy decisions use the raw, validated value before any shaping. The caps reduce the room another party has in a field that is always returned; they do not stop instruction text inside the allowed length.
+
 Every such string also passes the redactor of SR-21: the registered token
 secret and token header values are masked, in tool output and in error text.
 
