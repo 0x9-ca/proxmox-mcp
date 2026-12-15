@@ -136,7 +136,8 @@ steps). See docs/VERSIONING.md.
   (`clone_unverified`, with a reason). Results carry fixed warnings (`onboot_copied`,
   `protected_copy`, `duplicate_hostname`, `network_copied`). New error: `clone_busy`. A new number
   held by a guest the token cannot see gets the same answer as any other unusable number
-  (`target_not_allowed`), not an "outcome unknown" error. Docs:
+  (`target_not_allowed`), not an "outcome unknown" error; the one exception, a VM clone onto a
+  hidden container, is under Known limits. Docs:
   docs/TOOLS.md, docs/PROXMOX_SETUP.md section 14.
 - New confirmation target `new_vmid`: the question and the `confirm` string name both numbers, and
   both are locked while a clone runs.
@@ -157,8 +158,7 @@ steps). See docs/VERSIONING.md.
 - Identifier fields are shown whole or not at all, and the caps of the node name, snapshot name and
   parent, pool and task `id` are tighter (see Security-relevant). A list row over a cap is left out.
 - Disk and mount lines and network fields of a guest config are shown only when they match a
-  pattern; options such as `serial` are no longer returned (see Security-relevant). The EFI disk
-  option `ms-cert` is shown for its four values (`2011`, `2023`, `2023w`, `2023k`).
+  pattern; options such as `serial` are no longer returned (see Security-relevant).
 - An unknown tool name gets the `unknown_tool` envelope and one `denied` audit record.
 - A `ca_bundle` that others can change stops the server at start (exit status 5), and `doctor`
   D-09 fails instead of warning.
@@ -167,8 +167,9 @@ steps). See docs/VERSIONING.md.
 ### Fixed
 - Fixed during live testing: the backup busy check now refuses with `backup_check_blind` when the
   token cannot see other users' tasks on the node (needs `Sys.Audit` on the node); a clone onto a
-  number held by a guest the token cannot see gets the not-available answer; the EFI disk option
-  `ms-cert` is shown.
+  number held by a guest the token cannot see gets the not-available answer (except a VM clone
+  onto a hidden container, see Known limits); the EFI disk option
+  `ms-cert` is shown for its four values (`2011`, `2023`, `2023w`, `2023k`).
 
 ### Documented
 - With `wait: false` the `ok` result means only that Proxmox accepted the request, not that the
@@ -200,8 +201,10 @@ steps). See docs/VERSIONING.md.
   (docs/TEST_REPORT.md). Backup was run in stop, snapshot and suspend modes, including a real guest
   agent freeze and thaw of the guest's file systems. Clone was run for a VM and a container, with
   and without `SDN.Use` on the bridge, and including the `storage_exhausted` case.
-  Clusters, HA-managed guests and Proxmox Backup Server storage were not tested with the built
-  tools.
+- The 2026-12-15 live runs on PVE 8.4.21 and 9.3.1 also cover the busy-check probe (403 without
+  and 200 with `Sys.Audit`), the refusal and the pass-through, and the taken-number refusal for VM
+  and container clones. Clusters, HA-managed guests and Proxmox Backup Server storage remain
+  untested with the built tools.
 
 ### Known limits
 - Backup and clone tasks cannot be stopped through this server.
@@ -221,6 +224,13 @@ steps). See docs/VERSIONING.md.
   under the guest's own settings; this was not seen in the lab with a running agent on PVE 9.3.
 - A disk or mount line whose volume name contains a space is shown as `[unrecognised]`, like a
   host CD-ROM device and a container bind mount by host path.
+- A VM clone onto a number held by a container that the token cannot see (outside its pools) is not
+  refused at once: Proxmox starts the task and the task fails (`ok: false`, `exitstatus: error`, no
+  further detail), and on PVE 8.4 only after the disk copy; Proxmox removes the temporary disk and
+  nothing is left behind. Every other clone onto a number held by a hidden guest is refused at once
+  with `target_not_allowed`. Planned: a pre-check that covers both kinds.
+- The clipping of long labels, tags and network-device fields (the clip half of output scoping) is
+  not part of 1.2.0 and is planned. Identifier fields are never clipped (see Security-relevant).
 
 ## 1.1.0 (2026-12-15)
 

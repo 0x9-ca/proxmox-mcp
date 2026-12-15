@@ -1,6 +1,6 @@
 """Fail unless a release tag matches the project version (T-136).
 
-Usage: ``python scripts/check_release_version.py v1.1.0 [pyproject.toml]``. The tag must be
+Usage: ``python scripts/check_release_version.py v1.2.0 [pyproject.toml]``. The tag must be
 ``v<version>`` where ``<version>`` is exactly ``[project].version`` and is a plain
 ``MAJOR.MINOR.PATCH`` release (no pre-release suffix). ``[project].name`` must be the
 published distribution name, ``proxmox-mcp-0x9`` (the bare ``proxmox-mcp`` on PyPI belongs to
