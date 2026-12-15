@@ -720,14 +720,27 @@ def _assert_boot_clean(
     label: object,
     *,
     canaries: bool = True,
+    names_shown: tuple[str, ...] = (),
 ) -> None:
+    """Nothing of the secret or of a canary in what the start-up wrote, in any letter case.
+
+    *names_shown* are names of settings that hold a canary and that the server may repeat
+    (it names a setting, never its value). They are taken out first; what is left is searched
+    without regard to case, so a value that comes back upper- or lower-cased is found too.
+    """
     texts = [result.stderr, result.stdout, *(t for r in caplog.records for t in log_record_text(r))]
+    for name in names_shown:
+        texts = [t.replace(name, "") for t in texts]
     needles = c.all() if canaries else []
     found = sorted(
-        {n for t in texts for n in (*secret.find(t), *(n for n in needles if n in t))}
+        {
+            n
+            for t in texts
+            for n in (*secret.find(t), *(n for n in needles if n.lower() in t.lower()))
+        }
         | {AUTH_MARKER for t in texts if AUTH_MARKER.lower() in t.lower()}
     )
-    shown = "\n".join(t[:300] for t in texts if any(n in t for n in found))
+    shown = "\n".join(t[:300] for t in texts if any(n.lower() in t.lower() for n in found))
     assert not found, f"leaked at start-up ({label}): {found}\n{shown}"
     assert result.stdout == "", label
     assert "Traceback" not in result.stderr, label
@@ -787,13 +800,18 @@ async def test_bad_settings_and_secrets_at_start_up_leak_nothing(
             "secret as the config path": {"PROXMOX_MCP_CONFIG": s},
         }
     )
+    # The server names an unknown variable, which is right: a name is not a value. This name
+    # is made from the canary, so it is taken out before the search, and only there.
+    unknown_name = f"PROXMOX_MCP_{x.upper()}"
+    assert unknown_name in env_cases["unknown env"]
     failures = 0
     for label, env in env_cases.items():
         result = await boot(FakePVE(), env=env)
         if result.exit_code in (0, 130):
             continue  # accepted: not every value is invalid for every key
         failures += 1
-        _assert_boot_clean(result, secret_canary, canaries, caplog, label)
+        names = (unknown_name,) if label == "unknown env" else ()
+        _assert_boot_clean(result, secret_canary, canaries, caplog, label, names_shown=names)
     assert failures >= 30
     # An absolute path is the operator's own and is named so they can fix it.
     for label, env in {
