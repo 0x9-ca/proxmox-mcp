@@ -16,6 +16,7 @@ import pytest
 from tests.unit.test_cli_init_dev import fake_home, keys
 from tests.unit.test_tls import make_ca
 
+from proxmox_mcp import capath
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.__main__ import main
 from proxmox_mcp.cli import files
@@ -23,7 +24,7 @@ from proxmox_mcp.server import ExitCode
 
 __all__ = ["fake_home", "keys"]  # fixtures
 
-_REAL_WALK = files._directories_above
+_REAL_WALK = capath._directories_above
 
 GROUP = "writable by group or others"
 WORLD = "world-writable directory"
@@ -130,9 +131,9 @@ def test_what_cannot_be_examined_is_reported(tmp_path: Path) -> None:
 def test_the_real_walk_reaches_the_root_and_reports_the_temporary_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(files, "_directories_above", _REAL_WALK)
+    monkeypatch.setattr(capath, "_directories_above", _REAL_WALK)
     path = ca_file(tmp_path / "plain")
-    above = files._directories_above(path)
+    above = capath._directories_above(path)
     assert above[0] == path.parent
     assert Path("/") in above
     shared = [d for d in above if d.stat().st_mode & stat.S_IWOTH]
@@ -157,7 +158,7 @@ def test_init_refuses_an_exposed_ca_and_writes_nothing(
 
 
 @pytest.mark.parametrize("exposed", [True, False], ids=["exposed", "private"])
-def test_doctor_warns_about_an_exposed_ca_under_d09(
+def test_doctor_fails_on_an_exposed_ca_under_d09_as_the_server_start_does(
     tmp_path: Path, exposed: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     ca = ca_file(tmp_path / "plain", 0o666 if exposed else 0o644)
@@ -171,10 +172,11 @@ def test_doctor_warns_about_an_exposed_ca_under_d09(
         f'token_secret_file = "{secret}"\nca_bundle = "{ca}"\n'
     )
     config.chmod(0o600)
-    assert main(["doctor", "--config", str(config)]) == ExitCode.OK
+    assert main(["doctor", "--config", str(config)]) == (ExitCode.TLS if exposed else ExitCode.OK)
     lines = capfd.readouterr().out.splitlines()
-    warned = [ln for ln in lines if "D-09" in ln and "another local user" in ln]
-    assert len(warned) == int(exposed)
+    failed = [ln for ln in lines if "D-09" in ln and GROUP in ln]
+    assert len(failed) == int(exposed)
     if exposed:
-        assert warned[0].startswith("[WARN]")
-        assert GROUP in warned[0]
+        assert failed[0].startswith("[FAIL]")
+        assert str(ca) not in failed[0]
+    assert not [ln for ln in lines if "another local user" in ln]

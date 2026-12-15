@@ -59,6 +59,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
+from proxmox_mcp.capath import ca_exposure
 from proxmox_mcp.errors import ConfigError, TLSError
 
 __all__ = [
@@ -92,7 +93,8 @@ def build_ssl_context(ca_bundle: Path | None, insecure: bool) -> ssl.SSLContext:
     Raises:
         ConfigError: ``insecure`` was set together with ``ca_bundle``.
         TLSError: the CA bundle is missing, unreadable, not a regular file or
-            holds no certificate, or no system CA store was found.
+            holds no certificate, is one another local user could change, or no
+            system CA store was found.
     """
     if insecure and ca_bundle is not None:
         raise ConfigError("ca_bundle and tls_insecure_skip_verify are mutually exclusive.")  # noqa: TRY003
@@ -178,6 +180,9 @@ def _load_ca_bundle(ctx: ssl.SSLContext, ca_bundle: Path) -> None:
         raise TLSError("CA bundle file not found or not accessible.") from None  # noqa: TRY003
     if not stat.S_ISREG(st.st_mode):
         raise TLSError("CA bundle path is not a regular file.")  # noqa: TRY003
+    if (exposed := ca_exposure(ca_bundle)) is not None:
+        # T-245: the same rule as doctor's D-09; the reason names no path or content.
+        raise TLSError(f"CA bundle refused: {exposed}; keep a copy only you can write.")  # noqa: TRY003
     try:
         ctx.load_verify_locations(cafile=os.fspath(ca_bundle))
     except (OSError, ssl.SSLError, ValueError):

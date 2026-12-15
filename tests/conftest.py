@@ -56,11 +56,10 @@ import pluggy
 import pytest
 from pydantic import SecretStr
 
-from proxmox_mcp import logsetup
+from proxmox_mcp import capath, logsetup
 from proxmox_mcp import server as server_mod
 from proxmox_mcp.audit import AuditLogger
 from proxmox_mcp.auth import ApiToken, TokenId
-from proxmox_mcp.cli import files as cli_files
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings
 from proxmox_mcp.policy import create_server, register_enabled
@@ -126,12 +125,26 @@ def _ca_under_tmp(
     rightly reports. Everything from pytest's base directory down is still judged.
     """
     base = tmp_path_factory.getbasetemp().resolve()
-    real = cli_files._directories_above
+    real = capath._directories_above
     monkeypatch.setattr(
-        cli_files,
+        capath,
         "_directories_above",
         lambda path: [d for d in real(path) if d == base or base in d.parents],
     )
+
+
+@pytest.fixture(autouse=True)
+def _umask_022() -> Iterator[None]:
+    """T-245: a CA file made by a test is not group-writable on a developer's umask 002.
+
+    The server refuses such a file at start, so the tests do not depend on the
+    umask of whoever runs them.
+    """
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
 
 
 def _is_pytest_handler(handler: logging.Handler) -> bool:
