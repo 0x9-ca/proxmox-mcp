@@ -766,10 +766,22 @@ pveum role add MCPGuestBackup   --privs "VM.Backup"
 pveum acl modify /storage/<id> --tokens 'mcp@pve!backup' --roles MCPStorageAudit,MCPBackupStorage
 # On the guest pool (or /vms/<id>), never on / or /vms
 pveum acl modify /pool/<pool> --tokens 'mcp@pve!backup' --roles MCPGuestRead,MCPGuestBackup
+# On each node the backup tools are used on (needed by the busy check, see below)
+pveum acl modify /nodes/<node> --tokens 'mcp@pve!backup' --roles MCPNodeAudit
 ```
 
 A token never has more than its user, so grant the same roles on the same paths
 to the user, and keep the user's other roles as in [section 6](#6-set-the-acls).
+
+These grants come **in addition to** the roles of the token's tier (for the guest
+pool, `MCPGuestLifecycle` or `MCPGuestDestructive` instead of `MCPGuestRead`, because
+`pve_create_backup` needs tier `lifecycle` or above) and to `MCPNodeAudit` on
+`/nodes/<node>` and `MCPStorageAudit` on the storage from [section 6](#6-set-the-acls).
+The node line above is that same `MCPNodeAudit` grant, shown so that following this section
+literally gives a complete token. Without `Sys.Audit` on the node Proxmox shows the token
+only its own tasks, so the server cannot see a backup that another user is running:
+`pve_create_backup` then refuses with `backup_check_blind`, the clone tools carry the
+warning `busy_check_unavailable`, and `doctor` warns (D-18, D-19).
 
 Server configuration (file only; an environment variable is refused):
 
@@ -814,8 +826,10 @@ Recommendations:
 
 A failed or stopped backup leaves its log file but no archive. A suspend-mode backup of a
 container may leave a temporary directory in the backup storage that only an administrator can
-remove (not verified in the lab). On Proxmox 9 a running guest agent may be asked to adjust the
-guest clock after a snapshot-mode backup (not observed in the lab). The node's notification setup
+remove (not verified in the lab). With a running guest agent, a snapshot-mode backup freezes and
+thaws the guest's file systems (verified on PVE 8.4 and 9.3). On Proxmox 9 the agent may also be
+asked to adjust the guest clock, under the guest's own settings; this was not seen in the lab with a
+running agent on PVE 9.3. The node's notification setup
 runs after each backup, so guest names can appear in notifications that administrators receive.
 
 What the start-up check does with `backup_tools = true`:
@@ -866,11 +880,23 @@ pveum acl modify /pool/<pool> --tokens 'mcp@pve!clone' --roles MCPGuestRead,MCPG
 pveum acl modify /storage/<id> --tokens 'mcp@pve!clone' --roles MCPStorageAudit,MCPBackupStorage
 # On the bridge path of each bridge the guests to be cloned use (optional)
 pveum acl modify /sdn/zones/<zone>/<bridge> --tokens 'mcp@pve!clone' --roles MCPCloneNetwork
+# On each node the clone tools are used on (needed by the busy check, see below)
+pveum acl modify /nodes/<node> --tokens 'mcp@pve!clone' --roles MCPNodeAudit
 ```
 
 Grant the same roles on the same paths to the user as well (a token never has more than its
 user). The new guest joins the pool you name in the call (`pool`), so the token also needs
 `VM.Allocate` there; `Pool.Allocate` and `VM.Config.*` are not needed.
+
+These grants come **in addition to** the roles of the token's tier (the clone tools need tier
+`destructive`, so the guest roles of [section 4](#4-create-the-roles) up to
+`MCPGuestDestructive`) and to `MCPNodeAudit` on `/nodes/<node>` and `MCPStorageAudit` on the
+storage from [section 6](#6-set-the-acls). The node line above is that same `MCPNodeAudit` grant,
+shown so that following this section literally gives a complete token. Without `Sys.Audit` on the
+node Proxmox shows the token only its own tasks, so the server cannot see a clone that another
+user is running: the clone tools then carry the warning `busy_check_unavailable` and go ahead,
+and `doctor` warns (D-18, D-19). The same grant is what lets the backup busy check of
+[section 13](#13-optional-the-backup-roles-backup_tools) see other users' backups.
 
 **The network role is optional.** Without it, Proxmox refuses to clone any guest that has a network
 device, before anything is created, and the server returns `permission_denied` with a pointer to
@@ -918,6 +944,10 @@ What the start-up check does with `clone_tools = true`:
   guest can then use every bridge in that zone. Grant it on the bridge path instead." On `/`, `/sdn`,
   `/sdn/zones` or any other path it is refused ("SDN.Use on this path is not accepted with
   clone_tools. Grant it on a bridge path.").
+  A grant on `/`, `/sdn` or `/sdn/zones` propagates to every zone below it, and Proxmox reports it on
+  those paths too, so `doctor` can print the zone warning line as well as the refusal for it. The
+  refusal is the verdict that decides (the server refuses to start unless `allow_overprivileged_token` is set; `doctor` exits 8); the zone line is
+  a true but secondary fact about the same grant.
 - With no `SDN.Use` held there is one info line and the server starts.
 - `clone_tools = true` without a non-empty `allowed_storages`, or without `allowed_vmids` or
   `allowed_pools`, stops the server at configuration load, with no override.
