@@ -356,7 +356,7 @@ def _task_status(ps: Sequence[Plant]) -> Any:
     return _x(
         {
             "type": p.short,
-            "id": p.short,
+            "id": p.short[:100],  # an id over its cap is refused, not cut (T-256)
             "user": p.short,
             "status": "stopped",  # anything else is refused (T65-3)
             "exitstatus": p.free,
@@ -992,9 +992,20 @@ POISONS = [
 ]
 
 
+OVERLONG_LEAVES_THE_ROW_OUT = {"node": 63, "snapshot": 40, "upid": 256}
+"""Identifier kinds whose value over the cap removes its row and does not fail the call (T-256).
+Literals, not read from src/; tests/security/test_identifier_scoping.py covers the other half."""
+
+
 def _poison_values(kind: h.IdentifierKind) -> list[h.HostileValue]:
     # "current" is the snapshot list's live-state pseudo-entry: legitimate upstream data.
-    return [v for v in h.invalid_identifiers(kind) if v.value != "current"]
+    cap = OVERLONG_LEAVES_THE_ROW_OUT.get(kind)
+    return [
+        v
+        for v in h.invalid_identifiers(kind)
+        if v.value != "current"
+        and not (cap is not None and isinstance(v.value, str) and len(v.value) > cap)
+    ]
 
 
 def _fragments(value: Any) -> list[str]:

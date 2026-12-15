@@ -608,7 +608,7 @@ def _model_identifier(value: object, *, max_len: int) -> str:
     if isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     if not isinstance(value, str):
-        raise ValueError("expected a string")  # noqa: TRY003
+        raise ValueError("expected a string")  # noqa: TRY003, TRY004 - pydantic needs ValueError
     cleaned, truncated = sanitize_text_ex(value, max_len=max_len)
     if truncated:
         raise PydanticCustomError(_IDENTIFIER_TOO_LONG, "identifier too long")
@@ -725,7 +725,8 @@ def _require_validators(
         raise TypeError(f"{where}: conflicting or misplaced sanitizing validators")  # noqa: TRY003
     if required and not found:
         raise TypeError(  # noqa: TRY003
-            f"{where}: plain str is not allowed; use NameStr, ShortStr, FreeTextStr or an identifier type"
+            f"{where}: plain str is not allowed; use NameStr, ShortStr, FreeTextStr or an "
+            "identifier type"
         )
     return found[0] if found else None
 

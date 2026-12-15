@@ -54,12 +54,14 @@ from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError, UpstreamTimeout, to_client_error
 from proxmox_mcp.output import (
-    SHORT_TEXT_MAX,
-    NameStr,
+    UPID_MAX,
+    NodeIdStr,
     ShortStr,
+    TaskIdStr,
     ToolOutput,
     UntrustedRecord,
     UntrustedText,
+    UpidStr,
 )
 from proxmox_mcp.validation import (
     UPID,
@@ -157,7 +159,7 @@ class TaskRef:
         `UpstreamDataError`.
         """
         ref = cls(revalidate_upstream(lambda v: parse_upid(v, expected_node=node), value))
-        if len(ref.upid.raw) > SHORT_TEXT_MAX:
+        if len(ref.upid.raw) > UPID_MAX:
             raise UpstreamDataError()
         if vmid is not None and revalidate_upstream(upid_guest_vmid, ref.upid.raw) != vmid:
             raise UpstreamDataError()
@@ -171,13 +173,13 @@ class TaskStatusText(UntrustedText):
 class TaskStatusRecord(UntrustedRecord):
     """``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments."""
 
-    upid: ShortStr
-    node: NameStr
+    upid: UpidStr
+    node: NodeIdStr
     pid: Annotated[int, Field(ge=0)] | None = None
     pstart: Annotated[int, Field(ge=0)] | None = None
     starttime: Annotated[int, Field(ge=0)] | None = None
     type: ShortStr | None = None
-    id: ShortStr | None = None
+    id: TaskIdStr | None = None
     user: ShortStr | None = None
     status: Literal["running", "stopped"]
     exitstatus: ShortStr | None = None
@@ -223,8 +225,8 @@ class TaskWait:
 class TaskHandle(UntrustedRecord):
     """The task a mutating tool started."""
 
-    upid: ShortStr
-    node: NameStr
+    upid: UpidStr
+    node: NodeIdStr
 
 
 class TaskStarted(ToolOutput):

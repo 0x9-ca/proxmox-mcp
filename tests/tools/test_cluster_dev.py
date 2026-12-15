@@ -87,7 +87,6 @@ async def test_list_nodes_sanitizes_strings(harness: HarnessFactory, fake_pve: F
         "",
         None,
         7,
-        "a" * 64,
     ],
 )
 async def test_list_nodes_revalidates_raw_node(

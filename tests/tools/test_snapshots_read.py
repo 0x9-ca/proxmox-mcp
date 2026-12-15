@@ -253,12 +253,15 @@ async def test_description_wrong_type_fails_closed(
 # ---------------------------------------------------------------- hostile name / parent
 
 
+SNAPSHOT_NAME_CAP = 40
+
+
 @pytest.mark.parametrize("field", ["name", "parent"])
 async def test_hostile_snapshot_identifier_from_upstream_errors_without_partial_output(
     harness: HarnessFactory, fake_pve: FakePVE, field: str
 ) -> None:
     hn = harness(include_untrusted_text=True)
-    for bad in h.invalid_identifiers("snapshot"):
+    for bad in h.invalid_identifiers("snapshot", include_overlong=False):
         fake_pve.clear_injections()
         fake_pve.reset_requests()
         good = {"name": "goodsnap", "description": "good-desc", "snaptime": 1}
@@ -272,6 +275,8 @@ async def test_hostile_snapshot_identifier_from_upstream_errors_without_partial_
             continue  # an absent parent is legitimate
         if bad.value == "current" and field == "name":
             continue  # the reserved word is the pseudo-entry when it is the name (tested below)
+        if isinstance(bad.value, str) and len(bad.value) > SNAPSHOT_NAME_CAP:
+            continue  # over the cap: that row is left out, not the call (test_identifier_scoping)
         assert res.is_error, (field, bad.reason)
         assert hn.error_code(res) == "upstream_invalid_data", (field, bad.reason)
         assert fake_pve.request_paths == [_path("qemu", 100)], bad.reason  # no follow-up request
@@ -312,7 +317,7 @@ async def test_lookalike_of_current_is_not_a_pseudo_entry(
         assert [s["is_current"] for s in hn.ok(res)["snapshots"]] == [False, False]
 
 
-@pytest.mark.parametrize("bad_parent", ["current", "../x", "a b", 5, ["x"], "x" * 41, "\uff53nap"])
+@pytest.mark.parametrize("bad_parent", ["current", "../x", "a b", 5, ["x"], "\uff53nap"])
 async def test_parent_must_be_a_valid_snapshot_name(
     harness: HarnessFactory, fake_pve: FakePVE, bad_parent: object
 ) -> None:

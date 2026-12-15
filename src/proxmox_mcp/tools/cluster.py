@@ -27,6 +27,8 @@ from proxmox_mcp.errors import PermissionDenied
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     NameStr,
+    NodeIdStr,
+    PoolIdStr,
     PveBool,
     PveRatio,
     ShortStr,
@@ -71,7 +73,7 @@ Ratio = PveRatio
 class NodeSummary(UntrustedRecord):
     """One entry of ``GET /nodes``. Offline nodes carry no usage figures."""
 
-    node: NameStr
+    node: NodeIdStr
     status: ShortStr | None = None
     cpu: Ratio | None = None
     maxcpu: Count | None = None
@@ -133,7 +135,7 @@ class CpuInfo(UntrustedRecord):
 class NodeStatusRecord(UntrustedRecord):
     """``GET /nodes/{node}/status``: only the fields below are returned."""
 
-    node: NameStr
+    node: NodeIdStr
     cpu: Ratio | None = None
     uptime: Count | None = None
     loadavg: Annotated[list[float], Field(max_length=3)] | None = None
@@ -271,10 +273,10 @@ class VmResource(UntrustedRecord):
     kind: Literal["vm"] = "vm"
     guest_type: Literal["qemu", "lxc"]
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     name: NameStr | None = None
     status: ShortStr | None = None
-    pool: ShortStr | None = None
+    pool: PoolIdStr | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
     cpu: Ratio | None = None
@@ -291,7 +293,7 @@ class StorageResource(UntrustedRecord):
 
     kind: Literal["storage"] = "storage"
     storage: NameStr
-    node: NameStr
+    node: NodeIdStr
     status: ShortStr | None = None
     plugintype: ShortStr | None = None
     content: ShortStr | None = None
@@ -304,7 +306,7 @@ class NodeResource(UntrustedRecord):
     """A ``node`` row. Shown for the nodes the allowlist permits; pools do not apply (P-3)."""
 
     kind: Literal["node"] = "node"
-    node: NameStr
+    node: NodeIdStr
     status: ShortStr | None = None
     level: ShortStr | None = None
     cpu: Ratio | None = None

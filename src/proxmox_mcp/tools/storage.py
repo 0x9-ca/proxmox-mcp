@@ -30,6 +30,7 @@ from proxmox_mcp.errors import InternalError, TargetNotAllowed
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     UNTRUSTED_KEY,
+    BackupVolidStr,
     FreeTextStr,
     NameStr,
     PveBool,
@@ -37,6 +38,7 @@ from proxmox_mcp.output import (
     ToolOutput,
     UntrustedRecord,
     UntrustedText,
+    VolidStr,
     cap_list,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
@@ -124,7 +126,7 @@ async def list_storage(env: ToolEnv, node: NodeName) -> StorageList:
 
 
 class StorageContentRecord(UntrustedRecord):
-    volid: ShortStr
+    volid: VolidStr
     content: ShortStr | None = None
     format: ShortStr | None = None
     size: Count | None = None
@@ -196,7 +198,7 @@ async def list_storage_content(
         rows.append(dict(record))
     page = build_page(rows, StorageContentRecord, env.settings)
     return StorageContentList(
-        volumes=page.items, total=capped["total"], truncated=capped["truncated"]
+        volumes=page.items, total=capped["total"] - page.dropped, truncated=capped["truncated"]
     )
 
 
@@ -246,7 +248,7 @@ class BackupText(UntrustedText):
 
 
 class BackupRecord(UntrustedRecord):
-    volid: ShortStr
+    volid: BackupVolidStr
     storage: NameStr
     vmid: Annotated[int, Field(ge=100, le=999_999_999)]
     guest_type: Literal["qemu", "lxc"]

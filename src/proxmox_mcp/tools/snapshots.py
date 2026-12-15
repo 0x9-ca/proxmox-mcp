@@ -34,10 +34,11 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    SNAPSHOT_ID_MAX,
     UNTRUSTED_KEY,
     FreeTextStr,
-    NameStr,
     PveBool,
+    SnapshotIdStr,
     ToolOutput,
     UntrustedRecord,
     UntrustedText,
@@ -46,7 +47,13 @@ from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.task_tracker import DEFAULT_TIMEOUT_S, TaskRef, TaskStarted, WaitSeconds
 from proxmox_mcp.tools._destroy import require_unprotected
-from proxmox_mcp.tools._support import api_client, build_page, tracker_for, upstream_records
+from proxmox_mcp.tools._support import (
+    api_client,
+    build_page,
+    over_cap,
+    tracker_for,
+    upstream_records,
+)
 from proxmox_mcp.validation import (
     VMID,
     DescriptionText,
@@ -72,9 +79,9 @@ class SnapshotText(UntrustedText):
 
 
 class SnapshotRecord(UntrustedRecord):
-    name: NameStr
+    name: SnapshotIdStr
     is_current: bool = False
-    parent: NameStr | None = None
+    parent: SnapshotIdStr | None = None
     snaptime: Count | None = None
     vmstate: PveBool | None = None
     running: PveBool | None = None
@@ -115,6 +122,9 @@ async def list_snapshots(
     seen_current = False
     for record in upstream_records(data):
         name = record.get("name")
+        # A name over its cap cannot be a snapshot name: the row is left out, not the call.
+        if over_cap(name, SNAPSHOT_ID_MAX) or over_cap(record.get("parent"), SNAPSHOT_ID_MAX):
+            continue
         is_current = name == _CURRENT
         if is_current:
             if seen_current:  # Proxmox reserves the name: two cannot occur (T65-2)

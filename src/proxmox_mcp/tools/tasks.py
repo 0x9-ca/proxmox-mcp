@@ -34,13 +34,16 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import PolicyDenied, UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
-    SHORT_TEXT_MAX,
+    NODE_ID_MAX,
+    UPID_MAX,
     FreeTextStr,
-    NameStr,
+    NodeIdStr,
     ShortStr,
+    TaskIdStr,
     ToolOutput,
     UntrustedRecord,
     UntrustedText,
+    UpidStr,
     cap_list,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
@@ -55,6 +58,7 @@ from proxmox_mcp.task_tracker import (
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
+    over_cap,
     pool_snapshot,
     tracker_for,
     upstream_records,
@@ -99,14 +103,14 @@ class TaskSummaryText(UntrustedText):
 class TaskSummary(UntrustedRecord):
     """One entry of ``GET /nodes/{node}/tasks``."""
 
-    upid: ShortStr
-    node: NameStr
+    upid: UpidStr
+    node: NodeIdStr
     pid: Count | None = None
     pstart: Count | None = None
     starttime: Count | None = None
     endtime: Count | None = None
     type: ShortStr | None = None
-    id: ShortStr | None = None
+    id: TaskIdStr | None = None
     user: ShortStr | None = None
     status: ShortStr | None = None
     untrusted_text: TaskSummaryText | None = None
@@ -193,7 +197,12 @@ async def list_tasks(
     data = await api_client(env).request(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
-    records = upstream_records(data)
+    # A task ID or node name over its cap cannot be one: that row is left out, not the call.
+    records = [
+        r
+        for r in upstream_records(data)
+        if not (over_cap(r.get("upid"), UPID_MAX) or over_cap(r.get("node"), NODE_ID_MAX))
+    ]
     for record in records:
         _check_id_matches_upid(record)
     kept = filter_by_allowlist(
@@ -236,7 +245,9 @@ async def list_tasks(
             }
         )
     page = build_page(rows, TaskSummary, env.settings)
-    return TaskList(tasks=page.items, total=capped["total"], truncated=capped["truncated"])
+    return TaskList(
+        tasks=page.items, total=capped["total"] - page.dropped, truncated=capped["truncated"]
+    )
 
 
 # ---------------------------------------------------------------- pve_get_task_status
@@ -311,8 +322,8 @@ class TaskLogLine(UntrustedRecord):
 
 
 class TaskLogTask(UntrustedRecord):
-    upid: ShortStr
-    node: NameStr
+    upid: UpidStr
+    node: NodeIdStr
 
 
 class TaskLog(ToolOutput):
@@ -412,7 +423,7 @@ def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
         raise PolicyDenied("Only tasks started by this server's own API token can be stopped.")  # noqa: TRY003
     if upid.task_type not in STOPPABLE_TASK_TYPES:
         raise PolicyDenied("This type of task cannot be stopped by this server.")  # noqa: TRY003
-    if len(upid.raw) > SHORT_TEXT_MAX:
+    if len(upid.raw) > UPID_MAX:
         raise PolicyDenied("The task ID is too long.")  # noqa: TRY003
 
 

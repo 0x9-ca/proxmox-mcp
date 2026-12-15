@@ -142,7 +142,7 @@ def build_page[R: UntrustedRecord](
     pre_dropped = 0
     if node_key is not None:
         # A node name over its cap is not a node: the row is left out before any decision uses it.
-        within = [r for r in records if not _over_cap(r.get(node_key), NODE_ID_MAX)]
+        within = [r for r in records if not over_cap(r.get(node_key), NODE_ID_MAX)]
         pre_dropped = len(records) - len(within)
         records = within
     kept = filter_by_allowlist(
@@ -181,6 +181,6 @@ def build_page[R: UntrustedRecord](
     )
 
 
-def _over_cap(value: object, max_len: int) -> bool:
-    """A string longer than *max_len*: an identifier that cannot be one (T-256)."""
+def over_cap(value: object, max_len: int) -> bool:
+    """A string longer than *max_len*: too long to be that identifier. Such a row is left out."""
     return isinstance(value, str) and len(value) > max_len

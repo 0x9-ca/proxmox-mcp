@@ -27,6 +27,7 @@ from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     FreeTextStr,
     NameStr,
+    NodeIdStr,
     PveBool,
     PveRatio,
     ShortStr,
@@ -73,7 +74,7 @@ Ratio = PveRatio
 
 class ContainerSummary(UntrustedRecord):
     vmid: int
-    node: NameStr | None = None
+    node: NodeIdStr | None = None
     name: NameStr | None = None
     status: ShortStr | None = None
     tags: TagList = Field(default_factory=list)
@@ -135,7 +136,7 @@ async def list_containers(env: ToolEnv, node: NodeName | None = None) -> Contain
 
 class ContainerStatus(UntrustedRecord):
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     name: NameStr | None = None
     status: ShortStr | None = None
     tags: TagList = Field(default_factory=list)
@@ -221,7 +222,7 @@ class ContainerText(UntrustedText):
 
 class ContainerConfig(UntrustedRecord):
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     hostname: NameStr | None = None
     tags: TagList = Field(default_factory=list)
     digest: ShortStr | None = None

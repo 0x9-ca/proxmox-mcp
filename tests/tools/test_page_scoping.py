@@ -32,7 +32,9 @@ def settings(**overrides: Any) -> Settings:
 
 
 def _rows(n: int) -> list[dict[str, Any]]:
-    return [{"vmid": 100 + i, "node": "pve1", "vol": f"s:vol-{i}", "name": f"n{i}"} for i in range(n)]
+    return [
+        {"vmid": 100 + i, "node": "pve1", "vol": f"s:vol-{i}", "name": f"n{i}"} for i in range(n)
+    ]
 
 
 def test_a_row_with_an_over_long_identifier_is_left_out_whole() -> None:
