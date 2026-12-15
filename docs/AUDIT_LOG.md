@@ -33,7 +33,7 @@ that is never answered leaves only the `confirmation_requested` record.
 | `ts` | UTC, ISO 8601, milliseconds, `Z` |
 | `event` | `attempt`, `outcome` or `confirmation_requested` |
 | `correlation_id` | Also in the client error and the stderr log |
-| `tool`, `tier` | Tool name; `lifecycle` or `destructive` |
+| `tool`, `tier` | Tool name; `lifecycle` or `destructive`. Both are `unknown` for a call to an unregistered tool name |
 | `target` | For example `node=pve1 vmid=100` |
 | `args` | Validated identifier arguments only: node, VMID, snapshot, storage, pool, guest type, task ID. For a configuration update also `changed`: the names of the keys, never their values |
 | `token_id` | API token ID (`user@realm!name`), never the secret |

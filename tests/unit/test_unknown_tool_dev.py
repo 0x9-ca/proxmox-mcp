@@ -7,6 +7,7 @@ identical to a name that does not exist, and hostile names change nothing.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -136,17 +137,26 @@ async def test_a_registered_read_call_still_writes_no_record(
 
 
 async def test_a_failed_audit_write_still_answers_with_the_envelope(
-    harness: HarnessFactory, fake_pve: FakePVE, monkeypatch: pytest.MonkeyPatch
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(logging.DEBUG)
     h = harness(tier="read")
 
     def boom(**_: Any) -> None:
         raise RuntimeError("QQAUDITDOWN")
 
     monkeypatch.setattr(h.policy.audit, "refused", boom)
-    result = await h.call("QQNOSUCHTOOL", {})
+    result = await h.call("QQNOSUCHTOOL", {"QQARG": "QQVALUE"})
     assert h.error_code(result) == "unknown_tool"
     assert "QQ" not in str(result.content) + str(result.structured_content)
+    logged = [r for r in caplog.records if r.name == "proxmox_mcp.policy"]
+    assert len(logged) >= 2  # the refusal line and the audit failure line
+    for record in logged:
+        text = record.getMessage() + repr(vars(record))
+        assert "QQ" not in text
 
 
 async def test_a_removed_tool_answers_as_unknown(
