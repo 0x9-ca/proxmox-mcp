@@ -164,6 +164,12 @@ steps). See docs/VERSIONING.md.
   D-09 fails instead of warning.
 - Library use: `add_tool` and the `tool()` decorator are refused outside `register_enabled`.
 
+### Fixed
+- Fixed during live testing: the backup busy check now refuses with `backup_check_blind` when the
+  token cannot see other users' tasks on the node (needs `Sys.Audit` on the node); a clone onto a
+  number held by a guest the token cannot see gets the not-available answer; the EFI disk option
+  `ms-cert` is shown.
+
 ### Documented
 - With `wait: false` the `ok` result means only that Proxmox accepted the request, not that the
   task succeeded (docs/TOOLS.md).
