@@ -162,6 +162,15 @@ _QEMU_PAUSE_TEMPLATES = frozenset(
         "/nodes/{node}/qemu/{vmid}/status/resume",
     }
 )
+# T-257: the two entries on a clone path. The exemption names the entry, the exact template,
+# the method and the tier; its parameters and pin are fixed here, so a regenerated golden
+# cannot widen it (ruling 4.4: full clones only, no target, snapshot, bandwidth or format; ruling
+# 4.3: no host name for a container).
+_CLONES = {
+    "qemu_clone": ("/nodes/{node}/qemu/{vmid}/clone", {"newid", "pool", "storage", "name", "full"}),
+    "lxc_clone": ("/nodes/{node}/lxc/{vmid}/clone", {"newid", "pool", "storage", "full"}),
+}
+_CLONE_PINS = {"full": 1}
 # The exact parameters of the seven M6 entries (T-152 section 5.1); a new key needs a review.
 _M6_PARAMS = {
     "qemu_suspend": {"todisk"},
@@ -222,6 +231,15 @@ def test_golden_file_invariants() -> None:
             template != "/access/permissions" or method != "GET"
         ):
             problems.append(f"{name}: /access is limited to GET /access/permissions")
+        is_clone = name in _CLONES and (template, method, tier) == (
+            _CLONES[name][0],
+            "POST",
+            "destructive",
+        )
+        if ("/clone" in template or name in _CLONES) and not is_clone:
+            problems.append(f"{name}: the clone paths are the two clone entries, POST only")
+        if is_clone and (params != _CLONES[name][1] or dict(pinned) != _CLONE_PINS):
+            problems.append(f"{name}: params and pins must be exactly the reviewed ones")
         problems.extend(
             f"{name}: forbidden path segment {seg!r}"
             for seg in _FORBIDDEN_SEGMENTS
