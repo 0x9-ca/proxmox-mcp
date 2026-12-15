@@ -42,6 +42,7 @@ import errno
 import fcntl
 import logging
 import os
+import pwd
 import socket
 import sys
 import threading
@@ -187,6 +188,31 @@ def _logging_isolation() -> Iterator[None]:
     warnings.showwarning = showwarning
     sys.excepthook, threading.excepthook = excepthook, thread_hook
     logsetup._clear_registered_secrets()
+
+
+_REAL_GETPWUID = pwd.getpwuid
+REAL_HOME = _REAL_GETPWUID(os.geteuid()).pw_dir
+
+
+@pytest.fixture(autouse=True)
+def _home_isolation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The account's home, as the password database gives it, is a temporary directory.
+
+    ``init`` and ``token import`` take their default directory from it, so no test depends
+    on, or writes to, the real default configuration location. A test that needs another
+    home patches ``pwd.getpwuid`` itself, which wins over this.
+    """
+    home = tmp_path_factory.mktemp("home")
+
+    def getpwuid(uid: int) -> pwd.struct_passwd:
+        real = _REAL_GETPWUID(uid)
+        fields = list(real)
+        fields[5] = str(home)
+        return pwd.struct_passwd(fields)
+
+    monkeypatch.setattr(pwd, "getpwuid", getpwuid)
 
 
 @pytest.fixture(autouse=True)
