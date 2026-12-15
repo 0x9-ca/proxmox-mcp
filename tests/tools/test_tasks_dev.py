@@ -112,7 +112,6 @@ def _row(upid: str, **extra: Any) -> dict[str, Any]:
         None,
         7,
         ["UPID"],
-        make_upid("pve1", "qmstart", "1" * 128, "u" * 128),  # valid, but too long to return whole
     ],
 )
 async def test_list_tasks_revalidates_upid(

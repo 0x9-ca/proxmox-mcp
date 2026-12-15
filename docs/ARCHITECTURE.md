@@ -23,7 +23,7 @@ docstring says it implements.
 |---|---|---|
 | `__init__.py` | Package marker and version. | — |
 | `__main__.py` | `proxmox-mcp` and `python -m proxmox_mcp` entry point. Calls `server.main`, or `cli.main` when the first argument is an operator command (`doctor`, `init`, `token`, `print-client-config`); the server path never imports `cli`. | SR-34, SR-43 |
-| `cli/` | The operator commands, described in [CONFIGURATION.md](CONFIGURATION.md#command-line): `doctor.py` and `online.py` (checks D-01 to D-21), `init.py`, `token_import.py` and `bundle.py`, `client_config.py`; secret intake (`intake.py`), terminal questions (`ask.py`), the secret directory and atomic writer (`files.py`), the intent file (`intent.py`, `intent_writer.py`), the fixed TOML emitter (`tomlemit.py`) and the one stdout writer (`emit.py`). No MCP tool starts them and none sends anything but `GET` to Proxmox. | SR-43 to SR-50 |
+| `cli/` | The operator commands, described in [CONFIGURATION.md](CONFIGURATION.md#command-line): `doctor.py` and `online.py` (checks D-01 to D-22), `init.py`, `token_import.py` and `bundle.py`, `client_config.py`; secret intake (`intake.py`), terminal questions (`ask.py`), the secret directory and atomic writer (`files.py`), the intent file (`intent.py`, `intent_writer.py`), the fixed TOML emitter (`tomlemit.py`) and the one stdout writer (`emit.py`). No MCP tool starts them and none sends anything but `GET` to Proxmox. | SR-43 to SR-50 |
 | `server.py` | Startup sequence (steps 1–9), exit codes, `RLIMIT_CORE=0`, stdio run. | SR-03, SR-14, SR-22, SR-33, SR-34, SR-37 |
 | `config.py` | Frozen `Settings`: defaults, TOML file plus `PROXMOX_MCP_*` env, validation, startup warnings. | SR-01, SR-02, SR-04, SR-14, SR-16, SR-17, SR-24, SR-26, SR-27, SR-29, SR-30, SR-31, SR-37 |
 | `auth.py` | API token ID, secret loading (file or env), env scrub, the only secret unwrap. | SR-02, SR-03, SR-20, SR-37 |
@@ -133,6 +133,7 @@ Notes:
   `EndpointId` → `prepare` → `send`.
 - Read calls are not audited. Only mutating calls write `attempt` and `outcome` records. A
   call refused in steps 1–4 gets one `outcome` record (`denied`, `rate_limited`, `declined`).
+  A call to an unregistered tool name gets one `denied` record with the tool shown as `unknown`.
 - Hook order is fixed (P-1, D-12). The built-in rate limiter is always first, and any hooks
   added with `pre_mutation=` or later run after it. All hooks run before the confirmation gate.
 - The record format is in [AUDIT_LOG.md](AUDIT_LOG.md).

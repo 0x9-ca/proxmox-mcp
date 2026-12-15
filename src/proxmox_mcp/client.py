@@ -162,6 +162,7 @@ __all__ = [
     "GET_RETRIES",
     "JSON_MAX_DEPTH",
     "JSON_MAX_INT_DIGITS",
+    "REASON_KEY",
     "CallScope",
     "JSONLimitError",
     "ProxmoxClient",
@@ -176,7 +177,8 @@ GET_RETRIES: Final = 2
 JSON_MAX_DEPTH: Final = 32
 JSON_MAX_INT_DIGITS: Final = 32
 _RETRY_DELAY: Final = 0.25
-_REASON_KEY: Final = "_reason"
+REASON_KEY: Final = "_reason"
+"""The key under which the sanitized HTTP reason phrase sits in `UpstreamError.upstream_errors`."""
 _USER_AGENT: Final = f"proxmox-mcp/{__version__}"
 _JSON_CT_RE: Final = re.compile(r"application/json\s*(;.*)?", re.IGNORECASE | re.ASCII)
 _REJECTED_STATUSES: Final = frozenset({400, 401, 403, 404})
@@ -757,6 +759,26 @@ def _is_tls_failure(exc: BaseException) -> bool:
     return False
 
 
+SDN_USE_DENIED_TEXT: Final = (
+    "Proxmox denied permission: a guest with a network device can be cloned only if the "
+    "token holds SDN.Use on its bridge. See the setup guide, clone network role."
+)
+
+
+_SDN_REFUSAL_RE: Final = re.compile(r"\(/sdn/[A-Za-z0-9._/-]*, ([A-Za-z0-9._|&, ]*)\)", re.ASCII)
+_SDN_PRIVILEGE_SPLIT_RE: Final = re.compile(r"[|&, ]+", re.ASCII)
+
+
+def _is_sdn_use_refusal(reason: str) -> bool:
+    """Proxmox's own form: ``(/sdn/<path>, <privileges>)`` with ``SDN.Use`` among the privileges.
+
+    A path that does not start with ``/sdn/`` (a pool, storage or guest, whose name an
+    operator or a caller may choose) can never select the hint (review F-5).
+    """
+    found = _SDN_REFUSAL_RE.search(reason)
+    return found is not None and "SDN.Use" in _SDN_PRIVILEGE_SPLIT_RE.split(found.group(1))
+
+
 def _map_status(
     response: httpx2.Response, body: bytes, correlation_id: str | None
 ) -> ProxmoxMCPError:
@@ -764,6 +786,13 @@ def _map_status(
     if status == 401:
         return AuthError(http_status=401, correlation_id=correlation_id)
     if status == 403:
+        reason = response.reason_phrase
+        if isinstance(reason, str) and _is_sdn_use_refusal(reason):
+            # Fixed text and no Proxmox wording: cloning a guest with a network device needs
+            # SDN.Use on its bridge (T-257, ruling 1). The permission names no secret.
+            return PermissionDenied(
+                SDN_USE_DENIED_TEXT, http_status=403, correlation_id=correlation_id
+            )
         return PermissionDenied(
             "Proxmox denied permission for this operation (check the token's privileges).",
             http_status=403,
@@ -774,14 +803,14 @@ def _map_status(
     details: dict[str, str] = {}
     reason = response.reason_phrase
     if isinstance(reason, str) and reason:
-        details[_REASON_KEY] = reason
+        details[REASON_KEY] = reason
     try:
         parsed = parse_json_bounded(body) if body else None
     except ValueError:
         parsed = None
     if isinstance(parsed, dict) and isinstance(parsed.get("errors"), dict):
         for key, value in parsed["errors"].items():
-            if isinstance(key, str) and isinstance(value, str) and key != _REASON_KEY:
+            if isinstance(key, str) and isinstance(value, str) and key != REASON_KEY:
                 details[key] = value
     if status == 595:
         message = "Proxmox could not reach the target node."

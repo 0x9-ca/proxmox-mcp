@@ -1,56 +1,236 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-15)
 
-### Added
-- `pve_list_backups` (read tier): lists the vzdump backups of one listed storage.
-  Registered only with `backup_tools = true`; absent from `tools/list` otherwise.
-  Docs: docs/TOOLS.md.
-
-### Upgrade notes
-- Server start now refuses a `ca_bundle` that is group- or world-writable (exit status 5).
-  Under umask 002 (private-group distributions) a copied CA is group-writable, so the
-  server will not start after upgrading. Fix with one line: `chmod go-w /path/to/ca.pem`.
-- Library use only: a server from `create_server` no longer accepts `add_tool` or the
-  `tool()` decorator, and `register_enabled` runs once per server (a failed run cannot be
-  retried; make a new server). Code that added its own tools must register them through
-  the registry. The stdio server is unchanged.
-
-### Changed
-- A `ca_bundle` that another local user could change (not owned by you or root,
-  writable by group or others, or under a world-writable directory) now stops the
-  server at start with the TLS exit status; `doctor` D-09 fails the same way
-  instead of warning. Docs: docs/CONFIGURATION.md.
-- A server made by `create_server` refuses `add_tool` (and the `tool()` decorator) except
-  from `register_enabled`, so a tool cannot be added after startup or outside the registry,
-  and `register_enabled` runs once per server. Library use only; the stdio server is unchanged.
-- Calling an unknown tool name returns the standard error envelope with code `unknown_tool`
-  and category `not_found`. It no longer repeats the supplied name, and a tool above the
-  enabled tier looks the same as a name that does not exist. Docs: docs/TOOLS.md.
-- `pve_list_storage_content` no longer returns backup volumes. With
-  `content=backup` it answers an empty list without a request; unfiltered, backup
-  volumes are dropped. Its backup `notes` output is removed. Backups are listed by
-  `pve_list_backups`.
-- A token accepted through `allow_overprivileged_token` with `backup_tools` off
-  loses backup listing: the old tool no longer shows backups and the new one is
-  not registered.
-- docs/TOOLS.md: a table of HA task types (guest task, visible under allowlists, stoppable; live check pending).
-- docs/TOOLS.md: with `wait: false` the `ok` result means only that Proxmox accepted the request, not that the task succeeded; a reboot of a VM with no OS agent can leave a pending reboot; the task of a deleted guest is refused under `allowed_pools`.
+A minor release: two optional tool groups that are off by default (start one backup; make one full
+copy of a guest), stricter handling of what Proxmox returns, and a few new start-up and library
+refusals. With the new switches off, no privilege is added or accepted. An existing config file
+works unchanged, but one new start-up refusal can stop a server that starts today (see Upgrade
+steps). See docs/VERSIONING.md.
 
 ### Security-relevant
-- Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
-- Changed golden files (tests/security, tests/fixtures):
-  - `mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
-    `mcp_surface_destructive.golden.json`: only the description of
-    `pve_list_storage_content` changes.
-  - `mcp_surface_backup.golden.json`: new, the surface with `backup_tools` on.
-  - `output_models.golden.json`: new model for `pve_list_backups`; `notes`
-    removed from the `pve_list_storage_content` model.
-  - `tier_tools.json`: a separate key for the tool that exists only with the
-    switch; the three tier lists are unchanged.
-  - `pool_treatment.json`: an entry for `pve_list_backups`.
-- No registry endpoint is added. No new privilege is needed beyond the optional
-  pair that `backup_tools` already accepts.
+- **New optional privileges, behind new file-only switches.** `backup_tools` (already in 1.1.0)
+  now also registers `pve_create_backup`. The new `clone_tools` switch registers the clone tools
+  and makes the start-up check accept `VM.Clone` (on `/pool/<pool>` or `/vms/<id>`),
+  `Datastore.AllocateSpace` (on `/storage/<id>` for a storage in `allowed_storages`, the same
+  grant as for `backup_tools`) and, optionally, `SDN.Use` on a bridge path
+  (`/sdn/zones/<zone>/<bridge>`, role `MCPCloneNetwork`). `SDN.Use` on a whole zone is a warning;
+  on `/`, `/sdn`, `/sdn/zones` or any other path it is refused. With `clone_tools` off, all of
+  these stay refused, exactly as in 1.1.0. Setup: docs/PROXMOX_SETUP.md section 14.
+- **What the privileges allow in Proxmox.** `VM.Clone` with `VM.Allocate` and
+  `Datastore.AllocateSpace` lets a token copy any guest it holds `VM.Clone` on into any pool it can
+  allocate in, until the storage is full. `SDN.Use` lets a guest of the token attach to that
+  bridge; a copy appears on the same bridge as its source with the same addresses and a new MAC
+  address. The backup pair also lets a direct API user prune old backups, start list, `all` and
+  pool backups, and restore over a guest. The server offers none of these: only the checks of this
+  server stand between the model and them. Use a token, a storage and a server instance of their
+  own, and leave the switch off if that is not acceptable (SECURITY.md, residual risks).
+- **Two new endpoint-registry entries for clones and one for backups**, each limited to exactly one
+  method and path template, with a fixed pin that is a security control: `POST
+  /nodes/{node}/vzdump` (`vmid`, `storage`; `mode=snapshot`, `remove=0`, `compress=zstd` fixed;
+  without `remove=0` Proxmox prunes older backups with the same token), and `POST
+  /nodes/{node}/qemu/{vmid}/clone` and `POST /nodes/{node}/lxc/{vmid}/clone` (`newid`, `pool`,
+  `storage`, and `name` for a VM; `full=1` fixed, so a template clone is never linked). Every other
+  `vzdump`, `backup` and `clone` path stays refused for every method. A list of guests, `all`, a
+  pool and every other vzdump option cannot be sent.
+- **Output scoping: identifier fields are never clipped (T-256).** A field that names an object and
+  may be used in a later call is shown whole or not at all. Caps: node name 63 characters (was
+  128), snapshot `name` and `parent` 40 (was 128), `pool` in `pve_list_cluster_resources` 64 (was
+  256), task `id` 128 (was 256), task ID (`upid`) 256 (unchanged), volume ID 256 in
+  `pve_list_storage_content` (unchanged) and 200 in `pve_list_backups`. Before, a value over its
+  cap was cut and marked; now a list row that holds it is left out whole and the call succeeds, and
+  a single-object result fails with `upstream_invalid_data`. A left-out row still counts in
+  `total`, so with `truncated` false a `total` above the rows listed means rows were left out; the
+  server logs one line per call with the count. A task ID over 256 characters (the format allows
+  512) is left out of a task list, and a read or wait by that ID fails with
+  `upstream_invalid_data`, as before. Other short text fields keep their caps (names and tags 128,
+  other short text 256). No field is added, removed or retyped. This reduces the room another party
+  has in a field that is always returned; it does not stop instruction text inside the allowed
+  length. Docs: docs/TOOLS.md, SR-23.
+- **Output scoping: disk lines and network fields (T-263).** In `pve_get_vm_config`,
+  `pve_get_container_config` and the two pending tools, a disk or mount line (`spec`) is rebuilt
+  from a recognised volume ID and the options whose key and value match a strict pattern. Every
+  network field (`name`, `bridge`, `tag`, `rate`, `mtu`, `type`, `firewall`, `link_down`, `ip`,
+  `gw`, `ip6`, `gw6`) is shown only when its value matches the pattern of that field. Other
+  options (for example `serial`) are no longer returned. A value outside its pattern is left out
+  (the field is `null`) or, for a disk line without a recognised volume ID, replaced by the fixed
+  text `[unrecognised]`; nothing is cut to a shorter value. A `null` network field means "not
+  shown", not "off" or "not set". Letters in interface and bridge names are ASCII only on purpose,
+  and a field repeated in one value is left out. Valid Proxmox values are unchanged, and a
+  `firewall` or `link_down` value other than `0` or `1` no longer fails the call. This does not
+  stop instruction text that matches a pattern. Docs: docs/TOOLS.md.
+- **A call to an unknown tool name** returns the standard error envelope (code `unknown_tool`,
+  category `not_found`), does not repeat the name, and looks the same for a tool above the enabled
+  tier or behind a switch that is off. It now also writes one `denied` audit record (tool and tier
+  `unknown`, no arguments; the name is not recorded). Docs: docs/TOOLS.md, docs/AUDIT_LOG.md.
+- **`ca_bundle` check.** A CA file that another local user could change (not owned by you or root,
+  writable by group or others, or under a world-writable directory) now stops the server at start
+  with the TLS exit status 5, and `doctor` D-09 fails the same way instead of warning.
+- **Library use:** a server from `create_server` refuses `add_tool` and the `tool()` decorator
+  except from `register_enabled`, and `register_enabled` runs once per server, so a tool cannot
+  be added after start-up or outside the registry. The stdio server is unchanged.
+- **`pve_stop_task` keeps refusing backup and clone tasks** (`vzdump`, `qmclone`, `vzclone`); only
+  the refusal text is new: "Backup and clone tasks cannot be stopped by this server ...". Stop such
+  a task in the Proxmox web interface.
+- Hardening with no known attack path: the token secret is masked in tool output and in error
+  text, as it is in the logs, since 1.1.0. See
+  [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
+- **Changed security goldens** (each approved by Security):
+  - `tests/security/registry.golden.json`: three new entries (`backup_create`, `qemu_clone`,
+    `lxc_clone`), no existing entry changes.
+  - `tests/fixtures/tier_tools.json`: three new groups (the tools behind `backup_tools`, at read
+    and lifecycle tier, and behind `clone_tools`); the three tier lists are unchanged.
+  - `tests/security/output_models.golden.json`: new models for `pve_create_backup`,
+    `pve_clone_vm`, `pve_clone_container` and `pve_list_backups`; the `notes` text of
+    `pve_list_storage_content` is removed; `maxLength` changes on the identifier fields named
+    above (node name, snapshot `name` and `parent`, pool, task `id`). No other property,
+    `required` entry or type changes, and T-263 changes no schema.
+  - `tests/fixtures/pool_treatment.json`: a row for each of the four new tools.
+  - `tests/security/mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
+    `mcp_surface_destructive.golden.json`: only the description of `pve_list_storage_content`
+    changes.
+  - New: `mcp_surface_backup.golden.json` (the surface with `backup_tools` on),
+    `mcp_surface_backup_lifecycle.golden.json` and `mcp_surface_clone_destructive.golden.json`.
+    With both switches off no existing surface changes other than the description above.
+
+### Upgrade steps
+- **`ca_bundle` that others can write:** the server no longer starts (exit status 5). Under umask
+  002 (private-group distributions) a copied CA is group-writable. Fix with one command:
+  `chmod go-w /path/to/ca.pem`. If the file's directory is world-writable, or the file belongs to
+  another user, move a copy you own into a private directory.
+- **Library use only:** code that adds its own tools to a server from `create_server` must register
+  them through the registry, and must not call `register_enabled` twice (make a new server).
+- **Backups** (a named minor-release exception in docs/VERSIONING.md): `pve_list_storage_content`
+  no longer returns backup volumes. If you listed backups with it (with the `backup_tools` roles
+  granted), use `pve_list_backups`. A token accepted through `allow_overprivileged_token` with
+  `backup_tools` off loses backup listing: the old tool no longer shows backups and the new one
+  is not registered.
+- **To use the new tools:** set `backup_tools` and, for clones, `clone_tools` in the config file
+  (both are file only; both need `allowed_storages`, and `clone_tools` needs `allowed_vmids` or
+  `allowed_pools`), create the roles and grant them on the paths named in docs/PROXMOX_SETUP.md
+  sections 13 and 14 to the user and the token, and run `proxmox-mcp doctor --online`. The roles
+  are `MCPBackupStorage` (`Datastore.AllocateSpace`), `MCPGuestBackup` (`VM.Backup`),
+  `MCPGuestClone` (`VM.Clone`) and the optional `MCPCloneNetwork` (`SDN.Use`). Without
+  `MCPCloneNetwork`, guests with a network device cannot be cloned.
+- Otherwise none.
+
+### Added
+- `pve_list_backups` (read tier, with `backup_tools`): lists the vzdump backups of one listed
+  storage (volume ID, owner VMID, guest type, file-name time, format, size; notes only with free
+  text on), filtered by `allowed_storages`, `allowed_vmids` and `allowed_pools`. Backups on a
+  Proxmox Backup Server storage are not listed.
+- `pve_create_backup` (lifecycle tier, with `backup_tools`): starts one vzdump backup of one guest
+  into one listed storage and returns the task ID. Nothing is pruned or deleted. Checks before the
+  request: the guest is on the given node, passes the allowlists and is unlocked; the storage is
+  active, holds `backup` and has 5 percent free; the guest is under `backup_max_per_guest`; no
+  backup runs on the node (`backup_busy`). If the running-task list cannot be read, the call goes
+  ahead with the warning `busy_check_unavailable`. New errors: `backup_busy`,
+  `backup_check_blind`, `backup_limit_reached`, `storage_not_usable`.
+- `backup_max_per_guest` (file only, default 5, 1 to 50): the cap on backups per guest and storage.
+- `pve_clone_vm` and `pve_clone_container` (destructive tier, with `clone_tools`): make one full
+  copy of one guest onto one listed storage under a new VMID (`new_vmid`), start one task and
+  return its ID. Both numbers must pass the allowlists and a human confirms
+  (`clone qemu 100 on pve1 to 150`). A running container is refused (`source_running`); the storage
+  must be active, offer `images` or `rootdir` and have room for the source (the larger of its
+  `maxdisk` and its disk sizes, plus 5 percent); with `wait`, a finished task is read back
+  (`clone_unverified`, with a reason). Results carry fixed warnings (`onboot_copied`,
+  `protected_copy`, `duplicate_hostname`, `network_copied`). New error: `clone_busy`. A new number
+  held by a guest the token cannot see gets the same answer as any other unusable number
+  (`target_not_allowed`), not an "outcome unknown" error; the one exception, a VM clone onto a
+  hidden container, is under Known limits. Docs:
+  docs/TOOLS.md, docs/PROXMOX_SETUP.md section 14.
+- New confirmation target `new_vmid`: the question and the `confirm` string name both numbers, and
+  both are locked while a clone runs.
+- `clone_tools` setting (file only, default `false`); `allowed_storages` is now mandatory with it
+  too, and `PROXMOX_MCP_ALLOWED_STORAGES` is refused from the environment while either switch is
+  on.
+- Start-up and `doctor --online` accept the clone privileges with `clone_tools` (see
+  Security-relevant); `doctor --online` D-22 and a start-up warning report listed storages that hold
+  backups together with guest disks, or whose content cannot be read (counts only), with either
+  switch.
+- docs/TOOLS.md: a table of the task types that Proxmox HA starts, with what was seen live (see
+  Documented).
+
+### Changed
+- `pve_list_storage_content` no longer returns backup volumes: with `content=backup` it answers an
+  empty list without a request, and unfiltered the backup volumes are dropped. Its backup `notes`
+  output is removed. Backups are listed by `pve_list_backups`.
+- Identifier fields are shown whole or not at all, and the caps of the node name, snapshot name and
+  parent, pool and task `id` are tighter (see Security-relevant). A list row over a cap is left out.
+- Disk and mount lines and network fields of a guest config are shown only when they match a
+  pattern; options such as `serial` are no longer returned (see Security-relevant).
+- An unknown tool name gets the `unknown_tool` envelope and one `denied` audit record.
+- A `ca_bundle` that others can change stops the server at start (exit status 5), and `doctor`
+  D-09 fails instead of warning.
+- Library use: `add_tool` and the `tool()` decorator are refused outside `register_enabled`.
+
+### Fixed
+- Fixed during live testing: the backup busy check now refuses with `backup_check_blind` when the
+  token cannot see other users' tasks on the node (needs `Sys.Audit` on the node); a clone onto a
+  number held by a guest the token cannot see gets the not-available answer (except a VM clone
+  onto a hidden container, see Known limits); the EFI disk option
+  `ms-cert` is shown for its four values (`2011`, `2023`, `2023w`, `2023k`).
+
+### Documented
+- With `wait: false` the `ok` result means only that Proxmox accepted the request, not that the
+  task succeeded (docs/TOOLS.md).
+- HA task types (docs/TOOLS.md): `hastart` and `hastop` are guest tasks; `hamigrate` is hidden and
+  not stoppable (confirmed live on PVE 8.4 and 9.3, ID is the guest VMID); `harelocate` and
+  `hashutdown` were not seen on either version and stay hidden because any type not listed counts
+  as node-level. Command-line HA migrate and relocate start no `ha*` task.
+- A reboot of a VM with no OS agent can leave a pending reboot; the task of a deleted guest is
+  refused under `allowed_pools`.
+- A copy of a container keeps the source's host name and addresses, and a copy of a protected guest
+  is protected. A container cloned onto a storage that another writer fills during the copy can be
+  reported as successful with an unusable root file system, below the 1 percent threshold the
+  read-back checks: verify a container clone before use.
+- Setup guide sections 13 and 14: the backup and clone grants come in addition to the roles of the
+  token's tier and to `MCPNodeAudit` on the node, and the examples now include the node line. A
+  backup or clone token that holds only the extra roles makes `doctor` warn that the tier needs
+  privileges it lacks (D-19). `SDN.Use` on `/`, `/sdn` or `/sdn/zones` is refused, and `doctor` may
+  also print the zone warning for the same grant.
+
+### Tested on
+- Unit, integration and security tests with a fake Proxmox, on every change.
+- Before the tools were built, the Proxmox behaviour they rely on (permissions, task types, pins,
+  the backup lock, clone clean-up) was checked in a lab on PVE 8.4 and 9.3, single nodes and
+  two-node clusters (docs/TEST_REPORT.md).
+- The built `pve_create_backup`, `pve_clone_vm` and `pve_clone_container`, and the setup guide
+  commands (sections 3 to 6, 13 and 14), were run live on 2026-12-15 against single nodes of
+  PVE 8.4.21 and PVE 9.3.1, with a real guest agent, and the findings were fixed before release
+  (docs/TEST_REPORT.md). Backup was run in stop, snapshot and suspend modes, including a real guest
+  agent freeze and thaw of the guest's file systems. Clone was run for a VM and a container, with
+  and without `SDN.Use` on the bridge, and including the `storage_exhausted` case.
+- The 2026-12-15 live runs on PVE 8.4.21 and 9.3.1 also cover the busy-check probe (403 without
+  and 200 with `Sys.Audit`), the refusal and the pass-through, and the taken-number refusal for VM
+  and container clones. Clusters, HA-managed guests and Proxmox Backup Server storage remain
+  untested with the built tools.
+
+### Known limits
+- Backup and clone tasks cannot be stopped through this server.
+- The backup-busy check is best effort across several server instances and scheduled jobs; the
+  Proxmox backup lock remains the real control. If the task list cannot be read the call goes ahead
+  with `busy_check_unavailable`.
+- Without `Sys.Audit` on the node, which every tier already needs, `pve_create_backup` is refused
+  (`backup_check_blind`) and the clone tools carry `busy_check_unavailable`. At start-up and in
+  `doctor` (D-18, D-19) a warning says so when `backup_tools` is on at tier lifecycle or above and
+  the token holds no `Sys.Audit` on a node.
+- `backup_max_per_guest` counts only backups with a standard vzdump file name, so on a Proxmox
+  Backup Server storage the cap is inactive.
+- Clusters, HA-managed guests and Proxmox Backup Server storage remain untested for the tools
+  themselves.
+- With a running guest agent, a snapshot-mode backup freezes and thaws the guest's file systems
+  (verified on PVE 8.4 and 9.3). On PVE 9 Proxmox may also ask the agent to adjust the guest clock
+  under the guest's own settings; this was not seen in the lab with a running agent on PVE 9.3.
+- A disk or mount line whose volume name contains a space is shown as `[unrecognised]`, like a
+  host CD-ROM device and a container bind mount by host path.
+- A VM clone onto a number held by a container that the token cannot see (outside its pools) is not
+  refused at once: Proxmox starts the task and the task fails (`ok: false`, `exitstatus: error`, no
+  further detail), and on PVE 8.4 only after the disk copy; Proxmox removes the temporary disk and
+  nothing is left behind. Every other clone onto a number held by a hidden guest is refused at once
+  with `target_not_allowed`. Planned: a pre-check that covers both kinds.
+- The clipping of long labels, tags and network-device fields (the clip half of output scoping) is
+  not part of 1.2.0 and is planned. Identifier fields are never clipped (see Security-relevant).
 
 ## 1.1.0 (2026-12-15)
 

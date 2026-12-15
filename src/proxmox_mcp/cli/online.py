@@ -1,4 +1,4 @@
-"""``proxmox-mcp doctor --online``: checks D-16 to D-21 (T-194; SR-46, SR-47).
+"""``proxmox-mcp doctor --online``: checks D-16 to D-22 (T-194; SR-46, SR-47).
 
 The only requests are ``GET /version``, ``GET /access/permissions`` and
 ``GET /cluster/resources?type=vm``, all through the endpoint registry. The
@@ -35,6 +35,7 @@ from proxmox_mcp.server import (
     enforce_start_privileges,
     fetch_start_version,
 )
+from proxmox_mcp.storage_content import storage_warnings
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
 
 if TYPE_CHECKING:
@@ -59,13 +60,20 @@ _GUEST_READS: Final = (
 _CONFIG_UPDATES: Final = ("pve_update_vm_config", "pve_update_container_config")
 
 PRIVILEGE_TOOLS: Final[Mapping[str, tuple[str, ...]]] = {
-    "Sys.Audit": ("pve_list_nodes", "pve_get_node_status", "pve_get_cluster_status"),
+    "Sys.Audit": (
+        "pve_list_nodes",
+        "pve_get_node_status",
+        "pve_get_cluster_status",
+        "pve_create_backup",
+    ),
     "Datastore.Audit": ("pve_list_storage", "pve_list_storage_content", "pve_list_backups"),
     "VM.Audit": (
         *_GUEST_READS,
         "pve_rollback_snapshot",
         "pve_delete_vm",
         "pve_delete_container",
+        "pve_clone_vm",
+        "pve_clone_container",
     ),
     "VM.PowerMgmt": (
         "pve_start_vm",
@@ -81,7 +89,7 @@ PRIVILEGE_TOOLS: Final[Mapping[str, tuple[str, ...]]] = {
     ),
     "VM.Snapshot": ("pve_create_snapshot", "pve_delete_snapshot"),
     "VM.Snapshot.Rollback": ("pve_rollback_snapshot",),
-    "VM.Allocate": ("pve_delete_vm", "pve_delete_container"),
+    "VM.Allocate": ("pve_delete_vm", "pve_delete_container", "pve_clone_vm", "pve_clone_container"),
     "VM.Config.Options": _CONFIG_UPDATES,
     "VM.Config.CPU": _CONFIG_UPDATES,
     "VM.Config.Memory": _CONFIG_UPDATES,
@@ -132,6 +140,7 @@ async def check_online(
         _tier_gap(report, settings, permissions)
         if passed:
             await _scope(report, client, settings)
+            await _storages(report, client, settings)
     finally:
         await client.aclose()
 
@@ -228,8 +237,12 @@ def _privileges(
         _refused(report, settings, exc, token, intent, today)
     refused = len(privileges.refused_findings)
     severity = report.severity
+    warned = refused + len(privileges.warning_findings)
     for index, line in enumerate(privileges.log_lines()):
-        report.add("D-18", severity.FAIL if index < refused else severity.WARN, line)
+        level = (
+            severity.FAIL if index < refused else severity.WARN if index < warned else severity.INFO
+        )
+        report.add("D-18", level, line)
     if passed:
         report.ok("D-18", f"connected: Proxmox VE {privileges.pve_version or 'unknown version'}")
     return passed
@@ -256,6 +269,15 @@ def _tier_gap(report: Report, settings: Settings, permissions: object) -> None:
         )
     if not missing:
         report.ok("D-19", "the token holds every privilege its tier needs, on some path")
+
+
+async def _storages(report: Report, client: ProxmoxClient, settings: Settings) -> None:
+    """D-22: listed storages that hold backups and guest disks, or cannot be classified.
+
+    Counts only, never a storage name. Silent with ``backup_tools`` and ``clone_tools`` off.
+    """
+    for warning in await storage_warnings(client, settings):
+        report.warn("D-22", warning)
 
 
 async def _scope(report: Report, client: ProxmoxClient, settings: Settings) -> None:

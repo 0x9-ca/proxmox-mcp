@@ -13,8 +13,8 @@ Sources and precedence
    reserved ``PROXMOX_MCP_CONFIG`` and ``PROXMOX_MCP_TOKEN_SECRET`` (the latter
    is read and scrubbed only by `proxmox_mcp.auth`, never by this module).
    ``tls_insecure_skip_verify``, ``i_understand_tls_risk``, ``ca_bundle``,
-   ``proxy`` and ``backup_tools`` are **file-only**: they change the trust anchor or network path,
-   so setting them via env fails startup (SR-27, review T-030 C-1/C-2).
+   ``proxy``, ``backup_tools`` and ``clone_tools`` are **file-only**: they change the trust anchor
+   or network path, so setting them via env fails startup (SR-27, review T-030 C-1/C-2).
 
 Unknown keys (file or env) and unknown tiers fail startup with `ConfigError`
 (SR-01). Errors name the key and the rule, never the value. The model is
@@ -59,6 +59,14 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
   (``Datastore.AllocateSpace`` on the listed storages, ``VM.Backup`` on guest paths) at start-up
   (SR-35, SR-37). Needs ``allowed_storages``. File only; warned. With it off, the privilege
   check is exactly as before.
+* ``clone_tools`` (bool, false): register the two clone tools (``pve_clone_vm``,
+  ``pve_clone_container``, destructive tier) and accept ``VM.Clone`` on guest paths,
+  ``Datastore.AllocateSpace`` on the listed storages and, optionally, ``SDN.Use`` on bridge
+  paths at start-up (T-257, SR-35, SR-37). Needs ``allowed_storages`` and ``allowed_vmids``
+  or ``allowed_pools``. File only; warned.
+* ``backup_max_per_guest`` (int, 5): 1-50, file only. ``pve_create_backup`` (T-258) refuses
+  when the guest already has this many backups on the storage. Counted through the
+  ``pve_list_backups`` read; best effort across several server instances.
 * ``ca_bundle`` (absolute path, unset): PEM CA bundle, e.g.
   ``/etc/pve/pve-root-ca.pem`` (SR-26). Must exist. File only; the path in
   effect is in `Settings.startup_summary`.
@@ -137,7 +145,15 @@ CONFIG_ENV_VAR: Final = "PROXMOX_MCP_CONFIG"
 """Env var naming the optional TOML config file."""
 _RESERVED_ENV: Final = frozenset({CONFIG_ENV_VAR, SECRET_ENV_VAR})
 _FILE_ONLY_KEYS: Final = frozenset(
-    {"tls_insecure_skip_verify", "i_understand_tls_risk", "ca_bundle", "proxy", "backup_tools"}
+    {
+        "tls_insecure_skip_verify",
+        "i_understand_tls_risk",
+        "ca_bundle",
+        "proxy",
+        "backup_tools",
+        "clone_tools",
+        "backup_max_per_guest",
+    }
 )
 _CONFIG_FILE_MAX: Final = 1024 * 1024
 _ALLOWLIST_MAX: Final = 1024
@@ -476,6 +492,8 @@ class Settings(BaseModel):
     allowed_pools: Annotated[frozenset[PoolId] | None, BeforeValidator(_pool_list)] = None
     allowed_storages: Annotated[frozenset[StorageId] | None, BeforeValidator(_storage_list)] = None
     backup_tools: Annotated[bool, Field(strict=True)] = False
+    clone_tools: Annotated[bool, Field(strict=True)] = False
+    backup_max_per_guest: Annotated[int, Field(strict=True, ge=1, le=50)] = 5
 
     ca_bundle: Annotated[AbsPath, AfterValidator(_existing_file)] | None = None
     proxy: Annotated[str, BeforeValidator(_check_proxy)] | None = None
@@ -516,6 +534,10 @@ class Settings(BaseModel):
     def _cross_checks(self) -> Self:
         if self.backup_tools and not self.allowed_storages:
             raise _Rule("backup_tools = true requires a non-empty allowed_storages (SR-37)")
+        if self.clone_tools and not self.allowed_storages:
+            raise _Rule("clone_tools = true requires a non-empty allowed_storages (SR-37)")
+        if self.clone_tools and self.allowed_vmids is None and self.allowed_pools is None:
+            raise _Rule("clone_tools = true requires allowed_vmids or allowed_pools (SR-41)")
         if self.tls_insecure_skip_verify and self.ca_bundle is not None:
             raise _Rule("ca_bundle and tls_insecure_skip_verify are mutually exclusive")
         if (
@@ -618,11 +640,17 @@ class Settings(BaseModel):
         pools = "all" if self.allowed_pools is None else str(len(self.allowed_pools))
         storages = (
             ()
-            if self.allowed_storages is None and not self.backup_tools
+            if self.allowed_storages is None and not (self.backup_tools or self.clone_tools)
             else (
                 "storages: allowed_storages = "
                 f"{'all' if self.allowed_storages is None else len(self.allowed_storages)}, "
-                f"backup_tools = {'true' if self.backup_tools else 'false'}",
+                f"backup_tools = {'true' if self.backup_tools else 'false'}"
+                + (
+                    f", backup_max_per_guest = {self.backup_max_per_guest}"
+                    if self.backup_tools
+                    else ""
+                )
+                + (", clone_tools = true" if self.clone_tools else ""),
             )
         )
         return (
@@ -679,6 +707,14 @@ class Settings(BaseModel):
                 "guest's backups, reads their content, starts backups, restores over the "
                 "guest and allocates disk images on the storage; the server's own controls "
                 "are the only boundary for these."
+            )
+        if self.clone_tools:
+            warnings.append(
+                "clone_tools = true: the token may hold VM.Clone on guests and "
+                "Datastore.AllocateSpace on the listed storages, and optionally SDN.Use on "
+                "bridge paths. In Proxmox, VM.Clone on a guest also lets a direct API user copy "
+                "its disks and configuration to any storage they hold space on; the server's "
+                "own controls are the only boundary for that."
             )
         if self.allow_overprivileged_token:
             warnings.append(
@@ -866,11 +902,12 @@ def load_settings(
             raise _fail("Config file path must be absolute.")
         values.update(_read_config_file(config_path))
     from_env = _from_env(env)
-    if values.get("backup_tools") is True and "allowed_storages" in from_env:
-        raise _fail(
-            f"{ENV_PREFIX}ALLOWED_STORAGES is not accepted from the environment while "
-            "backup_tools is true; set allowed_storages in the config file."
-        )
+    for switch in ("backup_tools", "clone_tools"):
+        if values.get(switch) is True and "allowed_storages" in from_env:
+            raise _fail(
+                f"{ENV_PREFIX}ALLOWED_STORAGES is not accepted from the environment while "
+                f"{switch} is true; set allowed_storages in the config file."
+            )
     values.update(from_env)
     try:
         settings = Settings.model_validate(values)

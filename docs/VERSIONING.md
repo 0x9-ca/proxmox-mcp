@@ -43,6 +43,12 @@ Rules that follow from this:
 - The release notes list every change to the security test goldens
   (`tests/security/*.golden.json`, `tests/fixtures/tier_tools.json`) under
   "Security-relevant".
+- **Named exception, 1.2.0:** `pve_list_storage_content` stopped returning backup volumes and
+  their `notes` output. This is treated as a minor change, not a major one, although it removes
+  output. Backups were only a side effect of a general listing (visible only with the optional
+  backup roles granted); the dedicated tool `pve_list_backups` replaces them, and the 1.2.0
+  upgrade steps call it out. It does not widen into a rule: any other removal of a tool,
+  argument, config key or output field stays major.
 
 ## Deprecation
 

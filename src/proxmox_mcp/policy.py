@@ -11,6 +11,13 @@ list output with `filter_by_allowlist`** (or `tools._support.build_page`, which
 does) so the allowlists (SR-13) still apply to the unscoped result. Handlers
 must not repeat the check themselves.
 
+The new guest of a clone (T-257)
+--------------------------------
+A ``new_vmid`` target is the number of a guest that does not exist yet (the clone tools). Policy
+checks it against ``allowed_vmids`` only: a guest that is not there has no pool or node to
+read, so the pool rule is carried by the tool's ``pool`` argument and its read-back. The
+mutation guard locks it under the same ``vmid=<n>`` key as a guest of that number.
+
 Derived guest IDs
 -----------------
 A handler parameter that *names* a guest without being a VMID, such as a task
@@ -56,7 +63,7 @@ Declaration fails (`ToolDeclarationError`, at import time) unless:
   canonical string in `target_guard.CONFIRM_FORMATS`; no other tool has a
   ``confirm`` parameter;
 * the first handler parameter is the `ToolEnv`; target parameters exist and
-  are typed exactly `NodeName` (kind ``"node"``) or `VMID` (kind ``"vmid"``),
+  are typed exactly `NodeName` (kind ``"node"``) or `VMID` (kind ``"vmid"`` or ``"new_vmid"``),
   never a list/tuple/set (SR-18); mutating tools have at least one target.
 * a target may be *optional* (D-14): typed ``NodeName | None`` / ``VMID | None``
   with default ``None``, and only on read-tier tools. Mutating tools take
@@ -262,6 +269,7 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_suspend_vm",
         "pve_resume_vm",
         "pve_stop_task",
+        "pve_create_backup",  # registered only with the backup_tools switch (T-258)
         # destructive
         "pve_rollback_snapshot",
         "pve_delete_snapshot",
@@ -269,11 +277,13 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_update_container_config",
         "pve_delete_vm",
         "pve_delete_container",
+        "pve_clone_vm",  # registered only with the clone_tools switch (T-257)
+        "pve_clone_container",  # registered only with the clone_tools switch (T-257)
     }
 )
 """Static allowlist of tool names. A new tool needs an entry here (SR-32)."""
 
-SWITCH_NAMES: Final = frozenset({"backup_tools"})
+SWITCH_NAMES: Final = frozenset({"backup_tools", "clone_tools"})
 """Settings a tool may name in ``requires_switch``."""
 
 CONFIG_UPDATE_TOOLS: Final = frozenset({"pve_update_vm_config", "pve_update_container_config"})
@@ -313,8 +323,8 @@ _COLLECTION_ORIGINS: Final = frozenset(
     }
 )
 
-TargetKind = Literal["node", "vmid"]
-_TARGET_TYPES: Final[dict[str, type]] = {"node": NodeName, "vmid": VMID}
+TargetKind = Literal["node", "vmid", "new_vmid"]
+_TARGET_TYPES: Final[dict[str, type]] = {"node": NodeName, "vmid": VMID, "new_vmid": VMID}
 
 
 class ToolDeclarationError(Exception):
@@ -368,6 +378,9 @@ class ToolEnv:
 # ---------------------------------------------------------------- specs
 
 Handler = Callable[..., Awaitable[object]]
+PromptFacts = Callable[[Settings, Mapping[str, object], CallGuests], Awaitable[Mapping[str, str]]]
+"""``(settings, validated arguments, the call's guest snapshot source) -> facts``. Whatever it
+raises refuses the call before the question is put (nothing is sent)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,6 +409,9 @@ class ToolSpec:
     requires_switch: str | None = None
     """Name of a boolean setting (one of `SWITCH_NAMES`) that must be true for the tool to be
     registered at all; with it off the tool is absent from ``tools/list`` (T-170b)."""
+    prompt_facts: PromptFacts | None = None
+    """Destructive tools only: fixed facts read before the question is put to the human (a
+    template flag, T-257). The values are enum-like strings the hook composes itself."""
 
     @property
     def mutating(self) -> bool:
@@ -588,6 +604,7 @@ class ToolRegistry:
         precheck: Callable[[Settings, Mapping[str, object]], None] | None = None,
         title: str | None = None,
         requires_switch: str | None = None,
+        prompt_facts: PromptFacts | None = None,
     ) -> Callable[[H], H]:
         """Declare a tool; see the module docstring for the rules. Returns the handler unchanged.
 
@@ -616,6 +633,9 @@ class ToolRegistry:
         *requires_switch* names a boolean setting that must be true for the tool to be
         registered (`register_enabled`); the handler's own precheck still refuses when the
         switch is off, so a gate bug alone does not expose the tool (T-170b).
+
+        *prompt_facts* (destructive tools) reads fixed facts the confirmation shows, after the
+        mutation hooks and before the question (T-257).
         """
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
@@ -647,6 +667,10 @@ class ToolRegistry:
         for fn in derived.values():
             if not callable(fn):
                 raise ToolDeclarationError(f"{name}: vmid_from extractors must be callable")
+        if prompt_facts is not None and (
+            not callable(prompt_facts) or tier is not Tier.DESTRUCTIVE
+        ):
+            raise ToolDeclarationError(f"{name}: prompt_facts is for destructive tools")
 
         def decorator(handler: H) -> H:
             sig, audit, optional = _handler_signature(
@@ -679,6 +703,7 @@ class ToolRegistry:
                 guest_required=guest_required,
                 precheck=precheck,
                 requires_switch=requires_switch,
+                prompt_facts=prompt_facts,
             )
             return handler
 
@@ -708,6 +733,8 @@ class MutationRequest:
     arguments: Mapping[str, object] = field(default_factory=dict, repr=False)
     """All the validated tool arguments, to tie a confirmation to this exact call and to
     describe a configuration change. Holds free text: never log or audit it."""
+    facts: Mapping[str, str] = field(default_factory=dict, repr=False)
+    """Fixed facts for the question (`ToolSpec.prompt_facts`): server-composed, enum-like."""
 
 
 Release = Callable[[], None]
@@ -1072,6 +1099,7 @@ class Policy:
         }
         nodes = [args[p] for p, k in given.items() if k == "node"]
         vmids = [args[p] for p, k in given.items() if k == "vmid"]
+        new_vmids = [args[p] for p, k in given.items() if k == "new_vmid"]
         pinned = {
             args[p] for p, k in given.items() if k == "vmid" and p not in spec.optional_targets
         }
@@ -1099,6 +1127,9 @@ class Policy:
                 raise TargetNotAllowed()
         for vmid in vmids:
             if not isinstance(vmid, int) or not self.settings.vmid_allowed(vmid):
+                raise TargetNotAllowed()
+        for new in new_vmids:  # a guest that does not exist yet: the VMID list only (T-257)
+            if not isinstance(new, int) or not self.settings.vmid_allowed(new):
                 raise TargetNotAllowed()
         if pools:
             if vmids:
@@ -1186,6 +1217,10 @@ class Policy:
                     if release is not None:
                         releases.append(release)
                 if spec.destructive:
+                    if spec.prompt_facts is not None:
+                        request = dataclasses.replace(
+                            request, facts=await spec.prompt_facts(self.settings, kwargs, guests)
+                        )
                     confirming = True
                     decision = await confirm_destructive_gate(request, self.confirmer)
                     confirming = False
@@ -1337,8 +1372,10 @@ class Policy:
     def refuse_unknown_tool(self) -> CallToolResult:
         """The envelope for a tool name that is not registered (no name, no list of tools).
 
-        Nothing the caller supplied is returned or logged. Like an argument refusal, it
-        writes no audit record: there is no tool to classify as mutating.
+        Nothing the caller supplied is returned, logged or audited. There is no tool to
+        classify as mutating, so the audit record is one ``denied`` outcome with the tool
+        and tier ``unknown`` and no arguments. If it cannot be written, the call is still
+        answered with the envelope and the failure is logged: nothing was sent to Proxmox.
         """
         err = UnknownTool(correlation_id=new_correlation_id())
         _log.log(
@@ -1346,6 +1383,22 @@ class Policy:
             "tool call refused or failed",
             extra={"tool": "unknown", **err.log_fields()},
         )
+        try:
+            self.audit.refused(
+                tool="unknown",
+                tier="unknown",
+                args={},
+                correlation_id=err.correlation_id,
+                outcome=Outcome.DENIED,
+                error=err,
+            )
+        except Exception as exc:  # noqa: BLE001 - the refusal must still be answered
+            failure = to_client_error(exc, correlation_id=err.correlation_id)
+            _log.log(
+                logging.ERROR,
+                "tool call refused or failed",
+                extra={"tool": "unknown", **failure.log_fields()},
+            )
         return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
 
     # ---------------------------------------------------------- MCP glue
@@ -1407,7 +1460,16 @@ class _ToolServer(MCPServer[Any]):
         """
         if not self._registering:
             raise ConfigError("Tools are registered only by register_enabled() (SR-14).")
+        # The guard covers the public SDK methods only. The private tool manager
+        # (`_tool_manager`) is outside this boundary: code that reaches into it can add
+        # a tool the guard never sees. Same trust as any code in this process (SR-14).
         super().add_tool(*args, **kwargs)
+
+    def remove_tool(self, name: str) -> None:
+        """Remove a tool and forget its name, so a later call gets the unknown-tool envelope."""
+        super().remove_tool(name)
+        if self.registered_names is not None:
+            self.registered_names = self.registered_names - {name}
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None

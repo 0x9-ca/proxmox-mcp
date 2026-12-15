@@ -84,6 +84,8 @@ LIFECYCLE: dict[str, tuple[int, Args]] = {
     "pve_reboot_container": plain(CT),
     "pve_create_snapshot": plain(VM_SNAP, snapname="qa_pool"),
     "pve_stop_task": own_task(),
+    # T-258: registered only with the backup switch, which `setup` turns on
+    "pve_create_backup": plain(VM, storage="local"),
 }
 DESTRUCTIVE: dict[str, tuple[int, Args]] = {
     "pve_update_vm_config": confirm(VM, "update vm 100 on pve1", description="qa"),
@@ -95,6 +97,14 @@ DESTRUCTIVE: dict[str, tuple[int, Args]] = {
     ),
     "pve_delete_snapshot": confirm(
         CT_SNAP, "delete snapshot clean of lxc 200 on pve1", snapname="clean"
+    ),
+    # T-257: registered only with the clone switch, which `setup` turns on; the new guest joins
+    # the one listed pool, on a storage that offers the content type the copy needs
+    "pve_clone_vm": confirm(
+        VM, "clone qemu 100 on pve1 to 150", new_vmid=150, storage="local-lvm", pool="prod"
+    ),
+    "pve_clone_container": confirm(
+        CT, "clone lxc 200 on pve1 to 250", new_vmid=250, storage="local-lvm", pool="prod"
     ),
 }
 MUTATING = {**LIFECYCLE, **DESTRUCTIVE}
@@ -115,7 +125,11 @@ def test_the_qa_matrix_covers_every_guest_bound_tool() -> None:
 
 
 async def invoke(
-    h: ToolHarness, tool: str, args: dict[str, Any], meanwhile: Callable[[], None] | None = None
+    h: ToolHarness,
+    tool: str,
+    args: dict[str, Any],
+    meanwhile: Callable[[], None] | None = None,
+    mode: str = "auto",
 ) -> CallToolResult:
     """One call by an elicitation-capable client; *meanwhile* runs while the human decides."""
 
@@ -124,7 +138,7 @@ async def invoke(
             meanwhile()
         return APPROVE
 
-    async with Client(h.server, mode="auto", elicitation_callback=answer) as client:
+    async with Client(h.server, mode=mode, elicitation_callback=answer) as client:
         return await client.call_tool(tool, args)
 
 
@@ -132,9 +146,16 @@ def setup(
     harness: HarnessFactory, fake: FakePVE, tool: str, **lists: Any
 ) -> tuple[ToolHarness, int, dict[str, Any]]:
     vmid, build = GUEST_TOOLS[tool]
-    h = destructive(harness, allowed_pools=["prod"], **lists)
+    h = destructive(
+        harness,
+        allowed_pools=["prod"],
+        backup_tools=True,
+        clone_tools=True,
+        allowed_storages=["local", "local-lvm"],
+        **lists,
+    )
     fake.guest(vmid).pool = "prod"
-    if tool.startswith("pve_delete_") and "snapshot" not in tool:
+    if (tool.startswith("pve_delete_") and "snapshot" not in tool) or tool == "pve_clone_container":
         fake.guest(vmid).status = "stopped"  # a running guest is refused for its state
     args = build(fake, h)
     fake.reset_requests()
@@ -182,7 +203,10 @@ async def test_the_same_call_reaches_the_guest_when_it_passes_all_three_lists(
 ) -> None:
     """The control for the matrix above: the refusals there are the lists, not bad arguments."""
     vmid = GUEST_TOOLS[tool][0]
-    h, _, args = setup(harness, fake_pve, tool, allowed_vmids=[vmid], allowed_nodes=["pve1"])
+    # the new numbers of the clone tools must pass the guest list too
+    h, _, args = setup(
+        harness, fake_pve, tool, allowed_vmids=[vmid, 150, 250], allowed_nodes=["pve1"]
+    )
     result = await invoke(h, tool, args)
     if result.is_error:  # a state refusal of the fake is fine, a policy refusal is not
         assert h.error_code(result) not in {"target_not_allowed", "policy_denied", "invalid_input"}
@@ -225,11 +249,19 @@ async def test_every_mutation_is_stopped_if_the_guest_changes_after_the_check(
     await assert_stopped_at_the_recheck(h, fake_pve, tmp_path, await invoke(h, tool, args))
 
 
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
 @pytest.mark.parametrize("change", CHANGES)
 @pytest.mark.parametrize("tool", DESTRUCTIVE)
 async def test_every_destructive_tool_rechecks_after_the_human_answered(
-    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, tool: str, change: str
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tmp_path: Path,
+    tool: str,
+    change: str,
+    mode: str,
 ) -> None:
+    """Both protocol flows: in the legacy one the call waits inside the handler, so the
+    snapshot read before the question is the one still in hand when the answer comes."""
     lists, spoil = CHANGES[change]
     h, vmid, args = setup(harness, fake_pve, tool, **lists)
     asked: list[bool] = []
@@ -238,7 +270,7 @@ async def test_every_destructive_tool_rechecks_after_the_human_answered(
         asked.append(True)
         spoil(fake_pve, vmid)
 
-    result = await invoke(h, tool, args, meanwhile=decide)
+    result = await invoke(h, tool, args, meanwhile=decide, mode=mode)
     assert asked, "the human was not asked"
     await assert_stopped_at_the_recheck(h, fake_pve, tmp_path, result)
 

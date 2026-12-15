@@ -160,11 +160,12 @@ async def test_list_tasks_invalid_upstream_upids_fail_whole_call_no_partial(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
     hn = harness()
-    corpus = [v.value for v in h.invalid_identifiers("upid") if isinstance(v.value, str)]
-    corpus += [
-        make_upid("pve2", "qmstart", "100"),
-        make_upid(NODE, "qmstart", "1" * 128, "u" * 128),
+    corpus = [
+        v.value
+        for v in h.invalid_identifiers("upid", include_overlong=False)
+        if isinstance(v.value, str)
     ]
+    corpus += [make_upid("pve2", "qmstart", "100")]
     for bad in corpus:
         fake_pve.clear_injections()
         fake_pve.reset_requests()
@@ -532,7 +533,7 @@ async def test_status_and_list_text_fields_clean_for_every_payload(
     fake_pve.set_json(
         "GET",
         _p("status", GOOD_UPID),
-        {"type": payload.value, "id": payload.value, "user": payload.value,
+        {"type": payload.value, "id": payload.value[:100], "user": payload.value,
          "status": "stopped", "exitstatus": payload.value},
     )  # fmt: skip
     fake_pve.set_json(

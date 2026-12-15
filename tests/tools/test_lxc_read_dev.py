@@ -93,7 +93,7 @@ async def test_list_containers_rejects_bad_node(
     fake_pve.assert_no_requests()
 
 
-@pytest.mark.parametrize("bad", ["pve1/../x", "pve1\n", FULLWIDTH_PVE1, "", None, 7, "a" * 64])
+@pytest.mark.parametrize("bad", ["pve1/../x", "pve1\n", FULLWIDTH_PVE1, "", None, 7])
 async def test_list_containers_hostile_node_in_cluster_resources(
     harness: HarnessFactory, fake_pve: FakePVE, bad: object
 ) -> None:

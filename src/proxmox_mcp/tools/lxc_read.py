@@ -27,6 +27,7 @@ from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     FreeTextStr,
     NameStr,
+    NodeIdStr,
     PveBool,
     PveRatio,
     ShortStr,
@@ -36,6 +37,7 @@ from proxmox_mcp.output import (
     UntrustedText,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.tools._config_fields import disk_spec, nic_fields
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
@@ -48,7 +50,6 @@ from proxmox_mcp.tools.qemu_read import (
     MetricsOutput,
     PendingDelete,
     metrics_output,
-    parse_options,
     pending_parts,
     slot_values,
     summary_row,
@@ -73,7 +74,7 @@ Ratio = PveRatio
 
 class ContainerSummary(UntrustedRecord):
     vmid: int
-    node: NameStr | None = None
+    node: NodeIdStr | None = None
     name: NameStr | None = None
     status: ShortStr | None = None
     tags: TagList = Field(default_factory=list)
@@ -135,7 +136,7 @@ async def list_containers(env: ToolEnv, node: NodeName | None = None) -> Contain
 
 class ContainerStatus(UntrustedRecord):
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     name: NameStr | None = None
     status: ShortStr | None = None
     tags: TagList = Field(default_factory=list)
@@ -221,7 +222,7 @@ class ContainerText(UntrustedText):
 
 class ContainerConfig(UntrustedRecord):
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     hostname: NameStr | None = None
     tags: TagList = Field(default_factory=list)
     digest: ShortStr | None = None
@@ -259,23 +260,20 @@ _CONFIG_PLAIN: Final = (
 _CONFIG_TEXT: Final = ("ostype", "arch", "features", "startup", "cpulimit")
 _DISK_RE: Final = re.compile(r"rootfs|mp[0-9]{1,3}", re.ASCII)
 _NET_RE: Final = re.compile(r"net[0-9]{1,2}", re.ASCII)
-_NIC_KEYS: Final = ("name", "bridge", "ip", "gw", "ip6", "gw6", "tag", "type", "rate", "mtu")
 
 
 def nic_record(slot: str, value: str) -> dict[str, object]:
-    """One ``netN`` string reduced to the NIC allowlist; ``hwaddr`` is dropped."""
-    rec: dict[str, object] = {"slot": slot}
-    for key, val in parse_options(value):
-        if key in _NIC_KEYS or key in ("firewall", "link_down"):
-            rec[key] = val
-    return rec
+    """One ``netN`` string reduced to the fields that match their pattern; no ``hwaddr``."""
+    return {"slot": slot, **nic_fields(value, kind="lxc")}
 
 
 def config_input(conf: Mapping[str, object], node: NodeName, vmid: VMID) -> dict[str, object]:
     """Build the model input for a container config from the explicit allowlist (SR-25)."""
     row: dict[str, object] = {k: conf[k] for k in _CONFIG_PLAIN if k in conf}
     row.update(upstream_mapping_text(conf, _CONFIG_TEXT))
-    row["disks"] = [{"slot": s, "spec": v} for s, v in slot_values(conf, _DISK_RE)]
+    row["disks"] = [
+        {"slot": s, "spec": disk_spec(v, kind="lxc")} for s, v in slot_values(conf, _DISK_RE)
+    ]
     row["networks"] = [nic_record(s, v) for s, v in slot_values(conf, _NET_RE)]
     if "description" in conf:
         row["untrusted_text"] = {"description": conf["description"]}

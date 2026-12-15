@@ -889,6 +889,22 @@ class FakePVE:
         self._routes: list[Route] = []
         self._injections: list[_Injection] = []
         self._task_seq = 0
+        self.clone_exitstatus = "OK"
+        """The exit status the next clone tasks finish with (T-257). Anything but ``OK`` leaves no
+        new guest, as the lab showed for a stopped or a failed clone."""
+        self.clone_refusal: tuple[int, str] | None = None
+        """``(status, reason)``: a clone POST is refused with it, before anything is created."""
+        self.require_sdn_use = False
+        """If true, cloning a guest that has a network device is refused with the 403 Proxmox
+        gives without ``SDN.Use`` on the bridge path (T-257, ruling 1)."""
+        self.after_clone: Callable[[Guest], None] | None = None
+        """Called with the new guest after a successful clone, to spoil it for a read-back test."""
+        self.vzdump_exitstatus = "OK"
+        """The exit status the next ``POST /nodes/{node}/vzdump`` tasks finish with (T-258)."""
+        self.blind_nodes: set[str] = set()
+        """Nodes on which the token holds no ``Sys.Audit`` (live check, 2026-12). There the node
+        status read is refused with 403 and the task list shows only the caller's own tasks,
+        as Proxmox does; another user's running task is hidden. Empty: the token sees all."""
         self.transport = httpx2.MockTransport(self._handle)
         self._install_default_routes()
 
@@ -1202,14 +1218,18 @@ class FakePVE:
             k: v[-1] for k, v in urllib.parse.parse_qs(raw.decode(), keep_blank_values=True).items()
         }
 
+    @staticmethod
+    def _request_user(request: httpx2.Request) -> str:
+        """The user of the request: the API token ID, or ``root@pam`` without one."""
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("PVEAPIToken="):
+            return auth.removeprefix("PVEAPIToken=").split("=", 1)[0]
+        return "root@pam"
+
     def _new_task(
         self, node: str, ttype: str, tid: str, request: httpx2.Request
     ) -> httpx2.Response:
-        user = "root@pam"
-        auth = request.headers.get("Authorization", "")
-        if auth.startswith("PVEAPIToken="):
-            user = auth.removeprefix("PVEAPIToken=").split("=", 1)[0]
-        task = self.add_task(node, ttype, tid, user=user)
+        task = self.add_task(node, ttype, tid, user=self._request_user(request))
         return pve_response(task.upid)
 
     # ------------------------------------------------------------ default routes
@@ -1228,6 +1248,8 @@ class FakePVE:
         def node_status(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
             if (err := self._check_node(p["node"])) is not None:
                 return err
+            if p["node"] in self.blind_nodes:
+                return _error(403, f"Permission check failed (/nodes/{p['node']}, Sys.Audit)")
             n = s.nodes[p["node"]]
             return pve_response(
                 {
@@ -1296,6 +1318,8 @@ class FakePVE:
                     rec.update({"id": f"{g.kind}/{g.vmid}", "type": g.kind, "node": g.node})
                     if g.pool is not None and self._pool_visible(g.pool):
                         rec["pool"] = g.pool
+                    if "lock" in g.config:  # Proxmox shows a held lock in the resources row
+                        rec["lock"] = g.config["lock"]
                     rec.pop("pid", None)
                     out.append(rec)
             if rtype in (None, "node"):
@@ -1354,6 +1378,8 @@ class FakePVE:
             if (source := q.get("source", "archive")) not in ("archive", "active", "all"):
                 return _param_error("source", f"value '{source}' is not allowed")
             tasks = [t for t in s.tasks.values() if t.node == p["node"]]
+            if p["node"] in self.blind_nodes:  # no Sys.Audit: the caller's own tasks only
+                tasks = [t for t in tasks if t.user == self._request_user(rq)]
             if (vmid := q.get("vmid")) is not None:
                 tasks = [t for t in tasks if t.id == vmid]
             if q.get("errors") in ("1", "true"):
@@ -1426,6 +1452,66 @@ class FakePVE:
         add("DELETE", "/nodes/{node}/tasks/{upid}", task_stop)
 
         add("GET", "/access/permissions", lambda rq, p: pve_response(copy.deepcopy(s.permissions)))
+
+        def vzdump(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``POST /nodes/{node}/vzdump`` (T-258). Like Proxmox it takes a list of guest IDs,
+            ``all`` or a pool (that is why the server never sends them), and starts one task: the
+            ID is the guest ID for one guest and empty for a list or a pool, as the lab showed."""
+            if (err := self._check_node(p["node"])) is not None:
+                return err
+            body = self._body_params(rq)
+            if "storage" not in body:
+                return _param_error("storage", "property is missing and it is not optional")
+            if not any(st["storage"] == body["storage"] for st in s.storage.get(p["node"], [])):
+                return _error(403, "Permission check failed (storage)")
+            vmid = body.get("vmid", "")
+            if vmid and not re.fullmatch(r"[0-9]+(,[0-9]+)*", vmid) and body.get("all") != "1":
+                return _param_error("vmid", "type check ('integer-list') failed")
+            single = re.fullmatch(r"[0-9]+", vmid) is not None
+            task = self.add_task(
+                p["node"],
+                "vzdump",
+                vmid if single else "",
+                user=self._request_user(rq),
+                exitstatus=self.vzdump_exitstatus,
+            )
+            return pve_response(task.upid)
+
+        add("POST", "/nodes/{node}/vzdump", vzdump)
+
+    @staticmethod
+    def _cloned(source: Guest, newid: int, body: dict[str, str]) -> Guest:
+        """The guest a full clone makes: the source's config, a new MAC, disks on the target
+        storage, no template flag, no lock; a QEMU copy is named ``Copy-of-VM-<name>``."""
+        config = copy.deepcopy(source.config)
+        config.pop("template", None)
+        config.pop("lock", None)
+        config.pop("digest", None)
+        if source.kind == "qemu":
+            config["name"] = body.get("name") or f"Copy-of-VM-{source.name}"
+        for key, value in list(config.items()):
+            if not isinstance(value, str):
+                continue
+            if key.startswith("net"):
+                config[key] = re.sub(
+                    r"(?i)(hwaddr|virtio|e1000|rtl8139|vmxnet3)=[0-9A-F:]{17}",
+                    lambda m: f"{m.group(1)}=BC:24:11:FF:{newid % 100:02X}:{newid % 97:02X}",
+                    value,
+                )
+            elif re.fullmatch(r"(?:scsi|virtio|sata|ide|mp)[0-9]+|rootfs|efidisk0|tpmstate0", key):
+                head, _, rest = value.partition(",")
+                if ":" in head and "media=cdrom" not in rest:
+                    target = body.get("storage") or head.split(":", 1)[0]
+                    config[key] = f"{target}:vm-{newid}-disk-0" + (f",{rest}" if rest else "")
+        return Guest(
+            newid,
+            source.node,
+            source.kind,
+            "stopped",
+            config,
+            runtime={"maxdisk": source.runtime.get("maxdisk", 8 * 1024**3)},
+            pool=body.get("pool"),
+        )
 
     def _install_guest_routes(self, kind: GuestKind) -> None:
         s = self.state
@@ -1596,3 +1682,67 @@ class FakePVE:
             return self._new_task(guest.node, f"{task_prefix}destroy", str(guest.vmid), rq)
 
         add("DELETE", f"{base}/{{vmid}}", destroy)
+
+        clone_keys = {"newid", "storage", "pool", "full"} | ({"name"} if kind == "qemu" else set())
+
+        def clone(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``POST .../clone`` (T-257), as the lab showed it. The task is ``qmclone`` or
+            ``vzclone`` and its ID is the **source** VMID; the new VMID is in no task field."""
+            guest, err = self._lookup_guest(kind, p)
+            if guest is None:
+                assert err is not None
+                return err
+            body = self._body_params(rq)
+            for key in body:
+                if key not in clone_keys:
+                    return _param_error(
+                        key,
+                        "property is not defined in schema and the schema does not allow "
+                        "additional properties",
+                    )
+            if self.clone_refusal is not None:
+                return _error(*self.clone_refusal)
+            newid = body.get("newid", "")
+            if not newid.isascii() or not newid.isdigit() or not 100 <= int(newid) <= 999999999:
+                return _param_error("newid", "type check ('integer') failed")
+            if body.get("storage") and not any(
+                st["storage"] == body["storage"] for st in s.storage.get(guest.node, [])
+            ):
+                return _error(
+                    403,
+                    f"Permission check failed (/storage/{body['storage']}, "
+                    "Datastore.AllocateSpace)",
+                )
+            if guest.config.get("template") and body.get("storage") and body.get("full") != "1":
+                return _param_error(
+                    "storage", "clone target storage is not allowed for linked clones"
+                )
+            if kind == "lxc" and guest.status == "running":
+                return _error(500, "unable to clone a running container")
+            if (
+                self.require_sdn_use
+                and any(k.startswith("net") for k in guest.config)
+                and not any("SDN.Use" in privs for privs in s.permissions.values())
+            ):
+                return _error(
+                    403, "Permission check failed (/sdn/zones/localnetwork/vmbr0, SDN.Use)"
+                )
+            if int(newid) in s.guests:
+                # The status-line text of the live check on PVE 8.4 and 9.3 (a VM; the lab did
+                # not record the container form).
+                return _error(500, f"unable to create VM {newid}: config file already exists")
+            task = self.add_task(
+                guest.node,
+                f"{task_prefix}clone",
+                str(guest.vmid),
+                user=self._request_user(rq),
+                exitstatus=self.clone_exitstatus,
+            )
+            if self.clone_exitstatus == "OK" or self.clone_exitstatus.startswith("WARNINGS"):
+                new = self._cloned(guest, int(newid), body)
+                s.guests[new.vmid] = new
+                if self.after_clone is not None:
+                    self.after_clone(new)
+            return pve_response(task.upid)
+
+        add("POST", f"{base}/{{vmid}}/clone", clone)

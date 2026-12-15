@@ -91,11 +91,18 @@ HEADER_VALUE = st.text(
     sep=st.sampled_from([": ", ":", "=", " = ", ", ", '": "', "':'"]),
     value=HEADER_VALUE,
 )
+@example(name="Authorization", sep=": ", value="Authoriz")  # a piece of the header name itself
+@example(name="Authorization", sep="=", value="Auth")
+@example(name="Proxy-Authorization", sep=": ", value="o")
+@example(name="Authorization", sep=": ", value="Bearer abcdefgh")  # an ordinary value
 def test_an_authorization_value_is_masked_without_a_registered_secret(
     name: str, sep: str, value: str
 ) -> None:
     out = logsetup.redact_text(f"{name}{sep}{value}")
-    assert value not in out
+    # Look only where the value stood: the header name and separator are legitimate text, and a
+    # generated value can be a piece of them ("Authoriz"), which says nothing about masking.
+    assert out.startswith(f"{name}{sep}"), out
+    assert value not in out.removeprefix(f"{name}{sep}")
 
 
 TOKEN_USER = st.from_regex(r"[a-z][a-z0-9]{0,8}@[a-z]{2,6}![a-z][a-z0-9]{0,8}", fullmatch=True)
@@ -111,12 +118,16 @@ TOKEN_SECRET = st.text(
     user=TOKEN_USER,
     secret=TOKEN_SECRET,
 )
+@example(marker="PVEAPIToken", sep="=", user="ab@cd!tok", secret="PVEAPITo")  # noqa: S106
+@example(marker="PVEAPIToken", sep="=", user="ab@cd!tok", secret="tothenod")  # noqa: S106
 def test_a_pve_token_header_is_masked_without_a_registered_secret(
     marker: str, sep: str, user: str, secret: str
 ) -> None:
     out = logsetup.redact_text(f"sent {marker}{sep}{user}={secret} to the node")
-    assert secret not in out
-    assert user not in out
+    # Check only the masked position; "sent " and " to the node" are fixed text a value can match.
+    masked = out.removeprefix("sent ").removesuffix(" to the node")
+    assert secret not in masked
+    assert user not in masked
 
 
 # ---------------------------------------------------------------- the TOML the CLI writes

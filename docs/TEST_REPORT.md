@@ -5,8 +5,9 @@
 > only). PVE 8.4 and 9.3 were covered later, with the 40 tools of 1.0.0: see
 > [M6.1 live check on two nodes](#m61-live-check-on-two-nodes-t-221-2026-12-14),
 > whose blocks 2 and 3 replace its own "Findings so far" and "Not run yet" parts.
-> Still not covered anywhere: clusters, HA-managed guests, and an MCP client
-> showing the confirmation to a person.
+> Still not covered anywhere: the server's tools on a cluster or on HA-managed guests,
+> and an MCP client showing the confirmation to a person. The HA task types were
+> observed on two-node clusters in Sprint 5 (last section).
 
 Run on a disposable lab (`scripts/lab/pve-lab.sh`), harness `tests/integration/live/`, branch
 `m5-T-063-live-harness`. One Proxmox VE: **9.2** (`pve-manager/9.2.4`), single node `pve`, not
@@ -493,3 +494,161 @@ and the extra pool removed; no lock; the deleted guests rebuilt with `pve-lab.sh
 9101, 9111, 9114 and container 200 running. Not tested: the client programs that
 `print-client-config` targets, a cluster, and `token export` as a server command (the export
 is `pve-lab.sh export`).
+
+## Sprint 5 lab checks (2026-12-15): HA task types, backup and clone behaviour
+
+Run by hand on a disposable lab, before `pve_create_backup`, `pve_clone_vm` and `pve_clone_container`
+were built: PVE 8.4 and 9.3, single nodes for the backup and clone checks and two-node clusters for
+the HA checks. The built tools were not run in this lab, so nothing in this section says the tools
+themselves work on a live node; they were run later, see
+[Sprint 5 wave 3](#sprint-5-wave-3-live-check-of-the-built-tools-2026-12-15). No addresses, IDs or
+secrets appear.
+
+**HA task types.** For an HA-managed guest (VM and container) the API starts tasks of type
+`hastart`, `hastop` and `hamigrate`; the task ID is the guest VMID and the user is the caller. All
+three were confirmed on both versions. A command-line `ha-manager migrate` or `crm-command relocate`
+starts no `ha*` task: the cluster does the work with `qmigrate` or `vzmigrate` plus a shutdown and a
+start task. `harelocate` was not produced by any operation tried, and its name was not found in the
+Proxmox sources read. `hashutdown` exists only as a label in the web interface and nothing forks it.
+A node reboot starts a node-level `stopall` task and a shutdown task per guest. An unobserved type is
+not evidence of absence on other versions: the server keeps `harelocate` and `hashutdown` hidden
+anyway, because every type that is not a listed guest type counts as node-level (docs/TOOLS.md).
+Rebooting one node of a two-node cluster reset the other when it was the HA master (quorum lost).
+
+**Backup (`vzdump`) behaviour the tool relies on.** The task type is `vzdump` and the ID is the VMID
+for one guest (empty for a list). A second backup is accepted and queued on a node-wide lock, not
+refused. With `remove=0` nothing is pruned (when the storage limit is reached the job fails and
+removes nothing); without it, the same token can prune. A failed or stopped backup leaves its log
+file but no archive. On PVE 9.3 one read of the running-task list as the token returned an empty
+body that was not explained; it worked on PVE 8.4. It was not reproduced in more than 700 later reads
+(wave 3, below).
+
+**Clone behaviour the tool relies on.** The task types are `qmclone` and `vzclone`; the task ID is
+the source VMID, never the new one. A clone needs `VM.Clone` on the source, `VM.Allocate` on the
+target pool, `Datastore.AllocateSpace` on the target storage and, only when the source has a network
+device, `SDN.Use` on the bridge; it is refused for `SDN.Use` before anything is created. A stopped or
+failed clone is cleaned up by Proxmox. The copy keeps start-at-boot, tags, protection, description
+and network settings; a container copy keeps the source's host name.
+
+## Sprint 5 wave 3: live check of the built tools (2026-12-15)
+
+Run on two disposable single nodes: **PVE 8.4.21** (kernel 6.8) and **PVE 9.3.1** (kernel 7.0), each
+installed from the vendor no-subscription repository on a Debian image, with nested virtualisation
+switched on so that test VMs ran with KVM. Code under test: the `sprint-5` integration branch at
+c47b747, built as a wheel in a throw-away environment. Every check ran through the product's own
+commands and tools, with TLS verification on throughout. The nodes held a file-backed ZFS pool,
+directory storages of several kinds (backup only, backup plus guest content, no backup content, tiny
+ones), a pool, guests with unusual names and lines, and one cloud-image VM with a running guest agent.
+Both versions behaved the same in every item below unless noted. No addresses, IDs or secrets appear.
+
+**Check A, setup from the guide.** Every command in sections 3, 4, 5, 6, 13 and 14 of
+[PROXMOX_SETUP.md](PROXMOX_SETUP.md) ran unchanged, including the bridge-path `SDN.Use` grant, and
+`init --from pveum-json` worked for all six tokens. `doctor --online` was clean for the three tier
+tokens. Following sections 13 and 14 literally gave a backup or clone token that held only the extra
+roles, and `doctor` then warned that the tier needs privileges the token lacks (D-19): the guide now
+says the grants are in addition to the tier roles and `MCPNodeAudit`, and shows the node line. The
+mixed-content warning (D-22) appeared for a storage that holds backups and disks. `SDN.Use` on the
+bridge: no message; none held: the info line; on a whole zone: the warning; on `/sdn`, `/sdn/zones` or
+`/`: refused (exit 8), with the zone warning also shown for the same grant.
+
+**Check B, backup (`pve_create_backup`).** Succeeded for a stopped VM (stop mode), a running VM
+(snapshot mode), a running container on ZFS (snapshot mode) and a running container on a directory
+root (Proxmox falls back to suspend mode). The task log shows the pinned options only. With a real
+guest agent in a cloud-image VM the freeze and thaw of the guest's file systems were issued and seen by
+the agent; no guest clock call reached the agent on PVE 9.3.1. Refused with no request that changes
+anything: a guest outside the pool, outside the VMID range or on another node; a storage that is not
+listed, has no backup content or is under 5 percent free; a list or non-integer VMID; unknown
+arguments. The per-guest cap counted per storage. `backup_busy` was returned with a running list job
+and with a locked container; `busy_check_unavailable` with an unreadable task list (empty body, error,
+null body, non-list); a second backup queued on Proxmox's own node lock when it was not refused.
+`pve_stop_task` refused vzdump, qmclone and vzclone tasks with the fixed text. The empty task-list read
+seen once on PVE 9.3 was not reproduced in more than 700 reads (idle, running, queued, during clones,
+on both versions); the only request shape that returns no rows is `limit=0`.
+
+**Check C, clone.** Succeeded for a VM (running, stopped, template source) and a container (stopped
+source); a running container is refused before any request or question. Names, pool and storage were
+as sent and the read-back passed. The warnings `onboot_copied`, `protected_copy`, `network_copied` and
+`duplicate_hostname` appeared as designed. A source with a network device: without `SDN.Use` on the
+bridge the call returned `permission_denied` with the fixed hint and nothing was created; with it the
+clone worked; a template source worked without it. A locked source, a locked new number in the pool and
+a concurrent clone of the same source gave `clone_busy`. A storage without enough space was refused
+before the request; a filler that fills the storage during a container clone gave `clone_unverified`
+with `storage_exhausted` and the fixed text on both versions. The confirmation question names the tool,
+node, both numbers, storage, pool and template flag only, and a decline sends nothing. Audit records
+carry tool, both numbers, storage, pool and task ID.
+
+**Checks D and E, output scoping and token flows.** The list and config tools showed exactly the
+guests in the pool and VMID range, matching the node's own list; long names, tags with `. _ + -`, a
+60-character name and multi-disk and multi-NIC lines came through whole. MAC addresses, `serial`,
+`mbps_rd`, `queues`, `trunks` and `ms-cert` were left out (the last was then added to the disk pattern,
+below). `[unrecognised]` appeared for a container bind mount by host path and for an ISO file name with
+a space, both as documented. The rotation pipeline of section 11 worked on both versions;
+`--regenerate` is refused on PVE 8.4 and works on 9.3, as documented, and the remove-and-add path drops
+the ACLs, as documented.
+
+**Findings and what was done.** Three, none rated above Medium; all were found only by running the
+built tools against a live node, and each was fixed or documented for 1.2.0.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| The backup busy check could not see another user's running backup for a token without `Sys.Audit` on the node (Proxmox then shows a token only its own tasks), so the call went ahead without a warning | Medium | Fixed: a per-call probe of the node status; `pve_create_backup` is refused (`backup_check_blind`) when the token cannot see other users' tasks, the clone tools carry `busy_check_unavailable`, and start-up and `doctor` warn. The setup guide examples now include the node grant. Fixed and rechecked in the final live window (see below) |
+| A clone onto a number held by a guest outside the token's pools was reported as `upstream_error` with the outcome-unknown text, although nothing had changed | Low | Fixed: the refusal is recognised narrowly and answered like any other unusable number (`target_not_allowed`), so the documented single answer is true for hidden guests. Rechecked in the final live window: true except for a VM clone onto a number held by a hidden container (see below and Known limits) |
+| The disk pattern left out the EFI `ms-cert` option | Info | Fixed: added as a closed set of values; any other value stays left out |
+
+Wording corrections that came from the run: the guest-agent lines in the docs now say that freeze and
+thaw were observed on both versions, and that the PVE 9 guest clock step was not seen with a running
+agent on PVE 9.3 (kept conditional); `[unrecognised]` now lists a volume name with a space; the
+CHANGELOG "Tested on" section records this run.
+
+**Not covered.** Clusters, HA-managed guests and Proxmox Backup Server storage were not tested with the
+built tools. All lab machines and their storage were removed at the end of the window.
+
+## Sprint 5 final live window (2026-12-15)
+
+A second, shorter live window on two fresh disposable single nodes: **PVE 8.4.21** and **PVE 9.3.1**,
+each installed from the vendor no-subscription repository on a Debian image, with nested
+virtualisation on. Code under test: the `sprint-5` branch at fa9ed27, built as a wheel in a throw-away
+environment. Every check ran through the product's own commands and tools (token import, `doctor`, the
+stdio server), with TLS verification on throughout. Each node held a pool, two directory storages (guest
+disks; backup only), a stopped VM, a template, a VM and a container outside the pool but inside the VMID
+range, and a spare VM and container in the pool. Four throw-away tokens per node: a backup token
+(tier lifecycle, `backup_tools`) and a clone token (tier destructive, `clone_tools`), each without and
+with `Sys.Audit` on the node. Both versions gave the same result in every item. No addresses, IDs or
+secrets appear.
+
+**1. Busy-check probe.**
+- A token without `Sys.Audit` on the node: the node status read answers 403 and `pve_create_backup`
+  refuses with `backup_check_blind`. The node's access log shows only reads for that token and no
+  request that changes anything. `doctor` shows the node-audit warning (D-18) and D-19 lists
+  `pve_create_backup`.
+- A token with `Sys.Audit`: the status read answers 200 and the backup of a stopped VM runs with no
+  warnings.
+- A running list job owned by another user: the token without `Sys.Audit` sees no running rows (only
+  its own tasks) and is refused, with nothing queued; the token with it sees the job and gets
+  `backup_busy`.
+- A clone with the token without `Sys.Audit` succeeds and carries exactly one warning,
+  `busy_check_unavailable`.
+
+**2. Taken-number refusal.** A clone of a container onto a hidden container number, a VM clone onto a
+hidden VM number, and a container clone onto a hidden VM number (hidden: outside the token's pools)
+each gave `target_not_allowed` with the same text as an out-of-range number. One POST was sent, nothing
+was created, and the audit line holds no Proxmox text. Proxmox answered with HTTP 500 and one of these
+reason forms (numbers and node are placeholders):
+- `CT <n> already exists on node '<node>'`
+- `unable to create VM <n>: config file already exists`
+- `VM <n> already exists on node '<node>'`
+
+**3. Low finding, listed as a known limit.** A VM clone onto a number held by a hidden container is
+not refused by Proxmox at once: it accepts the request and the task fails (`ok: false`,
+`exitstatus: error`). Nothing is left behind; on PVE 8.4 the failure comes after the disk copy and
+Proxmox removes the temporary disk. The tool reports the failed task and no other detail. This is
+listed in the CHANGELOG under Known limits and a pre-check covering both kinds is planned for Sprint 6.
+
+**4. Smoke.** The backup of a stopped VM and the clone of a template pass with the merged build, with
+no warnings for the tokens that hold `Sys.Audit`.
+
+**Teardown.** Every lab resource was removed at the end of the window and a sweep found nothing left
+running. Nothing from this lab remains on the cloud account or on the test machine.
+
+**Not covered.** Clusters, HA-managed guests and Proxmox Backup Server storage remain untested with the
+built tools.

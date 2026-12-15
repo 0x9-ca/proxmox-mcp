@@ -33,7 +33,7 @@ that is never answered leaves only the `confirmation_requested` record.
 | `ts` | UTC, ISO 8601, milliseconds, `Z` |
 | `event` | `attempt`, `outcome` or `confirmation_requested` |
 | `correlation_id` | Also in the client error and the stderr log |
-| `tool`, `tier` | Tool name; `lifecycle` or `destructive` |
+| `tool`, `tier` | Tool name; `lifecycle` or `destructive`. Both are `unknown` for a call to an unregistered tool name |
 | `target` | For example `node=pve1 vmid=100` |
 | `args` | Validated identifier arguments only: node, VMID, snapshot, storage, pool, guest type, task ID. For a configuration update also `changed`: the names of the keys, never their values |
 | `token_id` | API token ID (`user@realm!name`), never the secret |
@@ -54,6 +54,10 @@ that is never answered leaves only the `confirmation_requested` record.
 | `denied` | Server policy refused: tier (also a tool attempting a request above its own tier), node/VMID allowlist, an unknown argument to a mutating tool (its name and value are not recorded), a `confirm` string that does not match the target (not recorded either), a configuration update with nothing to change, the [concurrency guard](ARCHITECTURE.md#mutation-guards), or too many confirmations pending. A failed stopped or protection pre-check is also `denied`, after an `attempt` record. | `tier_not_enabled`, `target_not_allowed`, `policy_denied`, `invalid_input` |
 | `declined` | A destructive call was not confirmed: declined, cancelled, not approved, no answer within 120 seconds, an unusable answer, or a client that cannot be asked while `confirm_destructive = require`. | `declined` |
 | `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
+
+A call to a tool name the server did not register writes a single `outcome` record:
+`denied`, `error_code` `unknown_tool`, `tool` and `tier` both `unknown`, `args` empty. The
+name that was sent is never recorded.
 
 Calls rejected by argument validation (wrong type or format) are rejected before
 policy runs and are **not** audited. A call refused because the unknown-argument

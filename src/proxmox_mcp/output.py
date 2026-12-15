@@ -59,29 +59,45 @@ from typing import (
 import annotated_types
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticCustomError
 
 __all__ = [
+    "BACKUP_VOLID_MAX",
     "FREE_TEXT_MAX",
     "LIST_ITEMS_DEFAULT",
     "LIST_ITEMS_HARD_MAX",
     "NAME_MAX",
+    "NODE_ID_MAX",
+    "POOL_ID_MAX",
     "REDACTED",
     "SHORT_TEXT_MAX",
+    "SNAPSHOT_ID_MAX",
     "TAGS_MAX",
+    "TASK_ID_MAX",
     "TRUNCATION_MARKER",
     "UNTRUSTED_NOTICE",
+    "UPID_MAX",
+    "VOLID_MAX",
+    "BackupVolidStr",
     "CappedList",
     "FieldKind",
     "FieldRule",
     "FreeTextStr",
     "NameStr",
+    "NodeIdStr",
+    "PoolIdStr",
     "PveBool",
     "PveRatio",
     "ShortStr",
+    "SnapshotIdStr",
     "TagList",
+    "TaskIdStr",
     "ToolOutput",
+    "ToolWarning",
     "UntrustedRecord",
     "UntrustedText",
+    "UpidStr",
+    "VolidStr",
     "cap_list",
     "clip_str",
     "envelope",
@@ -104,6 +120,20 @@ FREE_TEXT_MAX: Final = 2048
 """Cap for free-text fields such as descriptions (SR-23)."""
 TAGS_MAX: Final = 64
 """Maximum number of tags returned for one object."""
+NODE_ID_MAX: Final = 63
+"""Longest node name: a DNS label, the limit `NodeName` already enforces on every input path."""
+SNAPSHOT_ID_MAX: Final = 40
+"""Longest snapshot name: Proxmox ``maxLength`` 40, the limit `SnapshotName` enforces."""
+POOL_ID_MAX: Final = 64
+"""Longest pool ID shown: the limit `PoolId` enforces on the pool column."""
+TASK_ID_MAX: Final = 128
+"""Longest task ``id`` field: the limit of that field in a UPID."""
+UPID_MAX: Final = 256
+"""Longest task ID (UPID) shown; a longer one is refused when a task is read or started."""
+VOLID_MAX: Final = 256
+"""Longest volume ID shown for a stored object (unchanged from the former short-text cap)."""
+BACKUP_VOLID_MAX: Final = 200
+"""Longest backup volume ID: the limit of the backup volume-ID pattern."""
 LIST_ITEMS_DEFAULT: Final = 500
 """Default list cap (SR-29)."""
 LIST_ITEMS_HARD_MAX: Final = 10_000
@@ -568,10 +598,39 @@ def _model_ratio(value: object) -> object:
     return value
 
 
+_IDENTIFIER_TOO_LONG: Final = "identifier_too_long"
+
+
+def _model_identifier(value: object, *, max_len: int) -> str:
+    """Sanitize an identifier-valued string; a value over *max_len* is refused, never cut.
+
+    A cut identifier is a different, plausible identifier. The refusal carries no input.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        raise ValueError("expected a string")  # noqa: TRY003, TRY004 - pydantic needs ValueError
+    cleaned, truncated = sanitize_text_ex(value, max_len=max_len)
+    if truncated:
+        raise PydanticCustomError(_IDENTIFIER_TOO_LONG, "identifier too long")
+    return cleaned
+
+
+def _identifier_validator(max_len: int) -> BeforeValidator:
+    return BeforeValidator(lambda v: _model_identifier(v, max_len=max_len))
+
+
 _NAME_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=NAME_MAX))
 _SHORT_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=SHORT_TEXT_MAX))
 _FREE_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=FREE_TEXT_MAX, multiline=True))
 _TAGS_V: Final = BeforeValidator(_model_tags)
+_NODE_ID_V: Final = _identifier_validator(NODE_ID_MAX)
+_SNAPSHOT_ID_V: Final = _identifier_validator(SNAPSHOT_ID_MAX)
+_POOL_ID_V: Final = _identifier_validator(POOL_ID_MAX)
+_TASK_ID_V: Final = _identifier_validator(TASK_ID_MAX)
+_UPID_V: Final = _identifier_validator(UPID_MAX)
+_VOLID_V: Final = _identifier_validator(VOLID_MAX)
+_BACKUP_VOLID_V: Final = _identifier_validator(BACKUP_VOLID_MAX)
 _BOOL_V: Final = BeforeValidator(_model_bool)
 _RATIO_V: Final = BeforeValidator(_model_ratio)
 
@@ -587,6 +646,23 @@ FreeTextStr = Annotated[str, _FREE_V, Field(max_length=FREE_TEXT_MAX)]
 _TagItem = Annotated[str, Field(max_length=NAME_MAX)]
 TagList = Annotated[list[_TagItem], _TAGS_V, Field(max_length=TAGS_MAX)]
 """Proxmox ``tags`` string as a sanitized, capped list."""
+# Identifier types: a value that is used to name an object (to the operator, or as an argument
+# of a later call). Over the cap it is refused as upstream-invalid and never cut short; in a
+# list, the row is dropped (`UntrustedRecord.from_upstream_or_drop`).
+NodeIdStr = Annotated[str, _NODE_ID_V, Field(max_length=NODE_ID_MAX)]
+"""Node name, refused over `NODE_ID_MAX`."""
+SnapshotIdStr = Annotated[str, _SNAPSHOT_ID_V, Field(max_length=SNAPSHOT_ID_MAX)]
+"""Snapshot name, refused over `SNAPSHOT_ID_MAX`."""
+PoolIdStr = Annotated[str, _POOL_ID_V, Field(max_length=POOL_ID_MAX)]
+"""Pool ID, refused over `POOL_ID_MAX`."""
+TaskIdStr = Annotated[str, _TASK_ID_V, Field(max_length=TASK_ID_MAX)]
+"""Task ``id`` field, refused over `TASK_ID_MAX`."""
+UpidStr = Annotated[str, _UPID_V, Field(max_length=UPID_MAX)]
+"""Task ID (UPID), refused over `UPID_MAX`."""
+VolidStr = Annotated[str, _VOLID_V, Field(max_length=VOLID_MAX)]
+"""Volume ID of a stored object, refused over `VOLID_MAX`."""
+BackupVolidStr = Annotated[str, _BACKUP_VOLID_V, Field(max_length=BACKUP_VOLID_MAX)]
+"""Backup volume ID, refused over `BACKUP_VOLID_MAX`."""
 PveBool = Annotated[bool, _BOOL_V]
 """Proxmox boolean (``0``/``1``/``true``/``false``)."""
 PveRatio = Annotated[float, Field(ge=0), _RATIO_V]
@@ -595,7 +671,10 @@ PveRatio = Annotated[float, Field(ge=0), _RATIO_V]
 
 # ---------------------------------------------------------------- model field policy (O-1)
 
-_STR_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V)
+_IDENTIFIER_VALIDATORS: Final = (
+    _NODE_ID_V, _SNAPSHOT_ID_V, _POOL_ID_V, _TASK_ID_V, _UPID_V, _VOLID_V, _BACKUP_VOLID_V,
+)  # fmt: skip
+_STR_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V, *_IDENTIFIER_VALIDATORS)
 _PLAIN_SCALARS: Final = (bool, int, float)
 
 
@@ -609,7 +688,7 @@ class _FieldScan:
     """A sanitized string or tag list occurs in the field."""
 
 
-_APPROVED_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V, _TAGS_V, _BOOL_V, _RATIO_V)
+_APPROVED_VALIDATORS: Final = (*_STR_VALIDATORS, _TAGS_V, _BOOL_V, _RATIO_V)
 
 
 def _flatten_meta(meta: Sequence[object], where: str) -> list[object]:
@@ -647,7 +726,8 @@ def _require_validators(
         raise TypeError(f"{where}: conflicting or misplaced sanitizing validators")  # noqa: TRY003
     if required and not found:
         raise TypeError(  # noqa: TRY003
-            f"{where}: plain str is not allowed; use NameStr, ShortStr or FreeTextStr"
+            f"{where}: plain str is not allowed; use NameStr, ShortStr, FreeTextStr or an "
+            "identifier type"
         )
     return found[0] if found else None
 
@@ -821,6 +901,33 @@ class UntrustedRecord(BaseModel):
         # __cause__/__context__ into any log or traceback (O-2, A-1).
         raise UpstreamDataError() from None
 
+    @classmethod
+    def from_upstream_or_drop(
+        cls, data: object, *, include_untrusted_text: bool = False
+    ) -> Self | None:
+        """Like `from_upstream`, but ``None`` when the only defect is an over-long identifier.
+
+        For one row of a list: another party can name an object with a long identifier, and
+        one such row must not make the whole list unusable. The row is left out whole, never
+        edited. Any other defect, or an over-long identifier together with one, raises
+        `UpstreamDataError` as before.
+        """
+        # Deferred: errors.py imports this module.
+        from proxmox_mcp.errors import UpstreamDataError
+
+        if isinstance(data, Mapping) and not include_untrusted_text:
+            data = {k: v for k, v in data.items() if k != UNTRUSTED_KEY}
+        try:
+            return cls.model_validate(data)
+        except ValidationError as exc:
+            only_too_long = all(
+                err["type"] == _IDENTIFIER_TOO_LONG
+                for err in exc.errors(include_url=False, include_context=False, include_input=False)
+            )
+        if only_too_long:
+            return None
+        raise UpstreamDataError() from None
+
 
 class UntrustedText(UntrustedRecord):
     """Base for the container of free-text fields (SR-24/SR-25).
@@ -830,6 +937,22 @@ class UntrustedText(UntrustedRecord):
     It is filled only when ``include_untrusted_text`` is enabled (see
     `UntrustedRecord.from_upstream`).
     """
+
+
+class ToolWarning(StrEnum):
+    """A fixed warning a tool result may carry (an enum: never Proxmox or caller text)."""
+
+    BUSY_CHECK_UNAVAILABLE = "busy_check_unavailable"
+    """The running-task list could not be read, so the busy check was skipped. A deliberate
+    fail-open decision (T-257 and T-258, ruling 3.2 step 4)."""
+    ONBOOT_COPIED = "onboot_copied"
+    """The source starts at boot, so its clone does too (T-257, ruling 4.3)."""
+    PROTECTED_COPY = "protected_copy"
+    """The source is protected, so its clone is protected (T-257, ruling 4.3)."""
+    DUPLICATE_HOSTNAME = "duplicate_hostname"
+    """A container clone keeps the source host name (T-257, ruling 4.3)."""
+    NETWORK_COPIED = "network_copied"
+    """The clone keeps the source's bridge and addresses, with a new MAC (T-257, ruling 4.3)."""
 
 
 class ToolOutput(BaseModel):

@@ -75,6 +75,7 @@ from proxmox_mcp.guards import MutationGuard, mutation_cap
 from proxmox_mcp.policy import Policy, create_server, register_enabled
 from proxmox_mcp.pools import GuestSnapshot
 from proxmox_mcp.privcheck import PrivilegeReport, check_privileges
+from proxmox_mcp.storage_content import storage_warnings
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
 from proxmox_mcp.validation import VMID, NodeName
 
@@ -316,6 +317,7 @@ async def check_start_privileges(
             pve_version=version,
             allowed_pools=settings.allowed_pools,
             backup_tools=settings.backup_tools,
+            clone_tools=settings.clone_tools,
             allowed_storages=settings.allowed_storages,
         )
     except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
@@ -383,6 +385,8 @@ async def startup(
             _say(err_stream, line)
         enforce_start_privileges(report)
         _say(err_stream, f"connected: Proxmox VE {report.pve_version or 'unknown version'}")
+        for warning in await storage_warnings(client, settings):  # counts only (BK-18)
+            _say(err_stream, f"SECURITY WARNING: {warning}")
 
         # 8. MCP server and tools
         try:

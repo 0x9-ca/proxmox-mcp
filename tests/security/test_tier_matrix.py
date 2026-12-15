@@ -78,7 +78,11 @@ async def test_start_up_registers_exactly_the_tools_of_the_tier(
 async def test_the_backup_switch_adds_exactly_its_tools_to_each_tier(
     fake_pve: FakePVE, secret_canary: SecretCanary, tier: str, tmp_path: Path
 ) -> None:
-    """T-170b: the switch key is separate; the three tier lists stay as they are."""
+    """T-170b, T-258: the switch key is separate; the three tier lists stay as they are.
+
+    The switch adds the read tool at every tier and, from tier ``lifecycle`` up, the lifecycle
+    tool ``pve_create_backup`` (the group ``backup_switch_lifecycle`` of the fixture).
+    """
     config = tmp_path / "backup.toml"
     config.write_text('backup_tools = true\nallowed_storages = ["backups"]\n', encoding="utf-8")
     config.chmod(0o600)
@@ -103,9 +107,64 @@ async def test_the_backup_switch_adds_exactly_its_tools_to_each_tier(
             names = [t.name for t in (await client.list_tools()).tools]
     finally:
         await started.aclose()
-    assert sorted(names) == sorted([*TIERS[tier], *TIERS["backup_switch"]])
-    assert not set(TIERS["backup_switch"]) & {
-        n for k in TIERS if k != "backup_switch" for n in TIERS[k]
+    switch_tools = [
+        *TIERS["backup_switch"],
+        *(TIERS["backup_switch_lifecycle"] if tier != "read" else []),
+    ]
+    assert sorted(names) == sorted([*TIERS[tier], *switch_tools])
+    groups = {"backup_switch", "backup_switch_lifecycle"}
+    assert not set(TIERS["backup_switch"] + TIERS["backup_switch_lifecycle"]) & {
+        n for k in TIERS if k not in groups for n in TIERS[k]
+    }
+
+
+CLONE_TOOLS = ["pve_clone_container", "pve_clone_vm"]
+
+
+@pytest.mark.parametrize("tier", ["read", "lifecycle", "destructive"])
+async def test_the_clone_switch_adds_exactly_its_two_tools_at_the_destructive_tier_only(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tier: str, tmp_path: Path
+) -> None:
+    """T-257: the switch is separate, needs two lists, and the clone tools are destructive tier.
+
+    The names are written here, not read from the fixture, so the test does not depend on the
+    Security-owned file. Mutants: the tools registered below destructive; registered with the
+    switch off.
+    """
+    config = tmp_path / "clone.toml"
+    config.write_text(
+        'clone_tools = true\nallowed_storages = ["vmdisks"]\nallowed_vmids = ["100-299"]\n',
+        encoding="utf-8",
+    )
+    config.chmod(0o600)
+    fake_pve.state.permissions = {
+        "/vms": dict.fromkeys(VM_PRIVILEGES[tier], 1),
+        "/vms/100": {"VM.Clone": 1},  # never on the root: the check refuses that
+        "/storage": {"Datastore.Audit": 1},
+        "/storage/vmdisks": {"Datastore.AllocateSpace": 1},
+        "/nodes/pve1": {"Sys.Audit": 1},
+    }
+    started = await startup(
+        config_path=config,
+        environ={
+            "PROXMOX_MCP_BASE_URL": "https://pve.test:8006",
+            "PROXMOX_MCP_TOKEN_ID": secret_canary.token_id,
+            "PROXMOX_MCP_TOKEN_SECRET": secret_canary.secret,
+            "PROXMOX_MCP_TIER": tier,
+        },
+        transport=fake_pve.transport,
+        stderr=io.StringIO(),
+    )
+    try:
+        async with Client(started.server) as client:
+            names = [t.name for t in (await client.list_tools()).tools]
+    finally:
+        await started.aclose()
+    extra = CLONE_TOOLS if tier == "destructive" else []
+    assert sorted(names) == sorted([*TIERS[tier], *extra])
+    # Not in a tier list; the fixture may carry them in its own switch group.
+    assert not set(CLONE_TOOLS) & {
+        n for key, group in TIERS.items() if key != "clone_switch_destructive" for n in group
     }
 
 
@@ -131,7 +190,20 @@ async def test_calling_a_tool_of_a_higher_tier_by_name_does_nothing(
     fake_pve.assert_no_requests()
     assert human.asked == []
     assert h.policy.rate_limiter.used == 0
-    assert not (tmp_path / "audit.jsonl").read_text()
+    # No mutation was attempted: the only records are one `unknown` denial per call, which
+    # name neither the tool nor any argument.
+    lines = (tmp_path / "audit.jsonl").read_text().splitlines()
+    assert len(lines) == len(hidden)
+    for line in lines:
+        record = json.loads(line)
+        assert (record["event"], record["outcome"], record["tool"]) == (
+            "outcome",
+            "denied",
+            "unknown",
+        )
+        assert record["error_code"] == "unknown_tool"
+        assert record["args"] == {}
+        assert not any(tool in line for tool in hidden)
 
 
 async def _published(harness: HarnessFactory) -> dict[str, dict[str, Any]]:
@@ -187,7 +259,12 @@ async def test_destructive_call_with_unchecked_argument_names_is_refused(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str
 ) -> None:
     """SR-09 step 4: with the middleware gone even a valid, approved call sends nothing."""
-    h = harness(tier="destructive")
+    h = harness(
+        tier="destructive",
+        clone_tools=True,  # the clone tools exist only with the switch (T-257)
+        allowed_storages=["local-lvm"],
+        allowed_vmids=["100-299"],
+    )
     h.policy.confirmer = ElicitationConfirmer()
     h.server.middleware.pop()
     human = Human()

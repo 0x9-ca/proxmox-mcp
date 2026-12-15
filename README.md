@@ -6,7 +6,7 @@ hypervisor is a bounded risk rather than an open door.
 
 ## Status
 
-Version 1.1.0. Licence: Apache-2.0. The **read**,
+Version 1.2.0. Licence: Apache-2.0. The **read**,
 **lifecycle** (start, shutdown, stop, reboot, suspend and resume of VMs, create snapshot, stop
 own task) and
 **destructive** (rollback, delete snapshot, delete guest, config update) tools
@@ -15,7 +15,10 @@ lifecycle tools, including hard stop, do not. Tested live on single,
 non-clustered Proxmox VE 8.4, 9.2 and 9.3 nodes
 ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). The
 40 tools (22 at `read`, 34 at `lifecycle`,
-40 at `destructive`; one more read tool, `pve_list_backups`, with `backup_tools`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Release notes:
+40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Four more are
+optional and off by default: `pve_list_backups` and `pve_create_backup` with `backup_tools`, and
+`pve_clone_vm` and `pve_clone_container` with `clone_tools` (see
+[Optional tools](#optional-tools-off-by-default)). Release notes:
 [CHANGELOG.md](CHANGELOG.md).
 
 The PyPI distribution is named **`proxmox-mcp-0x9`**. The command is still
@@ -41,7 +44,8 @@ The Quickstart below installs from a clone of this repository's release tag.
   tool calls fixed endpoints from a static registry, with validated
   parameters.
 - **Allowlists.** `allowed_nodes`, `allowed_vmids` and `allowed_pools` restrict
-  which nodes and guests the tools can touch or even list.
+  which nodes and guests the tools can touch or even list; `allowed_storages`
+  does the same for storages and is required by the optional backup and clone tools.
 - **Untrusted output handling.** Everything from Proxmox is treated as
   untrusted: output is projected onto explicit per-tool field lists,
   sanitized, capped, and labelled. Free text (descriptions, notes, task
@@ -79,14 +83,14 @@ key.
 ### 1. Install
 
 ```sh
-git clone --branch v1.1.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
+git clone --branch v1.2.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
 cd proxmox-mcp
 uv sync --locked --no-dev
 . .venv/bin/activate
 proxmox-mcp --version
 ```
 
-It prints `proxmox-mcp 1.1.0`. Later steps need `proxmox-mcp` on your `PATH`, so
+It prints `proxmox-mcp 1.2.0`. Later steps need `proxmox-mcp` on your `PATH`, so
 activate the environment again in a new shell.
 
 ### 2. Prepare Proxmox: pool, user, roles (once)
@@ -316,10 +320,25 @@ by the privilege check.
   in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 - **A tool is missing:** it is above the configured `tier`.
 
+## Optional tools (off by default)
+
+Two file-only switches register extra tools and let the start-up check accept extra
+Proxmox privileges that are otherwise refused. Both need `allowed_storages`; `clone_tools` also
+needs `allowed_vmids` or `allowed_pools`. Use a token and a server instance of their own, and read
+the matching section first: these privileges let a token do more in Proxmox than the tools offer.
+
+| Switch | Tools added | Roles and privileges (each on its own path only) | Setup |
+|---|---|---|---|
+| `backup_tools` | `pve_list_backups` (read tier and up), `pve_create_backup` (lifecycle tier and up): start one backup of one guest, nothing is pruned or deleted | `MCPBackupStorage` (`Datastore.AllocateSpace`) on `/storage/<id>` of each listed storage; `MCPGuestBackup` (`VM.Backup`) on `/pool/<pool>` or `/vms/<id>` | [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 13 |
+| `clone_tools` | `pve_clone_vm`, `pve_clone_container` (destructive tier only): one full copy of one guest onto one listed storage, under a new VMID | `MCPGuestClone` (`VM.Clone`) on `/pool/<pool>` or `/vms/<id>`; `MCPBackupStorage` as above (one grant serves both switches); optional `MCPCloneNetwork` (`SDN.Use`) on the bridge path of each bridge the cloned guests use | [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 14 |
+
+Without `MCPCloneNetwork`, guests with a network device cannot be cloned. Settings:
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md). Tools: [docs/TOOLS.md](docs/TOOLS.md).
+
 ## Documentation
 
-- [docs/TOOLS.md](docs/TOOLS.md): tool reference (all tiers)
-- [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md): Proxmox users, roles, tokens, ACLs
+- [docs/TOOLS.md](docs/TOOLS.md): tool reference (all tiers, including the optional backup and clone tools)
+- [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md): Proxmox users, roles, tokens, ACLs (sections 13 and 14: the optional backup and clone roles)
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): settings reference
 - [docs/DEPLOYMENT_HARDENING.md](docs/DEPLOYMENT_HARDENING.md): production checklist
 - [CHANGELOG.md](CHANGELOG.md): release notes

@@ -22,7 +22,20 @@
   ``Datastore.AllocateSpace`` on ``/storage/<id>`` for an ID in ``allowed_storages``, and
   ``VM.Backup`` on ``/pool/<pool>`` or ``/vms/<id>``. The same privileges anywhere else are
   `FindingKind.OPTIONAL_PATH` (refuse), and a listed storage without the privilege, or no
-  ``VM.Backup`` at all, is a `FindingKind.OPTIONAL_MISSING` warning.
+  ``VM.Backup`` at all, is a `FindingKind.OPTIONAL_MISSING` warning. At tier lifecycle or
+  above, a token with ``Sys.Audit`` on no ``/nodes/<node>`` path also gets one fixed warning,
+  `FindingKind.BACKUP_NODE_AUDIT_MISSING`: ``pve_create_backup`` cannot see other users'
+  running backups and refuses at call time (``backup_check_blind``). The server still starts.
+
+* optionally ``clone_tools`` (T-257, SR-35, SR-37, security ruling 1): with it true the clone
+  privileges are accepted on their own paths only: ``VM.Clone`` on ``/pool/<pool>`` or
+  ``/vms/<id>``, ``Datastore.AllocateSpace`` on ``/storage/<id>`` for an ID in
+  ``allowed_storages``, and ``SDN.Use`` on a bridge-level or vnet-level path below a zone
+  (``/sdn/zones/<zone>/<bridge>``). ``SDN.Use`` on a whole zone is a warning
+  (`FindingKind.CLONE_NETWORK_ZONE`); on any other path it is refused
+  (`FindingKind.CLONE_NETWORK_PATH`); with no ``SDN.Use`` at all there is one info line
+  (`FindingKind.CLONE_NETWORK_MISSING`). The three texts are fixed and name no path or ID.
+  With ``clone_tools`` false every one of these is refused as before.
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
 `PrivilegeReport.log_lines` and calls `PrivilegeReport.enforce`, which raises
@@ -43,6 +56,12 @@ known privilege no tier needs      refuse; warning with the override
 ``Pool.Audit`` not on listed pool  refuse, always (``allowed_pools`` set)
 backup pair off its paths          refuse; warning with the override (``backup_tools``)
 backup pair missing                warning (``backup_tools``)
+no ``Sys.Audit`` on a node         warning (``backup_tools``, tier lifecycle or above)
+clone privilege off its paths      refuse; warning with the override (``clone_tools``)
+``SDN.Use`` on a whole zone        warning (``clone_tools``)
+``SDN.Use`` off bridge paths       refuse; warning with the override (``clone_tools``)
+no ``SDN.Use`` held                info line (``clone_tools``)
+clone privilege missing            warning (``clone_tools``)
 ``VM.*`` on /, /vms, other pool    warning, only with ``allowed_pools`` set (P-14)
 tier privilege on another path     warning (e.g. ``Datastore.Audit`` on ``/nodes``)
 unknown privilege name             warning
@@ -72,6 +91,8 @@ from proxmox_mcp.errors import TokenRefused, UpstreamDataError
 
 __all__ = [
     "BACKUP_PRIVILEGES",
+    "CLONE_NETWORK_PRIVILEGES",
+    "CLONE_PRIVILEGES",
     "CRITICAL_PRIVILEGES",
     "KNOWN_PRIVILEGES",
     "NEVER_PRIVILEGES",
@@ -110,6 +131,13 @@ BACKUP_PRIVILEGES: Final = frozenset({"Datastore.AllocateSpace", "VM.Backup"})
 """The optional backup pair (SR-35, roles ``MCPBackupStorage`` and ``MCPGuestBackup``).
 
 Refused or not needed unless ``backup_tools`` is true; then accepted on its own paths only."""
+CLONE_PRIVILEGES: Final = frozenset({"VM.Clone"})
+"""The optional clone role (SR-35, role ``MCPGuestClone``): refused unless ``clone_tools``; then
+accepted on pool and guest paths only. ``Datastore.AllocateSpace`` is shared with the backup
+pair; ``VM.Allocate`` is a destructive-tier privilege and stays one."""
+CLONE_NETWORK_PRIVILEGES: Final = frozenset({"SDN.Use"})
+"""The optional network role (``MCPCloneNetwork``, ``SDN.Use`` only), checked apart from
+`CLONE_PRIVILEGES` (ruling 1): accepted on bridge-level paths below a zone only."""
 _UNNEEDED_AUDIT_PRIVILEGES: Final = frozenset({"SDN.Audit", "Mapping.Audit"})
 """Read-only and unneeded: a warning only (D-11)."""
 
@@ -194,6 +222,11 @@ class FindingKind(StrEnum):
     UNKNOWN_PRIVILEGE = "unknown_privilege"
     OPTIONAL_PATH = "optional_path"
     OPTIONAL_MISSING = "optional_missing"
+    BACKUP_NODE_AUDIT_MISSING = "backup_node_audit_missing"
+    CLONE_MISSING = "clone_missing"
+    CLONE_NETWORK_ZONE = "clone_network_zone"
+    CLONE_NETWORK_PATH = "clone_network_path"
+    CLONE_NETWORK_MISSING = "clone_network_missing"
 
 
 class Severity(StrEnum):
@@ -202,6 +235,8 @@ class Severity(StrEnum):
     REFUSE_ALWAYS = "refuse_always"
     """Refuse to start; no override."""
     WARN = "warn"
+    INFO = "info"
+    """Shown, never a refusal and not counted as a warning."""
 
 
 SEVERITY: Final[Mapping[FindingKind, Severity]] = {
@@ -218,6 +253,11 @@ SEVERITY: Final[Mapping[FindingKind, Severity]] = {
     FindingKind.UNKNOWN_PRIVILEGE: Severity.WARN,
     FindingKind.OPTIONAL_PATH: Severity.REFUSE,
     FindingKind.OPTIONAL_MISSING: Severity.WARN,
+    FindingKind.BACKUP_NODE_AUDIT_MISSING: Severity.WARN,
+    FindingKind.CLONE_MISSING: Severity.WARN,
+    FindingKind.CLONE_NETWORK_ZONE: Severity.WARN,
+    FindingKind.CLONE_NETWORK_PATH: Severity.REFUSE,
+    FindingKind.CLONE_NETWORK_MISSING: Severity.INFO,
 }
 """The one place that decides refuse vs warn (D-10, amended by D-11)."""
 
@@ -244,16 +284,55 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
         " (/storage/<id> for a listed storage, /pool/<pool> or /vms/<id> for guests)"
     ),
     FindingKind.OPTIONAL_MISSING: (
-        "backup_tools is on and the token lacks the privilege; the backup tools will list nothing"
+        "backup_tools is on and the token lacks the privilege; the backup tools will list and"
+        " start nothing"
+    ),
+    FindingKind.BACKUP_NODE_AUDIT_MISSING: (
+        "backup_tools is on at tier lifecycle or above and the token holds no Sys.Audit on a "
+        "node. pve_create_backup will refuse, because it cannot see other users' running "
+        "backups. Grant the role MCPNodeAudit on /nodes/<node>."
+    ),
+    FindingKind.CLONE_MISSING: (
+        "clone_tools is on and the token lacks the privilege; Proxmox will refuse the clone tools"
+    ),
+    FindingKind.CLONE_NETWORK_ZONE: (
+        "SDN.Use is granted on a whole zone. A cloned guest can then use every bridge in that "
+        "zone. Grant it on the bridge path instead."
+    ),
+    FindingKind.CLONE_NETWORK_PATH: (
+        "SDN.Use on this path is not accepted with clone_tools. Grant it on a bridge path."
+    ),
+    FindingKind.CLONE_NETWORK_MISSING: (
+        "clone_tools is on and the token holds no SDN.Use. Proxmox will refuse to clone any "
+        "guest that has a network device. To allow it, grant the role MCPCloneNetwork (SDN.Use "
+        "only) on the bridge path of each bridge those guests use (PROXMOX_SETUP.md, clone "
+        "section). Guests without a network device are not affected."
     ),
 }
+_FIXED_TEXT: Final = frozenset(
+    {
+        FindingKind.BACKUP_NODE_AUDIT_MISSING,
+        FindingKind.CLONE_NETWORK_ZONE,
+        FindingKind.CLONE_NETWORK_PATH,
+        FindingKind.CLONE_NETWORK_MISSING,
+    }
+)
+"""Kinds whose text is the whole message: no privilege name, no path, no ID (ruling 1.2)."""
 
 # Where each read-tier privilege belongs (SR-35 path-split roles).
 _GUEST_PATH_RE: Final = re.compile(r"/vms(?:/[0-9]{3,9})?|/pool/[A-Za-z0-9._/-]+", re.ASCII)
 _NODE_PATH_RE: Final = re.compile(r"/nodes/[A-Za-z0-9-]+", re.ASCII)
 _STORAGE_PATH_RE: Final = re.compile(r"/storage/[A-Za-z0-9._-]+", re.ASCII)
 _BACKUP_GUEST_PATH_RE: Final = re.compile(r"/vms/[0-9]{3,9}|/pool/[A-Za-z0-9._/-]+", re.ASCII)
-"""Where ``VM.Backup`` may sit: a guest or a pool, never ``/``, ``/vms`` or ``/pool``."""
+"""Where ``VM.Backup`` and ``VM.Clone`` may sit: a guest or a pool, never ``/``, ``/vms`` or
+``/pool``."""
+_SDN_SEGMENT: Final = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_SDN_ZONE_RE: Final = re.compile(rf"/sdn/zones/{_SDN_SEGMENT}", re.ASCII)
+"""A whole zone: ``SDN.Use`` here is a warning."""
+_SDN_BRIDGE_RE: Final = re.compile(
+    rf"/sdn/zones/{_SDN_SEGMENT}(?:/{_SDN_SEGMENT}){{1,3}}", re.ASCII
+)
+"""A bridge or a vnet below a zone (and what is below that): where ``SDN.Use`` is accepted."""
 _STORAGE_ACL_PREFIX: Final = "/storage/"
 # PC-1 (T-032 Part D): "/" counts too. An ACL on "/" (usually propagated, e.g.
 # PVEAuditor) is inherited by every /vms/<id>, and /access/permissions lists only
@@ -346,6 +425,8 @@ class Finding:
     def describe(self) -> str:
         """Server-authored text; the privilege and paths are validated ASCII."""
         text = _DESCRIPTIONS[self.kind]
+        if self.kind in _FIXED_TEXT:
+            return text
         if self.privilege is not None:
             text += f": {self.privilege}"
         if self.paths:
@@ -363,6 +444,7 @@ class PrivilegeReport:
     pve_version: str | None = None
     refused_findings: tuple[Finding, ...] = field(init=False)
     warning_findings: tuple[Finding, ...] = field(init=False)
+    info_findings: tuple[Finding, ...] = field(init=False)
 
     def __post_init__(self) -> None:
         refused = tuple(
@@ -372,8 +454,12 @@ class PrivilegeReport:
             or (f.severity is Severity.REFUSE and not self.allow_overprivileged_token)
         )
         object.__setattr__(self, "refused_findings", refused)
+        rest = tuple(f for f in self.findings if f not in refused)
         object.__setattr__(
-            self, "warning_findings", tuple(f for f in self.findings if f not in refused)
+            self, "warning_findings", tuple(f for f in rest if f.severity is not Severity.INFO)
+        )
+        object.__setattr__(
+            self, "info_findings", tuple(f for f in rest if f.severity is Severity.INFO)
         )
 
     @property
@@ -392,6 +478,7 @@ class PrivilegeReport:
                 else ""
             )
             lines.append(f"{prefix}: WARNING: {f.describe()}{note}")
+        lines.extend(f"{prefix}: INFO: {f.describe()}" for f in self.info_findings)
         return lines
 
     def enforce(self) -> None:
@@ -426,12 +513,36 @@ def _backup_path_ok(priv: str, path: str, storages: frozenset[str]) -> bool:
     )
 
 
+def _clone_network_kind(path: str) -> FindingKind | None:
+    """``SDN.Use`` with ``clone_tools`` on: a bridge or vnet below a zone is accepted, a whole
+    zone is a warning, every other path (the root, the SDN root, the zones root, anything
+    else) is refused (ruling 1)."""
+    if _SDN_BRIDGE_RE.fullmatch(path):
+        return None
+    if _SDN_ZONE_RE.fullmatch(path):
+        return FindingKind.CLONE_NETWORK_ZONE
+    return FindingKind.CLONE_NETWORK_PATH
+
+
 def _classify(
     priv: str,
     path: str,
     allowed: frozenset[str],
     backup_storages: frozenset[str] | None = None,
+    *,
+    clone_storages: frozenset[str] | None = None,
 ) -> FindingKind | None:
+    """*backup_storages* is set with ``backup_tools``, *clone_storages* with ``clone_tools``
+    (each the ``allowed_storages``); a set one switches its optional privileges on."""
+    if clone_storages is not None and priv in CLONE_NETWORK_PRIVILEGES:
+        return _clone_network_kind(path)
+    if clone_storages is not None and priv in CLONE_PRIVILEGES:
+        return None if _BACKUP_GUEST_PATH_RE.fullmatch(path) else FindingKind.OPTIONAL_PATH
+    if priv == "Datastore.AllocateSpace" and (
+        backup_storages is not None or clone_storages is not None
+    ):
+        storages = (backup_storages or frozenset()) | (clone_storages or frozenset())
+        return None if _backup_path_ok(priv, path, storages) else FindingKind.OPTIONAL_PATH
     if backup_storages is not None and priv in BACKUP_PRIVILEGES:
         return None if _backup_path_ok(priv, path, backup_storages) else FindingKind.OPTIONAL_PATH
     if priv in CRITICAL_PRIVILEGES or _in_family(priv, _CRITICAL_FAMILIES):
@@ -494,7 +605,7 @@ def _backup_missing(
     parsed: Mapping[str, frozenset[str]], storages: frozenset[str]
 ) -> list[Finding]:
     """``backup_tools`` on: warn about a listed storage without ``Datastore.AllocateSpace``
-    and about a token with no ``VM.Backup`` on any path (the tools would list nothing)."""
+    and about a token with no ``VM.Backup`` on any path (the tools would list and start nothing)."""
     out: list[Finding] = []
     bare = tuple(
         f"{_STORAGE_ACL_PREFIX}{s}"
@@ -508,6 +619,35 @@ def _backup_missing(
     return out
 
 
+def _holds_on_a_node(parsed: Mapping[str, frozenset[str]], privilege: str) -> bool:
+    """True if *privilege* is held on some ``/nodes/<node>`` path (not ``/nodes``, not ``/``)."""
+    return any(
+        privilege in privs and _NODE_PATH_RE.fullmatch(path) for path, privs in parsed.items()
+    )
+
+
+def _clone_missing(
+    parsed: Mapping[str, frozenset[str]], storages: frozenset[str], *, backup_on: bool
+) -> list[Finding]:
+    """``clone_tools`` on: warn about a missing ``VM.Clone`` (on any path) and, unless the backup
+    switch already says so, about a listed storage without ``Datastore.AllocateSpace``; add
+    the one info line when no path holds ``SDN.Use`` (guests with a network device then fail)."""
+    out: list[Finding] = []
+    if not any("VM.Clone" in privs for privs in parsed.values()):
+        out.append(Finding(FindingKind.CLONE_MISSING, "VM.Clone"))
+    if not backup_on:
+        bare = tuple(
+            f"{_STORAGE_ACL_PREFIX}{s}"
+            for s in sorted(storages)
+            if "Datastore.AllocateSpace" not in parsed.get(f"{_STORAGE_ACL_PREFIX}{s}", frozenset())
+        )
+        if bare:
+            out.append(Finding(FindingKind.CLONE_MISSING, "Datastore.AllocateSpace", bare))
+    if not any("SDN.Use" in privs for privs in parsed.values()):
+        out.append(Finding(FindingKind.CLONE_NETWORK_MISSING, None))
+    return out
+
+
 def check_privileges(
     permissions: object,
     *,
@@ -517,6 +657,7 @@ def check_privileges(
     pve_version: object = None,
     allowed_pools: Collection[str] | None = None,
     backup_tools: bool = False,
+    clone_tools: bool = False,
     allowed_storages: Collection[str] | None = None,
 ) -> PrivilegeReport:
     """Compare the token's effective permissions with SR-35 for *tier*.
@@ -524,7 +665,8 @@ def check_privileges(
     *permissions* is the ``data`` of ``GET /access/permissions``; a malformed
     value raises `UpstreamDataError`. The decision does not depend on
     *pve_version*, which is only reported. *backup_tools* switches on the optional backup
-    pair (SR-35, SR-37) and needs a non-empty *allowed_storages*; without one the check
+    pair (SR-35, SR-37) and *clone_tools* the clone privileges (T-257, see the module
+    docstring); each needs a non-empty *allowed_storages*; without one the check
     raises `ValueError` (the configuration refuses that combination earlier).
     """
     backup_storages: frozenset[str] | None = None
@@ -532,6 +674,11 @@ def check_privileges(
         backup_storages = frozenset(allowed_storages or ())
         if not backup_storages:
             raise ValueError("backup_tools needs allowed_storages")  # noqa: TRY003
+    clone_storages: frozenset[str] | None = None
+    if clone_tools:
+        clone_storages = frozenset(allowed_storages or ())
+        if not clone_storages:
+            raise ValueError("clone_tools needs allowed_storages")  # noqa: TRY003
     allowed = _tier_set(tier)
     findings: list[Finding] = []
     if not isinstance(token_id, str) or token_id.lower().startswith("root@pam"):
@@ -541,7 +688,7 @@ def check_privileges(
     grouped: dict[tuple[FindingKind, str], list[str]] = {}
     for path, privs in sorted(parsed.items()):
         for priv in sorted(privs):
-            kind = _classify(priv, path, allowed, backup_storages)
+            kind = _classify(priv, path, allowed, backup_storages, clone_storages=clone_storages)
             if kind is not None:
                 grouped.setdefault((kind, priv), []).append(path)
     order = list(FindingKind)
@@ -551,6 +698,12 @@ def check_privileges(
         findings.append(Finding(kind, priv, tuple(paths)))
     if backup_storages is not None:
         findings.extend(_backup_missing(parsed, backup_storages))
+        if tier != "read" and not _holds_on_a_node(parsed, "Sys.Audit"):
+            findings.append(Finding(FindingKind.BACKUP_NODE_AUDIT_MISSING, None))
+    if clone_storages is not None:
+        findings.extend(
+            _clone_missing(parsed, clone_storages, backup_on=backup_storages is not None)
+        )
     if allowed_pools is not None:
         pools = frozenset(allowed_pools)
         blind = _pools_without_audit(flags, pools)

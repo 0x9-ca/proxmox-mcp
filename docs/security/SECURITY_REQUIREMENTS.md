@@ -173,7 +173,11 @@ tools and hard stop/reset: `destructiveHint=True`.
 ### SR-16 Human confirmation for destructive actions (elicitation)
 A `destructive`-tier call MUST be confirmed by the human through MCP form
 elicitation before any request to Proxmox, pre-check `GET`s included (reviews
-T-113-prereview and T-113).
+T-113-prereview and T-113). One exception, for the two clone tools only (T-257): the
+guest list read (`GET /cluster/resources`, the read the pool allowlist uses) may precede
+the question, once per call, so that a refusal that needs no human comes first and the
+question can show whether the source is a template. No other request, and no request that
+changes anything, is sent before the answer.
 
 - **Who is asked.** Form-capable means `elicitation` is declared and (`form` is
   set or `url` is not). A capable client is always asked. Without the capability,
@@ -186,9 +190,11 @@ T-113-prereview and T-113).
   audit `attempt`, pre-checks, the one change.
 - **Question.** Server-authored ASCII, at most 600 characters: tool, node, VMID,
   guest type, snapshot name and a fixed consequence (a rollback says that a
-  snapshot with RAM state starts the guest). A config update adds the changed key
-  names, with values for integers and booleans only, and `(cleared)` for text that
-  will be sent empty. No Proxmox data, no free text, not the `confirm` string.
+  snapshot with RAM state starts the guest). A clone adds the new VMID, the storage, the
+  pool and whether the source is a template (`template: yes` or `no`, composed by the
+  server). A config update adds the changed key names, with values for integers and
+  booleans only, and `(cleared)` for text that will be sent empty. No Proxmox data, no
+  free text, not the `confirm` string.
 - **Answer.** Proceed only on `action == "accept"` and `approve is True` (one
   required boolean, no default, no coercion). Anything else is `declined`. No
   sampling, no URL-mode elicitation.
@@ -273,6 +279,10 @@ Every string from Proxmox included in tool output passes a sanitizer that remove
 - Invisible characters outside those categories: variation selectors (U+FE00–FE0F, U+E0100–E01EF), U+034F, U+17B4–17B5, U+180B–180D, U+180F, Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) and U+2800. This is the Unicode Default_Ignorable_Code_Point set plus U+2800 and the fillers.
 
 U+2028 and U+2029 become `\n` in multi-line fields and a space otherwise. The text is then NFKC-normalized and stripped again. Finally it is truncated to a per-field cap with an explicit `…[truncated]` marker: names and tags 128, other short fields 256, free text 2048.
+
+Identifier-valued fields are the exception (T-256): a value that names an object and may be used in a later call is never truncated. The node name (63), snapshot name and parent (40), pool ID (64), task `id` (128), task ID (256) and volume ID (256; 200 for a backup) are refused when over their cap. In a list the row is left out whole, still counts in `total` (rows that passed the allowlists, counted after the allowlist decision) and the call succeeds; in a single-object result the call fails as upstream-invalid. Scoping and policy decisions use the raw, validated value before any shaping. The caps reduce the room another party has in a field that is always returned; they do not stop instruction text inside the allowed length.
+
+Disk and mount lines and network fields of a guest config are the second exception (T-263): another party can set them, so they are shown only when they match a strict pattern. A disk line is rebuilt from a recognised volume ID (at most 200 characters) and the options whose key and value match; other options are left out and an unrecognised volume ID gives the fixed text `[unrecognised]`. Each network field has its own check (VLAN range, MTU range, addresses parsed, name and bridge 64 characters of `[-_.A-Za-z0-9]`) and is left out when the value does not match. Nothing is cut to a shorter value. A value that matches a pattern is shown, so this reduces room and does not stop instruction text inside the pattern.
 
 Every such string also passes the redactor of SR-21: the registered token
 secret and token header values are masked, in tool output and in error text.
@@ -436,17 +446,25 @@ granted only where it is needed:
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same | `lifecycle` |
 | `MCPGuestDestructive` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same | `destructive` |
 | `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, each pool in `allowed_pools` | all, only with `allowed_pools` |
-| `MCPBackupStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `backup_tools` |
+| `MCPBackupStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `backup_tools` or `clone_tools` (one role and one grant serve both switches) |
 | `MCPGuestBackup` | `VM.Backup` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `backup_tools` |
+| `MCPGuestClone` | `VM.Clone` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `clone_tools`, tier `destructive` |
+| `MCPCloneNetwork` | `SDN.Use` | `/sdn/zones/<zone>/<bridge>` (bridge or vnet level), never a whole zone, `/sdn` or `/` | optional, only with `clone_tools`; the token may hold none |
 
 Rules:
 - **Optional roles (M7, decision D3).** Off by default. They are not part of a tier.
   `MCPBackupStorage` (`Datastore.AllocateSpace` on `/storage/<id>` for each storage in
   `allowed_storages`) and `MCPGuestBackup` (`VM.Backup` on the guest pool) are needed by
   the backup tools and allowed only when `backup_tools` is true. `MCPGuestClone`
-  (`VM.Clone` on the guest pool) is planned for the clone tools and allowed only when
-  `clone_tools` is true; that switch and role are not implemented yet, so `VM.Clone` is
-  still refused. None of them is ever granted on `/`, `/storage`, `/vms` or `/pool`.
+  (`VM.Clone` on the guest pool) is needed by the clone tools (T-257) and allowed only when
+  `clone_tools` is true; the clone tools take their storage privilege from the same
+  `MCPBackupStorage` role (one role, not two with the same privilege). `MCPCloneNetwork`
+  (`SDN.Use` and nothing else) is a separate, optional role: it is never part of
+  `MCPGuestClone`, `MCPGuestDestructive` or a storage role, and is granted on the bridge
+  path of each bridge used by guests meant to be cloned. A clone of a guest with a
+  network device needs it; the copy appears on the same bridge as its source with the same
+  addresses and a new MAC address. None of the others is ever granted on `/`, `/storage`,
+  `/vms` or `/pool`.
 
   In Proxmox, `Datastore.AllocateSpace` with `VM.Backup` also permits deleting the
   guest's backups, reading their content, starting backups, restoring over the guest and
@@ -572,9 +590,17 @@ to a WARNING:**
 `/storage/<id>` for an ID in `allowed_storages`, and refused on any other path;
 `VM.Backup` is accepted on `/pool/<pool>` and `/vms/<id>` paths and refused on `/`, `/vms`
 and `/pool` (the refusal is an override-able one, like the list above). With `clone_tools`
-true (not implemented yet): `VM.Clone` likewise. A switch that is on while the token
+true (T-257): `VM.Clone` likewise on `/pool/<pool>` and `/vms/<id>`; `Datastore.AllocateSpace`
+as for `backup_tools`; `SDN.Use` is accepted on a bridge or vnet path below a zone
+(`/sdn/zones/<zone>/<bridge>`), accepted with a warning on a whole zone, and refused on `/`,
+`/sdn`, `/sdn/zones` and every other path (override-able). A token with no `SDN.Use` starts
+with one info line; a token with no `VM.Clone` starts with a warning that says Proxmox will
+refuse the clone tools. With `clone_tools` false, `SDN.Use` anywhere stays refused. The
+three network texts are fixed and name no path or ID. `clone_tools` without a non-empty
+`allowed_storages`, or without `allowed_vmids` or `allowed_pools`, refuses to start, with no
+override, and is accepted from the configuration file only. A switch that is on while the token
 lacks the privilege on a listed storage, or holds no `VM.Backup`, is a warning that
-says the backup tools will list nothing. `backup_tools` without a non-empty
+says the backup tools will list and start nothing. `backup_tools` without a non-empty
 `allowed_storages` refuses to start, with no override: the configuration is not
 accepted, before Proxmox is contacted.
 With `backup_tools` true, `allowed_storages` is accepted from the configuration file only:
@@ -624,6 +650,10 @@ For `pve_list_backups` the list is mandatory: unset is refused, not read as ever
     `allowed_storages` → exits non-zero even with the override; a listed storage without
     the privilege → starts with a warning; `VM.Clone` with only `backup_tools` on →
     refused;
+    `clone_tools` on (T-257): `VM.Clone` on a pool or a guest path → starts; on `/`, `/vms` or
+    `/pool` → refused; `SDN.Use` on a bridge path → starts; on a whole zone → starts with a
+    warning; on `/`, `/sdn` or `/sdn/zones` → refused; no `SDN.Use` → starts with one info
+    line; every one of these with `clone_tools` off → refused;
   - token `root@pam!x` → exits non-zero even with the override;
   - malformed responses (a list, nested non-0/1 values, oversized) → exit
     non-zero even with the override.
@@ -821,6 +851,8 @@ endpoint below `destructive` that uses `DELETE`.
 **Residual.** A VMID can be reused, so a listed backup may belong to an earlier guest with the
 same number. Backups on a Proxmox Backup Server storage and backups with a non-standard name are
 not listed.
+The per-guest cap of `pve_create_backup` (`backup_max_per_guest`, T-258) counts only the backups this
+listing shows, so those two groups are not counted by it either.
 
 **Verify:** `tests/tools/test_backups.py` (pattern corpus, scope, registration, the old tool),
 `tests/security/test_mcp_surface.py` (default surface against v1.1.0, the switch-on golden),

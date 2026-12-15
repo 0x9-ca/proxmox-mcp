@@ -10,6 +10,26 @@
       "template": "/access/permissions",
       "tier": "read"
     },
+    "backup_create": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "compress",
+        "mode",
+        "remove",
+        "storage",
+        "vmid"
+      ],
+      "pinned": {
+        "compress": "zstd",
+        "mode": "snapshot",
+        "remove": 0
+      },
+      "privilege": "VM.Backup + Datastore.AllocateSpace",
+      "template": "/nodes/{node}/vzdump",
+      "tier": "lifecycle"
+    },
     "cluster_resources": {
       "bounds": {},
       "method": "GET",
@@ -31,6 +51,23 @@
       "privilege": "Sys.Audit",
       "template": "/cluster/status",
       "tier": "read"
+    },
+    "lxc_clone": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "full",
+        "newid",
+        "pool",
+        "storage"
+      ],
+      "pinned": {
+        "full": 1
+      },
+      "privilege": "VM.Clone + VM.Allocate + Datastore.AllocateSpace (+ SDN.Use for a network device)",
+      "template": "/nodes/{node}/lxc/{vmid}/clone",
+      "tier": "destructive"
     },
     "lxc_config": {
       "bounds": {},
@@ -189,6 +226,24 @@
       "privilege": "(authenticated; ACL-filtered)",
       "template": "/nodes",
       "tier": "read"
+    },
+    "qemu_clone": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "full",
+        "name",
+        "newid",
+        "pool",
+        "storage"
+      ],
+      "pinned": {
+        "full": 1
+      },
+      "privilege": "VM.Clone + VM.Allocate + Datastore.AllocateSpace (+ SDN.Use for a network device)",
+      "template": "/nodes/{node}/qemu/{vmid}/clone",
+      "tier": "destructive"
     },
     "qemu_config": {
       "bounds": {},

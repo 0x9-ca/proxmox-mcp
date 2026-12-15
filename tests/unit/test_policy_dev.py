@@ -252,7 +252,10 @@ async def test_unregistered_tool_call_makes_no_request(h: Harness) -> None:
         result = await c.call_tool("pve_reboot_vm", {"node": "pve1", "vmid": 100})
     assert result.is_error
     h.fake.assert_no_requests()
-    assert h.records() == []
+    # One denial under the tool name `unknown`; no attempt, and the name is not recorded.
+    [record] = h.records()
+    assert (record["event"], record["outcome"], record["tool"]) == ("outcome", "denied", "unknown")
+    assert "pve_reboot_vm" not in json.dumps(record)
 
 
 async def test_annotations_and_descriptions(h: Harness) -> None:

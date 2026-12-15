@@ -44,17 +44,25 @@ __all__ = [
     "UPSTREAM_DETAIL_MAX",
     "UPSTREAM_DETAIL_TOTAL_MAX",
     "AuthError",
+    "BackupBusy",
+    "BackupCheckBlind",
+    "BackupLimitReached",
+    "CloneBusy",
+    "CloneUnverified",
     "ConfigError",
     "Declined",
     "ErrorCategory",
     "InputValidationError",
     "InternalError",
+    "NewNumberTaken",
     "NotFound",
     "PermissionDenied",
     "PolicyDenied",
     "ProxmoxMCPError",
     "RateLimited",
     "ResponseTooLarge",
+    "SourceRunning",
+    "StorageNotUsable",
     "TLSError",
     "TargetNotAllowed",
     "TierNotEnabled",
@@ -104,6 +112,9 @@ class ErrorCategory(StrEnum):
 def new_correlation_id() -> str:
     """Return a fresh random correlation ID (a uuid4 string)."""
     return str(uuid.uuid4())
+
+
+_UPID_TEXT_RE: Final = re.compile(r"UPID:[A-Za-z0-9._:@!-]{1,250}")
 
 
 def _safe_ascii(text: str, limit: int) -> str:
@@ -334,11 +345,76 @@ class TargetNotAllowed(PolicyDenied):
     default_message = "Target is not in the configured allowlist."
 
 
+class NewNumberTaken(TargetNotAllowed):
+    """A clone's new number is held by a guest the token cannot see (live check, BUG 2).
+
+    The pre-check reads the guest list, which hides a guest outside the token's pools, so the
+    request goes out and Proxmox refuses it at once (HTTP 500: the number exists). Nothing was
+    changed, so the answer is the one for every other unusable number: same code, same fixed
+    text, no VMID, no Proxmox words, no ``untrusted_text``. `mark_outcome_unknown` does nothing,
+    so the generic "outcome unknown" text never replaces it (as for `CloneUnverified`).
+    """
+
+    def mark_outcome_unknown(self) -> None:
+        """Keep the fixed text: Proxmox refused before it changed anything."""
+        self._outcome_unknown = False
+
+
 class Declined(PolicyDenied):
     """The human declined (or could not be asked to confirm) a destructive call (SR-16)."""
 
     code = "declined"
     default_message = "Operation was not confirmed by the user."
+
+
+class BackupBusy(PolicyDenied):
+    """A backup is already running on the node, or the guest is locked (T-258, ruling 3.2).
+
+    Proxmox would accept a second backup and queue it behind its node-wide lock, so the
+    server refuses to queue one. No request was sent.
+    """
+
+    code = "backup_busy"
+    default_message = "A backup is already running on this node. Try again when it has finished."
+
+
+class BackupCheckBlind(PolicyDenied):
+    """The token cannot see other users' tasks on the node, so a running backup is not ruled out.
+
+    Proxmox lists another user's tasks only to a caller with ``Sys.Audit`` on the node. The
+    node status read is guarded by the same privilege, so its refusal (403) is the exact
+    signal. No request that changes anything was sent. The text is fixed: no Proxmox wording
+    and no node name.
+    """
+
+    code = "backup_check_blind"
+    default_message = (
+        "This token cannot see other users' tasks on this node, so a running backup cannot be "
+        "ruled out. Grant the token Sys.Audit on the node (see the setup guide) or start the "
+        "backup in the web interface."
+    )
+
+
+class BackupLimitReached(PolicyDenied):
+    """The guest already holds ``backup_max_per_guest`` backups on the storage (T-258)."""
+
+    code = "backup_limit_reached"
+    default_message = "This guest already has the maximum number of backups on this storage."
+
+
+class StorageNotUsable(PolicyDenied):
+    """The storage cannot take a backup now; no request was sent (T-258, ruling 3.1).
+
+    Not active, no ``backup`` content, no readable size, not on the node, or under the 5
+    percent free-space reserve. One message for all of them, so it says nothing about a
+    storage the token cannot see.
+    """
+
+    code = "storage_not_usable"
+    default_message = (
+        "The storage cannot take a backup: it is not active, does not hold backups, or has "
+        "too little free space."
+    )
 
 
 class UnknownTool(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied naming
@@ -352,6 +428,82 @@ class UnknownTool(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied namin
     code = "unknown_tool"
     default_message = "Unknown tool."
     security_event = True
+
+
+class CloneBusy(PolicyDenied):
+    """The source or the new-number row is locked, or the source is being cloned (T-257).
+
+    Ruling 4.2. No request was sent. One message for every cause.
+    """
+
+    code = "clone_busy"
+    default_message = "The guest is busy: a clone or another task holds it. Try again later."
+
+
+class SourceRunning(PolicyDenied):
+    """The source of a container clone is running; no request was sent (T-257, ruling 4.4)."""
+
+    code = "source_running"
+    default_message = "Stop the container first; a running container is not cloned."
+
+
+CLONE_UNVERIFIED_REASONS: Final = (
+    "missing",
+    "wrong_node",
+    "wrong_pool",
+    "wrong_storage",
+    "locked",
+    "storage_exhausted",
+)
+"""The reasons of `CloneUnverified` (ruling 4.6)."""
+_CLONE_UNVERIFIED_TEXT: Final = (
+    "The task finished, but the new guest could not be verified. Check the new guest in the "
+    "Proxmox web interface before using it. The server removed nothing."
+)
+_CLONE_EXHAUSTED_TEXT: Final = (
+    "The task reported success but the storage is full. Treat the new guest as broken and "
+    "remove it in the Proxmox web interface (protection may need to be cleared first)."
+)
+
+
+class CloneUnverified(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied naming
+    """The clone task finished but the read-back of the new guest failed (T-257, ruling 4.6).
+
+    Carries ``reason`` (one of `CLONE_UNVERIFIED_REASONS`), the validated ``new_vmid`` and
+    the UPID. The text is fixed; nothing from Proxmox is in it. The change was made, so the
+    generic "outcome unknown" text must not replace it: `mark_outcome_unknown` keeps the
+    fixed text and only sets the flag.
+    """
+
+    category = ErrorCategory.UPSTREAM_ERROR
+    code = "clone_unverified"
+    default_message = _CLONE_UNVERIFIED_TEXT
+
+    def __init__(
+        self,
+        reason: str = "missing",
+        *,
+        new_vmid: int = 0,
+        upid: str = "",
+        correlation_id: str | None = None,
+    ) -> None:
+        if reason not in CLONE_UNVERIFIED_REASONS:
+            reason = "missing"
+        self.reason = reason
+        self.new_vmid = int(new_vmid)
+        self.upid = upid if _UPID_TEXT_RE.fullmatch(upid) else ""
+        message = _CLONE_EXHAUSTED_TEXT if reason == "storage_exhausted" else None
+        super().__init__(message, correlation_id=correlation_id)
+
+    def mark_outcome_unknown(self) -> None:
+        """Keep the fixed text: the outcome is known, and the text says what to do."""
+        self._outcome_unknown = False
+
+    def _extra_client_fields(self, *, include_untrusted_text: bool) -> dict[str, object]:
+        fields: dict[str, object] = {"reason": self.reason, "new_vmid": self.new_vmid}
+        if self.upid:
+            fields["upid"] = self.upid
+        return fields
 
 
 class RateLimited(ProxmoxMCPError):  # noqa: N818 - name fixed by T-010

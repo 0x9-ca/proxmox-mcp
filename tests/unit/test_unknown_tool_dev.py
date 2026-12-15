@@ -6,6 +6,9 @@ identical to a name that does not exist, and hostile names change nothing.
 
 from __future__ import annotations
 
+import json
+import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -95,3 +98,77 @@ async def test_a_registered_tool_still_runs(harness: HarnessFactory, fake_pve: F
     h = harness(tier="read")
     result = await h.call("pve_server_status", {})
     assert not result.is_error
+
+
+def _audit_lines(tmp_path: Path) -> list[str]:
+    path = tmp_path / "audit.jsonl"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+@pytest.mark.parametrize("name", ["QQNOSUCHTOOL", "QQ\x00\x1b[31m\u202e", "pve_delete_vm", ""])
+async def test_unknown_name_writes_one_record_without_the_name(
+    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, name: str
+) -> None:
+    h = harness(tier="read")
+    result = await h.call(name, {"QQARG": "QQVALUE"})
+    assert h.error_code(result) == "unknown_tool"
+    lines = _audit_lines(tmp_path)
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["event"] == "outcome"
+    assert record["outcome"] == "denied"
+    assert record["error_code"] == "unknown_tool"
+    assert record["tool"] == "unknown"
+    assert record["args"] == {}
+    assert result.structured_content is not None
+    assert record["correlation_id"] == result.structured_content["error"]["correlation_id"]
+    for fragment in (name, "QQ", "pve_delete_vm", "\x1b"):
+        if fragment:
+            assert fragment not in lines[0]
+    fake_pve.assert_no_requests()
+
+
+async def test_a_registered_read_call_still_writes_no_record(
+    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
+) -> None:
+    h = harness(tier="read")
+    assert not (await h.call("pve_server_status", {})).is_error
+    assert _audit_lines(tmp_path) == []
+
+
+async def test_a_failed_audit_write_still_answers_with_the_envelope(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    h = harness(tier="read")
+
+    def boom(**_: Any) -> None:
+        raise RuntimeError("QQAUDITDOWN")
+
+    monkeypatch.setattr(h.policy.audit, "refused", boom)
+    result = await h.call("QQNOSUCHTOOL", {"QQARG": "QQVALUE"})
+    assert h.error_code(result) == "unknown_tool"
+    assert "QQ" not in str(result.content) + str(result.structured_content)
+    logged = [r for r in caplog.records if r.name == "proxmox_mcp.policy"]
+    assert len(logged) >= 2  # the refusal line and the audit failure line
+    for record in logged:
+        text = record.getMessage() + repr(vars(record))
+        assert "QQ" not in text
+
+
+async def test_a_removed_tool_answers_as_unknown(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    h = harness(tier="read")
+    removed = "pve_list_vms"
+    assert removed in await h.tool_names()
+    h.server.remove_tool(removed)
+    assert removed not in await h.tool_names()
+    result = await h.call(removed, {})
+    assert h.error_code(result) == "unknown_tool"
+    assert removed not in str(result.content) + str(result.structured_content)
+    fake_pve.assert_no_requests()
+    assert not (await h.call("pve_server_status", {})).is_error

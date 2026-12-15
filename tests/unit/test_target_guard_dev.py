@@ -148,6 +148,7 @@ def test_the_longest_canonical_string_fits(tool: str) -> None:
         "node": _longest(NodeName),
         "snapname": _longest(SnapshotName),
         "vmid": VMID(VMID.MAX),
+        "new_vmid": VMID(VMID.MAX),
         "guest_type": max(GuestType, key=lambda g: len(g.value)),
     }
     expected = expected_confirm(tool, longest)
