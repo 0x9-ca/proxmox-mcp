@@ -188,7 +188,7 @@ default). Know the limits:
 - Other MCP servers in the same client can influence the model. Do not combine
   this server with untrusted ones.
 
-## 9. Known limits in 1.0.0
+## 9. Known limits
 
 From the live run on PVE 9.2 ([TEST_REPORT.md](TEST_REPORT.md)); none weakens a
 security control. F-1, F-3 and F-4 are fixed.

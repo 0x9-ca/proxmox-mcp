@@ -2,22 +2,24 @@
 
 ## 1.1.0 (2026-12-15)
 
-A minor release: new optional settings and one new privilege that only the
-optional backup roles need. Nothing changes for an existing config.
-See docs/VERSIONING.md.
+A minor release: new optional settings and two new privileges
+(`Datastore.AllocateSpace` on listed storages and `VM.Backup` on guest paths),
+needed only by the optional backup roles. An existing config file works
+unchanged; the behaviour changes are listed below. See docs/VERSIONING.md.
 
 ### Changed
 - An error answer carries Proxmox's own error text only when
   `include_untrusted_text` is on, and then under `untrusted_text`; otherwise
-  it carries the error category and code only.
+  it carries the category, the code, our own fixed message, the correlation ID
+  and the HTTP status where there is one.
 - An argument that fails validation gets the usual error envelope (category
   `validation`, code `invalid_input`). Boolean arguments are strict: only JSON
   `true` and `false` are accepted (docs/TOOLS.md).
-- Tool output is redacted in one consistent way, including secrets that appear
-  cut short.
+- Tool output is redacted in one consistent way. The token secret is masked in
+  tool output and in error text, as it is in the logs.
 - Guest task types are fixed (`qm*`, `vz*`, `hastart`, `hastop`, `resize`,
-  `move_volume`); every other task type counts as node-level. The task id is
-  type-checked. See docs/TOOLS.md.
+  `move_volume`); every other task type counts as node-level. With a VMID or pool allowlist, tasks of other types
+  are left out of task lists and refused by ID. See docs/TOOLS.md.
 - `proxmox-mcp --help` lists the operator commands (`doctor`, `init`,
   `token import`, `print-client-config`).
 - A command whose standard output cannot be written (a full disk, a closed pipe)

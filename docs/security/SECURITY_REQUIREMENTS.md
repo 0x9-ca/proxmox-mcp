@@ -274,7 +274,7 @@ Every string from Proxmox included in tool output passes a sanitizer that remove
 
 U+2028 and U+2029 become `\n` in multi-line fields and a space otherwise. The text is then NFKC-normalized and stripped again. Finally it is truncated to a per-field cap with an explicit `…[truncated]` marker: names and tags 128, other short fields 256, free text 2048.
 
-Every string returned to the client also passes the redactor of SR-21: the registered token
+Every such string also passes the redactor of SR-21: the registered token
 secret and token header values are masked, in tool output and in error text.
 
 Sanitized text is for display only. It is never re-validated or reused as an identifier: re-validate the raw value (SR-06).
