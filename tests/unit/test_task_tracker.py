@@ -379,7 +379,7 @@ async def test_rejected_upid_is_neither_polled_nor_echoed(
     assert "qqmarker" not in audit_path.read_text()
 
 
-# ---------------------------------------------------------------- T-256.3: length of a UPID argument
+# ------------------------------------------------------------ T-256.3: length of a UPID argument
 
 
 def test_from_argument_refuses_a_upid_over_256_at_input() -> None:
