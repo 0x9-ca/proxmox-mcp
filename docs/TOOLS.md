@@ -346,9 +346,10 @@ marked; it is never cut to a shorter value that would look valid.
   `aio`, `ssd`, `iothread`, `snapshot`, `detect_zeroes`, `queues`, `efitype`,
   `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
   also `mp` (an absolute path of at most 128 safe characters), `acl`, `quota` and
-  `mountoptions`. Every other key (`serial`, `wwn` and the like) is left out. When the
+  `mountoptions` (`discard`, `lazytime`, `noatime`, `nodev`, `noexec`, `nosuid`). Every other key (`serial`, `wwn` and the like) is left out. When the
   volume ID is not recognised, or an option key is repeated, `spec` is the fixed text
-  `[unrecognised]`. A line that would exceed 256 characters ends before the first option
+  `[unrecognised]`. This includes a QEMU drive that passes a host CD-ROM device and a
+  container bind mount by host path; they are not shown. A line that would exceed 256 characters ends before the first option
   that does not fit; no option is shortened.
 - **Network fields** are checked one by one: `name` and `bridge` (letters, digits, `_`,
   `.`, `-`, at most 64 characters; the schema sets no limit, so 64 is a documented
@@ -357,7 +358,10 @@ marked; it is never cut to a shorter value that would look valid.
   IPv6, or an address with a prefix length), `gw` and `gw6` (an address). Addresses are
   parsed, so a scope, a netmask in dotted form or a trailing text is refused. A field that
   does not match, or that appears twice in one value, is not returned (the key is `null`
-  or absent). The MAC address is never returned.
+  or absent). `null` means "not shown", not "off" and not "not set": the value may exist in
+  the config and have been left out. Letters are ASCII only on purpose (lookalike letters
+  cannot be shown), so a name with other letters is left out. Names made only of dots are
+  left out. The MAC address is never returned.
 - **Limit:** a value that matches its pattern is shown, so a short string of allowed
   characters can still be chosen by another party. This reduces the room, it does not stop
   instruction text inside the allowed pattern.

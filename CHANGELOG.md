@@ -66,7 +66,8 @@
   the pattern of that field. Other options (for example `serial`) are no longer returned. A
   value outside its pattern is left out (the field is `null`) or, for a disk line without a
   recognised volume ID, replaced by the fixed text `[unrecognised]`; nothing is cut to a
-  shorter value. A field repeated in one value is left out. Valid Proxmox values are
+  shorter value. A `null` network field means "not shown", not "off" or "not set". Letters
+  in interface and bridge names are ASCII only on purpose. A field repeated in one value is left out. Valid Proxmox values are
   unchanged; only values outside the patterns change, and a `firewall` or `link_down`
   value other than `0` or `1` no longer fails the call. No field is added, removed or
   retyped and no cap changes. This reduces the room another party has in a field that is
