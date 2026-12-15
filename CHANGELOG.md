@@ -58,6 +58,20 @@
   schema. No field is added, removed or retyped. This reduces the room another party has
   in a field that is always returned; it does not stop instruction text inside the
   allowed length. Docs: docs/TOOLS.md, SR-23 in docs/security/SECURITY_REQUIREMENTS.md.
+- Output scoping, disk lines and network fields (T-263): in `pve_get_vm_config`,
+  `pve_get_container_config` and the two pending tools, a disk or mount line (`spec`) is
+  rebuilt from a recognised volume ID and the options whose key and value match a strict
+  pattern, and every network field (`name`, `bridge`, `tag`, `rate`, `mtu`, `type`,
+  `firewall`, `link_down`, `ip`, `gw`, `ip6`, `gw6`) is shown only when its value matches
+  the pattern of that field. Other options (for example `serial`) are no longer returned. A
+  value outside its pattern is left out (the field is `null`) or, for a disk line without a
+  recognised volume ID, replaced by the fixed text `[unrecognised]`; nothing is cut to a
+  shorter value. A field repeated in one value is left out. Valid Proxmox values are
+  unchanged; only values outside the patterns change, and a `firewall` or `link_down`
+  value other than `0` or `1` no longer fails the call. No field is added, removed or
+  retyped and no cap changes. This reduces the room another party has in a field that is
+  always returned; it does not stop instruction text that matches a pattern. Docs:
+  docs/TOOLS.md.
 - Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
 - Changed golden files (tests/security, tests/fixtures):
   - `mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
@@ -69,6 +83,7 @@
     Output scoping: `maxLength` values change on the identifier fields named above
     (node name, snapshot `name` and `parent`, pool, task `id`, backup `volid`); no
     property, `required` entry or type changes.
+    Disk lines and network fields (T-263): no change to this file.
   - `tier_tools.json`: a separate key for the tool that exists only with the
     switch; the three tier lists are unchanged.
   - `pool_treatment.json`: an entry for `pve_list_backups`.
