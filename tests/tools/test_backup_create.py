@@ -398,7 +398,11 @@ async def test_a_guest_that_vanishes_during_the_reads_is_not_backed_up_without_p
 ) -> None:
     """T-258.1, flow without `allowed_pools`. Mutant: the renewed check skipped."""
     h = on(harness, fake_pve)
-    change_during_reads(fake_pve, lambda: fake_pve.state.guests.pop(100))
+
+    def vanish() -> None:
+        del fake_pve.state.guests[100]
+
+    change_during_reads(fake_pve, vanish)
     assert h.error_code(await h.call(TOOL, ARGS)) == "target_not_allowed"
     assert posts(fake_pve) == []
 
