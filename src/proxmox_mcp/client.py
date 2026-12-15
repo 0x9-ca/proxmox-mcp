@@ -763,6 +763,20 @@ SDN_USE_DENIED_TEXT: Final = (
 )
 
 
+_SDN_REFUSAL_RE: Final = re.compile(r"\(/sdn/[A-Za-z0-9._/-]*, ([A-Za-z0-9._|&, ]*)\)", re.ASCII)
+_SDN_PRIVILEGE_SPLIT_RE: Final = re.compile(r"[|&, ]+", re.ASCII)
+
+
+def _is_sdn_use_refusal(reason: str) -> bool:
+    """Proxmox's own form: ``(/sdn/<path>, <privileges>)`` with ``SDN.Use`` among the privileges.
+
+    A path that does not start with ``/sdn/`` (a pool, storage or guest, whose name an
+    operator or a caller may choose) can never select the hint (review F-5).
+    """
+    found = _SDN_REFUSAL_RE.search(reason)
+    return found is not None and "SDN.Use" in _SDN_PRIVILEGE_SPLIT_RE.split(found.group(1))
+
+
 def _map_status(
     response: httpx2.Response, body: bytes, correlation_id: str | None
 ) -> ProxmoxMCPError:
@@ -771,7 +785,7 @@ def _map_status(
         return AuthError(http_status=401, correlation_id=correlation_id)
     if status == 403:
         reason = response.reason_phrase
-        if isinstance(reason, str) and "SDN.Use" in reason:
+        if isinstance(reason, str) and _is_sdn_use_refusal(reason):
             # Fixed text and no Proxmox wording: cloning a guest with a network device needs
             # SDN.Use on its bridge (T-257, ruling 1). The permission names no secret.
             return PermissionDenied(

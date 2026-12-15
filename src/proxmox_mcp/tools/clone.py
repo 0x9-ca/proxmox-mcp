@@ -9,7 +9,8 @@ order they run (the allowlists, the lock on both VMIDs and the confirmation come
   unlocked row, and a container is stopped (`SourceRunning`). The question then shows the
   template flag of that row. Nothing but the one resources read has been sent;
 * after the answer (the handler), the same source check again on a new read of the guest
-  list (the tool renews the snapshot itself: policy does so only with ``allowed_pools``), then the target storage (one active row on the node that offers ``images`` for a VM or
+  list (the tool renews the snapshot itself: policy does so only with ``allowed_pools``),
+  then the target storage (one active row on the node that offers ``images`` for a VM or
   ``rootdir`` for a container, with readable sizes), the source config (one read: disk sizes
   and the fixed warnings), the space rule, and the running-clone check;
 * the request: ``newid``, ``storage``, ``pool`` when given, ``name`` for a VM, and the pin

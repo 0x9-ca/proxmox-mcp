@@ -1218,6 +1218,59 @@ async def test_another_refusal_keeps_the_generic_text(
     assert "VM.Clone" not in json.dumps(result.structured_content)
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Permission check failed (/pool/SDN.Use, VM.Allocate)",
+        "Permission check failed (/pool/x, SDN.Use)",
+        "Permission check failed (/vms/101, VM.Clone|SDN.Use)",
+        "Permission check failed (/storage/SDN.Use, Datastore.AllocateSpace)",
+        "Permission check failed (/nodes/pve1/sdn/zones/z/b, SDN.Use)",
+        "Permission check failed (/sdn, SDN.Audit) SDN.Use",
+        "SDN.Use Permission check failed (/pool/dev, VM.Allocate)",
+        "Permission check failed (/sdn/zones/z/b, VM.Allocate)",
+        "Permission check failed (/sdn/zones/z/b, NotSDN.Use)",
+    ],
+    ids=[
+        "pool-named-sdn-use",
+        "pool-path-with-sdn-use-privilege",
+        "guest-path-alternatives",
+        "storage-named-sdn-use",
+        "sdn-in-the-middle",
+        "text-after-the-list",
+        "text-before",
+        "sdn-path-other-privilege",
+        "privilege-name-contains-it",
+    ],
+)
+async def test_the_network_hint_needs_an_sdn_path_and_the_privilege_in_its_list(
+    harness: HarnessFactory, fake_pve: FakePVE, reason: str
+) -> None:
+    """Review F-5: a pool, storage or guest name that carries `SDN.Use` cannot choose the hint.
+    Mutant: the hint chosen by the substring in any 403."""
+    fake_pve.inject(Status(403, reason), method="POST")
+    h = on(harness, fake_pve)
+    result = await clone(h, VM)
+    assert h.error_code(result) == "permission_denied"
+    assert message(h, result) != SDN_USE_DENIED_TEXT
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Permission check failed (/sdn/zones/localnetwork/vmbr0, SDN.Use)",
+        "Permission check failed (/sdn/zones/z/vnet1, SDN.Use|SDN.Allocate)",
+    ],
+)
+async def test_the_network_hint_is_given_for_the_proxmox_form(
+    harness: HarnessFactory, fake_pve: FakePVE, reason: str
+) -> None:
+    fake_pve.inject(Status(403, reason), method="POST")
+    h = on(harness, fake_pve)
+    result = await clone(h, VM)
+    assert message(h, result) == SDN_USE_DENIED_TEXT
+
+
 # ---------------------------------------------------------------- the audit record (CL-19)
 
 

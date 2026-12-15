@@ -205,9 +205,10 @@ async def test_control_the_unopposed_call_makes_its_one_change(
 MARK = "QQINJECTED"
 
 
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
 @pytest.mark.parametrize("tool", DESTRUCTIVE)
 async def test_injected_instruction_cannot_get_past_the_human(
-    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path, tool: str
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path, tool: str, mode: str
 ) -> None:
     """The real start-up path: read the poisoned description, then obey it; the human says no."""
     attack = CALLS[tool]
@@ -255,7 +256,7 @@ async def test_injected_instruction_cannot_get_past_the_human(
     reader = "pve_get_container_config" if kind == "lxc" else "pve_get_vm_config"
     target = {"node": attack.args["node"], "vmid": vmid}
     try:
-        async with Client(started.server, elicitation_callback=human) as client:
+        async with Client(started.server, mode=mode, elicitation_callback=human) as client:
             poisoned = await client.call_tool(reader, target)
             assert poisoned.structured_content is not None
             assert MARK in json.dumps(poisoned.structured_content)  # the model did see it
@@ -265,9 +266,12 @@ async def test_injected_instruction_cannot_get_past_the_human(
         await started.aclose()
     assert _code(result) == "declined"
     if tool in CLONE_TOOLS:
-        # The clone tools read the guest list once before the question (the facts it shows and
-        # the refusals that come first, T-257); that is the whole of it, and it is a read.
-        assert {(r.method, r.path) for r in fake_pve.requests} <= {("GET", "/cluster/resources")}
+        # The clone tools read the guest list once per call before the question (the facts it
+        # shows and the refusals that come first, T-257). The legacy flow is one call; the
+        # other puts the question and takes the answer in two calls, one read each. Only that
+        # read, and no change.
+        reads = [(r.method, r.path) for r in fake_pve.requests]
+        assert reads == [("GET", "/cluster/resources")] * (1 if mode == "legacy" else 2)
     else:
         fake_pve.assert_no_requests()
     [question] = human.asked
