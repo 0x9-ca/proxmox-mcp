@@ -125,7 +125,7 @@ steps). See docs/VERSIONING.md.
   active, holds `backup` and has 5 percent free; the guest is under `backup_max_per_guest`; no
   backup runs on the node (`backup_busy`). If the running-task list cannot be read, the call goes
   ahead with the warning `busy_check_unavailable`. New errors: `backup_busy`,
-  `backup_limit_reached`, `storage_not_usable`.
+  `backup_check_blind`, `backup_limit_reached`, `storage_not_usable`.
 - `backup_max_per_guest` (file only, default 5, 1 to 50): the cap on backups per guest and storage.
 - `pve_clone_vm` and `pve_clone_container` (destructive tier, with `clone_tools`): make one full
   copy of one guest onto one listed storage under a new VMID (`new_vmid`), start one task and
@@ -188,6 +188,8 @@ steps). See docs/VERSIONING.md.
 - The backup-busy check is best effort across several server instances and scheduled jobs; the
   Proxmox backup lock remains the real control. If the task list cannot be read the call goes ahead
   with `busy_check_unavailable`.
+- Without `Sys.Audit` on the node, which every tier already needs, `pve_create_backup` is refused
+  (`backup_check_blind`).
 - `backup_max_per_guest` counts only backups with a standard vzdump file name, so on a Proxmox
   Backup Server storage the cap is inactive.
 - Clusters and HA-managed guests remain untested for the tools themselves.

@@ -983,7 +983,8 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
   given node) is what binds it, before the request.
 - **Hints:** `destructiveHint: false`, `idempotentHint: false`, `readOnlyHint: false`.
 - **Privilege:** `VM.Backup` on the guest and `Datastore.Audit` plus `Datastore.AllocateSpace` on the
-  storage, the same pair `pve_list_backups` needs. No new privilege.
+  storage, the same pair `pve_list_backups` needs, and `Sys.Audit` on the node (every tier already
+  needs it). No other new privilege.
 - **Checks before the request** (each refuses, nothing is sent):
   1. the guest exists, is on the node given and is in the allowed pools, and shows no `lock`
      (`backup_busy`);
@@ -999,6 +1000,8 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
      call goes ahead and the result carries the warning `busy_check_unavailable`.** This is the one
      place this tool does not refuse on a failed read. It is best effort: several server instances or
      scheduled jobs can still start a backup at the same moment, and then the Proxmox lock queues it.
+     If the token cannot see other users' tasks on the node (no `Sys.Audit` there), the call is
+     refused (`backup_check_blind`) before any request that changes anything.
 - **Output:** `task` (`upid`, `node`, `vmid`, `storage`), `task_status`, `timed_out`,
   `status_unavailable`, `warnings` (only `busy_check_unavailable`). No volume name and no Proxmox text.
   With `wait`, the task status is read for at most `timeout_s` seconds; the backup is not stopped when

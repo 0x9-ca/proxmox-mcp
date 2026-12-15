@@ -51,6 +51,7 @@ STABLE_CODES: dict[str, tuple[str, str]] = {
     "UnknownTool": ("unknown_tool", "not_found"),
     "TargetNotAllowed": ("target_not_allowed", "forbidden"),
     "BackupBusy": ("backup_busy", "forbidden"),
+    "BackupCheckBlind": ("backup_check_blind", "forbidden"),
     "BackupLimitReached": ("backup_limit_reached", "forbidden"),
     "StorageNotUsable": ("storage_not_usable", "forbidden"),
     "Declined": ("declined", "forbidden"),
@@ -420,3 +421,13 @@ def test_secret_with_prefix_cut_across(registered_secret: str, prefix: str) -> N
     text = "z" * 10 + "\u200b" * (window - 22 - len(prefix)) + prefix + registered_secret + "y" * 50
     out = _detail({"p": text})
     assert _no_piece(registered_secret, out["p"])
+
+
+def test_backup_check_blind_is_a_policy_denial_with_its_whole_fixed_text() -> None:
+    """Mutants: the text longer than the cap (cut with '...'); the code or base class changed."""
+    err = e.BackupCheckBlind()
+    assert issubclass(e.BackupCheckBlind, e.PolicyDenied)
+    assert err.code == "backup_check_blind"
+    assert err.safe_message() == e.BackupCheckBlind.default_message
+    assert not err.safe_message().endswith("...")
+    assert "Sys.Audit" in err.safe_message()

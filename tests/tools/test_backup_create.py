@@ -17,7 +17,7 @@ import pytest
 from mcp.client.client import Client
 from tests.fakes.canary import LeakChecker, SecretCanary
 from tests.fakes.harness import HarnessFactory, ToolHarness
-from tests.fakes.pve import FakePVE, Json, Status
+from tests.fakes.pve import FakePVE, Json, Status, Timeout
 
 from proxmox_mcp.errors import TierNotEnabled
 from proxmox_mcp.guards import MutationGuard
@@ -758,6 +758,185 @@ async def test_a_refusal_for_busy_releases_the_slot_and_uses_one_unit_of_quota(
     fake_pve.state.tasks.clear()
     h.ok(await h.call(TOOL, ARGS))  # the lock was released
     assert h.policy.rate_limiter.used == 2
+
+
+# ---------------------------------------------------------------- the blind token (live check)
+#
+# Fixture, from the live run: a token without Sys.Audit on the node. For it the node status
+# read answers 403 and the task list shows only its own rows; a running list job (empty task
+# ID) of another user is absent. A token with Sys.Audit sees the same job.
+
+STATUS = f"/nodes/{NODE}/status"
+STATUS_B = "/nodes/pve2/status"
+BLIND_TEXT = (
+    "This token cannot see other users' tasks on this node, so a running backup cannot be "
+    "ruled out. Grant the token Sys.Audit on the node (see the setup guide) or start the "
+    "backup in the web interface."
+)
+
+
+def list_job(fake: FakePVE) -> None:
+    """A running list or all-guests job of another user (empty task ID)."""
+    busy(fake, task_id="", user="root@pam")
+
+
+async def refused_blind(h: ToolHarness, fake: FakePVE, args: dict[str, Any] = ARGS) -> None:
+    before = len(posts(fake))
+    result = await h.call(TOOL, args)
+    assert h.error_code(result) == "backup_check_blind"
+    assert result.structured_content is not None
+    assert result.structured_content["error"]["message"] == BLIND_TEXT
+    assert len(posts(fake)) == before  # nothing that changes anything was sent
+
+
+async def test_a_blind_token_is_refused_although_the_list_looks_idle(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """The live fixture. Mutants: the probe removed; a 403 read as success; the probe after
+    the POST; a 403 read as 'unknown' (a warning instead of the refusal)."""
+    h = on(harness, fake_pve)
+    h.policy.pre_mutation.append(MutationGuard())
+    list_job(fake_pve)
+    fake_pve.blind_nodes.add(NODE)
+    fake_pve.reset_requests()
+    await refused_blind(h, fake_pve)
+    assert len(fake_pve.calls("GET", STATUS)) == 1
+    assert fake_pve.calls("POST") == []
+    # the slot is released, and the same call goes ahead once the token sees the node
+    fake_pve.blind_nodes.clear()
+    fake_pve.state.tasks.clear()
+    h.ok(await h.call(TOOL, ARGS))
+
+
+async def test_a_blind_token_is_refused_even_when_the_task_list_cannot_be_read(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """The probe decides first. Mutant: the refusal only when the list read worked."""
+    h = on(harness, fake_pve)
+    fake_pve.blind_nodes.add(NODE)
+    fake_pve.inject(Status(500, "boom"), method="GET", path=TASKS)
+    await refused_blind(h, fake_pve)
+
+
+async def test_a_sighted_token_still_sees_the_list_job_and_asks_once(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: the busy answer lost behind the probe; the probe sent twice."""
+    h = on(harness, fake_pve)
+    list_job(fake_pve)
+    fake_pve.reset_requests()
+    await refused_busy(h, fake_pve)
+    assert len(fake_pve.calls("GET", STATUS)) == 1
+
+
+PROBE_FAILS = [
+    pytest.param(Status(500, "boom"), id="error"),
+    pytest.param(Status(595, "No route to host"), id="unreachable"),
+    pytest.param(Status(401, "authentication failure"), id="unauthorised"),
+    pytest.param(Timeout("read"), id="timeout"),
+    pytest.param(Json(None), id="null body"),
+    pytest.param(Json("text"), id="string body"),
+    pytest.param(Json([1, 2]), id="list body"),
+]
+
+
+@pytest.mark.parametrize("behaviour", PROBE_FAILS)
+async def test_a_failed_probe_with_a_readable_empty_list_goes_ahead_with_the_warning(
+    harness: HarnessFactory, fake_pve: FakePVE, behaviour: Any
+) -> None:
+    """Mutants: a probe failure read as 'visible' with no warning; a probe failure that
+    refuses; any non-403 failure treated as blind."""
+    h = on(harness, fake_pve)
+    fake_pve.inject(behaviour, method="GET", path=STATUS)
+    fake_pve.set_json("GET", TASKS, [])
+    out = h.ok(await h.call(TOOL, ARGS))
+    assert out["warnings"] == ["busy_check_unavailable"]
+    assert len(posts(fake_pve)) == 1
+
+
+async def test_a_failed_probe_and_a_failed_list_read_give_the_one_warning_once(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """The existing unreadable case, now also through the probe. Mutant: the warning twice."""
+    h = on(harness, fake_pve)
+    fake_pve.inject(Status(500, "boom"), method="GET", path=STATUS)
+    fake_pve.inject(Status(500, "boom"), method="GET", path=TASKS)
+    out = h.ok(await h.call(TOOL, ARGS))
+    assert out["warnings"] == ["busy_check_unavailable"]
+    assert len(posts(fake_pve)) == 1
+
+
+async def test_a_failed_probe_does_not_hide_a_running_backup_the_list_shows(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: the list ignored after a probe failure."""
+    h = on(harness, fake_pve)
+    fake_pve.inject(Status(500, "boom"), method="GET", path=STATUS)
+    list_job(fake_pve)
+    await refused_busy(h, fake_pve)
+
+
+async def test_a_successful_probe_carries_no_warning(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: the warning added whenever the probe ran."""
+    h = on(harness, fake_pve)
+    assert h.ok(await h.call(TOOL, ARGS))["warnings"] == []
+
+
+async def test_the_probe_is_per_node_and_per_call(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Blind on one node does not refuse a call for another. Mutants: the probe sent to a fixed
+    or other node; the result remembered across calls."""
+    fake_pve.state.storage["pve2"] = [bk_row()]
+    h = on(harness, fake_pve)
+    other = {"node": "pve2", "vmid": 102, "storage": STORE}
+    fake_pve.blind_nodes.add(NODE)
+    fake_pve.reset_requests()
+    await refused_blind(h, fake_pve)
+    h.ok(await h.call(TOOL, other))
+    assert len(fake_pve.calls("GET", STATUS)) == 1
+    assert len(fake_pve.calls("GET", STATUS_B)) == 1
+    # no memory: the node turns blind, then sighted, and each call is judged afresh
+    fake_pve.blind_nodes.clear()
+    fake_pve.blind_nodes.add("pve2")
+    h.ok(await h.call(TOOL, ARGS))
+    await refused_blind(h, fake_pve, other)
+    fake_pve.blind_nodes.clear()
+    h.ok(await h.call(TOOL, other))
+    assert len(fake_pve.calls("GET", STATUS)) == 2
+    assert len(fake_pve.calls("GET", STATUS_B)) == 3
+
+
+async def test_the_probe_comes_before_the_task_list_and_the_post(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutants: the probe after the task-list read; the probe after the POST."""
+    h = on(harness, fake_pve)
+    fake_pve.reset_requests()
+    h.ok(await h.call(TOOL, ARGS))
+    order = [(r.method, r.path) for r in fake_pve.requests]
+    assert order.index(("GET", STATUS)) < order.index(("GET", TASKS)) < order.index(("POST", VZ))
+
+
+async def test_the_probe_sends_no_parameter(harness: HarnessFactory, fake_pve: FakePVE) -> None:
+    h = on(harness, fake_pve)
+    h.ok(await h.call(TOOL, ARGS))
+    (probe,) = fake_pve.calls("GET", STATUS)
+    assert probe.params == {}
+
+
+async def test_a_blind_refusal_is_audited_as_denied_with_no_proxmox_text(
+    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
+) -> None:
+    h = on(harness, fake_pve)
+    fake_pve.blind_nodes.add(NODE)
+    await refused_blind(h, fake_pve)
+    last = audit(tmp_path)[-1]
+    assert last["outcome"] == "denied"
+    assert last["error_code"] == "backup_check_blind"
+    assert "Sys.Audit" not in json.dumps(last)
 
 
 # BK-13: the lock and the quota

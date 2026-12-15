@@ -45,6 +45,7 @@ __all__ = [
     "UPSTREAM_DETAIL_TOTAL_MAX",
     "AuthError",
     "BackupBusy",
+    "BackupCheckBlind",
     "BackupLimitReached",
     "CloneBusy",
     "CloneUnverified",
@@ -359,6 +360,23 @@ class BackupBusy(PolicyDenied):
 
     code = "backup_busy"
     default_message = "A backup is already running on this node. Try again when it has finished."
+
+
+class BackupCheckBlind(PolicyDenied):
+    """The token cannot see other users' tasks on the node, so a running backup is not ruled out.
+
+    Proxmox lists another user's tasks only to a caller with ``Sys.Audit`` on the node. The
+    node status read is guarded by the same privilege, so its refusal (403) is the exact
+    signal. No request that changes anything was sent. The text is fixed: no Proxmox wording
+    and no node name.
+    """
+
+    code = "backup_check_blind"
+    default_message = (
+        "This token cannot see other users' tasks on this node, so a running backup cannot be "
+        "ruled out. Grant the token Sys.Audit on the node (see the setup guide) or start the "
+        "backup in the web interface."
+    )
 
 
 class BackupLimitReached(PolicyDenied):

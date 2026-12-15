@@ -26,7 +26,8 @@ from typing import Final
 
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings
-from proxmox_mcp.errors import InternalError, UpstreamDataError
+from proxmox_mcp.endpoints import EndpointId
+from proxmox_mcp.errors import InternalError, PermissionDenied, ProxmoxMCPError, UpstreamDataError
 from proxmox_mcp.output import NODE_ID_MAX, UntrustedRecord, cap_list
 from proxmox_mcp.policy import ToolEnv, filter_by_allowlist
 from proxmox_mcp.pools import GuestSnapshot, pool_view
@@ -38,6 +39,7 @@ __all__ = [
     "api_client",
     "build_page",
     "cached_pve_version",
+    "node_audit_visible",
     "pool_snapshot",
     "tracker_for",
     "upstream_mapping",
@@ -78,6 +80,31 @@ def tracker_for(env: ToolEnv) -> TaskTracker:
         correlation_id=env.correlation_id,
         on_started=env.record_upid,
     )
+
+
+async def node_audit_visible(env: ToolEnv, node: NodeName) -> bool | None:
+    """Whether the token sees other users' tasks on *node*: one fresh probe, never cached.
+
+    Proxmox lists another user's tasks only to a caller holding ``Sys.Audit`` on the node, and
+    guards the node status read with the same privilege, so that read is an exact probe:
+
+    * ``True``: the read worked, the task list is complete;
+    * ``False``: Proxmox refused it (403), the task list shows the token's own tasks only;
+    * ``None``: any other failure (timeout, 5xx, 401, a body that is no object): unknown.
+
+    Only ``True`` lets a caller answer "no backup runs". The probe is one ``GET`` for the
+    node of the call, with no parameter; it is sent on every call so that a revoked grant
+    shows at once. The answer is never cached.
+    """
+    try:
+        data = await api_client(env).request(
+            EndpointId.NODE_STATUS, correlation_id=env.correlation_id, node=node
+        )
+    except PermissionDenied:
+        return False
+    except ProxmoxMCPError:
+        return None
+    return True if isinstance(data, Mapping) else None
 
 
 def cached_pve_version(env: ToolEnv) -> str | None:
