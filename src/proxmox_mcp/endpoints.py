@@ -475,6 +475,7 @@ class EndpointId(StrEnum):
     NODE_STATUS = "node_status"
     CLUSTER_STATUS = "cluster_status"
     CLUSTER_RESOURCES = "cluster_resources"
+    CLUSTER_NEXTID = "cluster_nextid"
     # Read tier, guests
     QEMU_LIST = "qemu_list"
     QEMU_STATUS = "qemu_status"
@@ -552,6 +553,13 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
         EndpointId.CLUSTER_STATUS: _E(_G, "/cluster/status", "read", "Sys.Audit"),
         EndpointId.CLUSTER_RESOURCES: _E(
             _G, "/cluster/resources", "read", "(ACL-filtered)", _keys("type")
+        ),
+        # T-267: is this number free, cluster wide, for a guest of any kind? Used only by the
+        # clone tools, always with `vmid` (without it Proxmox chooses a number itself, which
+        # could be one outside the allowlist). The privilege is a placeholder until the live
+        # table (T-267.1) records it.
+        EndpointId.CLUSTER_NEXTID: _E(
+            _G, "/cluster/nextid", "read", "(authenticated)", _keys("vmid")
         ),
         EndpointId.QEMU_LIST: _E(_G, "/nodes/{node}/qemu", "read", "VM.Audit"),
         EndpointId.QEMU_STATUS: _E(
