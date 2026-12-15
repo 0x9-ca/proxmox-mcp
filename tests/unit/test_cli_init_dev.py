@@ -339,7 +339,8 @@ def test_without_a_terminal_a_higher_tier_cannot_be_had(
     assert not keys.exists()
     leak_check.check()
     assert "needs a controlling terminal" in leak_check.stderr
-    assert "used up" not in leak_check.stderr  # it was never read (S4)
+    # No terminal is found before the pipe is read, so the secret is not used up (R1).
+    assert "used up" not in leak_check.stderr
     assert ("the piped input was not read" in leak_check.stderr) is (source != "prompt")
 
 
@@ -378,17 +379,15 @@ def test_the_answers_are_never_read_from_stdin(
     assert recorded.expires == dt.date(2030, 3, 17)
     screen = person.finish().decode()
     assert "Token ID (" not in screen
-    assert "token ID:      the one in the piped JSON" in screen  # named after the read
-    assert "token ID:      mcp@pve!lifecycle" not in screen
+    assert "token ID:      mcp@pve!lifecycle" in screen  # what is being confirmed
     leak_check.check(screen)
     assert "expires: 2030-03-17" in leak_check.stdout
-    assert "configuration for mcp@pve!lifecycle" in leak_check.stdout
 
 
-def test_a_piped_secret_is_read_after_the_last_question(
+def test_a_piped_secret_is_read_before_the_first_question(
     keys: Path, person: Terminal, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """S4: nothing the person is asked can refuse after the pipe has been used up."""
+    """What feeds the pipe (ssh asking for a password) is done with the terminal by then."""
     seen: list[bytes] = []
 
     def read() -> bytearray:
@@ -398,55 +397,7 @@ def test_a_piped_secret_is_read_after_the_last_question(
     monkeypatch.setattr(token_import, "read_stdin", read)
     person.type_at_prompts(*script("yes", token=None, secret=None))
     assert main(init_argv(keys, "--from", "stdin", "--token-id", TOKEN_ID)) == ExitCode.OK
-    assert len(seen) == 1
-    assert b"Type 'yes' to confirm" in seen[0]  # every question and the confirmation are done
-
-
-def _never_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(token_import, "read_stdin", never)
-    monkeypatch.setattr(token_import, "prompt_secret", never)
-
-
-@pytest.mark.parametrize("source", ["stdin", "pveum-json"])
-@pytest.mark.parametrize(
-    "case", ["declined", "bad answers", "tier needs a list", "no terminal", "end of input"]
-)
-def test_what_the_person_is_asked_refuses_before_the_pipe_is_read(
-    keys: Path,
-    person: Terminal,
-    monkeypatch: pytest.MonkeyPatch,
-    leak_check: LeakChecker,
-    source: str,
-    case: str,
-) -> None:
-    _never_read(monkeypatch)
-    extra = ["--token-id", TOKEN_ID] if source == "stdin" else []
-    argv = init_argv(keys, "--from", source, *extra)
-    token = None
-    if case == "declined":
-        person.type_at_prompts(*script("no", token=token, secret=None))
-        expected = ExitCode.CONFIG
-    elif case == "bad answers":
-        bad = [(b"Proxmox URL", typed("not a url"))] * 3
-        person.type_at_prompts(*bad)
-        expected = ExitCode.USAGE
-    elif case == "tier needs a list":
-        person.type_at_prompts(*script(tier="lifecycle", token=token, secret=None))
-        expected = ExitCode.USAGE
-    elif case == "end of input":
-        person.type_at_prompts((b"Proxmox URL", b"\x04"))
-        expected = ExitCode.USAGE
-    else:
-        monkeypatch.setattr(intake, "TTY_PATH", str(keys.parent / "no-tty"))
-        argv += ["--tier", "lifecycle", "--allowed-vmids", "100"]
-        expected = ExitCode.USAGE
-    with piped(SECRET.encode()):
-        assert main(argv) == expected
-        assert os.read(0, 100) == SECRET.encode()  # the pipe still holds the secret
-    leak_check.check()
-    assert "was not read" in leak_check.stderr
-    assert "used up" not in leak_check.stderr
-    assert not keys.exists()
+    assert seen == [b""]
 
 
 def test_a_terminal_on_stdin_is_not_the_controlling_terminal(keys: Path) -> None:
@@ -923,9 +874,8 @@ def test_a_secret_typed_as_an_answer_is_neither_stored_nor_shown_back(
         with piped(secret.encode()):
             assert main(argv) == ExitCode.SECRET
         screen = person.finish().decode()
-        # The answer is asked first (S4), so the summary can show what was typed; the secret
-        # is only known once the pipe is read, and then nothing is written.
-        assert "to confirm" in screen
+        assert screen.count(secret) == 1  # the terminal's own echo of what was typed
+        assert "to confirm" not in screen
     assert not keys.exists()
     leak_check.check()
     assert "also appears in" in leak_check.stderr

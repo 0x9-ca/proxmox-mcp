@@ -464,9 +464,7 @@ they are not written or tested for macOS or Windows.
 ### Recommended: create and store in one step
 
 Copy the CA first ([section 9](#9-tls-trust-the-cluster-ca)), and connect to the
-node once by hand so that you verify its SSH host key, and use an SSH key or
-agent: `init` asks its questions before it reads the pipe, and a password prompt
-of `ssh` would share the terminal with them. Then:
+node once by hand so that you verify its SSH host key. Then:
 
 ```sh
 ssh -T root@pve.example.com 'pveum user token add mcp@pve read --privsep 1 --expire "$(date -d "+90 days" +%s)" --output-format json' \

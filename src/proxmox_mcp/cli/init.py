@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Final
 
 from proxmox_mcp.auth import TokenId
-from proxmox_mcp.cli.ask import Terminal, controlling_terminal
+from proxmox_mcp.cli.ask import Terminal, check_terminal, controlling_terminal
 from proxmox_mcp.cli.bundle import WIDE_VMIDS, vmid_width
 from proxmox_mcp.cli.emit import OutputError, emit
 from proxmox_mcp.cli.files import default_secret_dir, secret_file_name, validate_name
@@ -262,18 +262,17 @@ def _phrases(answers: _Answers) -> list[str]:
     return phrases
 
 
-def _summary(answers: _Answers, token_id: str | None, directory: Path, name: str) -> str:
-    """What is about to be written; *token_id* None: the piped JSON will name it."""
+def _summary(answers: _Answers, token_id: str, directory: Path, name: str) -> str:
     settings = Settings.model_validate(
         {
             "base_url": answers.base_url,
-            "token_id": token_id or _STAND_IN_ID,
+            "token_id": token_id,
             "token_secret_file": os.devnull,
         }
     )
     lines = [
         f"\nProxmox:       {settings.host} port {settings.port}",
-        f"token ID:      {token_id or 'the one in the piped JSON (shown when it is read)'}",
+        f"token ID:      {token_id}",
         f"tier:          {answers.tier.value}",
     ]
     for key in _LISTS:
@@ -297,7 +296,7 @@ def _unattended(args: argparse.Namespace) -> _Answers:
 
 
 def _confirm(
-    terminal: Terminal, answers: _Answers, token_id: str | None, directory: Path, name: str
+    terminal: Terminal, answers: _Answers, token_id: str, directory: Path, name: str
 ) -> None:
     terminal.say(_summary(answers, token_id, directory, name))
     for phrase in _phrases(answers) or ["yes"]:
@@ -425,24 +424,33 @@ def run(args: argparse.Namespace, say: Say) -> int:
         stage = ExitCode.USAGE
         answers = _unattended(args) if args.non_interactive else None
         ca_pem: str | None = None
-        if answers is not None:
+        if answers is None:
+            check_terminal()  # can be opened; nothing is changed while ssh may ask on it (R1)
+        else:
             stage = ExitCode.CONFIG
             ca_pem = _ca_copy(args, directory, answers)
-        else:  # every question and the confirmation come before the read (S4)
+        if args.source != "prompt":  # the pipe is finished, ssh's password prompt too
+            stage = ExitCode.SECRET
+            consumed = True
+            received = receive(args, say)
+        if answers is None:
             stage = ExitCode.USAGE
             with controlling_terminal() as terminal:
                 answers = _gather(args, terminal)
+                token_id = answers.token_id
+                if received is not None:  # before anything typed is shown back
+                    token_id = str(received.token_id)
+                    stage = ExitCode.SECRET
+                    _require_secret_free(args, directory, token_id, answers)
                 stage = ExitCode.CONFIG
                 ca_pem = _ca_copy(args, directory, answers)
-                _confirm(terminal, answers, answers.token_id, directory, args.name)
-        stage = ExitCode.SECRET
-        consumed = True
-        received = receive(
-            argparse.Namespace(**{**vars(args), "token_id": answers.token_id})
-            if args.source == "prompt"
-            else args,
-            say,
-        )
+                _confirm(terminal, answers, str(token_id), directory, args.name)
+        if received is None:
+            stage = ExitCode.SECRET
+            consumed = True
+            received = receive(
+                argparse.Namespace(**{**vars(args), "token_id": answers.token_id}), say
+            )
         stage = ExitCode.SECRET
         fingerprint, config, files = _plan(args, directory, answers, received, ca_pem)
         stage = ExitCode.CONFIG

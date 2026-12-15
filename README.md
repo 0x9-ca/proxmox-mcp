@@ -161,9 +161,8 @@ home directory of your account in the system's user database, which is not
 `$HOME` when that is changed (under `sudo`, in some containers); give `--dir` so
 that every later command, which uses `$HOME`, agrees.
 
-`init` asks its questions before it reads the pipe, so `ssh` must not need a
-password at the same moment (use a key or an agent). It asks about the tier and
-the three allowlists; press Enter for each (tier `read`, no limit) and type `yes`:
+`ssh` may ask for the password. Then `init` asks about the tier and the three
+allowlists; press Enter for each (tier `read`, no limit) and type `yes`:
 
 ```
 Tier: read, lifecycle or destructive [read]:
@@ -172,7 +171,7 @@ allowed_vmids (comma separated) [no limit]:
 allowed_pools (comma separated) [no limit]:
 
 Proxmox:       pve1.example.lan port 8006
-token ID:      the one in the piped JSON (shown when it is read)
+token ID:      mcp@pve!read
 tier:          read
 ...
 Type 'yes' to confirm: yes

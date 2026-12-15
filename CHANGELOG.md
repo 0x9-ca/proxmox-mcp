@@ -12,7 +12,7 @@
   same refusal text from the server as from `doctor`.
 - `init` copies the CA file named by `--ca-bundle` (or typed at the question) to
   `<name>.ca.pem` and names the copy in `ca_bundle`, with the checks of
-  `token import --ca-bundle`. It asks its questions before it reads a piped secret.
+  `token import --ca-bundle`.
 - `init` and `token import` check the directory (its parents, owner and mode)
   and the files in the way before they read the secret, as they already did for
   the arguments and the CA file. A refusal says that the pipe was not read.
