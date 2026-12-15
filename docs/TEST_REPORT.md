@@ -652,3 +652,7 @@ running. Nothing from this lab remains on the cloud account or on the test machi
 
 **Not covered.** Clusters, HA-managed guests and Proxmox Backup Server storage remain untested with the
 built tools.
+
+## Release provenance check (T-255, 2026-12-15)
+
+Published `proxmox-mcp-0x9` 1.0.0, 1.1.0 and 1.2.0 (wheel and sdist, six files): PyPI hashes match the downloads, and `gh attestation verify --repo 0x9-ca/proxmox-mcp` (GitHub CLI 2.107, user-local) passes for all six, naming `release.yml` at the matching `vX.Y.Z` tag; the PEP 740 records on PyPI name the same repository, workflow and `pypi` environment with subject digests equal to the files. No failures. Not done: an independent cryptographic check of the PEP 740 signatures (only the record contents and digests were compared).
