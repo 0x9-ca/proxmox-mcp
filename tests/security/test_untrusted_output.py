@@ -133,6 +133,8 @@ class Scenario:
     task_method: str = "POST"
     pre_reads: dict[str, Callable[[Plant], Any]] = field(default_factory=dict)
     """Guest state checked before the change: route to data. Planted too, never returned."""
+    guard_reads: tuple[str, ...] = ()
+    """Routes the tool reads for its own checks and that keep the fake's honest answer."""
 
 
 def _vm_path(kind: str, tail: str) -> str:
@@ -477,6 +479,28 @@ SCENARIOS: dict[str, Scenario] = {
         task_post=f"/nodes/{NODE}/qemu/{VMID}/snapshot",
     ),
 }
+
+
+# T-258: the guard reads (guest row, storage list, backup count, running tasks) keep the fake's
+# own answers; what is planted is the status of the task, as for every task tool.
+SCENARIOS["pve_create_backup"] = Scenario(
+    {"node": NODE, "vmid": VMID, "storage": "local", "wait": True, "timeout_s": 1},
+    _task_path("status"),
+    _task_status,
+    has_free=True,
+    settings={
+        **SCENARIOS["pve_create_snapshot"].settings,
+        "backup_tools": True,
+        "allowed_storages": ["local"],
+    },
+    task_post=f"/nodes/{NODE}/vzdump",
+    guard_reads=(
+        "/cluster/resources",
+        f"/nodes/{NODE}/storage",
+        f"/nodes/{NODE}/storage/local/content",
+        f"/nodes/{NODE}/tasks",
+    ),
+)
 
 
 def _power(kind: str, action: str) -> Scenario:
@@ -1085,4 +1109,10 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
         if key in body:
             assert body[key] == expected, (key, body[key])
     assert ECHO not in _everywhere(result)
-    assert set(fake_pve.request_paths) == {sc.path, sc.task_post, sc.put, *sc.pre_reads} - {None}
+    assert set(fake_pve.request_paths) == {
+        sc.path,
+        sc.task_post,
+        sc.put,
+        *sc.pre_reads,
+        *sc.guard_reads,
+    } - {None}

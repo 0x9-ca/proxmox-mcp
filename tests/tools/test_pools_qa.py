@@ -84,6 +84,8 @@ LIFECYCLE: dict[str, tuple[int, Args]] = {
     "pve_reboot_container": plain(CT),
     "pve_create_snapshot": plain(VM_SNAP, snapname="qa_pool"),
     "pve_stop_task": own_task(),
+    # T-258: registered only with the backup switch, which `setup` turns on
+    "pve_create_backup": plain(VM, storage="local"),
 }
 DESTRUCTIVE: dict[str, tuple[int, Args]] = {
     "pve_update_vm_config": confirm(VM, "update vm 100 on pve1", description="qa"),
@@ -132,7 +134,9 @@ def setup(
     harness: HarnessFactory, fake: FakePVE, tool: str, **lists: Any
 ) -> tuple[ToolHarness, int, dict[str, Any]]:
     vmid, build = GUEST_TOOLS[tool]
-    h = destructive(harness, allowed_pools=["prod"], **lists)
+    h = destructive(
+        harness, allowed_pools=["prod"], backup_tools=True, allowed_storages=["local"], **lists
+    )
     fake.guest(vmid).pool = "prod"
     if tool.startswith("pve_delete_") and "snapshot" not in tool:
         fake.guest(vmid).status = "stopped"  # a running guest is refused for its state

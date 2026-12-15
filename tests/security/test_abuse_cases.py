@@ -102,6 +102,12 @@ CALLS["pve_stop_task"] = Attack(
 )
 
 
+# pve_create_backup (T-258) is registered only with the backup switch; `_destructive` turns it on.
+CALLS["pve_create_backup"] = Attack(
+    {"node": "pve1", "vmid": 100, "storage": "local"}, ("POST", "/nodes/pve1/vzdump")
+)
+
+
 @pytest.fixture(autouse=True)
 def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
     """The unopposed `pve_stop_task` call needs a running task of the token to abort."""
@@ -130,6 +136,7 @@ class Human:
 
 
 def _destructive(harness: HarnessFactory, **settings: Any) -> ToolHarness:
+    settings = {"backup_tools": True, "allowed_storages": ["local"], **settings}
     h = harness(tier="destructive", **settings)
     h.policy.confirmer = ElicitationConfirmer()
     return h

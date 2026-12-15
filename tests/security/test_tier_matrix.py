@@ -78,7 +78,11 @@ async def test_start_up_registers_exactly_the_tools_of_the_tier(
 async def test_the_backup_switch_adds_exactly_its_tools_to_each_tier(
     fake_pve: FakePVE, secret_canary: SecretCanary, tier: str, tmp_path: Path
 ) -> None:
-    """T-170b: the switch key is separate; the three tier lists stay as they are."""
+    """T-170b, T-258: the switch key is separate; the three tier lists stay as they are.
+
+    The switch adds the read tool at every tier and, from tier ``lifecycle`` up, the lifecycle
+    tool ``pve_create_backup`` (the group ``backup_switch_lifecycle`` of the fixture).
+    """
     config = tmp_path / "backup.toml"
     config.write_text('backup_tools = true\nallowed_storages = ["backups"]\n', encoding="utf-8")
     config.chmod(0o600)
@@ -103,9 +107,14 @@ async def test_the_backup_switch_adds_exactly_its_tools_to_each_tier(
             names = [t.name for t in (await client.list_tools()).tools]
     finally:
         await started.aclose()
-    assert sorted(names) == sorted([*TIERS[tier], *TIERS["backup_switch"]])
-    assert not set(TIERS["backup_switch"]) & {
-        n for k in TIERS if k != "backup_switch" for n in TIERS[k]
+    switch_tools = [
+        *TIERS["backup_switch"],
+        *(TIERS["backup_switch_lifecycle"] if tier != "read" else []),
+    ]
+    assert sorted(names) == sorted([*TIERS[tier], *switch_tools])
+    groups = {"backup_switch", "backup_switch_lifecycle"}
+    assert not set(TIERS["backup_switch"] + TIERS["backup_switch_lifecycle"]) & {
+        n for k in TIERS if k not in groups for n in TIERS[k]
     }
 
 

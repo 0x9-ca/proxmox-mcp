@@ -455,6 +455,25 @@ async def test_a_failing_storage_read_stops_the_call(
     assert posts(fake_pve) == []
 
 
+async def test_the_tool_decides_the_content_type_through_the_shared_helper(
+    harness: HarnessFactory, fake_pve: FakePVE, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BK-17, consumer one. Mutant: the tool parses ``content`` on its own."""
+    from proxmox_mcp.tools import backup as module
+
+    asked: list[str] = []
+
+    def refuse(row: Any, kind: str) -> bool:
+        asked.append(kind)
+        return False
+
+    h = on(harness, fake_pve)
+    monkeypatch.setattr(module, "storage_offers", refuse)
+    assert h.error_code(await h.call(TOOL, ARGS)) == "storage_not_usable"
+    assert asked == ["backup"]
+    assert posts(fake_pve) == []
+
+
 # ---------------------------------------------------------------- the per-guest cap (BK-11)
 
 
