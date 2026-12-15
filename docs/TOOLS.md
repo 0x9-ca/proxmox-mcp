@@ -1011,10 +1011,11 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
   interface, or wait for it to finish.
 - **What Proxmox does that this server does not control.** A backup of a running guest is taken in
   snapshot mode with the guest left running; with a guest agent configured and running, Proxmox
-  freezes and thaws the file systems briefly. A running container on storage without snapshot support
+  freezes and thaws the file systems briefly (verified on PVE 8.4 and 9.3 with a real agent). A
+  running container on storage without snapshot support
   falls back to suspend mode (a brief freeze of the container). On Proxmox 9 a running guest agent may
-  be asked to adjust the guest clock when the guest resumes after a snapshot-mode backup; this was
-  not observed in the lab and is a Proxmox step under the guest's own settings. The node's notification
+  also be asked to adjust the guest clock when the guest resumes after a snapshot-mode backup, under the
+  guest's own settings; this was not seen in the lab with a running agent on PVE 9.3. The node's notification
   setup runs after each backup, so administrators may see guest names in their own notifications.
 - **After a failed or stopped backup** a log file remains but no archive. A suspend-mode container backup
   may leave a temporary directory in the backup storage that only an administrator can remove (not
