@@ -275,7 +275,7 @@ def test_a_repeated_field_is_left_out_not_resolved() -> None:
 def test_the_mac_address_is_never_a_field() -> None:
     raw = "virtio=AA:BB:CC:00:00:01,macaddr=AA:BB:CC:00:00:02,hwaddr=AA:BB:CC:00:00:03"
     for kind in ("qemu", "lxc"):
-        assert "AA:BB" not in str(nic_fields(raw, kind=kind))  # type: ignore[arg-type]
+        assert "AA:BB" not in str(nic_fields(raw, kind=kind))
 
 
 def test_ipconfig_fields_follow_the_same_patterns() -> None:
