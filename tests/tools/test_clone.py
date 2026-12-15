@@ -1112,7 +1112,8 @@ async def test_the_warnings_come_from_the_one_config_read(
     fake_pve.guest(101).config.update({"onboot": 1, "protection": 1})
     h.ok(await clone(h, VM))
     assert [(r.method, r.path) for r in fake_pve.requests] == [
-        ("GET", RES),
+        ("GET", RES),  # the call's own check
+        ("GET", RES),  # the handler's check on a new read (the answer may have taken minutes)
         ("GET", STORAGES),
         ("GET", CONFIG_PATH[VM]),
         ("GET", TASKS),

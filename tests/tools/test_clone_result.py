@@ -372,6 +372,54 @@ def test_the_error_drops_a_upid_that_is_not_one_and_an_unknown_reason() -> None:
     assert "QQ" not in json.dumps(payload)
 
 
+# ------------------------------------------------- the source changes during the question
+
+
+def _starts(fake: FakePVE) -> None:
+    fake.guest(200).status = "running"
+
+
+def _gets_locked(fake: FakePVE) -> None:
+    fake.guest(200).config["lock"] = "backup"
+
+
+def _number_taken(fake: FakePVE) -> None:
+    fake.state.guests[250] = Guest(250, NODE, "qemu", "stopped", {"name": "other"})
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (_starts, "source_running"),
+        (_gets_locked, "clone_busy"),
+        (_number_taken, "target_not_allowed"),
+    ],
+    ids=["container-starts", "source-locked", "new-number-taken"],
+)
+async def test_a_change_during_the_question_is_refused_with_no_clone_request(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    change: Callable[[FakePVE], None],
+    code: str,
+    mode: str,
+) -> None:
+    """With `allowed_vmids` only (no pool list, so policy renews nothing after the answer) and a
+    client that waits inside the call, the tool checks the source again on a new read of the
+    guest list. Mutant: the handler uses the snapshot read before the question."""
+    h = confirmer(on(harness, fake_pve))
+    assert h.settings.allowed_pools is None
+
+    async def answering(context: Any, params: ElicitRequestParams) -> ElicitResult:
+        change(fake_pve)
+        return APPROVE
+
+    async with Client(h.server, mode=mode, elicitation_callback=answering) as client:
+        result = await client.call_tool(CT, args_for(CT))
+    assert h.error_code(result) == code
+    assert posts(fake_pve) == []
+
+
 # ------------------------------------------------- confirmation, CL-13
 
 

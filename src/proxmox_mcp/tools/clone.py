@@ -8,8 +8,8 @@ order they run (the allowlists, the lock on both VMIDs and the confirmation come
   scope, it is a guest of the tool's kind, its ``lock`` is empty, the new number has no
   unlocked row, and a container is stopped (`SourceRunning`). The question then shows the
   template flag of that row. Nothing but the one resources read has been sent;
-* after the answer (the handler), the same source check again on a fresh snapshot (P-10),
-  then the target storage (one active row on the node that offers ``images`` for a VM or
+* after the answer (the handler), the same source check again on a new read of the guest
+  list (the tool renews the snapshot itself: policy does so only with ``allowed_pools``), then the target storage (one active row on the node that offers ``images`` for a VM or
   ``rootdir`` for a container, with readable sizes), the source config (one read: disk sizes
   and the fixed warnings), the space rule, and the running-clone check;
 * the request: ``newid``, ``storage``, ``pool`` when given, ``name`` for a VM, and the pin
@@ -456,9 +456,13 @@ async def _clone(
 ) -> CloneStarted:
     api = api_client(env)
     args: dict[str, object] = {"node": str(node), "vmid": int(vmid), "new_vmid": int(new_vmid)}
-    # 1. The source and the new number, on a fresh snapshot (policy renewed it, P-10).
+    # 1. The source and the new number, on a fresh read of the guest list. Policy renews the
+    #    snapshot after the answer only when `allowed_pools` is set, and a client that waits
+    #    inside the call can take up to 120 s to answer: a container may have started, the
+    #    source locked or the new number taken. So this read is the tool's own.
     if env.guests is None:
         raise InternalError()
+    env.guests.renew()
     row = _source_row(await env.guests.snapshot(), env.settings, args, kind)
     # 2. The storage on this node: content kind, active, readable sizes.
     rows = upstream_records(
