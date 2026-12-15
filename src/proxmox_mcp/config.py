@@ -13,8 +13,8 @@ Sources and precedence
    reserved ``PROXMOX_MCP_CONFIG`` and ``PROXMOX_MCP_TOKEN_SECRET`` (the latter
    is read and scrubbed only by `proxmox_mcp.auth`, never by this module).
    ``tls_insecure_skip_verify``, ``i_understand_tls_risk``, ``ca_bundle``,
-   ``proxy``, ``backup_tools`` and ``clone_tools`` are **file-only**: they change the trust anchor or network path,
-   so setting them via env fails startup (SR-27, review T-030 C-1/C-2).
+   ``proxy``, ``backup_tools`` and ``clone_tools`` are **file-only**: they change the trust anchor
+   or network path, so setting them via env fails startup (SR-27, review T-030 C-1/C-2).
 
 Unknown keys (file or env) and unknown tiers fail startup with `ConfigError`
 (SR-01). Errors name the key and the rule, never the value. The model is

@@ -14,9 +14,7 @@ from proxmox_mcp.config import Settings, load_settings
 from proxmox_mcp.errors import ConfigError
 
 TOML = (
-    'base_url = "https://pve.example.com:8006"\n'
-    'token_id = "mcp@pve!clone"\n'
-    'tier = "destructive"\n'
+    'base_url = "https://pve.example.com:8006"\ntoken_id = "mcp@pve!clone"\ntier = "destructive"\n'
 )
 ENV = {
     "PROXMOX_MCP_BASE_URL": "https://pve.example.com:8006",

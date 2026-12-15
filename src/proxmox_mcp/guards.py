@@ -18,7 +18,9 @@ Lock key
 The VMID alone, not ``(node, vmid)``: VMIDs are unique in the cluster (QEMU and
 LXC share them), so a call naming a different node, e.g. just after a
 migration, is still the same guest. A mutating tool without a VMID target locks
-its node instead.
+its node instead. A clone locks the source and the new guest number, both as ``vmid=<n>``
+(T-257); the keys are taken together, in one step with no ``await``, so there is no lock order
+to get wrong. Refusing ``new_vmid == vmid`` is the clone tool's own precheck, before this runs.
 
 Scope
 -----
@@ -60,7 +62,9 @@ def _lock_keys(request: MutationRequest) -> frozenset[str]:
     # Mutating tools declare required targets only (policy declaration rules), so
     # every target is in ``args``; a missing one raises and the call is refused.
     targets = request.spec.targets.items()
-    keys = {f"vmid={request.args[p]}" for p, kind in targets if kind == "vmid"}
+    # The new guest of a clone (T-257) is locked in the same namespace, so that no other tool
+    # can act on a guest of that number while the clone call runs.
+    keys = {f"vmid={request.args[p]}" for p, kind in targets if kind in ("vmid", "new_vmid")}
     # A guest named by a derived argument (a task ID, SR-42 K-8) is locked under the
     # same key as every other tool uses for it, not under its node.
     for param, extract in request.spec.derived_vmids.items():

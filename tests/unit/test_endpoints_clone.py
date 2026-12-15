@@ -106,7 +106,7 @@ def test_every_other_key_is_refused_as_not_allowed(eid: EndpointId, key: str) ->
 @pytest.mark.parametrize(
     "value",
     ["all", "", "150,151", "150 151", [150], (150,), {"a": 1}, -1, 0, 99, 1_000_000_000,
-     150.0, 150.5, True, False, None, " 150", "150 ", "150\n", "١٥٠", "1e2",
+     150.0, 150.5, True, False, None, " 150", "150 ", "150\n", "\u0661\u0665\u0660", "1e2",
      "0x96", "0150"],
 )  # fmt: skip
 def test_the_new_guest_id_is_one_plain_integer(eid: EndpointId, value: Any) -> None:
