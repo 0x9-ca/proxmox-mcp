@@ -293,7 +293,9 @@ Without that decision this sprint cannot start; Sprint 4 does not depend on it.
 ### Scope notes and corrections
 
 - **New VMID.** Clone and restore take an explicit `newid`; the server never calls
-  `/cluster/nextid` (that would let Proxmox choose a VMID outside the allowlist). The new
+  `/cluster/nextid` without a number (that would let Proxmox choose a VMID outside the
+  allowlist); the free-number check before a clone (T-267) calls it only with `vmid` set to the
+  caller's own new number. The new
   VMID must be inside the VMID allowlist (SR-12), must be absent from
   `/cluster/resources` (advisory only: Proxmox rejects an existing VMID itself and that is
   the real guard), and must differ from the source. In pool mode (M6) a new guest is not

@@ -1162,11 +1162,11 @@ storage under a new VMID you give, starts one task and returns the task ID.
 - **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
   check for the source); a new number outside the list, or equal to the source, is refused
   (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
-  same answer, whatever it is, except that a VM clone onto a number held by a container outside
-  your pools is accepted by Proxmox and the task then fails (`ok: false`, `exitstatus: error`,
-  nothing left behind), unless it shows a lock and the allowlists admit it (`clone_busy`).
-  This includes a number that a guest outside your pools holds: the server asks Proxmox and gives
-  the same answer (for that one case see above). The number in the result and in the task handle is the validated argument, never a value from Proxmox.
+  same answer, whatever it is and whichever kind it is, unless it shows a lock and the allowlists
+  admit it (`clone_busy`). A guest outside your pools is not in the guest list, so the server asks
+  Proxmox whether the number is free, for every kind of guest, just before the clone request (check
+  6 below); the number in that read is always the validated `new_vmid`. The number in the result and
+  in the task handle is the validated argument, never a value from Proxmox.
 - **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
   numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
   never shows a name, description or tag.
@@ -1187,6 +1187,11 @@ storage under a new VMID you give, starts one task and returns the task ID.
      in its config (disks, EFI and TPM disks, container root and mount points); the call is refused if
      `avail` is below that plus 5 percent of the storage's total, or if any disk size cannot be
      read. A thin or sparse storage may be refused although it would fit.
+  6. the free-number read, the last request before the clone: `GET /cluster/nextid` with `vmid` set
+     to the new number (never without it). Only an answer that is the number itself lets the clone
+     go out. A refusal (a taken number, of any kind and whether or not you can see the guest) gives
+     `target_not_allowed` with the fixed text and no Proxmox words; a failed read (a server error,
+     a timeout, no permission) is `upstream_error` (or its own code) and the clone is not sent.
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).

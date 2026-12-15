@@ -1,0 +1,356 @@
+"""The free-number pre-check of the clone tools (T-267; Sprint 5 ruling, section 2).
+
+Before the clone request the tool asks ``GET /cluster/nextid?vmid=<new number>``. Proxmox answers
+for every kind of guest and for guests the token cannot see (the guest list hides them), so a
+number held by a hidden guest of either kind is refused before anything changes. The control
+fails closed: only a clean "free" lets the request go out.
+
+Every answer the fake gives is built from ``tests/fixtures/nextid_live.py``. Those are
+PLACEHOLDERS until the live table (T-267.1) exists; the shapes below that the live table can
+change are marked. Each test names the mutation it kills. "Zero POSTs" means nothing that
+changes anything was sent.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.fakes.harness import HarnessFactory
+from tests.fakes.pve import FakePVE, Guest, Json, Status, Timeout, forbidden, unauthorized
+from tests.fixtures import nextid_live
+from tests.tools.test_clone import (
+    BOTH,
+    CLONE_PATH,
+    CT,
+    NODE,
+    RECORDED,
+    STORAGES,
+    TAKEN_TEXT,
+    VM,
+    audit,
+    clone,
+    hide,
+    message,
+    on,
+    posts,
+)
+
+from proxmox_mcp.errors import NewNumberTaken
+from proxmox_mcp.tools import clone as module
+
+NEXTID = "/cluster/nextid"
+FREE = 150  # nobody holds it, inside the allowed range
+HELD_CT = 160  # a container the token cannot see
+HELD_VM = 161  # a virtual machine the token cannot see
+PROXMOX_WORDS = ("exist", "unable", "config file", "Parameter verification", "nextid")
+
+
+def reads(fake: FakePVE) -> list[Any]:
+    return fake.calls("GET", NEXTID)
+
+
+def hold(fake: FakePVE, kind: str, vmid: int) -> None:
+    """A guest of *kind* under *vmid* that the token cannot see (no row in the guest list)."""
+    config = {"hostname": "held"} if kind == "lxc" else {"name": "held"}
+    fake.state.guests[vmid] = Guest(vmid, NODE, kind, "stopped", config)  # type: ignore[arg-type]
+    hide(fake, vmid)
+
+
+# ---------------------------------------------------------------- the clean answer goes ahead
+
+
+@BOTH
+@pytest.mark.parametrize("as_text", [True, False], ids=["text", "integer"])
+async def test_a_free_number_goes_ahead_after_one_read_with_the_number(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    as_text: bool,
+) -> None:
+    """Mutants: the read never sent; the clone refused on a clean answer; the number left out of
+    the read; a clean answer in the one form (text or integer) refused. PLACEHOLDER: which form
+    Proxmox uses is not recorded; both are cleanly free, the table keeps one."""
+    monkeypatch.setattr(nextid_live, "FREE_AS_TEXT", as_text)
+    h = on(harness, fake_pve)
+    out = h.ok(await clone(h, tool, new_vmid=FREE))
+    assert out["task"]["new_vmid"] == FREE
+    (read,) = reads(fake_pve)
+    assert read.params == {"vmid": str(FREE)}
+    assert len(posts(fake_pve)) == 1
+
+
+@BOTH
+async def test_the_read_is_the_last_request_before_the_clone(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """Mutants: the clone sent before the check (the check is then too late); the read moved
+    ahead of the other checks (a longer gap between the answer and the request)."""
+    h = on(harness, fake_pve)
+    h.ok(await clone(h, tool))
+    seen = [(r.method, r.path) for r in fake_pve.requests]
+    assert seen[-2:] == [("GET", NEXTID), ("POST", CLONE_PATH[tool])]
+    assert seen.count(("GET", NEXTID)) == 1
+
+
+@BOTH
+async def test_the_request_is_never_sent_without_the_number(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """Mutant: the `vmid` key dropped from the read. Without it Proxmox picks a number itself
+    (the fake answers with one of its own), which the call could mistake for a go-ahead or, worse,
+    use. Every read, for a free and for a taken number, has exactly the one key and it is the
+    caller's new number."""
+    hold(fake_pve, "lxc", HELD_CT)
+    h = on(harness, fake_pve)
+    h.ok(await clone(h, tool, new_vmid=FREE))
+    assert h.error_code(await clone(h, tool, new_vmid=HELD_CT)) == "target_not_allowed"
+    sent = [r.params for r in reads(fake_pve)]
+    assert sent == [{"vmid": str(FREE)}, {"vmid": str(HELD_CT)}]
+
+
+# ---------------------------------------------------------------- a taken number, either kind
+
+
+@pytest.mark.parametrize(
+    ("tool", "held_kind"),
+    [(VM, "lxc"), (VM, "qemu"), (CT, "qemu"), (CT, "lxc")],
+    ids=["vm-onto-hidden-ct", "vm-onto-hidden-vm", "ct-onto-hidden-vm", "ct-onto-hidden-ct"],
+)
+async def test_a_number_held_by_a_hidden_guest_of_either_kind_is_refused_before_any_post(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, held_kind: str
+) -> None:
+    """The cross-kind case of the Sprint 5 ruling, with the same text as every other unusable
+    number. Mutants: the check skipped; the clone sent before the check; Proxmox text, the
+    number or the word nextid in the answer, the audit line or the chain."""
+    held = HELD_CT if held_kind == "lxc" else HELD_VM
+    hold(fake_pve, held_kind, held)
+    h = on(harness, fake_pve, include_untrusted_text=True)
+    result = await clone(h, tool, new_vmid=held)
+    assert h.error_code(result) == "target_not_allowed"
+    error = result.structured_content["error"]
+    assert error["message"] == TAKEN_TEXT
+    assert set(error) == {"category", "code", "message", "correlation_id"}
+    dump = json.dumps(result.structured_content)
+    assert not any(word in dump for word in PROXMOX_WORDS)
+    assert str(held) not in dump
+    assert posts(fake_pve) == []  # no POST at all: the check is the control, not Proxmox
+    assert len(reads(fake_pve)) == 1
+
+
+async def test_the_answer_is_the_same_for_a_visible_hidden_and_listed_out_number(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Nothing separates the three: a visible guest, a hidden one and a number the lists refuse
+    give one text. Mutant: a different text or code for the pre-check."""
+    hold(fake_pve, "lxc", HELD_CT)
+    h = on(harness, fake_pve)
+    hidden = await clone(h, VM, new_vmid=HELD_CT)
+    visible = await clone(h, VM, new_vmid=102)
+    outside = await clone(h, VM, new_vmid=900)
+    assert {h.error_code(r) for r in (hidden, visible, outside)} == {"target_not_allowed"}
+    assert message(h, hidden) == message(h, visible) == message(h, outside) == TAKEN_TEXT
+
+
+async def test_the_audit_line_and_chain_of_the_refusal_have_no_proxmox_text(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutants: the Proxmox reason stored in the audit record; the exception kept in the chain
+    (`raise ... from None` dropped); the generic outcome-unknown text on a read that changed
+    nothing."""
+    from proxmox_mcp import policy
+    from proxmox_mcp.errors import to_client_error
+
+    seen: list[BaseException] = []
+    real = to_client_error
+
+    def spy(exc: BaseException, **kw: Any) -> Any:
+        seen.append(exc)
+        return real(exc, **kw)
+
+    monkeypatch.setattr(policy, "to_client_error", spy, raising=True)
+    hold(fake_pve, "lxc", HELD_CT)
+    h = on(harness, fake_pve)
+    await clone(h, VM, new_vmid=HELD_CT)
+    last = audit(tmp_path)[-1]
+    assert (last["error_code"], last["outcome"]) == ("target_not_allowed", "denied")
+    assert not any(word in json.dumps(last) for word in PROXMOX_WORDS)
+    (err,) = [e for e in seen if isinstance(e, NewNumberTaken)]
+    assert err.__cause__ is None
+    assert err.__suppress_context__ is True
+
+
+# ---------------------------------------------------------------- not cleanly free is not free
+
+# What a taken number looks like is a PLACEHOLDER (status, reason, errors in nextid_live). Every
+# row below is an answer that is not a clean "free", with the code that must come back and, for
+# a failed read, the reason it is not a go-ahead.
+REFUSALS = [
+    pytest.param(Status(400, "Parameter verification failed.", errors={"vmid": "x"}), id="400"),
+    pytest.param(Status(400, "boom"), id="400-no-errors"),
+    pytest.param(Status(422, "x"), id="422"),
+    pytest.param(Status(500, RECORDED.format(n=FREE)), id="500-taken-in-reason"),
+    pytest.param(
+        Status(500, "boom", errors={"vmid": f"VM {FREE} already exists"}), id="500-taken-in-errors"
+    ),
+]
+FAILED_READS = [
+    pytest.param(Status(500, "boom"), "upstream_error", id="500"),
+    pytest.param(Status(500, RECORDED.format(n=151)), "upstream_error", id="500-other-number"),
+    pytest.param(Status(500, RECORDED.format(n=1500)), "upstream_error", id="500-digit-after"),
+    pytest.param(Status(500, RECORDED.format(n=2150)), "upstream_error", id="500-digit-before"),
+    pytest.param(Status(500, "VM already exists"), "upstream_error", id="500-no-number"),
+    pytest.param(Status(500, f"VM {FREE} exists"), "upstream_error", id="500-no-phrase"),
+    pytest.param(Status(500, f"VM {FREE} Already Exists"), "upstream_error", id="500-case"),
+    pytest.param(Status(500, ""), "upstream_error", id="500-empty"),
+    pytest.param(
+        Status(500, "boom", errors={"newid": f"VM {FREE} already exists"}),
+        "upstream_error",
+        id="500-taken-under-another-key",
+    ),
+    pytest.param(Status(502, "bad gateway"), "upstream_error", id="502"),
+    pytest.param(Status(501, "not implemented"), "upstream_error", id="501"),
+    pytest.param(Status(595, "No route to host"), "upstream_error", id="595"),
+    pytest.param(Timeout("read"), "upstream_timeout", id="timeout"),
+    # No privilege: the read is open to any authenticated user; a token that is refused is a
+    # failed read, not a taken number (PLACEHOLDER until the table shows the live answer).
+    pytest.param(forbidden("/", "Sys.Audit"), "permission_denied", id="403"),
+    pytest.param(unauthorized(), "auth_failed", id="401"),
+    pytest.param(Status(404, "Not Found"), "not_found", id="404"),
+]
+NOT_CLEAN = [
+    None, "", " 150", "150 ", "150\n", "0150", "1500", "15", 151, 149, 0, -150, 150.0, 150.5,
+    True, False, [150], ["150"], {"vmid": 150}, "1e2", "0x96", "\u0661\u0665\u0660", "one",
+]  # fmt: skip
+
+
+@BOTH
+@pytest.mark.parametrize("fault", REFUSALS)
+async def test_a_refusal_is_the_text_of_not_available_and_sends_no_post(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, fault: Any
+) -> None:
+    """Mutants: a refusal treated as free (the clone goes out); the refusal given another code;
+    Proxmox text kept. A refusal of any 4xx shape or the recognised 500 form is "not available"."""
+    fake_pve.inject(fault, method="GET", path=NEXTID)
+    h = on(harness, fake_pve, include_untrusted_text=True)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == "target_not_allowed"
+    assert message(h, result) == TAKEN_TEXT
+    assert "untrusted_text" not in json.dumps(result.structured_content)
+    assert posts(fake_pve) == []
+
+
+@BOTH
+@pytest.mark.parametrize(("fault", "code"), FAILED_READS)
+async def test_a_failed_read_is_never_a_go_ahead(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, fault: Any, code: str
+) -> None:
+    """Mutants: any error treated as free (the clone goes out); a 5xx mapped to "not available"
+    (a failed read is an upstream error, so the caller may try again); the recognition of the
+    taken 500 form loosened (another number, the phrase alone, another case); the status test
+    dropped."""
+    fake_pve.inject(fault, method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == code
+    assert posts(fake_pve) == []
+
+
+@BOTH
+@pytest.mark.parametrize("data", NOT_CLEAN, ids=repr)
+async def test_an_answer_that_is_not_exactly_the_number_is_not_free(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, data: Any
+) -> None:
+    """Mutants: any 200 treated as free; the value compared loosely (`==` on a float or a
+    boolean, a prefix, a stripped or zero-padded text, a list)."""
+    fake_pve.inject(Json(data), method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == "target_not_allowed"
+    assert posts(fake_pve) == []
+
+
+@BOTH
+async def test_a_failed_read_does_not_leave_a_second_chance_in_the_same_call(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """Mutant: a retry that sends the clone when the second read works. One call, one read."""
+    fake_pve.inject(Status(500, "boom"), method="GET", path=NEXTID, times=1)
+    h = on(harness, fake_pve)
+    assert h.error_code(await clone(h, tool, new_vmid=FREE)) == "upstream_error"
+    assert len(reads(fake_pve)) == 1
+    assert posts(fake_pve) == []
+
+
+# ---------------------------------------------------------------- the other controls stay
+
+
+@BOTH
+async def test_a_call_refused_before_the_read_sends_no_read(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """The read follows the refusals that need none (list, kind, lock, storage): a call refused
+    by them asks nothing more of Proxmox. Mutant: the read moved to the front."""
+    h = on(harness, fake_pve, allowed_storages=["vmstore"])
+    assert h.error_code(await clone(h, tool, new_vmid=FREE)) == "target_not_allowed"
+    fake_pve.assert_no_requests()
+    h = on(harness, fake_pve)
+    fake_pve.state.storage[NODE] = []
+    assert h.error_code(await clone(h, tool, new_vmid=FREE)) == "storage_not_usable"
+    assert reads(fake_pve) == []
+    assert any(r.path == STORAGES for r in fake_pve.requests)
+
+
+@BOTH
+async def test_a_blind_check_leaves_the_refusal_of_the_request_in_force(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """The second control stays: if the read says "free" and Proxmox still refuses the clone as
+    taken (the recognised 500 form), the answer is the same text. Mutant: the old mapping
+    removed because the pre-check seems to make it dead."""
+    from tests.fakes.pve import NextidFree
+
+    hold(fake_pve, "qemu", HELD_VM)
+    fake_pve.inject(NextidFree(), method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=HELD_VM)
+    assert h.error_code(result) == "target_not_allowed"
+    assert len(posts(fake_pve)) == 1
+
+
+@BOTH
+async def test_a_locked_new_number_is_told_busy_before_the_read(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """A locked guest that the lists admit is still told as busy, and before the read (the
+    guest list decides it). Mutant: the lock refusal moved behind the read."""
+    fake_pve.guest(102).config["lock"] = "clone"
+    h = on(harness, fake_pve)
+    assert h.error_code(await clone(h, tool, new_vmid=102)) == "clone_busy"
+    assert reads(fake_pve) == []
+
+
+def test_only_the_clone_module_names_the_endpoint() -> None:
+    """Mutant: another tool reads the free number (and may send it bare). The one call site is
+    `tools/clone.py`; the registry names the entry."""
+    root = Path(module.__file__).resolve().parents[1]
+    users = sorted(
+        str(p.relative_to(root)) for p in root.rglob("*.py") if "CLUSTER_NEXTID" in p.read_text()
+    )
+    assert users == ["endpoints.py", "tools/clone.py"]
+
+
+@pytest.mark.skipif(
+    not nextid_live.LIVE_VERIFIED,
+    reason="T-267.1: the live table has not replaced the placeholders",
+)
+def test_the_placeholders_are_replaced_by_the_live_answers() -> None:
+    """Set LIVE_VERIFIED only with the table. Mutant: the flag set with a placeholder left."""
+    lines = Path(nextid_live.__file__).read_text().splitlines()
+    assert not [line for line in lines if "# PLACEHOLDER" in line]

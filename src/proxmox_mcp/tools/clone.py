@@ -13,6 +13,10 @@ order they run (the allowlists, the lock on both VMIDs and the confirmation come
   then the target storage (one active row on the node that offers ``images`` for a VM or
   ``rootdir`` for a container, with readable sizes), the source config (one read: disk sizes
   and the fixed warnings), the space rule, and the running-clone check;
+* the free-number read (T-267), the last request before the clone: ``GET /cluster/nextid`` with
+  ``vmid`` set to the new number. Proxmox answers for a guest of any kind and for one the token
+  cannot see, so a number held by a hidden guest is refused here, before anything changes. Only
+  a clean "free" goes ahead; see `_number_is_free`;
 * the request: ``newid``, ``storage``, ``pool`` when given, ``name`` for a VM, and the pin
   ``full=1`` that the registry adds. Nothing else can leave the server;
 * with ``wait`` and a task that finished well, the read-back of the new guest (`_read_back`):
@@ -317,6 +321,11 @@ def _config_warnings(config: Mapping[str, object], kind: GuestKind) -> list[Tool
 _TAKEN_PHRASE: Final = "already exists"
 
 
+def _holds_number(text: str, number: int) -> bool:
+    """True if *text* holds *number* as a whole number (digits not next to other digits)."""
+    return re.search(rf"(?<![0-9]){int(number)}(?![0-9])", text, re.ASCII) is not None
+
+
 def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
     """True only for Proxmox's own immediate refusal of a number that exists.
 
@@ -327,11 +336,68 @@ def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
     number, or another condition, stays an upstream error.
     """
     reason = exc.upstream_errors.get(REASON_KEY, "")
-    return (
-        exc.http_status == 500
-        and _TAKEN_PHRASE in reason
-        and re.search(rf"(?<![0-9]){int(new_vmid)}(?![0-9])", reason, re.ASCII) is not None
+    return exc.http_status == 500 and _TAKEN_PHRASE in reason and _holds_number(reason, new_vmid)
+
+
+# ---------------------------------------------------------------- the free-number read (T-267)
+
+# PLACEHOLDER until the live table (T-267.1) records how Proxmox says "taken": a refusal with
+# any 4xx status is taken, and so is a 500 whose reason or `vmid` error holds the phrase and
+# the caller's own number. Every other failure is a failed read and never a go-ahead.
+_NEXTID_TAKEN_PHRASE: Final = "already exists"
+
+
+def _says_taken(exc: UpstreamError, new_vmid: int) -> bool:
+    """True for Proxmox's refusal of a number that is not free (a refusal, not a failed read).
+
+    Any 4xx status other than the ones the client maps on its own (401, 403 and 404 are other
+    errors, and stay so): the server asked about one number, in range, and was refused. A 500
+    counts only if the sanitized reason phrase, or the one ``vmid`` error, holds the literal
+    lowercase phrase ``already exists`` and the caller's own number as a whole number (digits
+    not next to other digits). Never the body text, never another key. 5xx otherwise, 595 and
+    anything without a status are failed reads.
+    """
+    status = exc.http_status
+    if status is None:
+        return False
+    if 400 <= status < 500:
+        return True
+    if status != 500:
+        return False
+    errors = exc.upstream_errors
+    return any(
+        _NEXTID_TAKEN_PHRASE in text and _holds_number(text, new_vmid)
+        for text in (errors.get(REASON_KEY, ""), errors.get("vmid", ""))
     )
+
+
+def _is_the_number(data: object, new_vmid: int) -> bool:
+    """True only for the number itself, as an integer or as its plain decimal text."""
+    if type(data) is int:
+        return data == new_vmid
+    return type(data) is str and data == str(int(new_vmid))
+
+
+async def _number_is_free(env: ToolEnv, new_vmid: int) -> None:
+    """Refuse unless Proxmox says, for this one number, that no guest of any kind holds it.
+
+    One read, ``vmid`` always set (without it Proxmox picks a number itself): a clean answer is
+    the number back; a refusal, or an answer that is anything else, is `NewNumberTaken` (the
+    one text for every unusable number, no Proxmox words); a failed read (5xx, 595, timeout,
+    401, 403, 404) is the error of that read. There is no retry and no other path to the clone.
+    """
+    try:
+        data = await api_client(env).request(
+            EndpointId.CLUSTER_NEXTID,
+            params={"vmid": int(new_vmid)},
+            correlation_id=env.correlation_id,
+        )
+    except UpstreamError as exc:
+        if _says_taken(exc, int(new_vmid)):
+            raise NewNumberTaken(correlation_id=env.correlation_id) from None
+        raise
+    if not _is_the_number(data, int(new_vmid)):
+        raise NewNumberTaken(correlation_id=env.correlation_id)
 
 
 # ---------------------------------------------------------------- running clone (ruling 4.2)
@@ -522,6 +588,9 @@ async def _clone(
         raise CloneBusy()
     if running is None or visible is not True:
         warnings.insert(0, ToolWarning.BUSY_CHECK_UNAVAILABLE)
+    # 5. The new number, on every kind and for guests the token cannot see. Last read before the
+    #    request, so the answer is as fresh as it can be.
+    await _number_is_free(env, int(new_vmid))
     body: dict[str, ParamValue] = {"newid": int(new_vmid), "storage": str(storage)}
     if pool is not None:
         body["pool"] = str(pool)
