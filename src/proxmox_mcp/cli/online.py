@@ -66,6 +66,8 @@ PRIVILEGE_TOOLS: Final[Mapping[str, tuple[str, ...]]] = {
         "pve_rollback_snapshot",
         "pve_delete_vm",
         "pve_delete_container",
+        "pve_clone_vm",
+        "pve_clone_container",
     ),
     "VM.PowerMgmt": (
         "pve_start_vm",
@@ -81,7 +83,7 @@ PRIVILEGE_TOOLS: Final[Mapping[str, tuple[str, ...]]] = {
     ),
     "VM.Snapshot": ("pve_create_snapshot", "pve_delete_snapshot"),
     "VM.Snapshot.Rollback": ("pve_rollback_snapshot",),
-    "VM.Allocate": ("pve_delete_vm", "pve_delete_container"),
+    "VM.Allocate": ("pve_delete_vm", "pve_delete_container", "pve_clone_vm", "pve_clone_container"),
     "VM.Config.Options": _CONFIG_UPDATES,
     "VM.Config.CPU": _CONFIG_UPDATES,
     "VM.Config.Memory": _CONFIG_UPDATES,
@@ -228,8 +230,12 @@ def _privileges(
         _refused(report, settings, exc, token, intent, today)
     refused = len(privileges.refused_findings)
     severity = report.severity
+    warned = refused + len(privileges.warning_findings)
     for index, line in enumerate(privileges.log_lines()):
-        report.add("D-18", severity.FAIL if index < refused else severity.WARN, line)
+        level = (
+            severity.FAIL if index < refused else severity.WARN if index < warned else severity.INFO
+        )
+        report.add("D-18", level, line)
     if passed:
         report.ok("D-18", f"connected: Proxmox VE {privileges.pve_version or 'unknown version'}")
     return passed

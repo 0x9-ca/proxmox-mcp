@@ -316,6 +316,7 @@ async def check_start_privileges(
             pve_version=version,
             allowed_pools=settings.allowed_pools,
             backup_tools=settings.backup_tools,
+            clone_tools=settings.clone_tools,
             allowed_storages=settings.allowed_storages,
         )
     except (TLSError, AuthError, PermissionDenied, UpstreamTimeout) as exc:
