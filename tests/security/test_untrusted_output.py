@@ -486,7 +486,8 @@ SCENARIOS: dict[str, Scenario] = {
 
 
 # T-258: the guard reads (guest row, storage list, backup count, node status probe, running
-# tasks) keep the fake's own answers; what is planted is the status of the task, as for every task tool.
+# tasks) keep the fake's own answers; what is planted is the status of the task, as for every
+# task tool.
 SCENARIOS["pve_create_backup"] = Scenario(
     {"node": NODE, "vmid": VMID, "storage": "local", "wait": True, "timeout_s": 1},
     _task_path("status"),
