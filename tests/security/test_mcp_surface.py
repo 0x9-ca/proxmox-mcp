@@ -55,6 +55,7 @@ LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_lifecycle.golden.j
 DESTRUCTIVE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_destructive.golden.json")
 BACKUP_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_backup.golden.json")
 BACKUP_LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_backup_lifecycle.golden.json")
+CLONE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_clone_destructive.golden.json")
 GOLDENS = {
     "read": GOLDEN_PATH,
     "lifecycle": LIFECYCLE_GOLDEN_PATH,
@@ -171,6 +172,8 @@ TOOL_TIER: dict[str, str] = {
     "pve_delete_container": "destructive",
     "pve_update_vm_config": "destructive",
     "pve_update_container_config": "destructive",
+    "pve_clone_vm": "destructive",  # T-257: registered only with clone_tools
+    "pve_clone_container": "destructive",  # T-257: registered only with clone_tools
 }
 # Tools above tier read, by literal name: must never be listed at tier read (SR-10).
 ABOVE_READ_TOOLS = frozenset(
@@ -425,6 +428,66 @@ def test_backup_lifecycle_golden_is_the_lifecycle_golden_plus_the_two_tools() ->
     }
 
 
+# ------------------------------------------------------------ clone_tools surface (T-257)
+
+
+def _clone_config(tmp_path: Path) -> Path:
+    config = tmp_path / "clone.toml"
+    config.write_text(
+        'clone_tools = true\nallowed_storages = ["vmdisks"]\nallowed_vmids = ["100-299"]\n',
+        encoding="utf-8",
+    )
+    config.chmod(0o600)
+    return config
+
+
+async def test_clone_destructive_surface_matches_golden(
+    secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    """T-257: at tier destructive the switch registers the two clone tools and nothing else."""
+    async with _running(
+        secret_canary, "destructive", config_path=_clone_config(tmp_path)
+    ) as started:
+        current = _dump(await _capture(started))
+    path = CLONE_GOLDEN_PATH
+    if os.environ.get(UPDATE_ENV) == "1":
+        path.write_text(current, encoding="utf-8")
+        pytest.fail(f"{path.name} regenerated; review and get Security sign-off.")
+    golden = path.read_text(encoding="utf-8") if path.is_file() else ""
+    assert golden, f"{path.name} missing; generate it with {UPDATE_ENV}=1 (sign-off)"
+    diff = "".join(
+        difflib.unified_diff(
+            golden.splitlines(keepends=True),
+            current.splitlines(keepends=True),
+            f"tests/security/{path.name} (approved)",
+            "tools/list with clone_tools at tier destructive (current)",
+            n=2,
+        )
+    )
+    assert not diff, "The clone_tools destructive surface differs from its golden.\n" + diff
+
+
+def test_clone_golden_is_the_destructive_golden_plus_the_two_tools() -> None:
+    default = {t["name"]: t for t in _golden("destructive")["tools"]}
+    data = json.loads(CLONE_GOLDEN_PATH.read_text(encoding="utf-8"))
+    both = {t["name"]: t for t in data["tools"]}
+    assert {n: both.get(n) for n in default} == default
+    assert set(both) - set(default) == {"pve_clone_vm", "pve_clone_container"}
+    assert data["capabilities"] == _golden("destructive")["capabilities"]
+    assert _surface_problems(data["tools"]) == []
+    for name, extra in (("pve_clone_vm", {"name"}), ("pve_clone_container", set())):
+        assert all(_is_plain_ascii(t) for _, t in _strings(both[name]))
+        # The closed argument list: no snapshot, target, bandwidth, format, full or host name.
+        assert set(both[name]["inputSchema"]["properties"]) == {
+            "node", "vmid", "new_vmid", "storage", "confirm", "pool", "wait", "timeout_s", *extra,
+        }  # fmt: skip
+        assert both[name]["inputSchema"].get("additionalProperties") is False
+        assert both[name]["annotations"] == {
+            **_hints(name),
+            **{k: v for k, v in both[name]["annotations"].items() if k == "title"},
+        }
+
+
 # ------------------------------------------------------------ golden-file invariants
 # Checked on the golden file, independently of src/: regenerating cannot approve these.
 @pytest.mark.parametrize("tier", sorted(GOLDENS))
@@ -528,6 +591,10 @@ def test_golden_annotations_match_expectation_table(tier: str) -> None:
 # configuration (SR-41), free text is switched in configuration (SR-24), no tool takes a
 # list (SR-18) and no tool has a catch-all or override flag.
 _NEVER_PROPERTIES = frozenset({"include_untrusted_text", "pool", "pools", "all", "force"})
+# T-257, security ruling section 4 (CL-03): the clone tools name the pool the new guest joins,
+# one pool ID, required when `allowed_pools` is set. These two names and this one property are
+# the whole exemption; a clone tool taking any other never-property still fails.
+_POOL_ARGUMENT_TOOLS = frozenset({"pve_clone_vm", "pve_clone_container"})
 
 
 def _surface_problems(tools: list[dict[str, Any]]) -> list[str]:
@@ -536,7 +603,9 @@ def _surface_problems(tools: list[dict[str, Any]]) -> list[str]:
         schema = tool["inputSchema"]
         defs = schema.get("$defs", {})
         for name, prop in schema.get("properties", {}).items():
-            if name in _NEVER_PROPERTIES:
+            if name in _NEVER_PROPERTIES and not (
+                name == "pool" and tool["name"] in _POOL_ARGUMENT_TOOLS
+            ):
                 problems.append(f"{tool['name']}: takes the argument {name!r}")
             if _array_like(prop, defs):
                 problems.append(f"{tool['name']}: argument {name!r} admits a list or object")
@@ -554,6 +623,26 @@ def _array_like(prop: dict[str, Any], defs: dict[str, Any]) -> bool:
         for combinator in ("anyOf", "oneOf", "allOf")
         for member in prop.get(combinator, [])
     )
+
+
+@pytest.mark.parametrize(
+    ("tool", "prop", "flagged"),
+    [
+        ("pve_clone_vm", "pool", False),
+        ("pve_clone_container", "pool", False),
+        ("pve_clone_vm", "all", True),
+        ("pve_clone_container", "force", True),
+        ("pve_clone_vm", "pools", True),
+        ("pve_start_vm", "pool", True),
+        ("pve_create_backup", "pool", True),
+    ],
+)
+def test_the_pool_exemption_is_the_clone_tools_and_the_pool_argument_only(
+    tool: str, prop: str, flagged: bool
+) -> None:
+    """Mutants: the exemption covers every tool, or every never-property of a clone tool."""
+    schema = {"properties": {prop: {"type": "string"}}}
+    assert bool(_surface_problems([{"name": tool, "inputSchema": schema}])) is flagged
 
 
 @pytest.mark.parametrize("tier", sorted(GOLDENS))
