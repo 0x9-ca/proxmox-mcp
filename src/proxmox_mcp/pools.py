@@ -126,6 +126,19 @@ class GuestSnapshot:
             raise UpstreamDataError()
         return _entry(rows[0])
 
+    def is_locked(self, vmid: int) -> bool:
+        """True unless the guest's one row shows no lock (T-258: a backup holds one).
+
+        Fails closed: any ``lock`` value but an absent, null or empty one counts as a lock,
+        whatever its type. No row, or more than one, is `UpstreamDataError`. Pool and node
+        decisions are not made here (`require`).
+        """
+        rows = self._rows.get(int(vmid), ())
+        if len(rows) != 1:
+            raise UpstreamDataError()
+        lock = rows[0].get("lock")
+        return not (lock is None or lock == "")
+
     def scoped(self, vmid: int, settings: Settings) -> GuestEntry | None:
         """The entry of guest *vmid* if a row of it is in an allowed pool, else ``None``.
 

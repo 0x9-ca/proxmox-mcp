@@ -172,7 +172,7 @@ def test_the_cluster_backup_job_paths_are_refused_for_post_too() -> None:
 def test_an_encoded_slash_cannot_be_a_template() -> None:
     """The path builder never decodes: such a template does not exist at all."""
     with pytest.raises(ValueError, match="template"):
-        Endpoint(Method.POST, "/nodes/{node}/vzdump%2Fdefaults", "lifecycle", "x")  # type: ignore[arg-type]
+        Endpoint(Method.POST, "/nodes/{node}/vzdump%2Fdefaults", "lifecycle", "x")
 
 
 def test_the_exemption_is_one_pattern_pair_and_names_only_this_template() -> None:

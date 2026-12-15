@@ -93,6 +93,7 @@ __all__ = [
     "TagList",
     "TaskIdStr",
     "ToolOutput",
+    "ToolWarning",
     "UntrustedRecord",
     "UntrustedText",
     "UpidStr",
@@ -936,6 +937,14 @@ class UntrustedText(UntrustedRecord):
     It is filled only when ``include_untrusted_text`` is enabled (see
     `UntrustedRecord.from_upstream`).
     """
+
+
+class ToolWarning(StrEnum):
+    """A fixed warning a tool result may carry (an enum: never Proxmox or caller text)."""
+
+    BUSY_CHECK_UNAVAILABLE = "busy_check_unavailable"
+    """The running-task list could not be read, so the busy check was skipped. The one
+    deliberate fail-open decision of the create-backup tool (T-258, ruling 3.2)."""
 
 
 class ToolOutput(BaseModel):
