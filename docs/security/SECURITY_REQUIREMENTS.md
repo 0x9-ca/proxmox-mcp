@@ -578,7 +578,7 @@ to a WARNING:**
 and `/pool` (the refusal is an override-able one, like the list above). With `clone_tools`
 true (not implemented yet): `VM.Clone` likewise. A switch that is on while the token
 lacks the privilege on a listed storage, or holds no `VM.Backup`, is a warning that
-says the backup tools will list nothing. `backup_tools` without a non-empty
+says the backup tools will list and start nothing. `backup_tools` without a non-empty
 `allowed_storages` refuses to start, with no override: the configuration is not
 accepted, before Proxmox is contacted.
 With `backup_tools` true, `allowed_storages` is accepted from the configuration file only:
@@ -825,6 +825,8 @@ endpoint below `destructive` that uses `DELETE`.
 **Residual.** A VMID can be reused, so a listed backup may belong to an earlier guest with the
 same number. Backups on a Proxmox Backup Server storage and backups with a non-standard name are
 not listed.
+The per-guest cap of `pve_create_backup` (`backup_max_per_guest`, T-258) counts only the backups this
+listing shows, so those two groups are not counted by it either.
 
 **Verify:** `tests/tools/test_backups.py` (pattern corpus, scope, registration, the old tool),
 `tests/security/test_mcp_surface.py` (default surface against v1.1.0, the switch-on golden),
