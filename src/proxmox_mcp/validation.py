@@ -305,7 +305,9 @@ list filter and the by-ID task tools cannot disagree about which tasks are guest
 """
 
 
-_GUEST_TASK_TYPE: Final = re.compile(r"(?:qm|vz)[a-z]+|ha(?:start|stop)|resize|move_volume", re.ASCII)
+_GUEST_TASK_TYPE: Final = re.compile(
+    r"(?:qm|vz)[a-z]+|ha(?:start|stop)|resize|move_volume", re.ASCII
+)
 """UPID task types that act on one guest: ``qm*`` (QEMU), ``vz*`` (LXC), HA start/stop,
 and the closed list ``resize``, ``move_volume``. Console, session and file types are
 not guest types (see docs/TOOLS.md).
