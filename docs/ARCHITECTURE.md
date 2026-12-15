@@ -76,7 +76,9 @@ object without touching stdio, so tests can drive it with a fake transport.
 8. `policy.create_server` (no subscriptions bus) and `policy.register_enabled` with
    `tools.REGISTRY`. Only tools at or below the configured tier are registered (SR-10).
    `_check_fixed_surface` refuses resources or prompts (SR-33). `logsetup.ensure_redaction`
-   runs again after the imports (L-3).
+   runs again after the imports (L-3). Library use: a server from `create_server` refuses
+   `add_tool` and `tool()` outside `register_enabled`, which runs once (a failed run cannot be
+   retried); this breaks code that added its own tools (T-249).
 9. `server.run_stdio_async()` serves MCP over stdio only. The client is closed on exit.
 
 Failures print one line on stderr, with an error code and correlation ID, and no traceback.

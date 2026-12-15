@@ -359,7 +359,7 @@ loaded), `doctor` fails D-09 the same way, and `init` and `token import --ca-bun
 refuse, when the file is writable by group or others, belongs to another user (not root), or lies under a directory that is
 world-writable (`/tmp` included, sticky or not) or belongs to another user, both
 as written and with links resolved. A umask of 002 creates group-writable files:
-`chmod go-w FILE`. Read bits are fine: a CA is public. Group-writable directories
+`chmod go-w FILE` (upgrade note: with umask 002 a copied CA now stops the server at start until you run it). Read bits are fine: a CA is public. Group-writable directories
 are not looked at. The message names the reason, never the path or the content.
 
 ### `init`

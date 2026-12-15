@@ -60,3 +60,27 @@ async def test_register_enabled_runs_once_per_server(harness: HarnessFactory) ->
     args: dict[str, Any] = {"client": h.policy.client, "audit": h.policy.audit}
     with pytest.raises(ConfigError):
         register_enabled(h.server, h.settings, **args)
+
+
+async def test_a_failed_registration_cannot_be_retried(
+    harness: HarnessFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from proxmox_mcp.policy import Policy
+
+    h = harness(tier="read")
+    server = create_server()
+    real = Policy.make_tool_function
+    calls: list[int] = []
+
+    def flaky(self: Policy, spec: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("boom")
+        return real(self, spec)
+
+    monkeypatch.setattr(Policy, "make_tool_function", flaky)
+    args: dict[str, Any] = {"client": h.policy.client, "audit": h.policy.audit}
+    with pytest.raises(RuntimeError):
+        register_enabled(server, h.settings, **args)
+    with pytest.raises(ConfigError):
+        register_enabled(server, h.settings, **args)
