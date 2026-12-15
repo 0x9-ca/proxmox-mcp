@@ -44,6 +44,8 @@ __all__ = [
     "UPSTREAM_DETAIL_MAX",
     "UPSTREAM_DETAIL_TOTAL_MAX",
     "AuthError",
+    "BackupBusy",
+    "BackupLimitReached",
     "ConfigError",
     "Declined",
     "ErrorCategory",
@@ -55,6 +57,7 @@ __all__ = [
     "ProxmoxMCPError",
     "RateLimited",
     "ResponseTooLarge",
+    "StorageNotUsable",
     "TLSError",
     "TargetNotAllowed",
     "TierNotEnabled",
@@ -339,6 +342,39 @@ class Declined(PolicyDenied):
 
     code = "declined"
     default_message = "Operation was not confirmed by the user."
+
+
+class BackupBusy(PolicyDenied):
+    """A backup is already running on the node, or the guest is locked (T-258, ruling 3.2).
+
+    Proxmox would accept a second backup and queue it behind its node-wide lock, so the
+    server refuses to queue one. No request was sent.
+    """
+
+    code = "backup_busy"
+    default_message = "A backup is already running on this node. Try again when it has finished."
+
+
+class BackupLimitReached(PolicyDenied):
+    """The guest already holds ``backup_max_per_guest`` backups on the storage (T-258)."""
+
+    code = "backup_limit_reached"
+    default_message = "This guest already has the maximum number of backups on this storage."
+
+
+class StorageNotUsable(PolicyDenied):
+    """The storage cannot take a backup now; no request was sent (T-258, ruling 3.1).
+
+    Not active, no ``backup`` content, no readable size, not on the node, or under the 5
+    percent free-space reserve. One message for all of them, so it says nothing about a
+    storage the token cannot see.
+    """
+
+    code = "storage_not_usable"
+    default_message = (
+        "The storage cannot take a backup: it is not active, does not hold backups, or has "
+        "too little free space."
+    )
 
 
 class UnknownTool(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied naming

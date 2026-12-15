@@ -889,6 +889,8 @@ class FakePVE:
         self._routes: list[Route] = []
         self._injections: list[_Injection] = []
         self._task_seq = 0
+        self.vzdump_exitstatus = "OK"
+        """The exit status the next ``POST /nodes/{node}/vzdump`` tasks finish with (T-258)."""
         self.transport = httpx2.MockTransport(self._handle)
         self._install_default_routes()
 
@@ -1202,14 +1204,18 @@ class FakePVE:
             k: v[-1] for k, v in urllib.parse.parse_qs(raw.decode(), keep_blank_values=True).items()
         }
 
+    @staticmethod
+    def _request_user(request: httpx2.Request) -> str:
+        """The user of the request: the API token ID, or ``root@pam`` without one."""
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("PVEAPIToken="):
+            return auth.removeprefix("PVEAPIToken=").split("=", 1)[0]
+        return "root@pam"
+
     def _new_task(
         self, node: str, ttype: str, tid: str, request: httpx2.Request
     ) -> httpx2.Response:
-        user = "root@pam"
-        auth = request.headers.get("Authorization", "")
-        if auth.startswith("PVEAPIToken="):
-            user = auth.removeprefix("PVEAPIToken=").split("=", 1)[0]
-        task = self.add_task(node, ttype, tid, user=user)
+        task = self.add_task(node, ttype, tid, user=self._request_user(request))
         return pve_response(task.upid)
 
     # ------------------------------------------------------------ default routes
@@ -1296,6 +1302,8 @@ class FakePVE:
                     rec.update({"id": f"{g.kind}/{g.vmid}", "type": g.kind, "node": g.node})
                     if g.pool is not None and self._pool_visible(g.pool):
                         rec["pool"] = g.pool
+                    if "lock" in g.config:  # Proxmox shows a held lock in the resources row
+                        rec["lock"] = g.config["lock"]
                     rec.pop("pid", None)
                     out.append(rec)
             if rtype in (None, "node"):
@@ -1426,6 +1434,32 @@ class FakePVE:
         add("DELETE", "/nodes/{node}/tasks/{upid}", task_stop)
 
         add("GET", "/access/permissions", lambda rq, p: pve_response(copy.deepcopy(s.permissions)))
+
+        def vzdump(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``POST /nodes/{node}/vzdump`` (T-258). Like Proxmox it takes a list of guest IDs,
+            ``all`` or a pool (that is why the server never sends them), and starts one task: the
+            ID is the guest ID for one guest and empty for a list or a pool, as the lab showed."""
+            if (err := self._check_node(p["node"])) is not None:
+                return err
+            body = self._body_params(rq)
+            if "storage" not in body:
+                return _param_error("storage", "property is missing and it is not optional")
+            if not any(st["storage"] == body["storage"] for st in s.storage.get(p["node"], [])):
+                return _error(403, "Permission check failed (storage)")
+            vmid = body.get("vmid", "")
+            if vmid and not re.fullmatch(r"[0-9]+(,[0-9]+)*", vmid) and body.get("all") != "1":
+                return _param_error("vmid", "type check ('integer-list') failed")
+            single = re.fullmatch(r"[0-9]+", vmid) is not None
+            task = self.add_task(
+                p["node"],
+                "vzdump",
+                vmid if single else "",
+                user=self._request_user(rq),
+                exitstatus=self.vzdump_exitstatus,
+            )
+            return pve_response(task.upid)
+
+        add("POST", "/nodes/{node}/vzdump", vzdump)
 
     def _install_guest_routes(self, kind: GuestKind) -> None:
         s = self.state

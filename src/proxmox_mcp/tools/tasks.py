@@ -413,6 +413,17 @@ A suspend with ``todisk=0`` is a ``qmpause`` task; ``qmsuspend`` (the to-disk hi
 never started by this server, so it is refused (T-162)."""
 
 
+_NEVER_STOPPED_TASK_TYPES: Final = frozenset({"vzdump", "qmclone", "vzclone"})
+"""Backups and clones (T-258, BK-15): refused with their own text, exact match. A running
+backup holds the node's backup lock and a stop leaves a half-written file, so the server leaves
+the decision to a person in the Proxmox web interface."""
+
+NEVER_STOPPED_TEXT: Final = (
+    "Backup and clone tasks cannot be stopped by this server. Stop the task in the Proxmox "
+    "web interface, or wait for it to finish."
+)
+
+
 def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
     """The step-2 rules of `pve_stop_task` on a parsed UPID: refuse with `PolicyDenied`.
 
@@ -425,6 +436,8 @@ def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
         raise PolicyDenied("The task ID names no valid guest.")  # noqa: TRY003
     if upid.user != str(settings.token_id):
         raise PolicyDenied("Only tasks started by this server's own API token can be stopped.")  # noqa: TRY003
+    if upid.task_type in _NEVER_STOPPED_TASK_TYPES:
+        raise PolicyDenied(NEVER_STOPPED_TEXT)
     if upid.task_type not in STOPPABLE_TASK_TYPES:
         raise PolicyDenied("This type of task cannot be stopped by this server.")  # noqa: TRY003
     if len(upid.raw) > UPID_MAX:

@@ -7,6 +7,21 @@
   Registered only with `backup_tools = true`; absent from `tools/list` otherwise.
   Docs: docs/TOOLS.md.
 
+- `pve_create_backup` (lifecycle tier): starts one vzdump backup of one guest into one listed
+  storage and returns the task ID. Registered only with `backup_tools = true`. The request body is
+  fixed to `vmid`, `storage`, `mode=snapshot`, `remove=0` and `compress=zstd`; a list of guests,
+  `all`, a pool and every other vzdump option cannot be sent. Nothing is pruned or deleted. Checks
+  before the request: the guest is on the given node, in the allowlists and unlocked; the storage is
+  active, holds `backup` and has 5 percent free; the guest is under `backup_max_per_guest`; no backup
+  runs on the node (`backup_busy`). If the running-task list cannot be read, the call goes ahead with
+  the warning `busy_check_unavailable`. New errors: `backup_busy`, `backup_limit_reached`,
+  `storage_not_usable`. Docs: docs/TOOLS.md.
+- `backup_max_per_guest` (file only, default 5, 1 to 50): the cap on backups per guest and storage.
+- `pve_stop_task` refuses a backup or clone task with a fixed text ("Backup and clone tasks cannot
+  be stopped by this server ...").
+- `doctor --online` D-22 and a start-up warning for listed storages that hold backups together with
+  guest disks, or whose content cannot be read (counts only).
+
 ### Upgrade notes
 - Server start now refuses a `ca_bundle` that is group- or world-writable (exit status 5).
   Under umask 002 (private-group distributions) a copied CA is group-writable, so the
@@ -90,6 +105,18 @@
   - `pool_treatment.json`: an entry for `pve_list_backups`.
 - No registry endpoint is added. No new privilege is needed beyond the optional
   pair that `backup_tools` already accepts.
+- New endpoint-registry entry `POST /nodes/{node}/vzdump` (tier `lifecycle`, privilege
+  `VM.Backup` plus `Datastore.AllocateSpace`, parameters `vmid` and `storage`, pins `mode=snapshot`,
+  `remove=0`, `compress=zstd`) and a narrow denylist exemption for exactly that template, POST only.
+  Every other `vzdump` or `backup` path stays refused for every method. No new privilege is needed
+  beyond the optional backup pair. The pin `remove=0` is a security control: without it Proxmox
+  prunes older backups with the same token. The server never prunes or deletes backups.
+- Golden files that change: `tests/security/registry.golden.json` (one entry),
+  `tests/fixtures/tier_tools.json` (one group), `tests/security/output_models.golden.json` (one
+  model), `tests/fixtures/pool_treatment.json` (one row), and the new
+  `tests/security/mcp_surface_backup_lifecycle.golden.json`. With `backup_tools` off no existing
+  golden changes.
+- `pve_stop_task` keeps refusing backup and clone tasks; only the refusal text is new.
 
 ## 1.1.0 (2026-12-15)
 

@@ -2,8 +2,8 @@
 
 This page documents every registered tool: 40 in total. Tiers are cumulative: the `read` tier
 registers 22, `lifecycle` 34 and `destructive` all 40. With the optional
-`backup_tools` switch one more read tool, `pve_list_backups`, is registered at every tier
-(23, 35 and 41). It is written
+`backup_tools` switch two more tools are registered: the read tool `pve_list_backups` at every
+tier, and the lifecycle tool `pve_create_backup` from tier `lifecycle` up (23, 36 and 42). It is written
 from the code in `src/proxmox_mcp/tools/` and the endpoint registry in
 `src/proxmox_mcp/endpoints.py`. If this page and the code disagree, the code
 is right; please file an issue.
@@ -19,7 +19,7 @@ Contents:
 - [Storage](#storage): `pve_list_storage`, `pve_list_storage_content`, `pve_list_backups` (only with `backup_tools`)
 - [Snapshots](#snapshots): `pve_list_snapshots`
 - [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
-- [Lifecycle tools](#lifecycle-tools): ten power tools, `pve_create_snapshot`, `pve_stop_task`
+- [Lifecycle tools](#lifecycle-tools): ten power tools, `pve_create_snapshot`, `pve_stop_task`, `pve_create_backup` (only with `backup_tools`)
 - [Destructive tools](#destructive-tools): rollback and delete snapshot, delete VM and container, update VM and container config
 - [What is never returned](#what-is-never-returned)
 
@@ -197,6 +197,7 @@ Summary by tool:
 | the ten power tools | `VM.PowerMgmt` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_stop_task` | the token's own tasks need none; other tasks need `Sys.Modify`, which is never granted (and are refused anyway) | n/a |
 | `pve_create_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
+| `pve_create_backup` (only with `backup_tools`) | `VM.Backup` on the guest, `Datastore.AllocateSpace` on `/storage/<id>`; nothing new beyond the pair `pve_list_backups` already needs | `/pool/<pool>` or `/vms/<id>`, and the listed storage |
 | `pve_rollback_snapshot` | `VM.Snapshot.Rollback`; `VM.Audit` for the protection check | `/pool/<pool>` or `/vms/<id>` |
 | `pve_delete_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_delete_vm`, `pve_delete_container` | `VM.Allocate`; `VM.Audit` for the pre-checks | `/pool/<pool>` or `/vms/<id>` |
@@ -904,7 +905,11 @@ Ask Proxmox to abort one running task that this server's own API token started.
   A suspend by this server is a `qmpause` task; `qmsuspend` (hibernate to disk)
   is refused.
   Everything else (including hard stop, snapshot, rollback, delete, backup,
-  clone, restore, migrate, HA and node tasks) is refused.
+  clone, restore, migrate, HA and node tasks) is refused. A backup (`vzdump`) or
+  clone (`qmclone`, `vzclone`) task of this server's own token is refused with its
+  own text: "Backup and clone tasks cannot be stopped by this server. Stop the task
+  in the Proxmox web interface, or wait for it to finish." The match is exact on the
+  task type.
 - **Refused with no request to the task:** a task of another node; a task not
   tied to one guest (node-level or multi-guest, even with no allowlist); an ID
   with a leading zero; a task started by any user or token other than this
@@ -948,6 +953,62 @@ Snapshot of one guest, without RAM state.
   creation. See
   [PROXMOX_SETUP.md](PROXMOX_SETUP.md#8-accepted-risk-vmsnapshot-allows-rollback-and-delete).
 - **Audit:** the snapshot name is recorded; the description is not.
+
+### `pve_create_backup`
+
+Registered only with `backup_tools = true` and from tier `lifecycle` up; with the switch off it is
+absent from `tools/list` and a call is an "unknown tool" error. It starts one vzdump task for one
+guest into one listed storage and returns the task ID. Nothing is pruned or deleted.
+
+- **Parameters:** `node`, `vmid` (one integer, 100 to 999999999), `storage` (a storage ID in
+  `allowed_storages`) required; `wait`, `timeout_s` as above. Nothing else is accepted: `all`, `pool`,
+  `remove`, `mode`, `compress` and every other vzdump option are refused as unknown arguments before
+  any request, and no list of guests can be sent.
+- **Endpoint:** `POST /nodes/{node}/vzdump`. The body is exactly five keys: `vmid`, `storage` and
+  the server's fixed `mode=snapshot`, `remove=0`, `compress=zstd`. The guest ID is not in the path, so
+  the target check (`allowed_vmids`, `allowed_pools`, `allowed_nodes`, and the guest being on the
+  given node) is what binds it, before the request.
+- **Hints:** `destructiveHint: false`, `idempotentHint: false`, `readOnlyHint: false`.
+- **Privilege:** `VM.Backup` on the guest and `Datastore.Audit` plus `Datastore.AllocateSpace` on the
+  storage, the same pair `pve_list_backups` needs. No new privilege.
+- **Checks before the request** (each refuses, nothing is sent):
+  1. the guest exists, is on the node given and is in the allowed pools, and shows no `lock`
+     (`backup_busy`);
+  2. the storage is on the node, is active, lists `backup` as an exact content entry, reports readable
+     size fields and has at least 5 percent of its space free (`storage_not_usable`; a field that is
+     missing or unreadable refuses);
+  3. the guest has fewer than `backup_max_per_guest` backups on that storage
+     (`backup_limit_reached`), counted as `pve_list_backups` counts them (only backups with a standard vzdump file name; on a Proxmox Backup Server storage, and for backups with other names, nothing is counted and the cap does not apply); if that read fails the call
+     is refused;
+  4. no backup is running on the node (`backup_busy`): Proxmox takes a second backup and queues it
+     behind a node-wide lock, so the server does not queue one. Any running `vzdump` task of any guest or
+     user counts, a list or all-guests job included. **If the running-task list cannot be read, the
+     call goes ahead and the result carries the warning `busy_check_unavailable`.** This is the one
+     place this tool does not refuse on a failed read. It is best effort: several server instances or
+     scheduled jobs can still start a backup at the same moment, and then the Proxmox lock queues it.
+- **Output:** `task` (`upid`, `node`, `vmid`, `storage`), `task_status`, `timed_out`,
+  `status_unavailable`, `warnings` (only `busy_check_unavailable`). No volume name and no Proxmox text.
+  With `wait`, the task status is read for at most `timeout_s` seconds; the backup is not stopped when
+  the wait ends.
+- **A failed job is a normal result.** If the storage already holds the storage's own keep-last
+  limit of backups, the task fails and nothing is removed; this server reports it with the task ID and
+  does not retry. The storage's keep-last limit can be below `backup_max_per_guest`: set the cap at or
+  below it, and remove old backups in the Proxmox web interface (this server has no delete).
+- **Cannot be stopped from here:** `pve_stop_task` refuses a backup task. Stop it in the Proxmox web
+  interface, or wait for it to finish.
+- **What Proxmox does that this server does not control.** A backup of a running guest is taken in
+  snapshot mode with the guest left running; with a guest agent configured and running, Proxmox
+  freezes and thaws the file systems briefly. A running container on storage without snapshot support
+  falls back to suspend mode (a brief freeze of the container). On Proxmox 9 a running guest agent may
+  be asked to adjust the guest clock when the guest resumes after a snapshot-mode backup; this was
+  not observed in the lab and is a Proxmox step under the guest's own settings. The node's notification
+  setup runs after each backup, so administrators may see guest names in their own notifications.
+- **After a failed or stopped backup** a log file remains but no archive. A suspend-mode container backup
+  may leave a temporary directory in the backup storage that only an administrator can remove (not
+  verified in the lab). The server cannot delete either.
+- **Audit:** guest, node, storage and the task ID.
+- **Storages that hold both kinds.** A listed storage that holds backups together with guest disks
+  (`images` or `rootdir`) gets a warning at start and from `doctor --online` (check D-22), counts only.
 
 ## Destructive tools
 

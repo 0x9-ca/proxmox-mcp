@@ -483,7 +483,9 @@ def test_d19_the_table_matches_the_privileges_and_the_tools() -> None:
         assert all(spec.tier.allows(tier_of[privilege]) for spec in specs if spec), privilege
     listed = {name for names in PRIVILEGE_TOOLS.values() for name in names}
     mutating = {s.name for s in REGISTRY.specs if s.tier is not Tier.READ}
-    assert mutating - listed == {"pve_stop_task"}  # it needs no privilege for its own tasks
+    # pve_stop_task needs no privilege for its own tasks; pve_create_backup needs the optional
+    # backup pair, which the server's own privilege check warns about when it is missing (BK-19)
+    assert mutating - listed == {"pve_stop_task", "pve_create_backup"}
 
 
 @pytest.mark.parametrize("switch", [False, True])
@@ -809,3 +811,64 @@ def test_d16_the_real_handshake_as_the_server_does_it(
     assert main(["--config", str(lab.config)]) == code
     if code != ExitCode.OK:
         assert f"startup failed (connect): {refusal} [code=" in lab.capfd.readouterr().err
+
+
+# Check D-22 and the storage warnings of T-258 (BK-18)
+
+
+def _set_content(fake: FakePVE, content: Any) -> None:
+    for rows in fake.state.storage.values():
+        for row in rows:
+            if row["storage"] == "local":
+                if content is None:
+                    del row["content"]
+                else:
+                    row["content"] = content
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("backup,images", "1 listed storage(s) hold both backup and guest-disk content."),
+        ("backup,rootdir", "1 listed storage(s) hold both backup and guest-disk content."),
+        ("backup,iso", None),
+        ("backup", None),
+        ("images", None),
+        (None, "1 listed storage(s) could not be classified"),
+        ("", "1 listed storage(s) could not be classified"),
+        ("back up!", "1 listed storage(s) could not be classified"),
+    ],
+)
+def test_d22_warns_about_mixed_and_unclassified_storages_with_counts_only(
+    lab: Lab, fake: FakePVE, content: Any, expected: str | None
+) -> None:
+    """Mutants: the warning names the storage; the mixed case is not found."""
+    _set_content(fake, content)
+    lab.write('backup_tools = true\nallowed_storages = ["local"]\n')
+    _code, checks = lab.run()
+    found = of(checks, "D-22", "warn")
+    if expected is None:
+        assert found == []
+    else:
+        assert len(found) == 1
+        assert found[0].startswith(expected)
+        assert "local" not in found[0].replace("listed storage", "")  # no storage name
+
+
+def test_d22_is_silent_with_the_switch_off(lab: Lab, fake: FakePVE) -> None:
+    _set_content(fake, "backup,images")
+    _code, checks = lab.run()
+    assert of(checks, "D-22") == []
+    assert ("GET", "/nodes/pve1/storage", []) not in sent(fake)
+
+
+def test_d22_is_read_only_and_a_failed_read_is_one_unclassified_warning(
+    lab: Lab, fake: FakePVE
+) -> None:
+    fake.inject(Status(500, "boom"), method="GET", path="/nodes")
+    lab.write('backup_tools = true\nallowed_storages = ["local"]\n')
+    code, checks = lab.run()
+    (message,) = of(checks, "D-22", "warn")
+    assert message.startswith("1 listed storage(s) could not be classified")
+    assert code == ExitCode.OK
+    assert {m for m, _p, _q in sent(fake)} == {"GET"}

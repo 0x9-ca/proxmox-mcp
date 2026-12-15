@@ -59,6 +59,9 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
   (``Datastore.AllocateSpace`` on the listed storages, ``VM.Backup`` on guest paths) at start-up
   (SR-35, SR-37). Needs ``allowed_storages``. File only; warned. With it off, the privilege
   check is exactly as before.
+* ``backup_max_per_guest`` (int, 5): 1-50, file only. ``pve_create_backup`` (T-258) refuses
+  when the guest already has this many backups on the storage. Counted through the
+  ``pve_list_backups`` read; best effort across several server instances.
 * ``ca_bundle`` (absolute path, unset): PEM CA bundle, e.g.
   ``/etc/pve/pve-root-ca.pem`` (SR-26). Must exist. File only; the path in
   effect is in `Settings.startup_summary`.
@@ -137,7 +140,14 @@ CONFIG_ENV_VAR: Final = "PROXMOX_MCP_CONFIG"
 """Env var naming the optional TOML config file."""
 _RESERVED_ENV: Final = frozenset({CONFIG_ENV_VAR, SECRET_ENV_VAR})
 _FILE_ONLY_KEYS: Final = frozenset(
-    {"tls_insecure_skip_verify", "i_understand_tls_risk", "ca_bundle", "proxy", "backup_tools"}
+    {
+        "tls_insecure_skip_verify",
+        "i_understand_tls_risk",
+        "ca_bundle",
+        "proxy",
+        "backup_tools",
+        "backup_max_per_guest",
+    }
 )
 _CONFIG_FILE_MAX: Final = 1024 * 1024
 _ALLOWLIST_MAX: Final = 1024
@@ -476,6 +486,7 @@ class Settings(BaseModel):
     allowed_pools: Annotated[frozenset[PoolId] | None, BeforeValidator(_pool_list)] = None
     allowed_storages: Annotated[frozenset[StorageId] | None, BeforeValidator(_storage_list)] = None
     backup_tools: Annotated[bool, Field(strict=True)] = False
+    backup_max_per_guest: Annotated[int, Field(strict=True, ge=1, le=50)] = 5
 
     ca_bundle: Annotated[AbsPath, AfterValidator(_existing_file)] | None = None
     proxy: Annotated[str, BeforeValidator(_check_proxy)] | None = None
@@ -622,7 +633,12 @@ class Settings(BaseModel):
             else (
                 "storages: allowed_storages = "
                 f"{'all' if self.allowed_storages is None else len(self.allowed_storages)}, "
-                f"backup_tools = {'true' if self.backup_tools else 'false'}",
+                f"backup_tools = {'true' if self.backup_tools else 'false'}"
+                + (
+                    f", backup_max_per_guest = {self.backup_max_per_guest}"
+                    if self.backup_tools
+                    else ""
+                ),
             )
         )
         return (
