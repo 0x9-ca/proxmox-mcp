@@ -189,7 +189,9 @@ steps). See docs/VERSIONING.md.
   Proxmox backup lock remains the real control. If the task list cannot be read the call goes ahead
   with `busy_check_unavailable`.
 - Without `Sys.Audit` on the node, which every tier already needs, `pve_create_backup` is refused
-  (`backup_check_blind`) and the clone tools carry `busy_check_unavailable`.
+  (`backup_check_blind`) and the clone tools carry `busy_check_unavailable`. At start-up and in
+  `doctor` (D-18, D-19) a warning says so when `backup_tools` is on at tier lifecycle or above and
+  the token holds no `Sys.Audit` on a node.
 - `backup_max_per_guest` counts only backups with a standard vzdump file name, so on a Proxmox
   Backup Server storage the cap is inactive.
 - Clusters and HA-managed guests remain untested for the tools themselves.

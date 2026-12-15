@@ -60,7 +60,12 @@ _GUEST_READS: Final = (
 _CONFIG_UPDATES: Final = ("pve_update_vm_config", "pve_update_container_config")
 
 PRIVILEGE_TOOLS: Final[Mapping[str, tuple[str, ...]]] = {
-    "Sys.Audit": ("pve_list_nodes", "pve_get_node_status", "pve_get_cluster_status"),
+    "Sys.Audit": (
+        "pve_list_nodes",
+        "pve_get_node_status",
+        "pve_get_cluster_status",
+        "pve_create_backup",
+    ),
     "Datastore.Audit": ("pve_list_storage", "pve_list_storage_content", "pve_list_backups"),
     "VM.Audit": (
         *_GUEST_READS,

@@ -483,9 +483,10 @@ def test_d19_the_table_matches_the_privileges_and_the_tools() -> None:
         assert all(spec.tier.allows(tier_of[privilege]) for spec in specs if spec), privilege
     listed = {name for names in PRIVILEGE_TOOLS.values() for name in names}
     mutating = {s.name for s in REGISTRY.specs if s.tier is not Tier.READ}
-    # pve_stop_task needs no privilege for its own tasks; pve_create_backup needs the optional
-    # backup pair, which the server's own privilege check warns about when it is missing (BK-19)
-    assert mutating - listed == {"pve_stop_task", "pve_create_backup"}
+    # pve_stop_task needs no privilege for its own tasks; pve_create_backup is listed under
+    # Sys.Audit (its busy check needs it); its optional backup pair is warned about by the
+    # server's own privilege check when it is missing (BK-19)
+    assert mutating - listed == {"pve_stop_task"}
 
 
 @pytest.mark.parametrize("switch", [False, True])
@@ -502,6 +503,31 @@ def test_d19_names_the_backup_tool_only_with_its_switch(
     named = warning.split(": ", 1)[1].split(", ")
     assert "pve_list_storage" in named
     assert ("pve_list_backups" in named) is switch
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_d19_names_the_backup_tool_under_sys_audit_only_with_its_switch(
+    lab: Lab, fake: FakePVE, switch: bool
+) -> None:
+    """The backup busy check needs Sys.Audit on the node. Mutants: the tool missing from the
+    Sys.Audit list; named although the switch is off."""
+    guest = dict.fromkeys(("VM.Audit", "VM.PowerMgmt", "VM.Snapshot", "VM.Backup"), 1)
+    perms = {
+        "/vms": guest,
+        "/storage/local": {"Datastore.Audit": 1, "Datastore.AllocateSpace": 1},
+    }
+    fake.state.permissions = perms
+    extra = 'backup_tools = true\nallowed_storages = ["local"]\n' if switch else ""
+    lab.write(f'tier = "lifecycle"\nallowed_vmids = [100]\n{extra}')
+    _code, checks = lab.run()
+    warning = one(checks, "D-19", "warn")["message"]
+    assert "tier lifecycle needs Sys.Audit, which the token holds on no path" in warning
+    named = warning.split(": ", 1)[1].split(", ")
+    assert "pve_get_node_status" in named
+    assert ("pve_create_backup" in named) is switch
+    lines = of(checks, "D-18", "warn")
+    has_line = any("pve_create_backup will refuse" in line for line in lines)
+    assert has_line is switch
 
 
 @pytest.mark.parametrize(
