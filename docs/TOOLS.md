@@ -1181,7 +1181,8 @@ storage under a new VMID you give, starts one task and returns the task ID.
      `avail` is below that plus 5 percent of the storage's total, or if any disk size cannot be
      read. A thin or sparse storage may be refused although it would fit.
   If the running-task list cannot be read the call goes ahead with the warning
-  `busy_check_unavailable`, as for the backup tool.
+  `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
+  the node (it then cannot see other users' tasks).
 - **Output:** `ok`, `task` (`upid`, `node`, `source_vmid`, `new_vmid`, `guest_type`, `pool`,
   `storage`), `status`, `exitstatus` (`OK`, `WARNINGS` or `error`; no Proxmox text), `status_unavailable`
   and `warnings`, from a fixed list: `onboot_copied`, `protected_copy`, `duplicate_hostname` (every

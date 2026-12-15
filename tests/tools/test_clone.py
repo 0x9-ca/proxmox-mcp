@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from tests.fakes.harness import HarnessFactory, ToolHarness
-from tests.fakes.pve import FakePVE, Json, Status
+from tests.fakes.pve import FakePVE, Json, Status, Timeout
 
 from proxmox_mcp.client import SDN_USE_DENIED_TEXT
 from proxmox_mcp.errors import TargetNotAllowed
@@ -1032,6 +1032,110 @@ async def test_an_unreadable_task_list_goes_ahead_with_the_one_warning(
     assert len(posts(fake_pve)) == 1
 
 
+# The live observation: a token without Sys.Audit on the node. Its status read answers 403 and
+# its task list shows its own rows only, so another user's running clone of the source is
+# hidden. The clone busy check is advisory (Proxmox's lock rows and its atomic duplicate
+# refusal are the controls), so the call goes ahead, and carries the warning.
+
+STATUS = f"/nodes/{NODE}/status"
+
+
+async def test_a_blind_token_goes_ahead_with_the_warning_first(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutants: the warning dropped on a 403; a 403 read as success; the call refused."""
+    h = on(harness, fake_pve)
+    running_clone(fake_pve)  # another user's running clone of the source: hidden
+    fake_pve.blind_nodes.add(NODE)
+    fake_pve.reset_requests()
+    out = h.ok(await clone(h, VM))
+    assert out["warnings"] == ["busy_check_unavailable", "network_copied"]
+    assert len(fake_pve.calls("GET", STATUS)) == 1
+    assert len(posts(fake_pve)) == 1
+
+
+async def test_a_blind_token_still_sees_its_own_running_clone(
+    harness: HarnessFactory, fake_pve: FakePVE, secret_canary: Any
+) -> None:
+    """Mutant: the task list skipped when the probe is refused."""
+    h = on(harness, fake_pve)
+    running_clone(fake_pve, user=secret_canary.token_id)
+    fake_pve.blind_nodes.add(NODE)
+    assert h.error_code(await clone(h, VM)) == "clone_busy"
+    assert posts(fake_pve) == []
+
+
+async def test_a_sighted_token_sees_the_running_clone_and_asks_once(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: the busy answer lost behind the probe; the probe sent twice."""
+    h = on(harness, fake_pve)
+    running_clone(fake_pve)
+    fake_pve.reset_requests()
+    assert h.error_code(await clone(h, VM)) == "clone_busy"
+    assert len(fake_pve.calls("GET", STATUS)) == 1
+    assert posts(fake_pve) == []
+
+
+@pytest.mark.parametrize(
+    "behaviour",
+    [
+        pytest.param(Status(500, "boom"), id="error"),
+        pytest.param(Status(595, "No route to host"), id="unreachable"),
+        pytest.param(Timeout("read"), id="timeout"),
+        pytest.param(Json(None), id="null body"),
+        pytest.param(Json("text"), id="string body"),
+    ],
+)
+async def test_a_failed_probe_with_a_readable_list_gives_the_warning(
+    harness: HarnessFactory, fake_pve: FakePVE, behaviour: Any
+) -> None:
+    """Mutant: a probe failure read as 'visible' with no warning."""
+    h = on(harness, fake_pve)
+    fake_pve.inject(behaviour, method="GET", path=STATUS)
+    out = h.ok(await clone(h, VM))
+    assert out["warnings"] == ["busy_check_unavailable", "network_copied"]
+
+
+async def test_the_warning_is_given_once_when_the_probe_and_the_list_both_fail(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: the warning inserted twice."""
+    h = on(harness, fake_pve)
+    fake_pve.inject(Status(500, "boom"), method="GET", path=STATUS)
+    fake_pve.inject(Status(500, "boom"), method="GET", path=TASKS)
+    out = h.ok(await clone(h, VM))
+    assert out["warnings"] == ["busy_check_unavailable", "network_copied"]
+
+
+async def test_the_probe_is_for_the_node_of_the_call_and_comes_before_the_task_list(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutants: the probe sent to another node; the probe after the task-list read or the POST;
+    the result remembered across calls (the second call is judged afresh)."""
+    h = on(harness, fake_pve)
+    fake_pve.blind_nodes.add("pve2")  # not this call's node: no effect
+    fake_pve.reset_requests()
+    out = h.ok(await clone(h, VM))
+    assert "busy_check_unavailable" not in out["warnings"]
+    assert fake_pve.calls("GET", "/nodes/pve2/status") == []
+    order = [(r.method, r.path) for r in fake_pve.requests]
+    clone_post = ("POST", CLONE_PATH[VM])
+    assert order.index(("GET", STATUS)) < order.index(("GET", TASKS)) < order.index(clone_post)
+    fake_pve.blind_nodes.add(NODE)
+    out = h.ok(await clone(h, VM, new_vmid=151))
+    assert out["warnings"][0] == "busy_check_unavailable"
+
+
+async def test_the_container_tool_uses_the_same_probe(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    h = on(harness, fake_pve)
+    fake_pve.blind_nodes.add(NODE)
+    out = h.ok(await clone(h, CT))
+    assert out["warnings"][0] == "busy_check_unavailable"
+
+
 async def test_a_readable_list_carries_no_unavailable_warning(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -1147,6 +1251,7 @@ async def test_the_warnings_come_from_the_one_config_read(
         ("GET", RES),  # the handler's check on a new read (the answer may have taken minutes)
         ("GET", STORAGES),
         ("GET", CONFIG_PATH[VM]),
+        ("GET", STATUS),  # the probe: can the token see other users' tasks on the node
         ("GET", TASKS),
         ("POST", CLONE_PATH[VM]),
     ]

@@ -61,7 +61,13 @@ from proxmox_mcp.storage_content import storage_active, storage_offers, storage_
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.task_tracker import DEFAULT_TIMEOUT_S, TaskHandle, TaskRef, WaitSeconds
 from proxmox_mcp.tools._config import VmName
-from proxmox_mcp.tools._support import api_client, tracker_for, upstream_mapping, upstream_records
+from proxmox_mcp.tools._support import (
+    api_client,
+    node_audit_visible,
+    tracker_for,
+    upstream_mapping,
+    upstream_records,
+)
 from proxmox_mcp.validation import VMID, NodeName, PoolId, StorageId, parse_upid
 
 __all__ = ["CloneHandle", "CloneStarted"]
@@ -481,11 +487,15 @@ async def _clone(
     if not _enough_space(_required_bytes(row, config, kind), total, avail):
         raise StorageNotUsable(_NOT_USABLE_TEXT)
     warnings = _config_warnings(config, kind)
-    # 4. A clone of this source that is already running.
+    # 4. A clone of this source that is already running. The check is advisory (Proxmox's lock
+    #    rows and its atomic refusal of a taken number are the controls), so a token that cannot
+    #    see other users' tasks on the node (the probe, as for the backup) is not refused: the
+    #    call goes ahead with the warning, and only a successful probe lets "none" stand.
+    visible = await node_audit_visible(env, node)
     running = await _clone_running(env, node, kind, int(vmid))
     if running:
         raise CloneBusy()
-    if running is None:
+    if running is None or visible is not True:
         warnings.insert(0, ToolWarning.BUSY_CHECK_UNAVAILABLE)
     body: dict[str, ParamValue] = {"newid": int(new_vmid), "storage": str(storage)}
     if pool is not None:

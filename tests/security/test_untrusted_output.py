@@ -522,6 +522,7 @@ _CLONE_GUARD_READS = (
     "/cluster/resources",
     f"/nodes/{NODE}/storage",
     f"/nodes/{NODE}/qemu/{VMID}/config",
+    f"/nodes/{NODE}/status",
     f"/nodes/{NODE}/tasks",
 )
 SCENARIOS["pve_clone_vm"] = Scenario(
@@ -561,6 +562,7 @@ SCENARIOS["pve_clone_container"] = Scenario(
         "/cluster/resources",
         f"/nodes/{NODE}/storage",
         f"/nodes/{NODE}/lxc/200/config",
+        f"/nodes/{NODE}/status",
         f"/nodes/{NODE}/tasks",
     ),
     upid=_CT_CLONE_UPID,
