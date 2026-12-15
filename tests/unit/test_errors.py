@@ -337,7 +337,14 @@ def test_upstream_secret_at_clip_boundary_does_not_leak_prefix(registered_secret
     assert registered_secret[:8] not in out["p"]
 
 
-_INTRODUCERS = ["\x1b[", "\x1b", "\x9b", "\x1b("]
+_PREFIXES = ["\x1b[", "\x1b", "\x9b", "\x1b("]
+_FORMS = ["plain", "upper", "undashed"]
+
+
+def _form(secret: str, form: str) -> str:
+    if form == "upper":
+        return secret.upper()
+    return secret.replace("-", "") if form == "undashed" else secret
 
 
 def _no_piece(secret: str, text: str, size: int = 4) -> bool:
@@ -345,29 +352,32 @@ def _no_piece(secret: str, text: str, size: int = 4) -> bool:
     return not any(secret[i : i + size].lower() in low for i in range(len(secret) - size + 1))
 
 
-@pytest.mark.parametrize("intro", _INTRODUCERS)
-def test_secret_after_escape_introducer_masked_in_output_field(
-    registered_secret: str, intro: str
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_masked_in_output_field(
+    registered_secret: str, prefix: str, form: str
 ) -> None:
     from proxmox_mcp.output import sanitize_text
 
-    out = sanitize_text(f"vm-{intro}{registered_secret}", max_len=200)
+    out = sanitize_text(f"vm-{prefix}{_form(registered_secret, form)}", max_len=200)
     assert _no_piece(registered_secret, out)
 
 
-@pytest.mark.parametrize("intro", _INTRODUCERS)
-def test_secret_after_escape_introducer_masked_in_uncut_error(
-    registered_secret: str, intro: str
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_masked_in_uncut_error(
+    registered_secret: str, prefix: str, form: str
 ) -> None:
-    out = _detail({"p": f"x {intro}{registered_secret} y"})
+    out = _detail({"p": f"x {prefix}{_form(registered_secret, form)} y"})
     assert _no_piece(registered_secret, out["p"])
 
 
-@pytest.mark.parametrize("intro", _INTRODUCERS)
-def test_secret_after_escape_introducer_masked_in_cut_error(
-    registered_secret: str, intro: str
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_masked_in_cut_error(
+    registered_secret: str, prefix: str, form: str
 ) -> None:
-    text = "z" * 50 + intro + registered_secret + "y" * (e._REDACT_WINDOW * 4 + 100)
+    text = "z" * 50 + prefix + _form(registered_secret, form) + "y" * (e._REDACT_WINDOW * 4 + 100)
     out = _detail({"p": text})
     assert _no_piece(registered_secret, out["p"])
 
@@ -395,3 +405,11 @@ def test_upstream_text_under_untrusted_text_when_opt_in_on() -> None:
     assert isinstance(payload, dict)
     assert payload["untrusted_text"] == {"upstream_errors": {"digest": "proxmox wrote this"}}
     assert "proxmox wrote this" not in payload["message"]
+
+
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_cut_across(registered_secret: str, prefix: str) -> None:
+    window = e._REDACT_WINDOW * 4
+    text = "z" * 10 + "\u200b" * (window - 22 - len(prefix)) + prefix + registered_secret + "y" * 50
+    out = _detail({"p": text})
+    assert _no_piece(registered_secret, out["p"])

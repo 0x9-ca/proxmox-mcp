@@ -69,8 +69,8 @@ volumes), not to nodes or storages.
   lists and refused by ID (`target_not_allowed`). Hidden on purpose:
   `vncproxy`, `vncshell`, `spiceproxy`, `spiceshell` (console and session
   tasks); `pull_file`, `push_file` (their logs may carry file paths);
-  `hamigrate`, `harelocate`, `hashutdown` (HA tasks that may span guests or the
-  node); and any type not listed above.
+  `hamigrate` (hidden on purpose); `harelocate`, `hashutdown` (HA tasks that
+  may span guests or the node); and any type not listed above.
 - **List** results are filtered by the allowlists first, then capped. The
   `total` and the items never reveal what the allowlist hides.
 - Every node name and VMID that Proxmox returns is re-validated in raw form

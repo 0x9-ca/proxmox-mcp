@@ -258,8 +258,8 @@ def sanitize_text_ex(
     pre_truncated = len(text) > pre_cap
     if pre_truncated:
         text = text[:pre_cap]
-    # Mask registered secrets in the raw text first (whole literals, and the tail of a cut
-    # text), so stripping cannot consume part of one.
+    # Mask registered secrets before stripping control sequences (whole literals, and the
+    # tail of a cut text).
     from proxmox_mcp.logsetup import redact_cut_tail, redact_whole_literals
 
     text = redact_whole_literals(text)
