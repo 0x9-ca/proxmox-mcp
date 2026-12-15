@@ -21,7 +21,12 @@ from typing import Final
 from proxmox_mcp.cli import intake
 from proxmox_mcp.cli.refusal import RefusedError
 
-__all__ = ["Terminal", "controlling_terminal"]
+__all__ = ["Terminal", "check_terminal", "controlling_terminal"]
+
+_NO_TERMINAL: Final = (
+    "init needs a controlling terminal for its questions and confirmations; "
+    "--non-interactive writes a read-tier config from options alone"
+)
 
 _LINE_MAX: Final = 4096
 """The longest line a terminal in canonical mode delivers, its newline included."""
@@ -67,13 +72,28 @@ class Terminal:
         raise RefusedError("no usable answer; nothing was written")
 
 
+def check_terminal() -> None:
+    """Refuse if the controlling terminal cannot be opened and read; change nothing.
+
+    ``init`` calls it before it reads a pipe: the command that feeds the pipe (``ssh``)
+    may be asking for a password on that terminal, so no mode is set until the pipe is done.
+    """
+    try:
+        fd = os.open(intake.TTY_PATH, os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError:
+        raise RefusedError(_NO_TERMINAL) from None
+    try:
+        termios.tcgetattr(fd)
+    except termios.error:
+        raise RefusedError(_NO_TERMINAL) from None
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def controlling_terminal() -> Iterator[Terminal]:
     """Open ``/dev/tty`` in line mode with echo, and restore it afterwards."""
-    refusal = (
-        "init needs a controlling terminal for its questions and confirmations; "
-        "--non-interactive writes a read-tier config from options alone"
-    )
+    refusal = _NO_TERMINAL
     try:
         fd = os.open(intake.TTY_PATH, os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
     except OSError:

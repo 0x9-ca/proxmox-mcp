@@ -33,6 +33,7 @@ from types import FrameType
 from proxmox_mcp import logsetup
 from proxmox_mcp.auth import SECRET_ENV_VAR
 from proxmox_mcp.cli import client_config, doctor, init, token_import
+from proxmox_mcp.cli.emit import OutputError
 from proxmox_mcp.config import CONFIG_ENV_VAR, ENV_PREFIX
 from proxmox_mcp.errors import to_client_error
 from proxmox_mcp.server import (
@@ -109,7 +110,7 @@ def _parser() -> StderrArgumentParser:
     creator.set_defaults(command=creator.prog)
     token = commands.add_parser("token")
     importer = token.add_subparsers(required=True, metavar="ACTION").add_parser(
-        "import", description=token_import.DESCRIPTION
+        "import", description=token_import.DESCRIPTION, help="store an API token secret"
     )
     token_import.add_arguments(importer)
     importer.set_defaults(command=importer.prog)
@@ -165,6 +166,10 @@ def main(argv: Sequence[str]) -> int:
             return _run(argv, env_secret)
     except KeyboardInterrupt:
         return ExitCode.INTERRUPTED
+    except OutputError as exc:
+        exc.settle()
+        _say(f"{exc.message()}; the report is incomplete")
+        return ExitCode.OUTPUT
     except Exception as exc:  # noqa: BLE001 - last-resort boundary: no traceback on stderr
         err = to_client_error(exc)
         _log.critical("unexpected failure", extra=err.log_fields())

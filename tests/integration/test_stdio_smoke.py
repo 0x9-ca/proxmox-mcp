@@ -22,7 +22,6 @@ import contextlib
 import io
 import json
 import os
-import select
 import subprocess
 import sys
 import time
@@ -37,6 +36,7 @@ from mcp.client.client import Client
 from proxmox_mcp.server import ExitCode, startup
 from tests.fakes.canary import AUTH_MARKER, SecretCanary
 from tests.fakes.pve import FakePVE
+from tests.fakes.waiting import readable
 
 ROOT = Path(__file__).resolve().parents[2]
 TOKEN_ID = "mcp@pve!smoke"  # noqa: S105 - token ID, not a secret
@@ -361,8 +361,7 @@ class StdioSession:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise AssertionError("no frame from the server in time")
-            ready, _, _ = select.select([fd], [], [], remaining)
-            if ready:
+            if readable(fd, remaining):
                 chunk = os.read(fd, 65536)
                 if not chunk:
                     raise AssertionError("server closed stdout")
@@ -399,8 +398,7 @@ def drain(proc: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
     deadline = time.monotonic() + TIMEOUT
     fd = proc.stdout.fileno()
     while time.monotonic() < deadline:
-        ready, _, _ = select.select([fd], [], [], max(0.0, deadline - time.monotonic()))
-        if not ready:
+        if not readable(fd, deadline - time.monotonic()):
             break
         chunk = os.read(fd, 65536)
         if not chunk:

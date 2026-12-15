@@ -1730,5 +1730,33 @@ Not fixed here (product code); for the PO to schedule.
 ### Open defects now
 
 T229-1 (Low, above); the Info items of the first sign-off; T-228 (`ca_bundle` by hand with a
-private CA) and T-233 (test harness debt), both backlog. Since then (Sprint 3) T-228 is done
-and those Info items are closed: see "Open defects" of the first sign-off.
+private CA) and T-233 (test harness debt), both backlog. Since then (Sprint 3) T-228 and
+T-233 (below) are done and those Info items are closed: see "Open defects" of the first
+sign-off.
+
+## T-233 test harness debt (Sprint 3)
+
+* **No `select()` in tests.** The last uses (`tests/integration/test_stdio_smoke.py`, two
+  waits; `tests/scripts/test_pve_lab_export.py`, one) now call `tests/fakes/waiting.readable`
+  (`poll`, no descriptor limit); the pty person in `tests/fakes/terminal.py` uses the same
+  helper. `tests/harness/test_no_select.py` scans every test file and fails on `select.select`
+  (checked: a reintroduced call fails it).
+* **The descriptor build-up.** Cause: `AuditLogger` keeps its file open until `close()`, and
+  nothing in the tests closed it: the `harness` fixture (hundreds of tests) and about forty
+  direct uses each left one `audit.jsonl` descriptor open. Measured with a plugin that
+  lists descriptors after every test (`-n 4`, old code): one worker held 376 descriptors after
+  357 tests, 238 of the new ones were `audit.jsonl`. The autouse `_audit_files_closed` in
+  `tests/conftest.py` closes every logger at the end of its test. After: 13 descriptors on every
+  worker through 5211 tests (`tests/tools` plus the audit, policy and guard tests), none left
+  on `audit.jsonl`. Guard: `test_safety_nets.py::test_a_test_does_not_leave_the_audit_file_open_for_the_next`
+  (fails with the `close()` call removed).
+* **A stuck test dumps a traceback (RA-16, QS-TEST-18).** `pyproject.toml` sets
+  `faulthandler_timeout = 180` and `faulthandler_exit_on_timeout = true`: after 180 s a test
+  dumps every thread's stack, the process ends, and under `-n` xdist reports the worker as
+  crashed, so the run fails and names the test. `tests/harness/test_stuck_test.py` runs a
+  planted `time.sleep(60)` with a 2 s limit, serial and under xdist, and checks the dump and the
+  failure; it also pins the two settings (each set the other way: fails). `make fuzz` sets
+  `faulthandler_timeout=0` because one property test there runs for minutes.
+* **Hang rule.** A test that waits on a descriptor, process or thread uses a bounded wait
+  (`readable(fd, seconds)`, `join(timeout)`, `proc.wait(timeout=...)`), never an unbounded
+  read; the 180 s limit is the net, not the plan.

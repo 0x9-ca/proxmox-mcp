@@ -664,6 +664,21 @@ def test_d12_summary_counts_pools_and_nodes_without_naming_them(lab: Lab) -> Non
     assert "Proxmox pve.test port 8006, TLS trust system" in text
 
 
+def test_d12_storages_and_backup_switch_are_counted_and_warned(lab: Lab) -> None:
+    """T-170a: off and unset adds no line; on adds a count line and the D-10 warning."""
+    lab.write("")
+    plain = found(lab.run()[1], "D-12", "info")
+    assert not any("storages" in line for line in plain)
+    lab.write("backup_tools = true\nallowed_storages = ['secretstore', 'b2']")
+    code, checks = lab.run()
+    assert code == ExitCode.OK
+    assert "storages 2, backup_tools True" in found(checks, "D-12", "info")[2]
+    assert "secretstore" not in json.dumps(checks)
+    assert any("backup_tools = true" in w for w in found(checks, "D-10", "warn"))
+    lab.write("backup_tools = true")
+    assert lab.run()[0] == ExitCode.CONFIG
+
+
 @pytest.mark.parametrize("make", ["absent", "good", "shared", "directory-of-another"])
 def test_d12_audit_log(lab: Lab, make: str) -> None:
     logs = lab.root / "logs"
