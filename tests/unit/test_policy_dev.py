@@ -295,6 +295,18 @@ async def test_default_server_with_subscriptions_refused(h: Harness) -> None:
         )
 
 
+async def test_server_not_made_by_create_server_refused(h: Harness) -> None:
+    """A plain server would give argument failures as the SDK's own text, with the input echoed."""
+    with pytest.raises(ConfigError, match="create_server"):
+        register_enabled(
+            MCPServer("x", subscriptions=False),
+            make_settings(),
+            client=FakeClient(h.http),
+            audit=AuditLogger(tls_verify=True, to_stderr=True),
+            registry=h.registry,
+        )
+
+
 async def test_server_with_prompt_refused(h: Harness) -> None:
     server = create_server()
 
