@@ -305,8 +305,10 @@ list filter and the by-ID task tools cannot disagree about which tasks are guest
 """
 
 
-_GUEST_TASK_TYPE: Final = re.compile(r"(?:qm|vz)[a-z]+|ha(?:start|stop)", re.ASCII)
-"""UPID task types that act on one guest: ``qm*`` (QEMU), ``vz*`` (LXC), HA start/stop.
+_GUEST_TASK_TYPE: Final = re.compile(r"(?:qm|vz)[a-z]+|ha(?:start|stop)|resize|move_volume", re.ASCII)
+"""UPID task types that act on one guest: ``qm*`` (QEMU), ``vz*`` (LXC), HA start/stop,
+and the LXC disk types ``resize`` and ``move_volume``. Console and session types
+(``vncproxy``, ``vncshell``, ``spiceproxy``, ``spiceshell``) are not guest types.
 
 An allowlist: any other type (``cephcreatepool``, ``srvstart``, ...) is node-level, even
 when its ID happens to be all digits.

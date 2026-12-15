@@ -20,6 +20,8 @@ GUEST_TYPES = [
     "vzstart",
     "vzdump",
     "vzdelsnapshot",
+    "resize",
+    "move_volume",
 ]
 NON_GUEST_TYPES = [
     "cephcreatepool",
@@ -27,6 +29,11 @@ NON_GUEST_TYPES = [
     "srvstart",
     "aptupdate",
     "vncshell",
+    "vncproxy",
+    "spiceproxy",
+    "spiceshell",
+    "resizes",
+    "move_volumes",
     "download",
     "qm",
     "vz",
