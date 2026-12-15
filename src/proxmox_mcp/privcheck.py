@@ -22,7 +22,10 @@
   ``Datastore.AllocateSpace`` on ``/storage/<id>`` for an ID in ``allowed_storages``, and
   ``VM.Backup`` on ``/pool/<pool>`` or ``/vms/<id>``. The same privileges anywhere else are
   `FindingKind.OPTIONAL_PATH` (refuse), and a listed storage without the privilege, or no
-  ``VM.Backup`` at all, is a `FindingKind.OPTIONAL_MISSING` warning.
+  ``VM.Backup`` at all, is a `FindingKind.OPTIONAL_MISSING` warning. At tier lifecycle or
+  above, a token with ``Sys.Audit`` on no ``/nodes/<node>`` path also gets one fixed warning,
+  `FindingKind.BACKUP_NODE_AUDIT_MISSING`: ``pve_create_backup`` cannot see other users'
+  running backups and refuses at call time (``backup_check_blind``). The server still starts.
 
 * optionally ``clone_tools`` (T-257, SR-35, SR-37, security ruling 1): with it true the clone
   privileges are accepted on their own paths only: ``VM.Clone`` on ``/pool/<pool>`` or
@@ -53,6 +56,7 @@ known privilege no tier needs      refuse; warning with the override
 ``Pool.Audit`` not on listed pool  refuse, always (``allowed_pools`` set)
 backup pair off its paths          refuse; warning with the override (``backup_tools``)
 backup pair missing                warning (``backup_tools``)
+no ``Sys.Audit`` on a node         warning (``backup_tools``, tier lifecycle or above)
 clone privilege off its paths      refuse; warning with the override (``clone_tools``)
 ``SDN.Use`` on a whole zone        warning (``clone_tools``)
 ``SDN.Use`` off bridge paths       refuse; warning with the override (``clone_tools``)
@@ -218,6 +222,7 @@ class FindingKind(StrEnum):
     UNKNOWN_PRIVILEGE = "unknown_privilege"
     OPTIONAL_PATH = "optional_path"
     OPTIONAL_MISSING = "optional_missing"
+    BACKUP_NODE_AUDIT_MISSING = "backup_node_audit_missing"
     CLONE_MISSING = "clone_missing"
     CLONE_NETWORK_ZONE = "clone_network_zone"
     CLONE_NETWORK_PATH = "clone_network_path"
@@ -248,6 +253,7 @@ SEVERITY: Final[Mapping[FindingKind, Severity]] = {
     FindingKind.UNKNOWN_PRIVILEGE: Severity.WARN,
     FindingKind.OPTIONAL_PATH: Severity.REFUSE,
     FindingKind.OPTIONAL_MISSING: Severity.WARN,
+    FindingKind.BACKUP_NODE_AUDIT_MISSING: Severity.WARN,
     FindingKind.CLONE_MISSING: Severity.WARN,
     FindingKind.CLONE_NETWORK_ZONE: Severity.WARN,
     FindingKind.CLONE_NETWORK_PATH: Severity.REFUSE,
@@ -281,6 +287,11 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
         "backup_tools is on and the token lacks the privilege; the backup tools will list and"
         " start nothing"
     ),
+    FindingKind.BACKUP_NODE_AUDIT_MISSING: (
+        "backup_tools is on at tier lifecycle or above and the token holds no Sys.Audit on a "
+        "node. pve_create_backup will refuse, because it cannot see other users' running "
+        "backups. Grant the role MCPNodeAudit on /nodes/<node>."
+    ),
     FindingKind.CLONE_MISSING: (
         "clone_tools is on and the token lacks the privilege; Proxmox will refuse the clone tools"
     ),
@@ -300,6 +311,7 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
 }
 _FIXED_TEXT: Final = frozenset(
     {
+        FindingKind.BACKUP_NODE_AUDIT_MISSING,
         FindingKind.CLONE_NETWORK_ZONE,
         FindingKind.CLONE_NETWORK_PATH,
         FindingKind.CLONE_NETWORK_MISSING,
@@ -607,6 +619,13 @@ def _backup_missing(
     return out
 
 
+def _holds_on_a_node(parsed: Mapping[str, frozenset[str]], privilege: str) -> bool:
+    """True if *privilege* is held on some ``/nodes/<node>`` path (not ``/nodes``, not ``/``)."""
+    return any(
+        privilege in privs and _NODE_PATH_RE.fullmatch(path) for path, privs in parsed.items()
+    )
+
+
 def _clone_missing(
     parsed: Mapping[str, frozenset[str]], storages: frozenset[str], *, backup_on: bool
 ) -> list[Finding]:
@@ -679,6 +698,8 @@ def check_privileges(
         findings.append(Finding(kind, priv, tuple(paths)))
     if backup_storages is not None:
         findings.extend(_backup_missing(parsed, backup_storages))
+        if tier != "read" and not _holds_on_a_node(parsed, "Sys.Audit"):
+            findings.append(Finding(FindingKind.BACKUP_NODE_AUDIT_MISSING, None))
     if clone_storages is not None:
         findings.extend(
             _clone_missing(parsed, clone_storages, backup_on=backup_storages is not None)

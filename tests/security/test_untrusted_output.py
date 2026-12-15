@@ -485,8 +485,9 @@ SCENARIOS: dict[str, Scenario] = {
 }
 
 
-# T-258: the guard reads (guest row, storage list, backup count, running tasks) keep the fake's
-# own answers; what is planted is the status of the task, as for every task tool.
+# T-258: the guard reads (guest row, storage list, backup count, node status probe, running
+# tasks) keep the fake's own answers; what is planted is the status of the task, as for every
+# task tool.
 SCENARIOS["pve_create_backup"] = Scenario(
     {"node": NODE, "vmid": VMID, "storage": "local", "wait": True, "timeout_s": 1},
     _task_path("status"),
@@ -502,6 +503,7 @@ SCENARIOS["pve_create_backup"] = Scenario(
         "/cluster/resources",
         f"/nodes/{NODE}/storage",
         f"/nodes/{NODE}/storage/local/content",
+        f"/nodes/{NODE}/status",
         f"/nodes/{NODE}/tasks",
     ),
 )
@@ -521,6 +523,7 @@ _CLONE_GUARD_READS = (
     "/cluster/resources",
     f"/nodes/{NODE}/storage",
     f"/nodes/{NODE}/qemu/{VMID}/config",
+    f"/nodes/{NODE}/status",
     f"/nodes/{NODE}/tasks",
 )
 SCENARIOS["pve_clone_vm"] = Scenario(
@@ -560,6 +563,7 @@ SCENARIOS["pve_clone_container"] = Scenario(
         "/cluster/resources",
         f"/nodes/{NODE}/storage",
         f"/nodes/{NODE}/lxc/200/config",
+        f"/nodes/{NODE}/status",
         f"/nodes/{NODE}/tasks",
     ),
     upid=_CT_CLONE_UPID,

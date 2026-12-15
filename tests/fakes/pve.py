@@ -901,6 +901,10 @@ class FakePVE:
         """Called with the new guest after a successful clone, to spoil it for a read-back test."""
         self.vzdump_exitstatus = "OK"
         """The exit status the next ``POST /nodes/{node}/vzdump`` tasks finish with (T-258)."""
+        self.blind_nodes: set[str] = set()
+        """Nodes on which the token holds no ``Sys.Audit`` (live check, 2026-12). There the node
+        status read is refused with 403 and the task list shows only the caller's own tasks,
+        as Proxmox does; another user's running task is hidden. Empty: the token sees all."""
         self.transport = httpx2.MockTransport(self._handle)
         self._install_default_routes()
 
@@ -1244,6 +1248,8 @@ class FakePVE:
         def node_status(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
             if (err := self._check_node(p["node"])) is not None:
                 return err
+            if p["node"] in self.blind_nodes:
+                return _error(403, f"Permission check failed (/nodes/{p['node']}, Sys.Audit)")
             n = s.nodes[p["node"]]
             return pve_response(
                 {
@@ -1372,6 +1378,8 @@ class FakePVE:
             if (source := q.get("source", "archive")) not in ("archive", "active", "all"):
                 return _param_error("source", f"value '{source}' is not allowed")
             tasks = [t for t in s.tasks.values() if t.node == p["node"]]
+            if p["node"] in self.blind_nodes:  # no Sys.Audit: the caller's own tasks only
+                tasks = [t for t in tasks if t.user == self._request_user(rq)]
             if (vmid := q.get("vmid")) is not None:
                 tasks = [t for t in tasks if t.id == vmid]
             if q.get("errors") in ("1", "true"):
@@ -1720,11 +1728,9 @@ class FakePVE:
                     403, "Permission check failed (/sdn/zones/localnetwork/vmbr0, SDN.Use)"
                 )
             if int(newid) in s.guests:
-                return _error(
-                    500,
-                    f"unable to create VM {newid} - VM {newid} already exists on node "
-                    f"'{guest.node}'",
-                )
+                # The status-line text of the live check on PVE 8.4 and 9.3 (a VM; the lab did
+                # not record the container form).
+                return _error(500, f"unable to create VM {newid}: config file already exists")
             task = self.add_task(
                 guest.node,
                 f"{task_prefix}clone",

@@ -95,6 +95,34 @@ def test_unknown_keys_and_off_pattern_values_are_left_out(raw: str, shown: str) 
     assert disk_spec(raw, kind="qemu") == shown
 
 
+@pytest.mark.parametrize("value", ["2011", "2023", "2023w", "2023k"])
+def test_each_efi_ms_cert_value_is_shown(value: str) -> None:
+    """The enum of both Proxmox versions' API schemas. Mutant: the key left out of the table, or
+    a value dropped from its pattern."""
+    raw = f"local-lvm:vm-9-disk-2,efitype=4m,ms-cert={value},pre-enrolled-keys=1,size=4M"
+    assert disk_spec(raw, kind="qemu") == raw
+
+
+@pytest.mark.parametrize(
+    "value", ["2023K", "2024", "2023k;x", "", "2023 k", "2011w", "20111", "x2011", "2023kk"]
+)
+def test_an_ms_cert_value_outside_the_enum_is_left_out(value: str) -> None:
+    """Mutants: the pattern a prefix match, unanchored, case-blind or open."""
+    raw = f"local-lvm:vm-9-disk-2,ms-cert={value},size=4M"
+    assert disk_spec(raw, kind="qemu") == "local-lvm:vm-9-disk-2,size=4M"
+
+
+def test_a_repeated_ms_cert_makes_the_line_unrecognised() -> None:
+    raw = "local-lvm:vm-9-disk-2,ms-cert=2011,ms-cert=2023k,size=4M"
+    assert disk_spec(raw, kind="qemu") == MARKER
+
+
+def test_ms_cert_is_not_a_container_option() -> None:
+    assert disk_spec("local-lvm:vm-200-disk-0,ms-cert=2023k,size=8G", kind="lxc") == (
+        "local-lvm:vm-200-disk-0,size=8G"
+    )
+
+
 @pytest.mark.parametrize(
     "raw",
     [

@@ -125,7 +125,7 @@ steps). See docs/VERSIONING.md.
   active, holds `backup` and has 5 percent free; the guest is under `backup_max_per_guest`; no
   backup runs on the node (`backup_busy`). If the running-task list cannot be read, the call goes
   ahead with the warning `busy_check_unavailable`. New errors: `backup_busy`,
-  `backup_limit_reached`, `storage_not_usable`.
+  `backup_check_blind`, `backup_limit_reached`, `storage_not_usable`.
 - `backup_max_per_guest` (file only, default 5, 1 to 50): the cap on backups per guest and storage.
 - `pve_clone_vm` and `pve_clone_container` (destructive tier, with `clone_tools`): make one full
   copy of one guest onto one listed storage under a new VMID (`new_vmid`), start one task and
@@ -134,7 +134,9 @@ steps). See docs/VERSIONING.md.
   must be active, offer `images` or `rootdir` and have room for the source (the larger of its
   `maxdisk` and its disk sizes, plus 5 percent); with `wait`, a finished task is read back
   (`clone_unverified`, with a reason). Results carry fixed warnings (`onboot_copied`,
-  `protected_copy`, `duplicate_hostname`, `network_copied`). New error: `clone_busy`. Docs:
+  `protected_copy`, `duplicate_hostname`, `network_copied`). New error: `clone_busy`. A new number
+  held by a guest the token cannot see gets the same answer as any other unusable number
+  (`target_not_allowed`), not an "outcome unknown" error. Docs:
   docs/TOOLS.md, docs/PROXMOX_SETUP.md section 14.
 - New confirmation target `new_vmid`: the question and the `confirm` string name both numbers, and
   both are locked while a clone runs.
@@ -155,7 +157,8 @@ steps). See docs/VERSIONING.md.
 - Identifier fields are shown whole or not at all, and the caps of the node name, snapshot name and
   parent, pool and task `id` are tighter (see Security-relevant). A list row over a cap is left out.
 - Disk and mount lines and network fields of a guest config are shown only when they match a
-  pattern; options such as `serial` are no longer returned (see Security-relevant).
+  pattern; options such as `serial` are no longer returned (see Security-relevant). The EFI disk
+  option `ms-cert` is shown for its four values (`2011`, `2023`, `2023w`, `2023k`).
 - An unknown tool name gets the `unknown_tool` envelope and one `denied` audit record.
 - A `ca_bundle` that others can change stops the server at start (exit status 5), and `doctor`
   D-09 fails instead of warning.
@@ -188,6 +191,10 @@ steps). See docs/VERSIONING.md.
 - The backup-busy check is best effort across several server instances and scheduled jobs; the
   Proxmox backup lock remains the real control. If the task list cannot be read the call goes ahead
   with `busy_check_unavailable`.
+- Without `Sys.Audit` on the node, which every tier already needs, `pve_create_backup` is refused
+  (`backup_check_blind`) and the clone tools carry `busy_check_unavailable`. At start-up and in
+  `doctor` (D-18, D-19) a warning says so when `backup_tools` is on at tier lifecycle or above and
+  the token holds no `Sys.Audit` on a node.
 - `backup_max_per_guest` counts only backups with a standard vzdump file name, so on a Proxmox
   Backup Server storage the cap is inactive.
 - Clusters and HA-managed guests remain untested for the tools themselves.

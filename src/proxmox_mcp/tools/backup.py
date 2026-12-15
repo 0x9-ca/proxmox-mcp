@@ -15,11 +15,15 @@ the handler applies them (the allowlists and the mutation guard ran before, in p
 4. one backup at a time on the node: Proxmox accepts a second backup and queues it behind a
    node-wide lock, so the server refuses to queue one. A running ``vzdump`` task of any guest
    or user, or a list or all-guests job (empty task ID), refuses with `BackupBusy`
-   (ruling 3.2). If the running-task list cannot be read, the call goes ahead and the result
-   carries the warning ``busy_check_unavailable``: **the one deliberate fail-open decision of
-   this tool**. Proxmox queues and does not corrupt anything, and the rate limit bounds a
-   pile-up. The guard is best effort across several server instances and scheduled jobs; the
-   Proxmox lock stays the real control.
+   (ruling 3.2). A token without ``Sys.Audit`` on the node sees its own tasks only, so first
+   one fresh read of the node status (`node_audit_visible`) decides whether the list can be
+   trusted: a 403 refuses with `BackupCheckBlind` before anything that changes is sent. If
+   that probe fails in any other way, or the running-task list cannot be read, the call goes
+   ahead and the result carries the warning ``busy_check_unavailable``: **the one deliberate
+   fail-open decision of this tool**; only a successful probe lets the code answer "none".
+   Proxmox queues and does not corrupt anything, and the rate limit bounds a pile-up. The
+   guard is best effort across several server instances and scheduled jobs; the Proxmox
+   lock stays the real control.
 
 The request body is the five keys of the registry entry and nothing else: ``vmid`` (one
 integer), ``storage`` and the pins ``mode=snapshot``, ``remove=0``, ``compress=zstd``.
@@ -45,6 +49,7 @@ from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import (
     BackupBusy,
+    BackupCheckBlind,
     BackupLimitReached,
     InternalError,
     ProxmoxMCPError,
@@ -66,7 +71,12 @@ from proxmox_mcp.task_tracker import (
     TaskStarted,
     WaitSeconds,
 )
-from proxmox_mcp.tools._support import api_client, tracker_for, upstream_records
+from proxmox_mcp.tools._support import (
+    api_client,
+    node_audit_visible,
+    tracker_for,
+    upstream_records,
+)
 from proxmox_mcp.tools.storage import _backup_rows, _precheck_backups
 from proxmox_mcp.validation import VMID, NodeName, StorageId, parse_upid
 
@@ -228,10 +238,15 @@ async def create_backup(
         raise BackupLimitReached()
     # 4. One at a time on the node.
     warnings: list[ToolWarning] = []
+    #    The probe comes first: a token without Sys.Audit on the node sees its own tasks only,
+    #    so an empty-looking list proves nothing and the call is refused (nothing was sent).
+    visible = await node_audit_visible(env, node)
+    if visible is False:
+        raise BackupCheckBlind()
     running = await _running_backup(env, node)
     if running:
         raise BackupBusy()
-    if running is None:
+    if running is None or visible is None:
         warnings.append(ToolWarning.BUSY_CHECK_UNAVAILABLE)
     upid = await api.start_task(
         EndpointId.BACKUP_CREATE,

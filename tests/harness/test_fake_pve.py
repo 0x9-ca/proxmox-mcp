@@ -79,6 +79,21 @@ async def test_node_status_shape(pve_client: httpx2.AsyncClient) -> None:
     assert st["pveversion"].startswith("pve-manager/8.")
 
 
+async def test_a_blind_node_refuses_the_status_and_hides_other_users_tasks(
+    fake_pve: FakePVE, pve_client: httpx2.AsyncClient
+) -> None:
+    """The privilege split of a token without ``Sys.Audit`` on a node (live check, 2026-12)."""
+    fake_pve.add_task("pve1", "vzdump", "", user="other@pve", polls_until_done=10**6)
+    fake_pve.blind_nodes.add("pve1")
+    assert (await pve_client.get("/nodes/pve1/status")).status_code == 403
+    assert (await pve_client.get("/nodes/pve2/status")).status_code == 200
+    rows = (await pve_client.get("/nodes/pve1/tasks", params={"source": "all"})).json()["data"]
+    assert all(r["user"] != "other@pve" for r in rows)
+    fake_pve.blind_nodes.clear()
+    rows = (await pve_client.get("/nodes/pve1/tasks", params={"source": "all"})).json()["data"]
+    assert any(r["user"] == "other@pve" for r in rows)
+
+
 @pytest.mark.parametrize("kind", ["qemu", "lxc"])
 async def test_guest_list_shape(pve_client: httpx2.AsyncClient, kind: str) -> None:
     guests = await data(pve_client, f"/nodes/pve1/{kind}")

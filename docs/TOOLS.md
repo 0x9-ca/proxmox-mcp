@@ -357,7 +357,7 @@ marked; it is never cut to a shorter value that would look valid.
   `/`, `-`, no `..`; at most 200 characters in all), `none` for an empty QEMU drive, or a
   `/dev/` path for QEMU. Shown option keys: `size`, `format`, `media`, `cache`, `discard`,
   `aio`, `ssd`, `iothread`, `snapshot`, `detect_zeroes`, `queues`, `efitype`,
-  `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
+  `ms-cert`, `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
   also `mp` (an absolute path of at most 128 safe characters), `acl`, `quota` and
   `mountoptions` (`discard`, `lazytime`, `noatime`, `nodev`, `noexec`, `nosuid`). Every
   other key (`serial`, `wwn` and the like) is left out. When the volume ID is not
@@ -983,7 +983,8 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
   given node) is what binds it, before the request.
 - **Hints:** `destructiveHint: false`, `idempotentHint: false`, `readOnlyHint: false`.
 - **Privilege:** `VM.Backup` on the guest and `Datastore.Audit` plus `Datastore.AllocateSpace` on the
-  storage, the same pair `pve_list_backups` needs. No new privilege.
+  storage, the same pair `pve_list_backups` needs, and `Sys.Audit` on the node (every tier already
+  needs it). No other new privilege.
 - **Checks before the request** (each refuses, nothing is sent):
   1. the guest exists, is on the node given and is in the allowed pools, and shows no `lock`
      (`backup_busy`);
@@ -999,6 +1000,8 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
      call goes ahead and the result carries the warning `busy_check_unavailable`.** This is the one
      place this tool does not refuse on a failed read. It is best effort: several server instances or
      scheduled jobs can still start a backup at the same moment, and then the Proxmox lock queues it.
+     If the token cannot see other users' tasks on the node (no `Sys.Audit` there), the call is
+     refused (`backup_check_blind`) before any request that changes anything.
 - **Output:** `task` (`upid`, `node`, `vmid`, `storage`), `task_status`, `timed_out`,
   `status_unavailable`, `warnings` (only `busy_check_unavailable`). No volume name and no Proxmox text.
   With `wait`, the task status is read for at most `timeout_s` seconds; the backup is not stopped when
@@ -1155,8 +1158,9 @@ storage under a new VMID you give, starts one task and returns the task ID.
 - **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
   check for the source); a new number outside the list, or equal to the source, is refused
   (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
-  same answer, whatever it is, unless it shows a lock and the allowlists admit it (`clone_busy`). The
-  number in the result and in the task handle is the validated argument, never a value from Proxmox.
+  same answer, whatever it is, unless it shows a lock and the allowlists admit it (`clone_busy`).
+  This includes a number that a guest outside your pools holds: the server asks Proxmox and gives the
+  same answer. The number in the result and in the task handle is the validated argument, never a value from Proxmox.
 - **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
   numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
   never shows a name, description or tag.
@@ -1178,7 +1182,8 @@ storage under a new VMID you give, starts one task and returns the task ID.
      `avail` is below that plus 5 percent of the storage's total, or if any disk size cannot be
      read. A thin or sparse storage may be refused although it would fit.
   If the running-task list cannot be read the call goes ahead with the warning
-  `busy_check_unavailable`, as for the backup tool.
+  `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
+  the node (it then cannot see other users' tasks).
 - **Output:** `ok`, `task` (`upid`, `node`, `source_vmid`, `new_vmid`, `guest_type`, `pool`,
   `storage`), `status`, `exitstatus` (`OK`, `WARNINGS` or `error`; no Proxmox text), `status_unavailable`
   and `warnings`, from a fixed list: `onboot_copied`, `protected_copy`, `duplicate_hostname` (every
