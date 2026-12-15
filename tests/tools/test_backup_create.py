@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -307,6 +308,116 @@ async def test_a_guest_that_leaves_the_pool_before_the_request_is_not_backed_up(
     h.policy.pre_mutation.append(move)
     assert h.error_code(await h.call(TOOL, ARGS)) == "target_not_allowed"
     assert posts(fake_pve) == []
+
+
+class DuringReads:
+    """A fake behaviour that changes the guest on the last read before the request, then lets
+    the read through. The task-list read is the last one the handler makes."""
+
+    def __init__(self, change: Callable[[], None]) -> None:
+        self._change = change
+        self.fired = 0
+
+    async def respond(self, request: httpx2.Request) -> httpx2.Response | None:
+        self.fired += 1
+        self._change()
+        return None
+
+
+def change_during_reads(fake: FakePVE, change: Callable[[], None]) -> DuringReads:
+    behaviour = DuringReads(change)
+    fake.inject(behaviour, method="GET", path=TASKS)
+    return behaviour
+
+
+async def test_a_guest_moved_out_of_its_pool_during_the_reads_is_not_backed_up(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-258.1, flow with `allowed_pools` set: policy renews the snapshot before the handler,
+    so the handler's own snapshot is as old as its storage, count and task reads. The guest
+    leaves the pool during them. Mutant: the handler does not renew and require the guest
+    again just before the vzdump request."""
+    pooled(fake_pve)
+    h = on(harness, fake_pve, allowed_pools=["prod"])
+    moved = change_during_reads(fake_pve, lambda: setattr(fake_pve.guest(100), "pool", "dev"))
+    assert h.error_code(await h.call(TOOL, ARGS)) == "target_not_allowed"
+    assert moved.fired == 1  # the change really happened in the middle of the reads
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_moved_off_the_node_during_the_reads_is_not_backed_up_with_pools(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-258.1, flow with `allowed_pools` set, the node half of the same target check.
+    Mutant: the renewed check skipped."""
+    pooled(fake_pve)
+    h = on(harness, fake_pve, allowed_pools=["prod"])
+    change_during_reads(fake_pve, lambda: setattr(fake_pve.guest(100), "node", "pve2"))
+    assert h.error_code(await h.call(TOOL, ARGS)) == "target_not_allowed"
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_locked_during_the_reads_is_not_backed_up_with_pools(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-258.1, flow with `allowed_pools` set: the lock is required again as well.
+    Mutant: the renewed lock check skipped."""
+    pooled(fake_pve)
+    h = on(harness, fake_pve, allowed_pools=["prod"])
+    change_during_reads(fake_pve, lambda: fake_pve.guest(100).config.update(lock="backup"))
+    assert h.error_code(await h.call(TOOL, ARGS)) == "backup_busy"
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_locked_during_the_reads_is_not_backed_up_without_pools(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-258.1, flow without `allowed_pools`: nothing renews the snapshot at all (the flow
+    the Sprint 5 review could not see). The pool is not a criterion here, so the change the
+    renewed check can still catch is the lock. Mutant: no renew before the request."""
+    h = on(harness, fake_pve)
+    assert h.settings.allowed_pools is None
+    change_during_reads(fake_pve, lambda: fake_pve.guest(100).config.update(lock="backup"))
+    assert h.error_code(await h.call(TOOL, ARGS)) == "backup_busy"
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_moved_off_the_node_during_the_reads_is_not_backed_up_without_pools(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-258.1, flow without `allowed_pools`: the node of the row is compared again.
+    Mutant: the handler keeps the first snapshot."""
+    h = on(harness, fake_pve)
+    change_during_reads(fake_pve, lambda: setattr(fake_pve.guest(100), "node", "pve2"))
+    assert h.error_code(await h.call(TOOL, ARGS)) == "target_not_allowed"
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_that_vanishes_during_the_reads_is_not_backed_up_without_pools(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """T-258.1, flow without `allowed_pools`. Mutant: the renewed check skipped."""
+    h = on(harness, fake_pve)
+
+    def vanish() -> None:
+        del fake_pve.state.guests[100]
+
+    change_during_reads(fake_pve, vanish)
+    assert h.error_code(await h.call(TOOL, ARGS)) == "target_not_allowed"
+    assert posts(fake_pve) == []
+
+
+async def test_an_unchanged_guest_is_still_backed_up_after_the_renewed_check(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """The renewed read is a read, not a refusal: one more resources read, one POST, on both
+    flows."""
+    pooled(fake_pve)
+    for extra in ({}, {"allowed_pools": ["prod"]}):
+        fake_pve.reset_requests()
+        h = on(harness, fake_pve, **extra)
+        h.ok(await h.call(TOOL, ARGS))
+        assert len(posts(fake_pve)) == 1
 
 
 async def test_pools_and_the_guest_node_must_agree_with_the_node_argument(
