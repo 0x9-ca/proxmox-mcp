@@ -6,6 +6,8 @@ from hypothesis import strategies as st
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.output import (
+    NAME_MAX,
+    TAGS_MAX,
     FieldKind,
     FreeTextStr,
     NameStr,
@@ -92,3 +94,59 @@ def test_property_output_never_contains_literal(
     for multiline in (False, True):
         out = sanitize_text(prefix + inner + suffix, max_len=400, multiline=multiline)
         assert SECRET.lower() not in out.lower()
+
+
+# ---------------------------------------------------------------- cut input and windows
+
+
+def _windows(text: str, size: int = 6) -> list[str]:
+    return [text[i : i + size].lower() for i in range(len(text) - size + 1)]
+
+
+def _assert_no_window(out: str) -> None:
+    low = out.lower()
+    assert not [w for w in _windows(SECRET) if w in low], out
+
+
+def _assert_no_window_of_forms(out: str) -> None:
+    low = out.lower()
+    for form in (SECRET, SECRET.replace("-", "")):
+        assert not [w for w in _windows(form) if w in low], out
+
+
+@pytest.mark.parametrize("max_len", [64, 256, 4096])
+@pytest.mark.parametrize("filler", [ZW, "\u2060\u200b", "\x1b[0m"])
+def test_secret_crossing_the_pre_cut_leaves_no_window(max_len: int, filler: str) -> None:
+    pre_cap = max_len * 4 + 64
+    for kept in range(1, len(SECRET) + 1):
+        padding = filler * ((pre_cap - kept) // len(filler)) + ZW * ((pre_cap - kept) % len(filler))
+        for multiline in (False, True):
+            out = sanitize_text(padding + SECRET, max_len=max_len, multiline=multiline)
+            _assert_no_window_of_forms(out)
+
+
+@pytest.mark.parametrize("kept", range(1, len(SECRET)))
+def test_visible_filler_cut_leaves_no_window(kept: int) -> None:
+    pre_cap = 64 * 4 + 64
+    out = sanitize_text("a" * (pre_cap - kept) + SECRET, max_len=64)
+    _assert_no_window_of_forms(out)
+
+
+@pytest.mark.parametrize("kept", range(1, len(SECRET)))
+def test_secret_cut_by_the_tag_string_limit_leaves_no_window(kept: int) -> None:
+    limit = NAME_MAX * TAGS_MAX
+    value = "x" * (limit - kept - 1) + ";" + SECRET
+    out = project({"tags": value}, {"tags": FieldKind.TAGS})
+    tags = out.get("tags", [])
+    assert isinstance(tags, list)
+    _assert_no_window_of_forms(" ".join(str(t) for t in tags))
+
+
+def test_text_that_only_looks_like_a_secret_start_is_kept_when_not_cut() -> None:
+    assert sanitize_text("ends with 0123", max_len=200) == "ends with 0123"
+
+
+def test_split_literal_leaves_no_window_after_the_zero_width_split() -> None:
+    for cut in range(1, len(SECRET)):
+        out = sanitize_text(SECRET[:cut] + ZW + SECRET[cut:], max_len=200)
+        _assert_no_window(out)
