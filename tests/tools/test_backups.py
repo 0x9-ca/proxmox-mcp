@@ -458,3 +458,79 @@ async def test_old_tool_never_returns_notes(harness: HarnessFactory, fake_pve: F
     fake_pve.state.storage.setdefault(NODE, [])
     out = h.ok(await h.call("pve_list_storage_content", {"node": NODE, "storage": STORE}))
     assert "secretish" not in str(out)
+
+
+# ---------------------------------------------------------------- precheck wiring, odd values
+
+
+def test_the_registered_precheck_is_the_backup_one() -> None:
+    """Mutant: ``precheck=_precheck_storage`` (true for every storage when no list is set)."""
+    from proxmox_mcp.tools import REGISTRY
+    from proxmox_mcp.tools.storage import _precheck_backups
+
+    spec = REGISTRY.get(TOOL)
+    assert spec is not None
+    assert spec.precheck is _precheck_backups
+    assert spec.requires_switch == "backup_tools"
+
+
+async def test_a_call_with_the_switch_on_and_no_storage_list_is_refused_unsent(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Through the policy, settings forced past the loader's own rule (defence in depth)."""
+    h = harness(**switch_on())
+    forced = h.settings.model_copy(update={"allowed_storages": None})
+    assert forced.backup_tools is True
+    assert forced.storage_allowed(STORE) is True  # why `_precheck_storage` would not do
+    object.__setattr__(h.policy, "settings", forced)
+    serve(fake_pve, [row(100)])
+    result = await h.call(TOOL, {"node": NODE, "storage": STORE})
+    assert h.error_code(result) == "target_not_allowed"
+    fake_pve.assert_no_requests()
+
+
+async def test_an_upstream_untrusted_text_key_is_not_copied(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: copy the row's own ``untrusted_text`` into the output."""
+    h = harness(**switch_on(include_untrusted_text=True))
+    serve(fake_pve, [row(100, untrusted_text={"notes": "PLANTED", "x": "PLANTED"})])
+    out = h.ok(await h.call(TOOL, {"node": NODE, "storage": STORE}))
+    assert "PLANTED" not in str(out)
+    fake_pve.clear_injections()
+    serve(fake_pve, [row(100, notes="own", untrusted_text={"notes": "PLANTED"})])
+    out = h.ok(await h.call(TOOL, {"node": NODE, "storage": STORE}))
+    assert out["backups"][0]["untrusted_text"] == {"notes": "own"}
+    assert "PLANTED" not in str(out)
+
+
+@pytest.mark.parametrize("bad", [2, -1, "1", "yes", 1.0, None, [1], {"a": 1}])
+async def test_an_odd_protected_value_is_omitted_and_the_row_kept(
+    harness: HarnessFactory, fake_pve: FakePVE, bad: object
+) -> None:
+    h = harness(**switch_on())
+    serve(fake_pve, [row(100, protected=bad)])
+    out = h.ok(await h.call(TOOL, {"node": NODE, "storage": STORE}))
+    assert out["total"] == 1
+    assert out["backups"][0]["protected"] is None
+
+
+@pytest.mark.parametrize(("raw", "want"), [(1, True), (True, True), (0, False), (False, False)])
+async def test_a_plain_protected_value_is_returned(
+    harness: HarnessFactory, fake_pve: FakePVE, raw: object, want: bool
+) -> None:
+    h = harness(**switch_on())
+    serve(fake_pve, [row(100, protected=raw)])
+    out = h.ok(await h.call(TOOL, {"node": NODE, "storage": STORE}))
+    assert out["backups"][0]["protected"] is want
+
+
+@pytest.mark.parametrize("bad", [1, True, ["x"], {"a": "b"}, 1.5])
+async def test_notes_that_are_not_a_string_are_omitted_and_the_row_kept(
+    harness: HarnessFactory, fake_pve: FakePVE, bad: object
+) -> None:
+    h = harness(**switch_on(include_untrusted_text=True))
+    serve(fake_pve, [row(100, notes=bad)])
+    out = h.ok(await h.call(TOOL, {"node": NODE, "storage": STORE}))
+    assert out["total"] == 1
+    assert out["backups"][0]["untrusted_text"] is None

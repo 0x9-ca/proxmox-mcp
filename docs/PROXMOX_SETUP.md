@@ -732,8 +732,10 @@ Off by default and not part of any tier. Do this section only if you want the
 server to accept a token that can see backups. **The switch adds one tool,
 `pve_list_backups`**, which lists the vzdump backups of a listed storage (volume ID,
 owner VMID, guest type, file-name time, format, size and, with free text on, notes),
-filtered by `allowed_storages`, `allowed_vmids`, `allowed_pools` and `allowed_nodes`
-([TOOLS.md](TOOLS.md)). It reads no backup content. `pve_list_storage_content` never
+filtered by `allowed_storages`, `allowed_vmids` and `allowed_pools`; with a guest list
+set, the guest that has the VMID now must exist and be on an allowed node.
+`allowed_nodes` alone does not filter backups by the guest's node: it only applies to
+the `node` of the call ([TOOLS.md](TOOLS.md)). It reads no backup content. `pve_list_storage_content` never
 returns backup volumes. A token that holds the pair while `backup_tools` is false is
 refused at start-up (or warned about with the override), and then cannot list backups
 through any tool. Backups on a Proxmox Backup Server storage are not listed; an empty

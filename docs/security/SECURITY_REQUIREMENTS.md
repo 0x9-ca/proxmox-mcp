@@ -581,7 +581,8 @@ With `backup_tools` true, `allowed_storages` is accepted from the configuration 
 `PROXMOX_MCP_ALLOWED_STORAGES` refuses to start, whatever its value, so that the environment
 cannot decide where `Datastore.AllocateSpace` is accepted. `allowed_storages` narrows every tool
 that lists or names a storage: `pve_list_storage`, the storage rows of
-`pve_list_cluster_resources`, and `pve_list_storage_content`.
+`pve_list_cluster_resources`, `pve_list_storage_content` and `pve_list_backups`.
+For `pve_list_backups` the list is mandatory: unset is refused, not read as every storage.
 
 **WARNING only:**
 - `SDN.Audit` or `Mapping.Audit`. These come with built-in roles such as
@@ -787,6 +788,44 @@ endpoint below `destructive` that uses `DELETE`.
   allows `DELETE` below `destructive` for `task_stop` only. Mutation proofs: widen or
   prefix-match the type list, drop the owner, node or guest check, lock on the node,
   retry the DELETE, report success on a timeout, drop the UPID from the audit record.
+
+### SR-51 Backup listing (`pve_list_backups`, optional)
+
+**MUST**
+- The tool is registered only when `backup_tools` is true. With the switch off it is not in
+  `tools/list`. Its own check refuses again (`target_not_allowed`, before any request) when the
+  switch is off, when `allowed_storages` is unset, or when the storage is not listed, with the same
+  answer for an absent and an unlisted storage.
+- It sends one storage content request with `content=backup` always set, and the call's one guest
+  read when `allowed_vmids` or `allowed_pools` is set. No other request. It reads no backup
+  content and changes nothing. No registry endpoint is added for it.
+- A row is returned only if all of this holds: its content type is `backup`; its volume ID
+  matches one anchored ASCII pattern for a vzdump file of the requested storage (guest type
+  `qemu` or `lxc`, a VMID in range with no leading zero, a valid date, an extension from a fixed
+  list, a length cap); a `vmid` field, if present, is the same plain integer; and with a `vmid`
+  argument it is that guest. Any other row is dropped, not turned into an error for the call.
+  This is the one list where a row that fails its pattern is dropped.
+- The owner is the VMID parsed from the volume ID. It must pass `allowed_vmids`. With
+  `allowed_vmids` or `allowed_pools` set, a guest with that VMID must exist now, be in an
+  allowed pool and be on an allowed node; otherwise the row is hidden. If the guest read fails,
+  the call fails and nothing is listed.
+- The output is built from the parsed fields only (volume ID, storage, VMID, guest type, file-name
+  time, format). `size`, `ctime` and `protected` are added only as checked values; a number out of
+  range is left out. Backup notes appear only under `untrusted_text` (SR-24). No other field of the
+  row is returned. `total` counts the rows after every filter, and no count of hidden rows is
+  returned.
+- One door: `pve_list_storage_content` never returns a backup row. With `content=backup` it
+  answers an empty list and sends no request; otherwise it drops a row whose content type is
+  `backup` or whose volume ID has `backup/` directly after the storage name.
+
+**Residual.** A VMID can be reused, so a listed backup may belong to an earlier guest with the
+same number. Backups on a Proxmox Backup Server storage and backups with a non-standard name are
+not listed.
+
+**Verify:** `tests/tools/test_backups.py` (pattern corpus, scope, registration, the old tool),
+`tests/security/test_mcp_surface.py` (default surface against v1.1.0, the switch-on golden),
+`tests/security/test_tier_matrix.py` (the switch key), `tests/security/test_untrusted_output.py`
+and `tests/security/test_leakage_e2e.py` (the new tool in both sweeps).
 
 ## M. Operator command line (T-191; milestone M6.1)
 

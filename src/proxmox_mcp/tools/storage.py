@@ -352,10 +352,11 @@ def _backup_rows(
         ctime = record.get("ctime")
         if _is_plain_int(ctime) and _CTIME_MIN <= ctime <= _CTIME_MAX:  # type: ignore[operator]
             row["ctime"] = ctime
-        if "protected" in record:
-            row["protected"] = record["protected"]
+        protected = record.get("protected")
+        if type(protected) in (int, bool) and protected in (0, 1):
+            row["protected"] = bool(protected)
         notes = record.get("notes")
-        if notes is not None:
+        if isinstance(notes, str):
             row[UNTRUSTED_KEY] = {"notes": notes}
         rows.append(row)
     return rows
