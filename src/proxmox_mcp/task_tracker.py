@@ -146,8 +146,9 @@ class TaskRef:
 
     @classmethod
     def from_argument(cls, upid: object, *, node: NodeName) -> TaskRef:
-        """A UPID given by the client: it must belong to *node* (`InputValidationError`)."""
-        return cls(parse_upid(upid, expected_node=node))
+        """A UPID given by the client: it must belong to *node* and be at most
+        `UPID_ARGUMENT_MAX_LEN` characters (`InputValidationError`)."""
+        return cls(UPID.parse_argument(upid, expected_node=node))
 
     @classmethod
     def from_upstream(cls, value: object, *, node: NodeName, vmid: VMID | None) -> TaskRef:
