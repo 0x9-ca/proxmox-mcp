@@ -157,7 +157,8 @@ steps). See docs/VERSIONING.md.
 - Identifier fields are shown whole or not at all, and the caps of the node name, snapshot name and
   parent, pool and task `id` are tighter (see Security-relevant). A list row over a cap is left out.
 - Disk and mount lines and network fields of a guest config are shown only when they match a
-  pattern; options such as `serial` are no longer returned (see Security-relevant).
+  pattern; options such as `serial` are no longer returned (see Security-relevant). The EFI disk
+  option `ms-cert` is shown for its four values (`2011`, `2023`, `2023w`, `2023k`).
 - An unknown tool name gets the `unknown_tool` envelope and one `denied` audit record.
 - A `ca_bundle` that others can change stops the server at start (exit status 5), and `doctor`
   D-09 fails instead of warning.

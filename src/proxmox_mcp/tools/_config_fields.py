@@ -63,6 +63,7 @@ _QEMU_DISK: Final[dict[str, str]] = {
     "detect_zeroes": _BOOL,
     "queues": r"[0-9]{1,3}",
     "efitype": r"2m|4m",
+    "ms-cert": r"2011|2023|2023w|2023k",
     "pre-enrolled-keys": _BOOL,
     "version": r"v1\.2|v2\.0",
 }

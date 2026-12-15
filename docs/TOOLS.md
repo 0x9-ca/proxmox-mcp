@@ -357,7 +357,7 @@ marked; it is never cut to a shorter value that would look valid.
   `/`, `-`, no `..`; at most 200 characters in all), `none` for an empty QEMU drive, or a
   `/dev/` path for QEMU. Shown option keys: `size`, `format`, `media`, `cache`, `discard`,
   `aio`, `ssd`, `iothread`, `snapshot`, `detect_zeroes`, `queues`, `efitype`,
-  `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
+  `ms-cert`, `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
   also `mp` (an absolute path of at most 128 safe characters), `acl`, `quota` and
   `mountoptions` (`discard`, `lazytime`, `noatime`, `nodev`, `noexec`, `nosuid`). Every
   other key (`serial`, `wwn` and the like) is left out. When the volume ID is not
