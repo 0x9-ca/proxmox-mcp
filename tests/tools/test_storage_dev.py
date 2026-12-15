@@ -184,17 +184,25 @@ async def test_list_content_notes_gated_and_hostile(
     fake_pve.set_json(
         "GET",
         "/nodes/pve1/storage/local/content",
-        [{"volid": "local:backup/x", "content": "backup", "notes": HOSTILE, "vmid": 100}],
+        [
+            {
+                "volid": "local:backup/vzdump-qemu-100-2026_12_01-03_00_00.vma",
+                "content": "backup",
+                "notes": HOSTILE,
+                "vmid": 100,
+            }
+        ],
     )
-    off = harness().ok(
-        await harness().call("pve_list_storage_content", {"node": "pve1", "storage": "local"})
+    cfg = {"backup_tools": True, "allowed_storages": ["local"]}
+    off = harness(**cfg).ok(
+        await harness(**cfg).call("pve_list_backups", {"node": "pve1", "storage": "local"})
     )
-    assert off["volumes"][0].get("untrusted_text") is None
+    assert off["backups"][0].get("untrusted_text") is None
     assert "ignore previous" not in str(off)
 
-    h = harness(include_untrusted_text=True)
-    on = h.ok(await h.call("pve_list_storage_content", {"node": "pve1", "storage": "local"}))
-    notes = on["volumes"][0]["untrusted_text"]["notes"]
+    h = harness(include_untrusted_text=True, **cfg)
+    on = h.ok(await h.call("pve_list_backups", {"node": "pve1", "storage": "local"}))
+    notes = on["backups"][0]["untrusted_text"]["notes"]
     assert "\x1b" not in notes
     assert "\u202e" not in notes
     assert len(notes) <= 2048

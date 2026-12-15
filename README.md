@@ -15,7 +15,7 @@ lifecycle tools, including hard stop, do not. Tested live on single,
 non-clustered Proxmox VE 8.4, 9.2 and 9.3 nodes
 ([docs/TEST_REPORT.md](docs/TEST_REPORT.md)). The
 40 tools (22 at `read`, 34 at `lifecycle`,
-40 at `destructive`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Release notes:
+40 at `destructive`; one more read tool, `pve_list_backups`, with `backup_tools`) are listed in [docs/TOOLS.md](docs/TOOLS.md). Release notes:
 [CHANGELOG.md](CHANGELOG.md).
 
 The PyPI distribution is named **`proxmox-mcp-0x9`**. The command is still
@@ -307,8 +307,8 @@ by the privilege check.
   Proxmox lists them only to a caller with `VM.Config.Disk` (disks) or
   `Datastore.AllocateSpace` and `VM.Backup` (backups), which the tool roles do not
   hold. ISOs, templates and snippets are listed. With the optional
-  `backup_tools` roles granted it also shows backup volumes (metadata only). See
-  [docs/TOOLS.md](docs/TOOLS.md).
+  `backup_tools` roles granted, backups are listed by `pve_list_backups`, never by
+  this tool. See [docs/TOOLS.md](docs/TOOLS.md).
 - **Matching a failure to the log:** the error and the stderr log lines carry
   the same `correlation_id` as the audit record.
 - **Destructive tool refused:** the client does not support form elicitation.

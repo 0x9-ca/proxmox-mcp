@@ -68,14 +68,10 @@ async def test_the_match_is_exact(harness: HarnessFactory, fake_pve: FakePVE) ->
     fake_pve.assert_no_requests()
 
 
-async def test_backup_rows_are_listed_under_the_switch_with_the_old_filters_only(
+async def test_backup_rows_are_not_listed_by_the_content_tool_even_with_the_switch(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
-    """With the backup roles granted Proxmox lists backups, and this tool returns them.
-
-    Pinned so the documents stay true (T-170a F1): metadata only, filtered by the VMID and
-    storage allowlists. The strict volume-ID and owner checks belong to the backup tool.
-    """
+    """One door for backups: ``pve_list_backups``; the old tool drops them (T-170b)."""
     fake_pve.set_json(
         "GET",
         _content_path("local-lvm"),
@@ -85,21 +81,14 @@ async def test_backup_rows_are_listed_under_the_switch_with_the_old_filters_only
                 "content": "backup",
                 "vmid": 100,
                 "size": 1024,
-                "ctime": 1764558000,
                 "notes": "keep this one",
             },
-            {
-                "volid": "local-lvm:backup/vzdump-qemu-101-x.vma.zst",
-                "content": "backup",
-                "vmid": 101,
-            },
+            {"volid": "local-lvm:iso/a.iso", "content": "iso"},
         ],
     )
     h = harness(backup_tools=True, allowed_storages=["local-lvm"], allowed_vmids=[100])
     out = h.ok(await h.call("pve_list_storage_content", {"node": NODE, "storage": "local-lvm"}))
-    assert [v["vmid"] for v in out["volumes"]] == [100]
-    assert out["volumes"][0]["content"] == "backup"
-    assert out["volumes"][0].get("untrusted_text") is None  # notes stay off by default
+    assert [v["volid"] for v in out["volumes"]] == ["local-lvm:iso/a.iso"]  # not guest-owned
     assert "keep this one" not in str(out)
 
 

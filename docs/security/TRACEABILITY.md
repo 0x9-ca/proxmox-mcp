@@ -1,4 +1,4 @@
-# SR traceability: SR-01 to SR-50 (T-130; M6 added at T-164, M6.1 at T-192 to T-199)
+# SR traceability: SR-01 to SR-51 (T-130; M6 added at T-164, M6.1 at T-192 to T-199)
 
 Owner: Security Engineer. Base: branch `m5` @ `81085f9` (32 tools, M1 to M4 gates passed; T-131, T-132, T-133 and T-136 partly landed). `src/` is identical to `6c1031e`, where the `src/` mutation runs were made; the `scripts/` runs were made on `81085f9`.
 Check the references with `python scripts/check_traceability.py` (every file exists, every
@@ -58,7 +58,7 @@ connection was used.
 
 ## 1. Summary
 
-50 SRs are mapped (SR-01 to SR-50): 43 `covered`, 2 `partial` (SR-03, SR-35),
+51 SRs are mapped (SR-01 to SR-51): 44 `covered`, 2 `partial` (SR-03, SR-35),
 1 `docs-only`
 (SR-36), 3 `ci-only`
 (SR-38, SR-39, SR-40) and 1 `deferred` (SR-28, the one documented deferral, D-01.2).
@@ -130,6 +130,7 @@ What this audit does not prove: that Proxmox behaves as assumed (T-135 on PVE 8 
 | SR-48 | `init` is conservative and cannot be tricked into widening or injecting | covered | strong |  |
 | SR-49 | Client configuration output carries paths only | covered | strong |  |
 | SR-50 | The transfer is framed, bounded, all-or-nothing and uses no weakened ssh option | covered | strong | not run on a real node |
+| SR-51 | Backup listing (`pve_list_backups`, optional) | covered | strong | live check: T-165 condition 7 when it has run |
 
 `T130-n` in the Open column is historical: all were closed at T-139 (below).
 
@@ -725,3 +726,11 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
   finds damage and does not authenticate the sender (that is `ssh`). The importer writes the tier
   and allowlists the bundle gives without a typed phrase (design T-192 section 7): a T-CLI-1
   residual, bounded by the token's ACLs (SR-37).
+
+### SR-51 Backup listing (`pve_list_backups`, optional)
+
+- Status: covered
+- Code: `src/proxmox_mcp/tools/storage.py::list_backups`, `src/proxmox_mcp/tools/storage.py::_precheck_backups`, `src/proxmox_mcp/tools/storage.py::_backup_rows`, `src/proxmox_mcp/tools/storage.py::_parse_volid`, `src/proxmox_mcp/tools/storage.py::_is_backup_row`, `src/proxmox_mcp/policy.py::register_enabled`, `src/proxmox_mcp/policy.py::SWITCH_NAMES`
+- Tests: `tests/tools/test_backups.py::test_other_volume_ids_are_not_backups`, `tests/tools/test_backups.py::test_every_extension_of_both_guest_types_parses`, `tests/tools/test_backups.py::test_row_vmid_field_must_be_the_parsed_plain_int`, `tests/tools/test_backups.py::test_the_vmid_argument_filters_locally`, `tests/tools/test_backups.py::test_absent_without_the_switch`, `tests/tools/test_backups.py::test_the_registered_precheck_is_the_backup_one`, `tests/tools/test_backups.py::test_a_call_with_the_switch_on_and_no_storage_list_is_refused_unsent`, `tests/tools/test_backups.py::test_unlisted_storage_is_refused_before_any_request`, `tests/tools/test_backups.py::test_the_request_pins_content_backup_and_nothing_else`, `tests/tools/test_backups.py::test_vmid_list_uses_one_snapshot_and_hides_deleted_guests`, `tests/tools/test_backups.py::test_pool_list_hides_other_pools_and_deleted_guests`, `tests/tools/test_backups.py::test_snapshot_failure_fails_the_whole_call`, `tests/tools/test_backups.py::test_an_upstream_untrusted_text_key_is_not_copied`, `tests/tools/test_backups.py::test_old_tool_with_content_backup_is_empty_and_sends_no_request`, `tests/tools/test_backups.py::test_old_tool_unfiltered_drops_backups_by_content_and_by_path`, `tests/security/test_mcp_surface.py::test_default_surface_differs_from_v110_only_in_one_description`, `tests/security/test_mcp_surface.py::test_backup_surface_matches_golden`, `tests/security/test_tier_matrix.py::test_the_backup_switch_adds_exactly_its_tools_to_each_tier`, `tests/security/test_untrusted_output.py::test_corpus_with_free_text_on`, `tests/security/test_leakage_e2e.py::test_every_tool_is_called_in_every_phase`
+- Mutation (T-170b): pattern search or `\d` without ASCII; storage-prefix, row-`vmid`, argument-`vmid`, `allowed_vmids`, pool and deleted-guest checks removed; snapshot skipped with a VMID list only; `content=backup` unpinned; notes outside `untrusted_text`; cap before filter; registration gate removed; precheck removed or replaced by the storage one; each of the three refusal conditions removed; old-tool exclusion, either signal or the no-request return removed; upstream `untrusted_text` copied; `protected` or `notes` passed raw: all killed.
+- Proof: strong. Live: not yet (T-165 condition 7).

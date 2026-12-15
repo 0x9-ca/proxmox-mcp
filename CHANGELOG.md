@@ -2,11 +2,35 @@
 
 ## Unreleased
 
-### Security-relevant
-- Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
+### Added
+- `pve_list_backups` (read tier): lists the vzdump backups of one listed storage.
+  Registered only with `backup_tools = true`; absent from `tools/list` otherwise.
+  Docs: docs/TOOLS.md.
 
 ### Changed
+- `pve_list_storage_content` no longer returns backup volumes. With
+  `content=backup` it answers an empty list without a request; unfiltered, backup
+  volumes are dropped. Its backup `notes` output is removed. Backups are listed by
+  `pve_list_backups`.
+- A token accepted through `allow_overprivileged_token` with `backup_tools` off
+  loses backup listing: the old tool no longer shows backups and the new one is
+  not registered.
 - docs/TOOLS.md: with `wait: false` the `ok` result means only that Proxmox accepted the request, not that the task succeeded; a reboot of a VM with no OS agent can leave a pending reboot; the task of a deleted guest is refused under `allowed_pools`.
+
+### Security-relevant
+- Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
+- Changed golden files (tests/security, tests/fixtures):
+  - `mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
+    `mcp_surface_destructive.golden.json`: only the description of
+    `pve_list_storage_content` changes.
+  - `mcp_surface_backup.golden.json`: new, the surface with `backup_tools` on.
+  - `output_models.golden.json`: new model for `pve_list_backups`; `notes`
+    removed from the `pve_list_storage_content` model.
+  - `tier_tools.json`: a separate key for the tool that exists only with the
+    switch; the three tier lists are unchanged.
+  - `pool_treatment.json`: an entry for `pve_list_backups`.
+- No registry endpoint is added. No new privilege is needed beyond the optional
+  pair that `backup_tools` already accepts.
 
 ## 1.1.0 (2026-12-15)
 

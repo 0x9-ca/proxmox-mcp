@@ -486,6 +486,22 @@ def test_d19_the_table_matches_the_privileges_and_the_tools() -> None:
     assert mutating - listed == {"pve_stop_task"}  # it needs no privilege for its own tasks
 
 
+@pytest.mark.parametrize("switch", [False, True])
+def test_d19_names_the_backup_tool_only_with_its_switch(
+    lab: Lab, fake: FakePVE, switch: bool
+) -> None:
+    perms = copy.deepcopy(READ_PERMISSIONS)
+    del perms["/storage/local"]["Datastore.Audit"]
+    fake.state.permissions = perms
+    extra = 'backup_tools = true\nallowed_storages = ["local"]\n' if switch else ""
+    lab.write(f'tier = "read"\nallowed_vmids = [100]\n{extra}')
+    _code, checks = lab.run()
+    warning = one(checks, "D-19", "warn")["message"]
+    named = warning.split(": ", 1)[1].split(", ")
+    assert "pve_list_storage" in named
+    assert ("pve_list_backups" in named) is switch
+
+
 @pytest.mark.parametrize(
     ("tier", "missing", "tools", "absent"),
     [

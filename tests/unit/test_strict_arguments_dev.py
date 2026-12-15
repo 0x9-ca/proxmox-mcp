@@ -53,7 +53,14 @@ def _valid_args(spec: ToolSpec) -> dict[str, Any]:
 
 def _harness(harness: HarnessFactory, **settings: Any) -> ToolHarness:
     # `client`: the harness client cannot show a question, and destructive tools must get past.
-    return harness(tier="destructive", confirm_destructive="client", **settings)
+    # `backup_tools`: pve_list_backups is registered only with the switch (T-170b).
+    return harness(
+        tier="destructive",
+        confirm_destructive="client",
+        backup_tools=True,
+        allowed_storages=["local"],
+        **settings,
+    )
 
 
 def _records(tmp_path: Path) -> list[dict[str, Any]]:

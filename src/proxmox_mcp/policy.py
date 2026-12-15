@@ -200,6 +200,7 @@ __all__ = [
     "CONFIG_UPDATE_TOOLS",
     "KNOWN_TOOL_NAMES",
     "REGISTRY",
+    "SWITCH_NAMES",
     "Confirmer",
     "MutationRateLimiter",
     "MutationRequest",
@@ -246,6 +247,7 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_get_vm_pending",
         "pve_get_container_pending",
         "pve_list_cluster_resources",
+        "pve_list_backups",  # registered only with the backup_tools switch (T-170b)
         # lifecycle
         "pve_start_vm",
         "pve_stop_vm",
@@ -269,6 +271,9 @@ KNOWN_TOOL_NAMES: Final = frozenset(
     }
 )
 """Static allowlist of tool names. A new tool needs an entry here (SR-32)."""
+
+SWITCH_NAMES: Final = frozenset({"backup_tools"})
+"""Settings a tool may name in ``requires_switch``."""
 
 CONFIG_UPDATE_TOOLS: Final = frozenset({"pve_update_vm_config", "pve_update_container_config"})
 _NOT_CONFIG_KEYS: Final = frozenset({"node", "vmid", CONFIRM_PARAM, "digest"})
@@ -387,6 +392,9 @@ class ToolSpec:
     call about a node-level or multi-guest item is refused at step 2 (SR-42, K-4)."""
     precheck: Callable[[Settings, Mapping[str, object]], None] | None = None
     """Step-2 argument check beyond the allowlists; it raises to refuse (SR-42)."""
+    requires_switch: str | None = None
+    """Name of a boolean setting (one of `SWITCH_NAMES`) that must be true for the tool to be
+    registered at all; with it off the tool is absent from ``tools/list`` (T-170b)."""
 
     @property
     def mutating(self) -> bool:
@@ -578,6 +586,7 @@ class ToolRegistry:
         guest_required: bool = False,
         precheck: Callable[[Settings, Mapping[str, object]], None] | None = None,
         title: str | None = None,
+        requires_switch: str | None = None,
     ) -> Callable[[H], H]:
         """Declare a tool; see the module docstring for the rules. Returns the handler unchanged.
 
@@ -602,6 +611,10 @@ class ToolRegistry:
         *precheck* is called with the settings and the validated arguments at step 2,
         with the allowlist checks; whatever it raises refuses the call (`TargetNotAllowed`
         unless it raised a `PolicyDenied`).
+
+        *requires_switch* names a boolean setting that must be true for the tool to be
+        registered (`register_enabled`); the handler's own precheck still refuses when the
+        switch is off, so a gate bug alone does not expose the tool (T-170b).
         """
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ToolDeclarationError("tool name must match pve_[a-z][a-z0-9_]*")
@@ -626,6 +639,10 @@ class ToolRegistry:
             raise ToolDeclarationError(f"{name}: guest_required needs vmid_from")
         if precheck is not None and not callable(precheck):
             raise ToolDeclarationError(f"{name}: precheck must be callable")
+        if requires_switch is not None and requires_switch not in SWITCH_NAMES:
+            raise ToolDeclarationError(
+                f"{name}: requires_switch must be one of {sorted(SWITCH_NAMES)}"
+            )
         for fn in derived.values():
             if not callable(fn):
                 raise ToolDeclarationError(f"{name}: vmid_from extractors must be callable")
@@ -660,6 +677,7 @@ class ToolRegistry:
                 optional_targets=optional,
                 guest_required=guest_required,
                 precheck=precheck,
+                requires_switch=requires_switch,
             )
             return handler
 
@@ -1433,6 +1451,8 @@ def register_enabled(
     server.argument_refusal = lambda tool, exc: policy.refuse_arguments(registered.get(tool), exc)
     for spec in registry.specs:
         if not settings.tier.allows(spec.tier):
+            continue
+        if spec.requires_switch is not None and getattr(settings, spec.requires_switch) is not True:
             continue
         parameters[spec.name] = frozenset(spec.signature.parameters)
         registered[spec.name] = spec

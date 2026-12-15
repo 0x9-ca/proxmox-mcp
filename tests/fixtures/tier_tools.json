@@ -100,5 +100,8 @@
     "pve_update_container_config",
     "pve_update_vm_config",
     "pve_wait_for_task"
+  ],
+  "backup_switch": [
+    "pve_list_backups"
   ]
 }

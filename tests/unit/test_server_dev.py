@@ -64,7 +64,9 @@ async def test_startup_success(fake_pve: FakePVE, secret_canary: SecretCanary) -
         # read tier: some tools are registered, and none above the tier (SR-33 tier gate)
         assert started.tools
         assert set(started.tools) == {
-            sp.name for sp in REGISTRY.specs if started.settings.tier.allows(sp.tier)
+            sp.name
+            for sp in REGISTRY.specs
+            if started.settings.tier.allows(sp.tier) and sp.requires_switch is None
         }
         async with Client(started.server) as c:
             caps = c.server_capabilities

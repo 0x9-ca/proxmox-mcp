@@ -22,8 +22,14 @@ NODE = "pve1"
 LIST_PATH = f"/nodes/{NODE}/storage"
 CONTENT_ENUM = ["images", "rootdir", "vztmpl", "iso", "backup", "snippets", "import"]
 CONTENT_FIELDS = {
-    "volid", "content", "format", "size", "used", "vmid", "ctime", "protected", "untrusted_text",
+    "volid", "content", "format", "size", "used", "vmid", "ctime", "protected",
 }  # fmt: skip
+BACKUP_FIELDS = {
+    "volid", "storage", "vmid", "guest_type", "time", "format", "size", "ctime", "protected",
+    "untrusted_text",
+}  # fmt: skip
+BACKUP_VOLID = "local:backup/vzdump-qemu-100-2026_12_01-03_00_00.vma.zst"
+BACKUP_ON = {"backup_tools": True, "allowed_storages": ["local"]}
 STORAGE_FIELDS = {
     "storage", "type", "content", "active", "enabled", "shared", "total", "used", "avail",
     "used_fraction", "untrusted_text",
@@ -151,6 +157,9 @@ async def test_content_enum_member_accepted_and_forwarded(
     hn = harness()
     args = {"node": NODE, "storage": "local", "content": value}
     hn.ok(await hn.call("pve_list_storage_content", args))
+    if value == "backup":  # the one door is pve_list_backups: no request at all
+        fake_pve.assert_no_requests()
+        return
     assert fake_pve.calls("GET")[0].params == {"content": value}
 
 
@@ -283,12 +292,12 @@ async def test_notes_absent_by_default_for_every_payload(
     fake_pve.set_json(
         "GET",
         _content_path(),
-        [{"volid": "local:backup/x", "content": "backup", "vmid": 100, "notes": payload.value}],
+        [{"volid": BACKUP_VOLID, "content": "backup", "vmid": 100, "notes": payload.value}],
     )
-    hn = harness()
-    res = await hn.call("pve_list_storage_content", {"node": NODE, "storage": "local"})
+    hn = harness(**BACKUP_ON)
+    res = await hn.call("pve_list_backups", {"node": NODE, "storage": "local"})
     out = hn.ok(res)
-    assert out["volumes"][0].get("untrusted_text") is None
+    assert out["backups"][0].get("untrusted_text") is None
     if (probe := _probe(payload)) is not None:
         assert probe not in _everywhere(res), payload.id
 
@@ -318,13 +327,13 @@ async def test_notes_opt_in_confined_and_clean(
     fake_pve.set_json(
         "GET",
         _content_path(),
-        [{"volid": "local:backup/x", "content": "backup", "vmid": 100, "notes": payload.value}],
+        [{"volid": BACKUP_VOLID, "content": "backup", "vmid": 100, "notes": payload.value}],
     )
-    hn = harness(include_untrusted_text=True)
-    out = hn.ok(await hn.call("pve_list_storage_content", {"node": NODE, "storage": "local"}))
-    row = out["volumes"][0]
-    assert set(row) <= CONTENT_FIELDS
-    assert (row["volid"], row["vmid"]) == ("local:backup/x", 100)
+    hn = harness(include_untrusted_text=True, **BACKUP_ON)
+    out = hn.ok(await hn.call("pve_list_backups", {"node": NODE, "storage": "local"}))
+    row = out["backups"][0]
+    assert set(row) <= BACKUP_FIELDS
+    assert (row["volid"], row["vmid"]) == (BACKUP_VOLID, 100)
     ut = row.get("untrusted_text")
     if ut is not None:
         assert set(ut) == {"notes"}
@@ -352,16 +361,16 @@ async def test_free_text_only_via_untrusted_text_across_every_field(
         _content_path(),
         [
             {
-                "volid": "local:backup/x", "content": "backup", "vmid": 100, "notes": marker,
+                "volid": BACKUP_VOLID, "content": "backup", "vmid": 100, "notes": marker,
                 "parent": marker, "subtype": marker, "verification": {"state": marker},
             }
         ],
     )  # fmt: skip
     for on in (False, True):
-        hn = harness(include_untrusted_text=on)
+        hn = harness(include_untrusted_text=on, **BACKUP_ON)
         a = hn.ok(await hn.call("pve_list_storage", {"node": NODE}))
-        b = hn.ok(await hn.call("pve_list_storage_content", {"node": NODE, "storage": "local"}))
-        for out, key in ((a, "storages"), (b, "volumes")):
+        b = hn.ok(await hn.call("pve_list_backups", {"node": NODE, "storage": "local"}))
+        for out, key in ((a, "storages"), (b, "backups")):
             row = out[key][0]
             leaks = [k for k, v in row.items() if k != "untrusted_text" and marker in str(v)]
             assert not leaks
@@ -553,12 +562,17 @@ async def test_vmid_allowlist_applies_to_notes_too(
         "GET",
         _content_path(),
         [
-            {"volid": "local:backup/a", "content": "backup", "vmid": 100, "notes": "mine"},
-            {"volid": "local:backup/b", "content": "backup", "vmid": 101, "notes": "SECRET-OTHER"},
+            {"volid": BACKUP_VOLID, "content": "backup", "vmid": 100, "notes": "mine"},
+            {
+                "volid": BACKUP_VOLID.replace("-100-", "-101-"),
+                "content": "backup",
+                "vmid": 101,
+                "notes": "SECRET-OTHER",
+            },
         ],
     )
-    hn = harness(allowed_vmids=[100], include_untrusted_text=True)
-    res = await hn.call("pve_list_storage_content", {"node": NODE, "storage": "local"})
+    hn = harness(allowed_vmids=[100], include_untrusted_text=True, **BACKUP_ON)
+    res = await hn.call("pve_list_backups", {"node": NODE, "storage": "local"})
     assert "SECRET-OTHER" not in _everywhere(res)
     assert "mine" in _everywhere(res)
 

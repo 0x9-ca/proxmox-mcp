@@ -309,6 +309,27 @@ def _storage_content(ps: Sequence[Plant]) -> Any:
     ]
 
 
+def _backups(ps: Sequence[Plant]) -> Any:
+    """Valid volume IDs (a hostile one is dropped, not shown); hostile text everywhere else."""
+    return [
+        _x(
+            {
+                "volid": (
+                    f"local:backup/vzdump-qemu-{VMID}-2026_12_01-"
+                    f"{p.index // 3600:02d}_{p.index // 60 % 60:02d}_{p.index % 60:02d}.vma"
+                ),
+                "content": "backup",
+                "format": p.short,
+                "subtype": p.short,
+                "vmid": VMID,
+                "size": 1,
+                "notes": p.free,
+            }
+        )
+        for p in ps
+    ]
+
+
 def _task_upid(index: int) -> str:
     return make_upid(NODE, "qmstart", str(VMID), pid=0x1000 + index)
 
@@ -412,7 +433,15 @@ SCENARIOS: dict[str, Scenario] = {
         f"/nodes/{NODE}/storage/local/content",
         _storage_content,
         out_key="volumes",
+        has_free=False,  # backup notes moved to pve_list_backups
+    ),
+    "pve_list_backups": Scenario(
+        {"node": NODE, "storage": "local"},
+        f"/nodes/{NODE}/storage/local/content",
+        _backups,
+        out_key="backups",
         has_free=True,
+        settings={"backup_tools": True, "allowed_storages": ["local"]},
     ),
     "pve_list_tasks": Scenario(
         {"node": NODE}, f"/nodes/{NODE}/tasks", _tasks, out_key="tasks", has_free=True
@@ -871,7 +900,7 @@ async def test_list_cap_holds_and_is_flagged(
     sc = SCENARIOS[tool]
     assert sc.out_key is not None
     cap, rows = 5, PLANTS[:12]
-    settings: dict[str, Any] = {"include_untrusted_text": True}
+    settings: dict[str, Any] = {"include_untrusted_text": True, **sc.settings}
     if sc.cap_by_setting:
         settings["max_list_items"] = cap
     hn = harness(**settings)

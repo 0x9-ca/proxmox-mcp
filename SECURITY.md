@@ -144,8 +144,8 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
   holds `Datastore.AllocateSpace` on the listed storages and `VM.Backup` on guests.
   In Proxmox that pair also deletes backups, reads their content, starts backups,
   restores over the guest and fills the storage; the server offers none of these,
-  so for these privileges the boundary is the server's only. The existing
-  `pve_list_storage_content` then also shows backup volumes (metadata only). Use a
+  so for these privileges the boundary is the server's only. The read
+  tool `pve_list_backups` is then registered and lists backups (metadata only). Use a
   storage that holds backups only and a token of its own
   ([docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 13); leave the switch off
   if this is not acceptable.

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import hashlib
 import io
 import json
 import os
@@ -52,6 +53,7 @@ from proxmox_mcp.server import Started, startup
 GOLDEN_PATH = Path(__file__).with_name("mcp_surface.golden.json")
 LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_lifecycle.golden.json")
 DESTRUCTIVE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_destructive.golden.json")
+BACKUP_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_backup.golden.json")
 GOLDENS = {
     "read": GOLDEN_PATH,
     "lifecycle": LIFECYCLE_GOLDEN_PATH,
@@ -136,6 +138,7 @@ TOOL_TIER: dict[str, str] = {
     "pve_get_container_config": "read",
     "pve_list_storage": "read",
     "pve_list_storage_content": "read",
+    "pve_list_backups": "read",  # T-170b: registered only with backup_tools
     "pve_list_snapshots": "read",
     "pve_list_tasks": "read",
     "pve_get_task_status": "read",
@@ -299,6 +302,78 @@ async def test_tools_list_matches_golden(secret_canary: SecretCanary, tier: str)
         "schemas, annotations or capabilities need Security sign-off; see this module's "
         "docstring.\n" + diff
     )
+
+
+# ------------------------------------------------------------ backup_tools surface (T-170b)
+# v1.1.0 goldens (sha256 of the sorted-key JSON): the default surface may differ from them
+# only in the description of pve_list_storage_content, which is replaced by its v1.1.0 text
+# before hashing.
+_V110_DESCRIPTION = (
+    "List the volumes in one storage on a node, optionally filtered by content type or "
+    "guest ID. The list is capped. Backup notes are returned only when free-text output "
+    "is enabled."
+)
+_V110_HASHES = {
+    "read": "feb48bdcc8facc91d3d04d71aff4556dc933f81133f0600ccae2c15a5c929197",
+    "lifecycle": "e20dfa15fcbad0ba9eaaecb5111d80e1d4e3d72abcff25008b5ee136f7b15707",
+    "destructive": "735f6fbbda70685c363cfa0f60a8e44a974cc5d98066a3fe0fe9d20e45f72cd8",
+}
+
+
+@pytest.mark.parametrize("tier", sorted(GOLDENS))
+def test_default_surface_differs_from_v110_only_in_one_description(tier: str) -> None:
+    data = _golden(tier)
+    touched = 0
+    for tool in data["tools"]:
+        if tool["name"] == "pve_list_storage_content":
+            assert tool["description"] != _V110_DESCRIPTION
+            tool["description"] = _V110_DESCRIPTION
+            touched += 1
+    assert touched == 1
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    assert digest == _V110_HASHES[tier]
+
+
+def _backup_config(tmp_path: Path) -> Path:
+    config = tmp_path / "backup.toml"
+    config.write_text('backup_tools = true\nallowed_storages = ["backups"]\n', encoding="utf-8")
+    config.chmod(0o600)
+    return config
+
+
+async def test_backup_surface_matches_golden(secret_canary: SecretCanary, tmp_path: Path) -> None:
+    async with _running(secret_canary, config_path=_backup_config(tmp_path)) as started:
+        current = _dump(await _capture(started))
+    path = BACKUP_GOLDEN_PATH
+    if os.environ.get(UPDATE_ENV) == "1":
+        path.write_text(current, encoding="utf-8")
+        pytest.fail(f"{path.name} regenerated; review and get Security sign-off.")
+    golden = path.read_text(encoding="utf-8") if path.is_file() else ""
+    assert golden, f"{path.name} missing; generate it with {UPDATE_ENV}=1 (sign-off)"
+    diff = "".join(
+        difflib.unified_diff(
+            golden.splitlines(keepends=True),
+            current.splitlines(keepends=True),
+            f"tests/security/{path.name} (approved)",
+            "tools/list with backup_tools (current)",
+            n=2,
+        )
+    )
+    assert not diff, "The backup_tools surface differs from its golden.\n" + diff
+
+
+def test_backup_golden_is_the_default_read_golden_plus_the_one_tool() -> None:
+    default = {t["name"]: t for t in _golden()["tools"]}
+    data = json.loads(BACKUP_GOLDEN_PATH.read_text(encoding="utf-8"))
+    both = {t["name"]: t for t in data["tools"]}
+    assert {n: both.get(n) for n in default} == default
+    assert set(both) - set(default) == {"pve_list_backups"}
+    assert data["capabilities"] == _golden()["capabilities"]
+    assert _surface_problems(data["tools"]) == []
+    assert all(_is_plain_ascii(t) for _, t in _strings(both["pve_list_backups"]))
+    assert set(both["pve_list_backups"]["inputSchema"]["properties"]) == {
+        "node", "storage", "vmid",
+    }  # fmt: skip
 
 
 # ------------------------------------------------------------ golden-file invariants

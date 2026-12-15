@@ -60,7 +60,7 @@ _CONFIG_UPDATES: Final = ("pve_update_vm_config", "pve_update_container_config")
 
 PRIVILEGE_TOOLS: Final[Mapping[str, tuple[str, ...]]] = {
     "Sys.Audit": ("pve_list_nodes", "pve_get_node_status", "pve_get_cluster_status"),
-    "Datastore.Audit": ("pve_list_storage", "pve_list_storage_content"),
+    "Datastore.Audit": ("pve_list_storage", "pve_list_storage_content", "pve_list_backups"),
     "VM.Audit": (
         *_GUEST_READS,
         "pve_rollback_snapshot",
@@ -244,7 +244,9 @@ def _tier_gap(report: Report, settings: Settings, permissions: object) -> None:
         tools = [
             name
             for name in PRIVILEGE_TOOLS[privilege]
-            if (spec := TOOL_REGISTRY.get(name)) is not None and settings.tier.allows(spec.tier)
+            if (spec := TOOL_REGISTRY.get(name)) is not None
+            and settings.tier.allows(spec.tier)
+            and (spec.requires_switch is None or getattr(settings, spec.requires_switch) is True)
         ]
         report.warn(
             "D-19",

@@ -595,7 +595,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List the volumes in one storage on a node, optionally filtered by content type or guest ID. The list is capped. Backup notes are returned only when free-text output is enabled.",
+      "description": "List the volumes in one storage on a node, optionally filtered by content type or guest ID. The list is capped. Backup volumes are not listed here; see pve_list_backups.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

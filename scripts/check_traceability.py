@@ -6,7 +6,7 @@ Every ``- Code:`` and ``- Tests:`` bullet lists references written as
 * a file does not exist,
 * a ``.py`` file does not define the symbol (function, class, constant or method;
   ``Class.method`` needs both names), or a non-Python file lacks the text,
-* a section SR-01 to SR-50 is missing, has no ``Status:`` line, or (unless the
+* a section SR-01 to SR-51 is missing, has no ``Status:`` line, or (unless the
   status is ``deferred``, ``docs-only`` or ``ci-only``) lists no test reference.
 
 It proves the names exist, not that the tests pass or that they are strong; the
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DOC = ROOT / "docs" / "security" / "TRACEABILITY.md"
-SR_COUNT = 50
+SR_COUNT = 51
 STATUSES = frozenset({"covered", "partial", "deferred", "docs-only", "ci-only"})
 NO_TEST_OK = frozenset({"deferred", "docs-only", "ci-only"})
 
