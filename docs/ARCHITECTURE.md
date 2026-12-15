@@ -133,6 +133,7 @@ Notes:
   `EndpointId` → `prepare` → `send`.
 - Read calls are not audited. Only mutating calls write `attempt` and `outcome` records. A
   call refused in steps 1–4 gets one `outcome` record (`denied`, `rate_limited`, `declined`).
+  A call to an unregistered tool name gets one `denied` record with the tool shown as `unknown`.
 - Hook order is fixed (P-1, D-12). The built-in rate limiter is always first, and any hooks
   added with `pre_mutation=` or later run after it. All hooks run before the confirmation gate.
 - The record format is in [AUDIT_LOG.md](AUDIT_LOG.md).

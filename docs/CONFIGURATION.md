@@ -362,6 +362,11 @@ as written and with links resolved. A umask of 002 creates group-writable files:
 `chmod go-w FILE` (upgrade note: with umask 002 a copied CA now stops the server at start until you run it). Read bits are fine: a CA is public. Group-writable directories
 are not looked at. The message names the reason, never the path or the content.
 
+Accepted limit: the check and the load of the file are two steps, so a change made to the
+file between them is not caught. Making that change takes write access to the file or its
+directory, which is what this rule already excludes; the check does not defend against
+someone who has it.
+
 ### `init`
 
 ```

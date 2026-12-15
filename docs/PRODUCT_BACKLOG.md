@@ -103,10 +103,10 @@ Open Info items from the Security review of sprint 4 (batched as T-239 is):
 
 | Item | Info finding | Status |
 |------|--------------|--------|
-| I-1 | Removing a tool from a created server leaves its name registered | Candidate |
-| I-2 | A call to an unknown tool writes a log line but no audit record | Candidate |
-| I-3 | Add a comment on the `add_tool` guard that the private tool manager is outside the boundary | Candidate |
-| I-4 | The CA check-then-load gap is accepted: exploiting it needs write access, which the rule already excludes | Accepted risk |
+| I-1 | Removing a tool from a created server leaves its name registered | Done (Sprint 5): `remove_tool` drops the name |
+| I-2 | A call to an unknown tool writes a log line but no audit record | Done (Sprint 5): one `denied` record, name not recorded |
+| I-3 | Add a comment on the `add_tool` guard that the private tool manager is outside the boundary | Done (Sprint 5) |
+| I-4 | The CA check-then-load gap is accepted: exploiting it needs write access, which the rule already excludes | Accepted risk; documented in CONFIGURATION.md (Sprint 5), no code change |
 
 No other findings are currently open against this backlog.
 

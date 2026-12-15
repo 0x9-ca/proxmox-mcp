@@ -1337,8 +1337,10 @@ class Policy:
     def refuse_unknown_tool(self) -> CallToolResult:
         """The envelope for a tool name that is not registered (no name, no list of tools).
 
-        Nothing the caller supplied is returned or logged. Like an argument refusal, it
-        writes no audit record: there is no tool to classify as mutating.
+        Nothing the caller supplied is returned, logged or audited. There is no tool to
+        classify as mutating, so the audit record is one ``denied`` outcome with the tool
+        and tier ``unknown`` and no arguments. If it cannot be written, the call is still
+        answered with the envelope and the failure is logged: nothing was sent to Proxmox.
         """
         err = UnknownTool(correlation_id=new_correlation_id())
         _log.log(
@@ -1346,6 +1348,22 @@ class Policy:
             "tool call refused or failed",
             extra={"tool": "unknown", **err.log_fields()},
         )
+        try:
+            self.audit.refused(
+                tool="unknown",
+                tier="unknown",
+                args={},
+                correlation_id=err.correlation_id,
+                outcome=Outcome.DENIED,
+                error=err,
+            )
+        except Exception as exc:  # noqa: BLE001 - the refusal must still be answered
+            failure = to_client_error(exc, correlation_id=err.correlation_id)
+            _log.log(
+                logging.ERROR,
+                "tool call refused or failed",
+                extra={"tool": "unknown", **failure.log_fields()},
+            )
         return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
 
     # ---------------------------------------------------------- MCP glue
@@ -1407,7 +1425,16 @@ class _ToolServer(MCPServer[Any]):
         """
         if not self._registering:
             raise ConfigError("Tools are registered only by register_enabled() (SR-14).")
+        # The guard covers the public SDK methods only. The private tool manager
+        # (`_tool_manager`) is outside this boundary: code that reaches into it can add
+        # a tool the guard never sees. Same trust as any code in this process (SR-14).
         super().add_tool(*args, **kwargs)
+
+    def remove_tool(self, name: str) -> None:
+        """Remove a tool and forget its name, so a later call gets the unknown-tool envelope."""
+        super().remove_tool(name)
+        if self.registered_names is not None:
+            self.registered_names = self.registered_names - {name}
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None

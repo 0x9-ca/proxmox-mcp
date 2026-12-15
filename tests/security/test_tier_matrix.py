@@ -131,7 +131,20 @@ async def test_calling_a_tool_of_a_higher_tier_by_name_does_nothing(
     fake_pve.assert_no_requests()
     assert human.asked == []
     assert h.policy.rate_limiter.used == 0
-    assert not (tmp_path / "audit.jsonl").read_text()
+    # No mutation was attempted: the only records are one `unknown` denial per call, which
+    # name neither the tool nor any argument.
+    lines = (tmp_path / "audit.jsonl").read_text().splitlines()
+    assert len(lines) == len(hidden)
+    for line in lines:
+        record = json.loads(line)
+        assert (record["event"], record["outcome"], record["tool"]) == (
+            "outcome",
+            "denied",
+            "unknown",
+        )
+        assert record["error_code"] == "unknown_tool"
+        assert record["args"] == {}
+        assert not any(tool in line for tool in hidden)
 
 
 async def _published(harness: HarnessFactory) -> dict[str, dict[str, Any]]:
