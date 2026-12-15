@@ -24,6 +24,17 @@ def test_the_top_level_help_names_every_operator_command(
     assert "operator commands" in err
 
 
+@pytest.mark.parametrize("flag", ["--version", "--help"])
+def test_version_and_help_write_nothing_to_stdout(
+    capfd: pytest.CaptureFixture[str], flag: str
+) -> None:
+    """Both go to stderr (SR-34), so a stdout that cannot be written is no reason for 74."""
+    assert main([flag]) == ExitCode.OK
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err.startswith(("proxmox-mcp ", "usage: proxmox-mcp"))
+
+
 def test_a_new_command_has_to_be_listed() -> None:
     """Every name `__main__` hands to the CLI appears in the help text."""
     for name in CLI_COMMANDS:
