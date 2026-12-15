@@ -1,6 +1,6 @@
 [project]
 name = "proxmox-mcp-0x9"
-version = "1.1.0"
+version = "1.2.0"
 description = "A secure-by-default Model Context Protocol (MCP) server for the Proxmox VE API"
 readme = "README.md"
 license = "Apache-2.0"
