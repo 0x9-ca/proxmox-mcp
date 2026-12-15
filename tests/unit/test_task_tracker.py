@@ -377,3 +377,33 @@ async def test_rejected_upid_is_neither_polled_nor_echoed(
     assert [r.method for r in fake_pve.requests] == ["POST"]
     assert "qqmarker" not in json.dumps(result.structured_content)
     assert "qqmarker" not in audit_path.read_text()
+
+
+# ---------------------------------------------------------------- T-256.3: status id from the UPID
+
+
+@pytest.mark.parametrize("upstream_id", ["i" * 129, "i" * 5000, "999", None])
+@pytest.mark.parametrize("method", ["status", "await_task", "follow"])
+async def test_status_id_is_the_upids_never_the_upstream_value(
+    api: ProxmoxClient, fake_pve: FakePVE, method: str, upstream_id: str | None
+) -> None:
+    # Kills: taking `id` from the upstream status body. An over-cap (or disagreeing) upstream
+    # `id` failed a status read, and after a mutation turned an accepted change into
+    # status_unavailable.
+    ref = _ref(fake_pve)
+    body: dict[str, Any] = {"status": "stopped", "exitstatus": "OK", "type": "qmstart"}
+    if upstream_id is not None:
+        body["id"] = upstream_id
+    fake_pve.set_json("GET", _status_path(ref), body)
+    tracker = _tracker(api, VirtualTime())
+    if method == "status":
+        record = await tracker.status(ref)
+    elif method == "await_task":
+        record = (await tracker.await_task(ref, 10)).record
+    else:
+        out = await tracker.follow(ref, wait=True, timeout_s=10)
+        assert out.status_unavailable is False
+        assert out.task_status is not None
+        record = out.task_status
+    assert record.id == ref.upid.task_id == "100"
+    assert "i" * 129 not in json.dumps(record.model_dump(mode="json"))
