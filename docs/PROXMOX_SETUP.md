@@ -536,8 +536,8 @@ proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
 ```
 
 The CA file is read once and checked before the secret is read (absolute path,
-only CA certificates, all valid now, not writable by others), then copied to
-`read.ca.pem` beside the secret, and `ca_bundle` names the copy. TLS verification
+only CA certificates, all valid now, not writable by others), then its certificates are copied to
+`read.ca.pem` beside the secret (any other text in the file is not copied), and `ca_bundle` names the copy. TLS verification
 stays on.
 Without `--base-url` it prints the lines your config needs.
 

@@ -31,7 +31,7 @@ With no command, `proxmox-mcp` is the MCP server.
 |---|---|
 | `--config PATH` | Config file (absolute path). Without it, `PROXMOX_MCP_CONFIG` is used. |
 | `--log-level LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`; logs go to stderr. |
-| `--version`, `--help` | Print to stderr and exit. |
+| `--version`, `--help` | Print to stderr and exit 0, whatever stdout is (a full or closed stdout gives no status 74 here: nothing is written to it). |
 
 Options must be written in full; abbreviations such as `--conf` are refused.
 A command line that can't be parsed exits with status 2, and the error does
@@ -248,7 +248,7 @@ Proxmox. No option takes the secret itself.
 | `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json` and `bundle`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
 | `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
-| `--ca-bundle FILE` | For a private CA (a Proxmox node's own certificate, for example): copy the CA certificate into the secret directory as `<name>.ca.pem` (mode 0600) and write `ca_bundle` naming that copy into the new `<name>.toml`. Needs `--base-url`, is refused with `--from bundle` (the bundle carries its own CA), and leaves `ca_bundle` out when you leave it out (the system CA store). The file is read once and checked before the secret is read: an absolute path to a regular file of at most 64 KiB that [others cannot change](#a-ca-file-others-can-change), holding only CA certificates, **every one valid now** (an expired CA hidden by a valid one is refused). A refusal of the file exits with status 2. A `<name>.ca.pem` that already holds the same content is kept; one with other content is never replaced (status 3, before the secret is read). TLS verification stays on: no option turns it off. |
+| `--ca-bundle FILE` | For a private CA (a Proxmox node's own certificate, for example): copy the certificates of the file into the secret directory as `<name>.ca.pem` (mode 0600; text outside the certificate blocks is not copied) and write `ca_bundle` naming that copy into the new `<name>.toml`. Needs `--base-url`, is refused with `--from bundle` (the bundle carries its own CA), and leaves `ca_bundle` out when you leave it out (the system CA store). The file is read once and checked before the secret is read: an absolute path to a regular file of at most 64 KiB that [others cannot change](#a-ca-file-others-can-change), holding only CA certificates, **every one valid now** (an expired CA hidden by a valid one is refused). A refusal of the file exits with status 2. A `<name>.ca.pem` that already holds the same content is kept; one with other content is never replaced (status 3, before the secret is read). TLS verification stays on: no option turns it off. |
 | `--replace` | Overwrite the secret and intent files. A config is never rewritten, so a `ca_bundle` in it stays. |
 | `--allow-nonstandard-secret` | Accept a secret that is not 36 characters of `0-9`, `a-f` and `-`. |
 
@@ -258,7 +258,7 @@ Files written, each with mode 0600:
 |---|---|
 | `token-<name>.secret` | The secret, without a newline. |
 | `<name>.intent` | The token ID, the secret's fingerprint, from `pveum-json` or a bundle the expiry, and from a bundle the tier and allowlists ([intent file](#the-intent-file)). |
-| `<name>.ca.pem` | Only from a bundle that carries a CA certificate, or a copy of the file named by `--ca-bundle`. |
+| `<name>.ca.pem` | Only from a bundle that carries a CA certificate, or a copy of the certificates in the file named by `--ca-bundle`. |
 | `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`, and `ca_bundle` naming `<name>.ca.pem` with `--ca-bundle`. No allowlist: add one by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
 
 Without a bundle, for a `lifecycle` or `destructive` token, set `tier` and the
@@ -348,8 +348,8 @@ chooses the tier and allowlists that are written, within the token's own
 privileges; read the lines the command prints. Without an expiry it warns.
 
 An existing `<name>.ca.pem` is never replaced, not even with `--replace`: with
-the same content, owned by you and not writable by others, it is kept;
-otherwise nothing is written (status 3). To change a CA, remove the file first.
+the same content, owned by you and mode 0600 or tighter (0640 and 0644 are not
+kept), it is kept; otherwise nothing is written (status 3). To change a CA, remove the file first.
 
 #### A CA file others can change
 
@@ -380,7 +380,7 @@ is sent to Proxmox.
 It asks on the terminal for what the options don't give: the URL, the token ID
 (not with `pveum-json`), the tier (default `read`), the three allowlists (comma
 separated, default none) and a CA certificate file (default: the system CA
-store). The CA file is copied to `<name>.ca.pem` in the secret directory (0600), as
+store). The certificates of the CA file are copied to `<name>.ca.pem` in the secret directory (0600), as
 `token import --ca-bundle` does, and `ca_bundle` names the copy. It must hold only
 `CERTIFICATE` blocks of CA certificates, all valid now, and it must not be
 [one that others can change](#a-ca-file-others-can-change); an existing

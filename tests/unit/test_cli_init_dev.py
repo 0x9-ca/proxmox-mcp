@@ -955,4 +955,4 @@ def test_init_refuses_a_ca_file_with_other_pem_blocks(
 def test_the_summary_says_the_ca_is_copied(person: Terminal, keys: Path, tmp_path: Path) -> None:
     ca = make_cert(tmp_path / "ca.pem", "lab CA")
     assert interactive(person, keys, script("yes", ca=str(ca))) == ExitCode.OK
-    assert f"CA:            a copy of {ca}" in person.finish().decode()
+    assert f"CA:            a copy of the certificates in {ca}" in person.finish().decode()

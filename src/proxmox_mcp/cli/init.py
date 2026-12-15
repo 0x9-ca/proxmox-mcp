@@ -278,7 +278,11 @@ def _summary(answers: _Answers, token_id: str, directory: Path, name: str) -> st
     for key in _LISTS:
         items = getattr(answers, key)
         lines.append(f"{key + ':':<15}{'no limit' if items is None else ', '.join(items)}")
-    ca = f"a copy of {answers.ca_bundle}" if answers.ca_bundle else "the system CA store"
+    ca = (
+        f"a copy of the certificates in {answers.ca_bundle}"
+        if answers.ca_bundle
+        else "the system CA store"
+    )
     lines.append(f"CA:            {ca}")
     lines.append(f"files:         {directory / name}.toml and its secret and intent files")
     return "\n".join(lines) + "\n"
