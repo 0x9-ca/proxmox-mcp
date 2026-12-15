@@ -321,13 +321,20 @@ async def test_a_config_that_is_not_found_is_missing_and_another_error_is_not(
 ) -> None:
     """Mutant: any read error reported as `missing` (or `missing` reported as a read error)."""
     path = f"/nodes/{NODE}/qemu/150/config"
-    fake_pve.after_clone = lambda g: fake_pve.inject(Status(404, "gone"), method="GET", path=path)
+
+    def gone(_g: Guest) -> None:
+        fake_pve.inject(Status(404, "gone"), method="GET", path=path)
+
+    def boom(_g: Guest) -> None:
+        fake_pve.inject(Status(500, "boom"), method="GET", path=path)
+
+    fake_pve.after_clone = gone
     h = on(harness, fake_pve)
     result = await clone_waiting(h, VM)
     assert result.structured_content["error"]["reason"] == "missing"
     fake_pve.clear_injections()
     fake_pve.state.guests.pop(150)
-    fake_pve.after_clone = lambda g: fake_pve.inject(Status(500, "boom"), method="GET", path=path)
+    fake_pve.after_clone = boom
     again = await clone_waiting(h, VM)
     assert h.error_code(again) != "clone_unverified"
 
@@ -359,7 +366,7 @@ def test_the_error_class_keeps_its_text_when_the_outcome_is_marked_unknown() -> 
 def test_the_error_drops_a_upid_that_is_not_one_and_an_unknown_reason() -> None:
     """Mutant: caller text copied into the payload."""
     err = CloneUnverified("QQ-not-a-reason", new_vmid=150, upid="QQ text <b>")
-    payload = err.to_client()["error"]
+    payload: dict[str, Any] = err.to_client()["error"]  # type: ignore[assignment]
     assert payload["reason"] == "missing"
     assert "upid" not in payload
     assert "QQ" not in json.dumps(payload)
@@ -451,7 +458,7 @@ async def test_the_question_shows_only_validated_values_and_the_template_flag(
     cfg = fake_pve.guest(SOURCE[tool]).config
     cfg.update({"description": hostile, "tags": "qqtag", "name": hostile})
     h = confirmer(on(harness, fake_pve))
-    extra = {"name": "qqname"} if tool == VM else {}
+    extra: dict[str, Any] = {"name": "qqname"} if tool == VM else {}
     result, asked = await ask(h, tool, pool="dev", **extra)
     h.ok(result)
     [question] = asked

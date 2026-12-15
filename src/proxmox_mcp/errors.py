@@ -44,8 +44,9 @@ __all__ = [
     "UPSTREAM_DETAIL_MAX",
     "UPSTREAM_DETAIL_TOTAL_MAX",
     "AuthError",
+    "BackupBusy",
+    "BackupLimitReached",
     "CloneBusy",
-    "CloneStorageNotUsable",
     "CloneUnverified",
     "ConfigError",
     "Declined",
@@ -59,6 +60,7 @@ __all__ = [
     "RateLimited",
     "ResponseTooLarge",
     "SourceRunning",
+    "StorageNotUsable",
     "TLSError",
     "TargetNotAllowed",
     "TierNotEnabled",
@@ -348,6 +350,39 @@ class Declined(PolicyDenied):
     default_message = "Operation was not confirmed by the user."
 
 
+class BackupBusy(PolicyDenied):
+    """A backup is already running on the node, or the guest is locked (T-258, ruling 3.2).
+
+    Proxmox would accept a second backup and queue it behind its node-wide lock, so the
+    server refuses to queue one. No request was sent.
+    """
+
+    code = "backup_busy"
+    default_message = "A backup is already running on this node. Try again when it has finished."
+
+
+class BackupLimitReached(PolicyDenied):
+    """The guest already holds ``backup_max_per_guest`` backups on the storage (T-258)."""
+
+    code = "backup_limit_reached"
+    default_message = "This guest already has the maximum number of backups on this storage."
+
+
+class StorageNotUsable(PolicyDenied):
+    """The storage cannot take a backup now; no request was sent (T-258, ruling 3.1).
+
+    Not active, no ``backup`` content, no readable size, not on the node, or under the 5
+    percent free-space reserve. One message for all of them, so it says nothing about a
+    storage the token cannot see.
+    """
+
+    code = "storage_not_usable"
+    default_message = (
+        "The storage cannot take a backup: it is not active, does not hold backups, or has "
+        "too little free space."
+    )
+
+
 class UnknownTool(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied naming
     """The tool name is not one this server registered (T-248).
 
@@ -376,20 +411,6 @@ class SourceRunning(PolicyDenied):
 
     code = "source_running"
     default_message = "Stop the container first; a running container is not cloned."
-
-
-class CloneStorageNotUsable(PolicyDenied):
-    """The target storage cannot take the clone; no request was sent (T-257, ruling 4.5).
-
-    Not listed on the node, not active, wrong content type, no readable size, an unreadable
-    disk size in the source, or too little free space. One message for all of them.
-    """
-
-    code = "storage_not_usable"
-    default_message = (
-        "The storage cannot take this clone: it is not active, does not offer the content "
-        "type the guest needs, or has too little free space."
-    )
 
 
 CLONE_UNVERIFIED_REASONS: Final = (

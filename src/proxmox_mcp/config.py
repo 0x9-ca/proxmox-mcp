@@ -64,6 +64,9 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
   ``Datastore.AllocateSpace`` on the listed storages and, optionally, ``SDN.Use`` on bridge
   paths at start-up (T-257, SR-35, SR-37). Needs ``allowed_storages`` and ``allowed_vmids``
   or ``allowed_pools``. File only; warned.
+* ``backup_max_per_guest`` (int, 5): 1-50, file only. ``pve_create_backup`` (T-258) refuses
+  when the guest already has this many backups on the storage. Counted through the
+  ``pve_list_backups`` read; best effort across several server instances.
 * ``ca_bundle`` (absolute path, unset): PEM CA bundle, e.g.
   ``/etc/pve/pve-root-ca.pem`` (SR-26). Must exist. File only; the path in
   effect is in `Settings.startup_summary`.
@@ -149,6 +152,7 @@ _FILE_ONLY_KEYS: Final = frozenset(
         "proxy",
         "backup_tools",
         "clone_tools",
+        "backup_max_per_guest",
     }
 )
 _CONFIG_FILE_MAX: Final = 1024 * 1024
@@ -489,6 +493,7 @@ class Settings(BaseModel):
     allowed_storages: Annotated[frozenset[StorageId] | None, BeforeValidator(_storage_list)] = None
     backup_tools: Annotated[bool, Field(strict=True)] = False
     clone_tools: Annotated[bool, Field(strict=True)] = False
+    backup_max_per_guest: Annotated[int, Field(strict=True, ge=1, le=50)] = 5
 
     ca_bundle: Annotated[AbsPath, AfterValidator(_existing_file)] | None = None
     proxy: Annotated[str, BeforeValidator(_check_proxy)] | None = None
@@ -640,6 +645,11 @@ class Settings(BaseModel):
                 "storages: allowed_storages = "
                 f"{'all' if self.allowed_storages is None else len(self.allowed_storages)}, "
                 f"backup_tools = {'true' if self.backup_tools else 'false'}"
+                + (
+                    f", backup_max_per_guest = {self.backup_max_per_guest}"
+                    if self.backup_tools
+                    else ""
+                )
                 + (", clone_tools = true" if self.clone_tools else ""),
             )
         )

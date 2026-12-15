@@ -50,6 +50,9 @@ STABLE_CODES: dict[str, tuple[str, str]] = {
     "TierNotEnabled": ("tier_not_enabled", "forbidden"),
     "UnknownTool": ("unknown_tool", "not_found"),
     "TargetNotAllowed": ("target_not_allowed", "forbidden"),
+    "BackupBusy": ("backup_busy", "forbidden"),
+    "BackupLimitReached": ("backup_limit_reached", "forbidden"),
+    "StorageNotUsable": ("storage_not_usable", "forbidden"),
     "Declined": ("declined", "forbidden"),
     "RateLimited": ("rate_limited", "rate_limited"),
     "AuthError": ("auth_failed", "forbidden"),
@@ -64,7 +67,6 @@ STABLE_CODES: dict[str, tuple[str, str]] = {
     "InternalError": ("internal_error", "internal"),
     "CloneBusy": ("clone_busy", "forbidden"),
     "SourceRunning": ("source_running", "forbidden"),
-    "CloneStorageNotUsable": ("storage_not_usable", "forbidden"),
     "CloneUnverified": ("clone_unverified", "upstream_error"),
 }
 

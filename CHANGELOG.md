@@ -7,6 +7,21 @@
   Registered only with `backup_tools = true`; absent from `tools/list` otherwise.
   Docs: docs/TOOLS.md.
 
+- `pve_create_backup` (lifecycle tier): starts one vzdump backup of one guest into one listed
+  storage and returns the task ID. Registered only with `backup_tools = true`. The request body is
+  fixed to `vmid`, `storage`, `mode=snapshot`, `remove=0` and `compress=zstd`; a list of guests,
+  `all`, a pool and every other vzdump option cannot be sent. Nothing is pruned or deleted. Checks
+  before the request: the guest is on the given node, in the allowlists and unlocked; the storage is
+  active, holds `backup` and has 5 percent free; the guest is under `backup_max_per_guest`; no backup
+  runs on the node (`backup_busy`). If the running-task list cannot be read, the call goes ahead with
+  the warning `busy_check_unavailable`. New errors: `backup_busy`, `backup_limit_reached`,
+  `storage_not_usable`. Docs: docs/TOOLS.md.
+- `backup_max_per_guest` (file only, default 5, 1 to 50): the cap on backups per guest and storage.
+- `pve_stop_task` refuses a backup or clone task with a fixed text ("Backup and clone tasks cannot
+  be stopped by this server ...").
+- `doctor --online` D-22 and a start-up warning for listed storages that hold backups together with
+  guest disks, or whose content cannot be read (counts only).
+
 ### Upgrade notes
 - Server start now refuses a `ca_bundle` that is group- or world-writable (exit status 5).
   Under umask 002 (private-group distributions) a copied CA is group-writable, so the
@@ -58,6 +73,21 @@
   schema. No field is added, removed or retyped. This reduces the room another party has
   in a field that is always returned; it does not stop instruction text inside the
   allowed length. Docs: docs/TOOLS.md, SR-23 in docs/security/SECURITY_REQUIREMENTS.md.
+- Output scoping, disk lines and network fields (T-263): in `pve_get_vm_config`,
+  `pve_get_container_config` and the two pending tools, a disk or mount line (`spec`) is
+  rebuilt from a recognised volume ID and the options whose key and value match a strict
+  pattern, and every network field (`name`, `bridge`, `tag`, `rate`, `mtu`, `type`,
+  `firewall`, `link_down`, `ip`, `gw`, `ip6`, `gw6`) is shown only when its value matches
+  the pattern of that field. Other options (for example `serial`) are no longer returned. A
+  value outside its pattern is left out (the field is `null`) or, for a disk line without a
+  recognised volume ID, replaced by the fixed text `[unrecognised]`; nothing is cut to a
+  shorter value. A `null` network field means "not shown", not "off" or "not set". Letters
+  in interface and bridge names are ASCII only on purpose. A field repeated in one value is left out. Valid Proxmox values are
+  unchanged; only values outside the patterns change, and a `firewall` or `link_down`
+  value other than `0` or `1` no longer fails the call. No field is added, removed or
+  retyped and no cap changes. This reduces the room another party has in a field that is
+  always returned; it does not stop instruction text that matches a pattern. Docs:
+  docs/TOOLS.md.
 - Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
 - Changed golden files (tests/security, tests/fixtures):
   - `mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
@@ -69,11 +99,24 @@
     Output scoping: `maxLength` values change on the identifier fields named above
     (node name, snapshot `name` and `parent`, pool, task `id`, backup `volid`); no
     property, `required` entry or type changes.
+    Disk lines and network fields (T-263): no change to this file.
   - `tier_tools.json`: a separate key for the tool that exists only with the
     switch; the three tier lists are unchanged.
   - `pool_treatment.json`: an entry for `pve_list_backups`.
 - No registry endpoint is added. No new privilege is needed beyond the optional
   pair that `backup_tools` already accepts.
+- New endpoint-registry entry `POST /nodes/{node}/vzdump` (tier `lifecycle`, privilege
+  `VM.Backup` plus `Datastore.AllocateSpace`, parameters `vmid` and `storage`, pins `mode=snapshot`,
+  `remove=0`, `compress=zstd`) and a narrow denylist exemption for exactly that template, POST only.
+  Every other `vzdump` or `backup` path stays refused for every method. No new privilege is needed
+  beyond the optional backup pair. The pin `remove=0` is a security control: without it Proxmox
+  prunes older backups with the same token. The server never prunes or deletes backups.
+- Golden files that change: `tests/security/registry.golden.json` (one entry),
+  `tests/fixtures/tier_tools.json` (one group), `tests/security/output_models.golden.json` (one
+  model), `tests/fixtures/pool_treatment.json` (one row), and the new
+  `tests/security/mcp_surface_backup_lifecycle.golden.json`. With `backup_tools` off no existing
+  golden changes.
+- `pve_stop_task` keeps refusing backup and clone tasks; only the refusal text is new.
 
 ## 1.1.0 (2026-12-15)
 

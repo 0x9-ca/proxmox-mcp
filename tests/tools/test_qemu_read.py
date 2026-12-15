@@ -266,9 +266,10 @@ async def test_config_megabyte_strings_capped(harness: HarnessFactory, fake_pve:
     assert len(cfg["name"]) <= NAME_MAX
     assert len(cfg["ostype"]) <= SHORT_TEXT_MAX
     assert len(cfg["boot"]) <= SHORT_TEXT_MAX
-    assert len(cfg["disks"][0]["spec"]) <= SHORT_TEXT_MAX
-    assert len(cfg["networks"][0]["bridge"]) <= SHORT_TEXT_MAX
-    assert len(cfg["ipconfigs"][0]["ip"]) <= SHORT_TEXT_MAX
+    # A value of another party is shown whole or not at all, never cut (T-263).
+    assert cfg["disks"][0]["spec"] == "[unrecognised]"
+    assert cfg["networks"][0]["bridge"] is None
+    assert cfg["ipconfigs"][0]["ip"] is None
     assert len(cfg["untrusted_text"]["description"]) <= FREE_TEXT_MAX
 
 

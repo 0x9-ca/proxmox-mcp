@@ -54,6 +54,7 @@ GOLDEN_PATH = Path(__file__).with_name("mcp_surface.golden.json")
 LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_lifecycle.golden.json")
 DESTRUCTIVE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_destructive.golden.json")
 BACKUP_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_backup.golden.json")
+BACKUP_LIFECYCLE_GOLDEN_PATH = Path(__file__).with_name("mcp_surface_backup_lifecycle.golden.json")
 GOLDENS = {
     "read": GOLDEN_PATH,
     "lifecycle": LIFECYCLE_GOLDEN_PATH,
@@ -116,6 +117,7 @@ HINT_EXCEPTIONS: dict[str, dict[str, bool]] = {
     "pve_reboot_vm": {"idempotentHint": False},
     "pve_reboot_container": {"idempotentHint": False},
     "pve_create_snapshot": {"idempotentHint": False},
+    "pve_create_backup": {"idempotentHint": False},  # T-258: a second call starts a second backup
     # M6, SR-42 / K-1: an abort is a lifecycle tool that clients still confirm.
     "pve_stop_task": {"destructiveHint": True},
 }
@@ -139,6 +141,7 @@ TOOL_TIER: dict[str, str] = {
     "pve_list_storage": "read",
     "pve_list_storage_content": "read",
     "pve_list_backups": "read",  # T-170b: registered only with backup_tools
+    "pve_create_backup": "lifecycle",  # T-258: registered only with backup_tools
     "pve_list_snapshots": "read",
     "pve_list_tasks": "read",
     "pve_get_task_status": "read",
@@ -374,6 +377,52 @@ def test_backup_golden_is_the_default_read_golden_plus_the_one_tool() -> None:
     assert set(both["pve_list_backups"]["inputSchema"]["properties"]) == {
         "node", "storage", "vmid",
     }  # fmt: skip
+
+
+async def test_backup_lifecycle_surface_matches_golden(
+    secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    """T-258: at tier lifecycle the switch also registers ``pve_create_backup``."""
+    async with _running(
+        secret_canary, "lifecycle", config_path=_backup_config(tmp_path)
+    ) as started:
+        current = _dump(await _capture(started))
+    path = BACKUP_LIFECYCLE_GOLDEN_PATH
+    if os.environ.get(UPDATE_ENV) == "1":
+        path.write_text(current, encoding="utf-8")
+        pytest.fail(f"{path.name} regenerated; review and get Security sign-off.")
+    golden = path.read_text(encoding="utf-8") if path.is_file() else ""
+    assert golden, f"{path.name} missing; generate it with {UPDATE_ENV}=1 (sign-off)"
+    diff = "".join(
+        difflib.unified_diff(
+            golden.splitlines(keepends=True),
+            current.splitlines(keepends=True),
+            f"tests/security/{path.name} (approved)",
+            "tools/list with backup_tools at tier lifecycle (current)",
+            n=2,
+        )
+    )
+    assert not diff, "The backup_tools lifecycle surface differs from its golden.\n" + diff
+
+
+def test_backup_lifecycle_golden_is_the_lifecycle_golden_plus_the_two_tools() -> None:
+    default = {t["name"]: t for t in _golden("lifecycle")["tools"]}
+    data = json.loads(BACKUP_LIFECYCLE_GOLDEN_PATH.read_text(encoding="utf-8"))
+    both = {t["name"]: t for t in data["tools"]}
+    assert {n: both.get(n) for n in default} == default
+    assert set(both) - set(default) == {"pve_list_backups", "pve_create_backup"}
+    assert data["capabilities"] == _golden("lifecycle")["capabilities"]
+    assert _surface_problems(data["tools"]) == []
+    assert all(_is_plain_ascii(t) for _, t in _strings(both["pve_create_backup"]))
+    # The closed argument list: no guest list, no `all`, no pool, no vzdump option.
+    assert set(both["pve_create_backup"]["inputSchema"]["properties"]) == {
+        "node", "vmid", "storage", "wait", "timeout_s",
+    }  # fmt: skip
+    assert both["pve_create_backup"]["inputSchema"].get("additionalProperties") is False
+    assert both["pve_create_backup"]["annotations"] == {
+        **_hints("pve_create_backup"),
+        **{k: v for k, v in both["pve_create_backup"]["annotations"].items() if k == "title"},
+    }
 
 
 # ------------------------------------------------------------ golden-file invariants

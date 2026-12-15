@@ -269,6 +269,7 @@ KNOWN_TOOL_NAMES: Final = frozenset(
         "pve_suspend_vm",
         "pve_resume_vm",
         "pve_stop_task",
+        "pve_create_backup",  # registered only with the backup_tools switch (T-258)
         # destructive
         "pve_rollback_snapshot",
         "pve_delete_snapshot",

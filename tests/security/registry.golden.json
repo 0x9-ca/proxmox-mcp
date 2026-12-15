@@ -10,6 +10,26 @@
       "template": "/access/permissions",
       "tier": "read"
     },
+    "backup_create": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "compress",
+        "mode",
+        "remove",
+        "storage",
+        "vmid"
+      ],
+      "pinned": {
+        "compress": "zstd",
+        "mode": "snapshot",
+        "remove": 0
+      },
+      "privilege": "VM.Backup + Datastore.AllocateSpace",
+      "template": "/nodes/{node}/vzdump",
+      "tier": "lifecycle"
+    },
     "cluster_resources": {
       "bounds": {},
       "method": "GET",

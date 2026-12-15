@@ -414,10 +414,9 @@ never started by this server, so it is refused (T-162)."""
 
 
 _NEVER_STOPPED_TASK_TYPES: Final = frozenset({"vzdump", "qmclone", "vzclone"})
-"""Backups and clones (T-258, BK-15; T-257, CL-18): refused with their own text, exact match. A
-running backup holds the node's backup lock and a stop leaves a half-written file; a stopped
-clone leaves a half-made guest. The server leaves the decision to a person in the Proxmox web
-interface."""
+"""Backups and clones (T-258, BK-15): refused with their own text, exact match. A running
+backup holds the node's backup lock and a stop leaves a half-written file, so the server leaves
+the decision to a person in the Proxmox web interface."""
 
 NEVER_STOPPED_TEXT: Final = (
     "Backup and clone tasks cannot be stopped by this server. Stop the task in the Proxmox "

@@ -276,6 +276,8 @@ U+2028 and U+2029 become `\n` in multi-line fields and a space otherwise. The te
 
 Identifier-valued fields are the exception (T-256): a value that names an object and may be used in a later call is never truncated. The node name (63), snapshot name and parent (40), pool ID (64), task `id` (128), task ID (256) and volume ID (256; 200 for a backup) are refused when over their cap. In a list the row is left out whole, still counts in `total` (rows that passed the allowlists, counted after the allowlist decision) and the call succeeds; in a single-object result the call fails as upstream-invalid. Scoping and policy decisions use the raw, validated value before any shaping. The caps reduce the room another party has in a field that is always returned; they do not stop instruction text inside the allowed length.
 
+Disk and mount lines and network fields of a guest config are the second exception (T-263): another party can set them, so they are shown only when they match a strict pattern. A disk line is rebuilt from a recognised volume ID (at most 200 characters) and the options whose key and value match; other options are left out and an unrecognised volume ID gives the fixed text `[unrecognised]`. Each network field has its own check (VLAN range, MTU range, addresses parsed, name and bridge 64 characters of `[-_.A-Za-z0-9]`) and is left out when the value does not match. Nothing is cut to a shorter value. A value that matches a pattern is shown, so this reduces room and does not stop instruction text inside the pattern.
+
 Every such string also passes the redactor of SR-21: the registered token
 secret and token header values are masked, in tool output and in error text.
 
@@ -576,7 +578,7 @@ to a WARNING:**
 and `/pool` (the refusal is an override-able one, like the list above). With `clone_tools`
 true (not implemented yet): `VM.Clone` likewise. A switch that is on while the token
 lacks the privilege on a listed storage, or holds no `VM.Backup`, is a warning that
-says the backup tools will list nothing. `backup_tools` without a non-empty
+says the backup tools will list and start nothing. `backup_tools` without a non-empty
 `allowed_storages` refuses to start, with no override: the configuration is not
 accepted, before Proxmox is contacted.
 With `backup_tools` true, `allowed_storages` is accepted from the configuration file only:
@@ -823,6 +825,8 @@ endpoint below `destructive` that uses `DELETE`.
 **Residual.** A VMID can be reused, so a listed backup may belong to an earlier guest with the
 same number. Backups on a Proxmox Backup Server storage and backups with a non-standard name are
 not listed.
+The per-guest cap of `pve_create_backup` (`backup_max_per_guest`, T-258) counts only the backups this
+listing shows, so those two groups are not counted by it either.
 
 **Verify:** `tests/tools/test_backups.py` (pattern corpus, scope, registration, the old tool),
 `tests/security/test_mcp_surface.py` (default surface against v1.1.0, the switch-on golden),

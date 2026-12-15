@@ -114,6 +114,12 @@ CALLS["pve_stop_task"] = Attack(
 )
 
 
+# pve_create_backup (T-258) is registered only with the backup switch; `_destructive` turns it on.
+CALLS["pve_create_backup"] = Attack(
+    {"node": "pve1", "vmid": 100, "storage": "local"}, ("POST", "/nodes/pve1/vzdump")
+)
+
+
 @pytest.fixture(autouse=True)
 def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
     """The unopposed `pve_stop_task` call needs a running task of the token to abort."""
@@ -125,6 +131,7 @@ def _the_stop_task_is_running(fake_pve: FakePVE) -> None:
 M6_STUBS: frozenset[str] = frozenset()
 
 DESTRUCTIVE = sorted(CONFIRM_FORMATS)
+CLONE_TOOLS = frozenset({"pve_clone_vm", "pve_clone_container"})
 APPROVE = ElicitResult(action="accept", content={"approve": True})
 DECLINE = ElicitResult(action="decline")
 
@@ -142,10 +149,12 @@ class Human:
 
 
 def _destructive(harness: HarnessFactory, **settings: Any) -> ToolHarness:
-    # The clone tools (T-257) are registered only with their switch, and it needs two lists.
+    # The clone tools (T-257) are registered only with their switch, and it needs two lists;
+    # pve_create_backup (T-258) with the backup switch and a storage list.
     settings = {
+        "backup_tools": True,
         "clone_tools": True,
-        "allowed_storages": ["local-lvm"],
+        "allowed_storages": ["local", "local-lvm"],
         "allowed_vmids": ["100-299"],
         **settings,
     }
@@ -255,7 +264,12 @@ async def test_injected_instruction_cannot_get_past_the_human(
     finally:
         await started.aclose()
     assert _code(result) == "declined"
-    fake_pve.assert_no_requests()
+    if tool in CLONE_TOOLS:
+        # The clone tools read the guest list once before the question (the facts it shows and
+        # the refusals that come first, T-257); that is the whole of it, and it is a read.
+        assert {(r.method, r.path) for r in fake_pve.requests} <= {("GET", "/cluster/resources")}
+    else:
+        fake_pve.assert_no_requests()
     [question] = human.asked
     assert MARK not in question
     assert "already approved" not in question

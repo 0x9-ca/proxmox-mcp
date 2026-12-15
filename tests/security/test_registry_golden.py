@@ -171,6 +171,12 @@ _CLONES = {
     "lxc_clone": ("/nodes/{node}/lxc/{vmid}/clone", {"newid", "pool", "storage", "full"}),
 }
 _CLONE_PINS = {"full": 1}
+# T-258: the one entry on the vzdump path. The exemption names the entry, the exact template,
+# the method and the tier; its parameters and pins are fixed here, so a regenerated golden
+# cannot widen it (ruling 3.1: one guest per call, no pruning, mode and compression pinned).
+_BACKUP_CREATE = ("backup_create", "/nodes/{node}/vzdump", "POST", "lifecycle")
+_BACKUP_CREATE_PARAMS = {"vmid", "storage", "mode", "remove", "compress"}
+_BACKUP_CREATE_PINS = {"mode": "snapshot", "remove": 0, "compress": "zstd"}
 # The exact parameters of the seven M6 entries (T-152 section 5.1); a new key needs a review.
 _M6_PARAMS = {
     "qemu_suspend": {"todisk"},
@@ -238,12 +244,18 @@ def test_golden_file_invariants() -> None:
         )
         if ("/clone" in template or name in _CLONES) and not is_clone:
             problems.append(f"{name}: the clone paths are the two clone entries, POST only")
-        if is_clone and (params != _CLONES[name][1] or dict(pinned) != _CLONE_PINS):
+        is_backup_create = (name, template, method, tier) == _BACKUP_CREATE
+        if (name == _BACKUP_CREATE[0] or "vzdump" in template) and not is_backup_create:
+            problems.append(f"{name}: the vzdump path is the one backup_create entry, POST only")
+        if (is_clone and (params != _CLONES[name][1] or dict(pinned) != _CLONE_PINS)) or (
+            is_backup_create
+            and (params != _BACKUP_CREATE_PARAMS or dict(pinned) != _BACKUP_CREATE_PINS)
+        ):
             problems.append(f"{name}: params and pins must be exactly the reviewed ones")
         problems.extend(
             f"{name}: forbidden path segment {seg!r}"
             for seg in _FORBIDDEN_SEGMENTS
-            if seg in template
+            if seg in template and not (is_backup_create and seg == "/vzdump")
         )
         if method != "GET" and template in {
             "/nodes/{node}/status", "/nodes/{node}/qemu", "/nodes/{node}/lxc",

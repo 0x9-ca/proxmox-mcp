@@ -135,6 +135,7 @@ from typing import Final
 from proxmox_mcp.policy import REGISTRY as _POLICY_REGISTRY
 from proxmox_mcp.policy import ToolRegistry
 from proxmox_mcp.tools import (
+    backup,
     clone,
     cluster,
     lxc_config,
@@ -161,6 +162,7 @@ TOOL_MODULES: Final = (
     "storage",
     "tasks",
     "snapshots",
+    "backup",
     "qemu_power",
     "lxc_power",
     "qemu_destroy",
@@ -183,6 +185,7 @@ _IMPORTED: Final = (
     storage,
     tasks,
     snapshots,
+    backup,
     qemu_power,
     lxc_power,
     qemu_destroy,

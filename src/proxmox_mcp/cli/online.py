@@ -1,4 +1,4 @@
-"""``proxmox-mcp doctor --online``: checks D-16 to D-21 (T-194; SR-46, SR-47).
+"""``proxmox-mcp doctor --online``: checks D-16 to D-22 (T-194; SR-46, SR-47).
 
 The only requests are ``GET /version``, ``GET /access/permissions`` and
 ``GET /cluster/resources?type=vm``, all through the endpoint registry. The
@@ -35,6 +35,7 @@ from proxmox_mcp.server import (
     enforce_start_privileges,
     fetch_start_version,
 )
+from proxmox_mcp.storage_content import storage_warnings
 from proxmox_mcp.tools import REGISTRY as TOOL_REGISTRY
 
 if TYPE_CHECKING:
@@ -134,6 +135,7 @@ async def check_online(
         _tier_gap(report, settings, permissions)
         if passed:
             await _scope(report, client, settings)
+            await _storages(report, client, settings)
     finally:
         await client.aclose()
 
@@ -262,6 +264,15 @@ def _tier_gap(report: Report, settings: Settings, permissions: object) -> None:
         )
     if not missing:
         report.ok("D-19", "the token holds every privilege its tier needs, on some path")
+
+
+async def _storages(report: Report, client: ProxmoxClient, settings: Settings) -> None:
+    """D-22: listed storages that hold backups and guest disks, or cannot be classified.
+
+    Counts only, never a storage name. Silent with ``backup_tools`` and ``clone_tools`` off.
+    """
+    for warning in await storage_warnings(client, settings):
+        report.warn("D-22", warning)
 
 
 async def _scope(report: Report, client: ProxmoxClient, settings: Settings) -> None:

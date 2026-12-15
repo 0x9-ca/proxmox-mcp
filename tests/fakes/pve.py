@@ -899,6 +899,8 @@ class FakePVE:
         gives without ``SDN.Use`` on the bridge path (T-257, ruling 1)."""
         self.after_clone: Callable[[Guest], None] | None = None
         """Called with the new guest after a successful clone, to spoil it for a read-back test."""
+        self.vzdump_exitstatus = "OK"
+        """The exit status the next ``POST /nodes/{node}/vzdump`` tasks finish with (T-258)."""
         self.transport = httpx2.MockTransport(self._handle)
         self._install_default_routes()
 
@@ -1442,6 +1444,32 @@ class FakePVE:
         add("DELETE", "/nodes/{node}/tasks/{upid}", task_stop)
 
         add("GET", "/access/permissions", lambda rq, p: pve_response(copy.deepcopy(s.permissions)))
+
+        def vzdump(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``POST /nodes/{node}/vzdump`` (T-258). Like Proxmox it takes a list of guest IDs,
+            ``all`` or a pool (that is why the server never sends them), and starts one task: the
+            ID is the guest ID for one guest and empty for a list or a pool, as the lab showed."""
+            if (err := self._check_node(p["node"])) is not None:
+                return err
+            body = self._body_params(rq)
+            if "storage" not in body:
+                return _param_error("storage", "property is missing and it is not optional")
+            if not any(st["storage"] == body["storage"] for st in s.storage.get(p["node"], [])):
+                return _error(403, "Permission check failed (storage)")
+            vmid = body.get("vmid", "")
+            if vmid and not re.fullmatch(r"[0-9]+(,[0-9]+)*", vmid) and body.get("all") != "1":
+                return _param_error("vmid", "type check ('integer-list') failed")
+            single = re.fullmatch(r"[0-9]+", vmid) is not None
+            task = self.add_task(
+                p["node"],
+                "vzdump",
+                vmid if single else "",
+                user=self._request_user(rq),
+                exitstatus=self.vzdump_exitstatus,
+            )
+            return pve_response(task.upid)
+
+        add("POST", "/nodes/{node}/vzdump", vzdump)
 
     @staticmethod
     def _cloned(source: Guest, newid: int, body: dict[str, str]) -> Guest:

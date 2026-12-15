@@ -112,7 +112,11 @@ _ANY_METHOD_PATTERNS: Final = (
     r"/acme(?:/|$)",
     r"/firewall(?:/|$)",
     r"/(?:spice|vnc|term)shell(?:/|$)",
-    r"/(?:vzdump|backup)(?:/|$)",
+    # T-258: the one exact template `/nodes/{node}/vzdump` is exempt here, and
+    # `_BACKUP_CREATE_PATTERNS` then allows it for POST only. Every near miss (a trailing
+    # slash, `defaults`, `extractconfig`, any sub-path, a prefix, the cluster backup job
+    # paths and the bare `/backup` rule) stays refused for every method.
+    r"^(?!/nodes/\{node\}/vzdump\Z)(?s:.*)/(?:vzdump|backup)(?:/|$)",
     r"/certificates(?:/|$)",
     r"/(?:dns|hosts|time|network|services|subscription|disks|ceph|sdn)(?:/|$)",
     r"/(?:migrate|template|resize|move_disk|move_volume|remote_migrate)(?:/|$)",
@@ -151,6 +155,8 @@ _WRITE_PATTERNS: Final = (
 _QEMU_PAUSE_PATTERNS: Final = (r"^/nodes/\{node\}/qemu/\{vmid\}/status/(?:suspend|resume)\Z",)
 # T-257: the two clone templates are allowed for POST and nothing else.
 _CLONE_PATTERNS: Final = (r"^/nodes/\{node\}/(?:qemu|lxc)/\{vmid\}/clone\Z",)
+# T-258: the create-backup template is allowed for POST and nothing else.
+_BACKUP_CREATE_PATTERNS: Final = (r"^/nodes/\{node\}/vzdump\Z",)
 _NOT_POST: Final = frozenset({Method.GET, Method.PUT, Method.DELETE})
 
 FORBIDDEN_PATH_PATTERNS: Final[tuple[tuple[re.Pattern[str], frozenset[Method]], ...]] = (
@@ -158,6 +164,7 @@ FORBIDDEN_PATH_PATTERNS: Final[tuple[tuple[re.Pattern[str], frozenset[Method]], 
     *((re.compile(p, re.ASCII), _WRITES) for p in _WRITE_PATTERNS),
     *((re.compile(p, re.ASCII), _NOT_POST) for p in _QEMU_PAUSE_PATTERNS),
     *((re.compile(p, re.ASCII), _NOT_POST) for p in _CLONE_PATTERNS),
+    *((re.compile(p, re.ASCII), _NOT_POST) for p in _BACKUP_CREATE_PATTERNS),
 )
 """SR-19 denylist plus the internal project plan v1 non-goals: ``(pattern, methods it forbids)``.
 
@@ -499,6 +506,7 @@ class EndpointId(StrEnum):
     QEMU_SUSPEND = "qemu_suspend"
     QEMU_RESUME = "qemu_resume"
     TASK_STOP = "task_stop"
+    BACKUP_CREATE = "backup_create"
     # destructive
     SNAPSHOT_ROLLBACK = "snapshot_rollback"
     SNAPSHOT_DELETE = "snapshot_delete"
@@ -672,6 +680,19 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
             "/nodes/{node}/tasks/{upid}",
             "lifecycle",
             "(own tasks; Sys.Modify for others, never granted)",
+        ),
+        # T-258: one guest per call. `vmid` is a plain integer (never a list, `all` or a
+        # pool), so the guest allowlists bind it; the body is these five keys and nothing
+        # else. `remove=0` stops Proxmox pruning older backups by the storage's retention
+        # (a deletion the token could not otherwise make); `mode` and `compress` do not
+        # come from node settings. Needs `backup_tools`; see `tools/backup.py`.
+        EndpointId.BACKUP_CREATE: _E(
+            _P,
+            "/nodes/{node}/vzdump",
+            "lifecycle",
+            "VM.Backup + Datastore.AllocateSpace",
+            _keys("vmid", "storage", "mode", "remove", "compress"),
+            pinned={"mode": "snapshot", "remove": 0, "compress": "zstd"},
         ),
         # ---------------------------------------------------- destructive
         EndpointId.SNAPSHOT_ROLLBACK: _E(

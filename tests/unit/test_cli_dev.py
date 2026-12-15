@@ -256,7 +256,7 @@ def test_no_tool_mentions_the_commands() -> None:
     # What a client is sent, argument descriptions included (SR-43, T192-8). The golden
     # test holds these files equal to the real surface.
     surfaces = sorted((Path(__file__).parents[1] / "security").glob("mcp_surface*.golden.json"))
-    assert len(surfaces) == 4  # three tiers and the backup_tools surface
+    assert len(surfaces) == 5  # three tiers and the backup_tools surfaces (read, lifecycle)
     assert [p.name for p in surfaces if words.search(p.read_text(encoding="utf-8"))] == []
 
 

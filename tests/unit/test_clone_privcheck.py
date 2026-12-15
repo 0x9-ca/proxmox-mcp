@@ -383,3 +383,78 @@ async def test_the_start_up_shows_the_info_line_and_starts(
     await _start(fake_pve, _env(tmp_path, secret_canary, "clone_tools = true\n"), err)
     assert INFO_TEXT in err.getvalue()
     assert "REFUSED" not in err.getvalue()
+
+
+# ---------------------------------------------------- the mixed-content warning (F-6)
+
+BACKUP_ONLY_TEXT = "The backup privilege (Datastore.AllocateSpace) also lets"
+BOTH_TEXT = "whichever of backup_tools and clone_tools is on"
+MIXED = "1 listed storage(s) hold both backup and guest-disk content."
+
+
+def _vmdisks_content(fake: FakePVE, content: str) -> None:
+    """The fake has no ``vmdisks`` storage: add a copy of ``local`` with this content."""
+    for rows in fake.state.storage.values():
+        local = next(r for r in rows if r["storage"] == "local")
+        rows.append({**local, "storage": "vmdisks", "content": content})
+
+
+async def _storage_lines(
+    fake: FakePVE, canary: SecretCanary, tmp_path: Path, extra: str, content: str
+) -> list[str]:
+    perms = {k: dict(v) for k, v in BASE.items()}
+    if "backup_tools" in extra:
+        perms["/vms/100"] = {"VM.Backup": 1}
+    if "clone_tools" not in extra:  # the clone privileges are refused with their switch off
+        perms["/pool/mcp"].pop("VM.Clone")
+        perms.pop(BRIDGE)
+    fake.state.permissions = perms
+    _vmdisks_content(fake, content)
+    err = io.StringIO()
+    await _start(fake, _env(tmp_path, canary, extra), err)
+    return [ln for ln in err.getvalue().splitlines() if "storage(s)" in ln]
+
+
+async def test_the_clone_switch_alone_gets_the_mixed_content_warning_naming_both_switches(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    """Mutants: the switch does not start the storage read; the old text names the backup
+    privilege only; the storage name is written."""
+    lines = await _storage_lines(
+        fake_pve, secret_canary, tmp_path, "clone_tools = true\n", "backup,images"
+    )
+    assert len(lines) == 1
+    assert MIXED in lines[0]
+    assert BOTH_TEXT in lines[0]
+    assert BACKUP_ONLY_TEXT not in lines[0]
+    assert "vmdisks" not in lines[0]
+
+
+async def test_both_switches_get_the_warning_once_with_the_text_for_both(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    lines = await _storage_lines(
+        fake_pve, secret_canary, tmp_path, "clone_tools = true\nbackup_tools = true\n",
+        "backup,rootdir",
+    )  # fmt: skip
+    assert len(lines) == 1
+    assert BOTH_TEXT in lines[0]
+
+
+async def test_the_backup_switch_alone_keeps_its_own_text(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    lines = await _storage_lines(
+        fake_pve, secret_canary, tmp_path, "backup_tools = true\n", "backup,images"
+    )
+    assert len(lines) == 1
+    assert BACKUP_ONLY_TEXT in lines[0]
+    assert BOTH_TEXT not in lines[0]
+
+
+async def test_a_clone_storage_that_holds_one_kind_is_silent(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    assert not await _storage_lines(
+        fake_pve, secret_canary, tmp_path, "clone_tools = true\n", "images,rootdir"
+    )

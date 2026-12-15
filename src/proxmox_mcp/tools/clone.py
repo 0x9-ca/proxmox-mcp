@@ -22,7 +22,7 @@ order they run (the allowlists, the lock on both VMIDs and the confirmation come
 Space rule (ruling 4.5): required = the larger of the source row's ``maxdisk`` and the sum
 of every disk size parsed from its config, plus 5 percent of the storage total. A disk whose
 size cannot be read, or a status without size fields, refuses. The disk parser here is local
-to this module until the shared one (T-263) is available.
+to this module (the T-263 parser reads the same config text for another purpose).
 
 The task type is ``qmclone`` or ``vzclone`` and its ID is the **source** VMID, so a task view
 shows the clone under the source guest. The new VMID in the result is the validated argument,
@@ -44,18 +44,19 @@ from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId, ParamValue
 from proxmox_mcp.errors import (
     CloneBusy,
-    CloneStorageNotUsable,
     CloneUnverified,
     InternalError,
     NotFound,
     ProxmoxMCPError,
     SourceRunning,
+    StorageNotUsable,
     TargetNotAllowed,
     UpstreamDataError,
 )
 from proxmox_mcp.output import NameStr, PoolIdStr, ToolOutput, ToolWarning
 from proxmox_mcp.policy import REGISTRY, ToolEnv
 from proxmox_mcp.pools import CallGuests, GuestSnapshot
+from proxmox_mcp.storage_content import storage_active, storage_offers, storage_space
 from proxmox_mcp.target_guard import ConfirmEcho
 from proxmox_mcp.task_tracker import DEFAULT_TIMEOUT_S, TaskHandle, TaskRef, WaitSeconds
 from proxmox_mcp.tools._config import VmName
@@ -64,6 +65,10 @@ from proxmox_mcp.validation import VMID, NodeName, PoolId, StorageId, parse_upid
 
 __all__ = ["CloneHandle", "CloneStarted"]
 
+_NOT_USABLE_TEXT: Final = (
+    "The storage cannot take this clone: it is not active, does not offer the content type the "
+    "guest needs, or has too little free space."
+)
 _RUNNING_LIST_LIMIT: Final = 500
 _RESERVE_PERCENT: Final = 5
 _EXHAUSTED_PERCENT: Final = 1
@@ -170,55 +175,23 @@ def _facts(kind: GuestKind) -> Callable[..., object]:
 
 
 # ---------------------------------------------------------------- storage (ruling 4.5)
-# The content check is a thin local copy of the shared reader of T-258 (``storage_content``);
-# the names are the same so that the rebase replaces these four with imports.
-
-_TOKEN_RE: Final = re.compile(r"[a-z]{2,16}", re.ASCII)
-
-
-def storage_offers(row: Mapping[str, object], kind: str) -> bool:
-    """True only if *row*'s content list parses and holds *kind* as an exact entry."""
-    raw = row.get("content")
-    if not isinstance(raw, str) or len(raw) > 128:
-        return False
-    tokens = raw.split(",")
-    if len(tokens) > 16 or not all(_TOKEN_RE.fullmatch(t) for t in tokens):
-        return False
-    return kind in tokens
-
-
-def storage_active(row: Mapping[str, object]) -> bool:
-    """True only if ``active`` is exactly ``1`` or ``true``."""
-    value = row.get("active")
-    return (type(value) is int and value == 1) or value is True
-
-
-def storage_space(row: Mapping[str, object]) -> tuple[int, int] | None:
-    """``(total, avail)`` in bytes, or ``None`` unless both are plain integers with
-    ``total > 0`` and ``0 <= avail <= total``."""
-    total, avail = row.get("total"), row.get("avail")
-    if type(total) is not int or type(avail) is not int:
-        return None
-    if total <= 0 or not 0 <= avail <= total:
-        return None
-    return total, avail
 
 
 def _storage_row(rows: list[Mapping[str, object]], storage: str) -> Mapping[str, object]:
     """The one row of *storage* on the node; no row, or more than one, is not usable."""
     found = [r for r in rows if r.get("storage") == storage]
     if len(found) != 1:
-        raise CloneStorageNotUsable()
+        raise StorageNotUsable(_NOT_USABLE_TEXT)
     return found[0]
 
 
 def _usable_space(row: Mapping[str, object], kind: GuestKind) -> tuple[int, int]:
     """``(total, avail)`` of a storage that offers this tool's content kind and is active."""
     if not storage_offers(row, _CONTENT[kind]) or not storage_active(row):
-        raise CloneStorageNotUsable()
+        raise StorageNotUsable(_NOT_USABLE_TEXT)
     space = storage_space(row)
     if space is None:
-        raise CloneStorageNotUsable()
+        raise StorageNotUsable(_NOT_USABLE_TEXT)
     return space
 
 
@@ -290,14 +263,14 @@ def guest_volumes(
 def _required_bytes(
     row: Mapping[object, object], config: Mapping[str, object], kind: GuestKind
 ) -> int:
-    """The larger of ``maxdisk`` and the sum of the disk sizes, or `CloneStorageNotUsable`."""
+    """The larger of ``maxdisk`` and the sum of the disk sizes, or `StorageNotUsable`."""
     maxdisk = row.get("maxdisk")
     volumes = guest_volumes(config, kind)
     if type(maxdisk) is not int or maxdisk < 0 or volumes is None:
-        raise CloneStorageNotUsable()
+        raise StorageNotUsable(_NOT_USABLE_TEXT)
     sizes = [size for _, _, size in volumes]
     if any(size is None for size in sizes):
-        raise CloneStorageNotUsable()
+        raise StorageNotUsable(_NOT_USABLE_TEXT)
     return max(maxdisk, sum(s for s in sizes if s is not None))
 
 
@@ -499,7 +472,7 @@ async def _clone(
         )
     )
     if not _enough_space(_required_bytes(row, config, kind), total, avail):
-        raise CloneStorageNotUsable()
+        raise StorageNotUsable(_NOT_USABLE_TEXT)
     warnings = _config_warnings(config, kind)
     # 4. A clone of this source that is already running.
     running = await _clone_running(env, node, kind, int(vmid))
