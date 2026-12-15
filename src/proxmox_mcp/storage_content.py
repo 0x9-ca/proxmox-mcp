@@ -61,9 +61,9 @@ RESERVE_PERCENT: Final = 5
 """A backup is refused when the free space is below this share of the total (ruling 3.1)."""
 
 MIXED_CONTENT_WARNING: Final = (
-    "{n} listed storage(s) hold both backup and guest-disk content. With both switches on "
-    "the token can write guest disks and backups there. Use storages that hold only one "
-    "kind where you can."
+    "{n} listed storage(s) hold both backup and guest-disk content. The backup privilege "
+    "(Datastore.AllocateSpace) also lets a direct API call allocate guest disks there. Use "
+    "storages that hold only one kind where you can."
 )
 UNCLASSIFIED_WARNING: Final = (
     "{n} listed storage(s) could not be classified; clone and backup to them are refused."

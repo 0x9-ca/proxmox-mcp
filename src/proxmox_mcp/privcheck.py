@@ -244,7 +244,7 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
         " (/storage/<id> for a listed storage, /pool/<pool> or /vms/<id> for guests)"
     ),
     FindingKind.OPTIONAL_MISSING: (
-        "backup_tools is on and the token lacks the privilege; the backup tools will list nothing"
+        "backup_tools is on and the token lacks the privilege; the backup tools will list and start nothing"
     ),
 }
 
@@ -494,7 +494,7 @@ def _backup_missing(
     parsed: Mapping[str, frozenset[str]], storages: frozenset[str]
 ) -> list[Finding]:
     """``backup_tools`` on: warn about a listed storage without ``Datastore.AllocateSpace``
-    and about a token with no ``VM.Backup`` on any path (the tools would list nothing)."""
+    and about a token with no ``VM.Backup`` on any path (the tools would list and start nothing)."""
     out: list[Finding] = []
     bare = tuple(
         f"{_STORAGE_ACL_PREFIX}{s}"

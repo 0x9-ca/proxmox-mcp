@@ -177,7 +177,7 @@ def test_a_listed_storage_without_the_privilege_is_a_warning() -> None:
     )
     assert finding.paths == ("/storage/backups",)
     assert finding.severity is Severity.WARN
-    assert "list nothing" in finding.describe()
+    assert "list and start nothing" in finding.describe()
     assert any("WARNING" in line for line in report.log_lines())
 
 
