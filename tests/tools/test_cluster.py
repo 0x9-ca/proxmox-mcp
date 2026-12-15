@@ -8,6 +8,7 @@ fail closed with safe errors.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -466,6 +467,9 @@ async def test_node_status_ignores_upstream_node_value(
     assert fake_pve.request_paths == ["/nodes/pve1/status"]
 
 
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+
 @pytest.mark.parametrize("form", ["dashed", "upper", "undashed"])
 @pytest.mark.parametrize("kept", [1, 7, 12, 31])
 async def test_secret_cut_by_the_upstream_text_window_is_masked(
@@ -492,5 +496,11 @@ async def test_secret_cut_by_the_upstream_text_window_is_masked(
     assert res.is_error
     shown = json.dumps(res.structured_content)
     assert "upstream_errors" in shown  # the upstream text did reach the client
+    # The error carries a random uuid4 correlation id; a 6-character window of the (also random)
+    # secret can occur in it by chance. Drop uuid-shaped values this test did not plant.
+    secret_low = secret_canary.secret.lower()
+    scanned = _UUID_RE.sub(
+        lambda m: m.group(0) if m.group(0).lower() == secret_low else "<uuid>", shown
+    ).lower()
     for start in range(len(secret_canary.secret) - 5):
-        assert secret_canary.secret[start : start + 6].lower() not in shown.lower()
+        assert secret_canary.secret[start : start + 6].lower() not in scanned
