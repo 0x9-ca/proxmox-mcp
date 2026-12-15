@@ -174,14 +174,25 @@ steps). See docs/VERSIONING.md.
   is protected. A container cloned onto a storage that another writer fills during the copy can be
   reported as successful with an unusable root file system, below the 1 percent threshold the
   read-back checks: verify a container clone before use.
+- Setup guide sections 13 and 14: the backup and clone grants come in addition to the roles of the
+  token's tier and to `MCPNodeAudit` on the node, and the examples now include the node line. A
+  backup or clone token that holds only the extra roles makes `doctor` warn that the tier needs
+  privileges it lacks (D-19). `SDN.Use` on `/`, `/sdn` or `/sdn/zones` is refused, and `doctor` may
+  also print the zone warning for the same grant.
 
 ### Tested on
 - Unit, integration and security tests with a fake Proxmox, on every change.
 - Before the tools were built, the Proxmox behaviour they rely on (permissions, task types, pins,
   the backup lock, clone clean-up) was checked in a lab on PVE 8.4 and 9.3, single nodes and
   two-node clusters (docs/TEST_REPORT.md).
-- The built `pve_create_backup`, `pve_clone_vm` and `pve_clone_container` have not been run
-  against a live Proxmox yet.
+- The built `pve_create_backup`, `pve_clone_vm` and `pve_clone_container`, and the setup guide
+  commands (sections 3 to 6, 13 and 14), were run live on 2026-12-15 against single nodes of
+  PVE 8.4.21 and PVE 9.3.1, with a real guest agent, and the findings were fixed before release
+  (docs/TEST_REPORT.md). Backup was run in stop, snapshot and suspend modes, including a real guest
+  agent freeze and thaw of the guest's file systems. Clone was run for a VM and a container, with
+  and without `SDN.Use` on the bridge, and including the `storage_exhausted` case.
+  Clusters, HA-managed guests and Proxmox Backup Server storage were not tested with the built
+  tools.
 
 ### Known limits
 - Backup and clone tasks cannot be stopped through this server.
@@ -190,7 +201,16 @@ steps). See docs/VERSIONING.md.
   with `busy_check_unavailable`.
 - `backup_max_per_guest` counts only backups with a standard vzdump file name, so on a Proxmox
   Backup Server storage the cap is inactive.
-- Clusters and HA-managed guests remain untested for the tools themselves.
+- Clusters, HA-managed guests and Proxmox Backup Server storage remain untested for the tools
+  themselves.
+- The backup-busy check needs `Sys.Audit` on the node, which every tier already needs. Without it
+  `pve_create_backup` is refused (`backup_check_blind`) and the clone tools carry
+  `busy_check_unavailable`.
+- With a running guest agent, a snapshot-mode backup freezes and thaws the guest's file systems
+  (verified on PVE 8.4 and 9.3). On PVE 9 Proxmox may also ask the agent to adjust the guest clock
+  under the guest's own settings; this was not seen in the lab with a running agent on PVE 9.3.
+- A disk or mount line whose volume name contains a space is shown as `[unrecognised]`, like a
+  host CD-ROM device and a container bind mount by host path.
 
 ## 1.1.0 (2026-12-15)
 
