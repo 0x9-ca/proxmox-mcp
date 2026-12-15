@@ -18,7 +18,7 @@ from typing import Annotated, Final
 from pydantic import AfterValidator, Field, StrictBool
 
 from proxmox_mcp.endpoints import TAGS_MAX, EndpointId, ParamValue, endpoint
-from proxmox_mcp.output import NameStr, UntrustedRecord
+from proxmox_mcp.output import NodeIdStr, UntrustedRecord
 
 __all__ = [
     "Balloon",
@@ -69,5 +69,5 @@ Swap = Annotated[int, Field(strict=True, ge=0, le=_MIB_MAX)]
 class UpdatedGuest(UntrustedRecord):
     """The guest whose configuration was changed, from the call's own arguments."""
 
-    node: NameStr
+    node: NodeIdStr
     vmid: int

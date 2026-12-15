@@ -692,7 +692,7 @@ async def test_cluster_list_hostile_node_rejected_no_followup(
 ) -> None:
     hn = harness()
     async with Client(hn.server) as c:
-        for bad in h.invalid_identifiers("node"):
+        for bad in h.invalid_identifiers("node", include_overlong=False):
             fake_pve.clear_injections()
             fake_pve.reset_requests()
             fake_pve.set_json("GET", "/cluster/resources", [_ct(100, "pve1"), _ct(101, bad.value)])

@@ -94,7 +94,6 @@ async def test_invalid_vmid_sends_nothing(
         "",
         None,
         5,
-        "x" * 41,
         "\uff53\uff4e\uff41\uff50",
         "Current",
         "CURRENT",

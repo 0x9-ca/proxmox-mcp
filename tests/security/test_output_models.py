@@ -309,6 +309,53 @@ def check_string_caps(tool: str, schema: dict[str, Any]) -> list[str]:
     return problems
 
 
+# T-256: ceilings for identifier-valued properties, keyed by (model, property). Literals, not
+# imported from src/: widening a cap in the source fails `test_identifier_caps_hold` and
+# regenerating the golden cannot hide it. `node` is checked in every model that has it.
+IDENTIFIER_CAPS: dict[tuple[str, str], int] = {
+    ("SnapshotRecord", "name"): 40,
+    ("SnapshotRecord", "parent"): 40,
+    ("VmResource", "pool"): 64,
+    ("TaskSummary", "id"): 128,
+    ("TaskStatusRecord", "id"): 128,
+    ("TaskSummary", "upid"): 256,
+    ("TaskStatusRecord", "upid"): 256,
+    ("TaskHandle", "upid"): 256,
+    ("TaskLogTask", "upid"): 256,
+    ("StorageContentRecord", "volid"): 256,
+    ("BackupRecord", "volid"): 200,
+}
+NODE_PROPERTY_CAP = 63
+
+
+def _max_lengths(node: Any) -> list[int]:
+    return [n["maxLength"] for n in _nodes(node) if isinstance(n.get("maxLength"), int)]
+
+
+def check_identifier_caps(tool: str, schema: dict[str, Any]) -> list[str]:
+    """Every identifier property has a string cap at or below its ceiling (T-256)."""
+    problems = []
+    for mname, model in _models(schema).items():
+        for prop, node in model.get("properties", {}).items():
+            ceiling = NODE_PROPERTY_CAP if prop == "node" else IDENTIFIER_CAPS.get((mname, prop))
+            if ceiling is None:
+                continue
+            caps = _max_lengths(node)
+            if not caps:
+                problems.append(f"{tool}: {mname}.{prop}: no maxLength")
+            elif max(caps) > ceiling:
+                problems.append(f"{tool}: {mname}.{prop}: maxLength {max(caps)} > {ceiling}")
+    return problems
+
+
+def _identifier_properties_seen() -> set[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    for schema in _current()["tools"].values():
+        for mname, model in _models(schema).items():
+            seen.update((mname, p) for p in model.get("properties", {}))
+    return seen
+
+
 def _run(checker: Callable[[str, dict[str, Any]], list[str]]) -> list[str]:
     """Run *checker* on the golden and on the live schemas, so neither can hide a defect."""
     problems: list[str] = []
@@ -346,6 +393,22 @@ def test_every_string_and_array_has_a_cap() -> None:
     """SR-23/SR-25: every string has maxLength and every array has maxItems."""
     problems = _run(check_string_caps)
     assert not problems, "\n".join(problems[:20])
+
+
+def test_identifier_caps_hold() -> None:
+    """T-256: identifier-valued properties stay at or under their ceilings (current models)."""
+    problems = [
+        p
+        for tool, schema in _current()["tools"].items()
+        for p in check_identifier_caps(tool, schema)
+    ]
+    assert not problems, "\n".join(problems[:20])
+
+
+def test_every_identifier_in_the_table_exists() -> None:
+    """A renamed model or property cannot slip out of the table unnoticed."""
+    missing = sorted(set(IDENTIFIER_CAPS) - _identifier_properties_seen())
+    assert not missing, f"identifier table entries without a property: {missing}"
 
 
 # ------------------------------------------------------------ checker self-tests
@@ -442,3 +505,35 @@ def _mutate(kind: str) -> dict[str, Any]:
 )
 def test_checkers_reject_bad_schemas(kind: str, checker: Callable[..., list[str]]) -> None:
     assert checker("t", _mutate(kind)), f"{checker.__name__} missed {kind}"
+
+
+def _identifier_schema(**caps: int | None) -> dict[str, Any]:
+    props: dict[str, Any] = {}
+    for prop, cap in caps.items():
+        node: dict[str, Any] = {"type": "string"}
+        if cap is not None:
+            node["maxLength"] = cap
+        props[prop] = node
+    return {"$defs": {"TaskSummary": {"properties": props, "type": "object"}}, "properties": {}}
+
+
+def test_identifier_checker_accepts_caps_at_or_under_the_ceiling() -> None:
+    schema = _identifier_schema(id=128, upid=256, node=63)
+    assert check_identifier_caps("t", schema) == []
+    assert check_identifier_caps("t", _identifier_schema(id=10, upid=1, node=5)) == []
+
+
+@pytest.mark.parametrize(
+    "caps",
+    [{"id": 129}, {"upid": 257}, {"node": 64}, {"node": 128}, {"id": None}, {"upid": None}],
+)
+def test_identifier_checker_rejects_a_wider_or_missing_cap(caps: dict[str, int | None]) -> None:
+    assert check_identifier_caps("t", _identifier_schema(**caps))
+
+
+def test_identifier_checker_finds_the_cap_inside_an_optional_wrapper() -> None:
+    schema = _identifier_schema()
+    schema["$defs"]["TaskSummary"]["properties"]["id"] = {
+        "anyOf": [{"type": "string", "maxLength": 200}, {"type": "null"}]
+    }
+    assert check_identifier_caps("t", schema)

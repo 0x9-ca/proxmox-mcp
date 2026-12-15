@@ -41,6 +41,23 @@
 - docs/TOOLS.md: with `wait: false` the `ok` result means only that Proxmox accepted the request, not that the task succeeded; a reboot of a VM with no OS agent can leave a pending reboot; the task of a deleted guest is refused under `allowed_pools`.
 
 ### Security-relevant
+- Output scoping, first part: identifier-valued output fields are never cut short, and a
+  list row whose identifier is over its cap is left out whole instead of failing the call.
+  The caps are the limits already enforced on the same paths: node name 63 characters
+  (was 128), snapshot `name` and `parent` 40 (was 128), `pool` in
+  `pve_list_cluster_resources` 64 (was 256), task `id` 128 (was 256), task ID (`upid`)
+  256 (unchanged), volume ID 256 in `pve_list_storage_content` (unchanged) and 200 in
+  `pve_list_backups` (was 256). Only values above the new cap are affected: before, a
+  node name, task `id`, or volume ID over the cap was cut and marked; now it is not
+  shown. A row with such a value is no longer listed; it still counts in `total`
+  (the rows that passed the allowlists), so with `truncated` false a `total` above the
+  rows listed means rows were left out, and the server logs one line per call with the
+  count. A task ID over 256 characters (the format allows 512) is left out of a task
+  list; a by-ID read or wait for one fails with `upstream_invalid_data`, as before. Other short text fields keep their caps (names and tags 128,
+  other short text 256); tighter caps for them wait for a live check against the Proxmox
+  schema. No field is added, removed or retyped. This reduces the room another party has
+  in a field that is always returned; it does not stop instruction text inside the
+  allowed length. Docs: docs/TOOLS.md, SR-23 in docs/security/SECURITY_REQUIREMENTS.md.
 - Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
 - Changed golden files (tests/security, tests/fixtures):
   - `mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
@@ -49,6 +66,9 @@
   - `mcp_surface_backup.golden.json`: new, the surface with `backup_tools` on.
   - `output_models.golden.json`: new model for `pve_list_backups`; `notes`
     removed from the `pve_list_storage_content` model.
+    Output scoping: `maxLength` values change on the identifier fields named above
+    (node name, snapshot `name` and `parent`, pool, task `id`, backup `volid`); no
+    property, `required` entry or type changes.
   - `tier_tools.json`: a separate key for the tool that exists only with the
     switch; the three tier lists are unchanged.
   - `pool_treatment.json`: an entry for `pve_list_backups`.

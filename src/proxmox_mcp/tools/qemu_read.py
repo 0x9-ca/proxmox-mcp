@@ -42,6 +42,7 @@ from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     FreeTextStr,
     NameStr,
+    NodeIdStr,
     PveBool,
     PveRatio,
     ShortStr,
@@ -128,7 +129,7 @@ def slot_values(conf: Mapping[str, object], pattern: re.Pattern[str]) -> list[tu
 
 class VmSummary(UntrustedRecord):
     vmid: int
-    node: NameStr | None = None
+    node: NodeIdStr | None = None
     name: NameStr | None = None
     status: ShortStr | None = None
     tags: TagList = Field(default_factory=list)
@@ -213,7 +214,7 @@ async def list_vms(env: ToolEnv, node: NodeName | None = None) -> VmList:
 
 class VmStatus(UntrustedRecord):
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     name: NameStr | None = None
     status: ShortStr | None = None
     qmpstatus: ShortStr | None = None
@@ -316,7 +317,7 @@ class VmText(UntrustedText):
 
 class VmConfig(UntrustedRecord):
     vmid: int
-    node: NameStr
+    node: NodeIdStr
     name: NameStr | None = None
     tags: TagList = Field(default_factory=list)
     digest: ShortStr | None = None
@@ -491,7 +492,7 @@ class MetricPoint(UntrustedRecord):
 class MetricsTarget(UntrustedRecord):
     """The validated arguments, echoed from the call and never from Proxmox."""
 
-    node: NameStr
+    node: NodeIdStr
     vmid: int
 
 

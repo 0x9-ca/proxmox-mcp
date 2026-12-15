@@ -34,13 +34,16 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import PolicyDenied, UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
-    SHORT_TEXT_MAX,
+    NODE_ID_MAX,
+    UPID_MAX,
     FreeTextStr,
-    NameStr,
+    NodeIdStr,
     ShortStr,
+    TaskIdStr,
     ToolOutput,
     UntrustedRecord,
     UntrustedText,
+    UpidStr,
     cap_list,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv, filter_by_allowlist
@@ -55,6 +58,7 @@ from proxmox_mcp.task_tracker import (
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
+    over_cap,
     pool_snapshot,
     tracker_for,
     upstream_records,
@@ -99,14 +103,14 @@ class TaskSummaryText(UntrustedText):
 class TaskSummary(UntrustedRecord):
     """One entry of ``GET /nodes/{node}/tasks``."""
 
-    upid: ShortStr
-    node: NameStr
+    upid: UpidStr
+    node: NodeIdStr
     pid: Count | None = None
     pstart: Count | None = None
     starttime: Count | None = None
     endtime: Count | None = None
     type: ShortStr | None = None
-    id: ShortStr | None = None
+    id: TaskIdStr | None = None
     user: ShortStr | None = None
     status: ShortStr | None = None
     untrusted_text: TaskSummaryText | None = None
@@ -141,6 +145,10 @@ def _check_id_matches_upid(record: Mapping[str, object]) -> None:
     ident = record.get("id")
     if (task_id if ident is None else ident) != task_id:
         raise UpstreamDataError()
+
+
+def _over_cap_task(record: Mapping[str, object]) -> bool:
+    return over_cap(record.get("upid"), UPID_MAX) or over_cap(record.get("node"), NODE_ID_MAX)
 
 
 def _guest_id_valid(record: Mapping[str, object]) -> bool:
@@ -195,7 +203,8 @@ async def list_tasks(
     )
     records = upstream_records(data)
     for record in records:
-        _check_id_matches_upid(record)
+        if not _over_cap_task(record):  # such a row is left out below, after the allowlists
+            _check_id_matches_upid(record)
     kept = filter_by_allowlist(
         records,
         env.settings,
@@ -212,7 +221,13 @@ async def list_tasks(
     kept = [r for r in kept if _guest_id_valid(r)]
     capped = cap_list(kept, env.settings.max_list_items)
     rows: list[dict[str, object]] = []
+    left_out = 0
     for record in capped["items"]:
+        if _over_cap_task(record):
+            # A task ID or node name over its cap cannot be one: the row is left out whole.
+            # It passed the allowlists, so total still counts it.
+            left_out += 1
+            continue
         revalidate_upstream(NodeName, record.get("node"))
         if str(record.get("node")) != str(node):
             raise UpstreamDataError()
@@ -235,7 +250,7 @@ async def list_tasks(
                 "untrusted_text": None if raw is None else {"status": raw},
             }
         )
-    page = build_page(rows, TaskSummary, env.settings)
+    page = build_page(rows, TaskSummary, env.settings, left_out_before=left_out)
     return TaskList(tasks=page.items, total=capped["total"], truncated=capped["truncated"])
 
 
@@ -311,8 +326,8 @@ class TaskLogLine(UntrustedRecord):
 
 
 class TaskLogTask(UntrustedRecord):
-    upid: ShortStr
-    node: NameStr
+    upid: UpidStr
+    node: NodeIdStr
 
 
 class TaskLog(ToolOutput):
@@ -412,7 +427,7 @@ def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
         raise PolicyDenied("Only tasks started by this server's own API token can be stopped.")  # noqa: TRY003
     if upid.task_type not in STOPPABLE_TASK_TYPES:
         raise PolicyDenied("This type of task cannot be stopped by this server.")  # noqa: TRY003
-    if len(upid.raw) > SHORT_TEXT_MAX:
+    if len(upid.raw) > UPID_MAX:
         raise PolicyDenied("The task ID is too long.")  # noqa: TRY003
 
 
