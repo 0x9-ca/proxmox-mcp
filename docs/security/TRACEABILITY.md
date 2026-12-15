@@ -475,6 +475,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - T-139 addendum (F-1): `pve_get_cluster_status` needs `Sys.Audit` on `/` on PVE 9.2, which SR-35 and SR-37 refuse, so on a 403 it falls back to `GET /nodes` (SR-35 text updated). Code: `src/proxmox_mcp/tools/cluster.py::get_cluster_status`. Tests: `tests/tools/test_live_shapes.py::test_cluster_status_degrades_to_the_node_list_on_403`, `tests/tools/test_live_shapes.py::test_cluster_status_refused_twice_is_a_permission_error`, `tests/tools/test_cluster_fallback_signoff.py::test_fallback_reports_an_offline_node_as_offline`, `tests/tools/test_cluster_fallback_signoff.py::test_fallback_applies_the_node_allowlist`. Mutation: no fallback: killed; `online` always 1: **SURVIVED** the T-143 tests, killed by the sign-off test.
 - Code: (M6) `scripts/lab/pve-lab.sh::MCPPoolAudit`, `docs/PROXMOX_SETUP.md::MCPPoolAudit`
 - Tests: (M6) `tests/scripts/test_gate_floor.py::test_lab_script_roles_match_tier_privileges`, `tests/scripts/test_pve_lab.py::test_verification_needs_pool_audit_on_the_pool_itself`
+- Code: (T-170a) `src/proxmox_mcp/privcheck.py::BACKUP_PRIVILEGES`, `src/proxmox_mcp/privcheck.py::_backup_path_ok`, `docs/PROXMOX_SETUP.md::MCPBackupStorage`
+- Tests: (T-170a) `tests/unit/test_backup_policy.py::test_the_pair_is_refused_with_the_switch_off`, `tests/unit/test_backup_policy.py::test_the_pair_on_its_own_paths_starts_clean`, `tests/unit/test_backup_policy.py::test_vm_backup_off_a_guest_path_is_refused`, `tests/unit/test_backup_policy.py::test_allocate_space_on_a_storage_not_in_the_list_is_refused`, `tests/unit/test_backup_policy.py::test_a_clone_token_with_the_backup_switch_is_still_refused`
+- T-170a mutation (optional backup roles): pair never accepted, `VM.Backup` allowed on `/`, `/vms` or `/pool`, the storage ID not matched against `allowed_storages`, `VM.Clone` dropped from the never list: all killed. One equivalent mutant: dropping the `/storage/<id>` path-shape regex survives, because the exact ID match already fails for any other path.
 
 ### SR-36 Privilege-separated, dedicated, expiring tokens
 
@@ -497,6 +500,9 @@ symlink), SR-05 `quote(safe="/")` (the validator refuses `/` first), SR-07 `re.A
 - Code: (M6) `src/proxmox_mcp/privcheck.py::_pools_without_audit`
 - Tests: (M6) `tests/unit/test_privcheck_dev.py::test_a_listed_pool_without_pool_audit_refuses_even_with_the_override`, `tests/unit/test_server_dev.py::test_allowed_pools_without_mcp_pool_audit_refuses_start_up`
 - M6 mutation: any one pool enough; propagate flag ignored; `/pool` topping up an exact entry; `/` counted; override downgrading the refusal: all killed (T-209).
+- Code: (T-170a) `src/proxmox_mcp/privcheck.py::OPTIONAL_PATH`, `src/proxmox_mcp/privcheck.py::_backup_missing`, `src/proxmox_mcp/config.py::Settings.storage_allowed`, `src/proxmox_mcp/server.py::check_start_privileges`
+- Tests: (T-170a) `tests/unit/test_backup_policy.py::test_the_switch_needs_a_non_empty_storage_list`, `tests/unit/test_backup_policy.py::test_the_switch_is_file_only`, `tests/unit/test_backup_policy.py::test_the_path_finding_is_downgraded_only_by_the_override`, `tests/unit/test_backup_policy.py::test_a_listed_storage_without_the_privilege_is_a_warning`, `tests/unit/test_backup_policy_startup.py::test_the_pair_starts_with_the_switch_on`, `tests/unit/test_backup_policy_startup.py::test_the_switch_without_a_list_never_reaches_proxmox`, `tests/tools/test_storage_allowlist.py::test_content_of_an_unlisted_storage_is_refused_before_any_request`
+- T-170a mutation: the cross check removed, `backup_tools` settable from the environment, a non-strict boolean, the server not passing the switch or the list, the path finding downgraded to a warning or made non-overridable, the missing-privilege warnings removed, the storage precheck or list filter removed: all killed.
 
 ### SR-38 Dependency control
 

@@ -295,7 +295,8 @@ by the privilege check.
 - **`pve_list_storage_content` shows no guest disks or backups:** by design.
   Proxmox lists them only to a caller with `VM.Config.Disk` (disks) or
   `Datastore.AllocateSpace` and `VM.Backup` (backups), which the tool roles do not
-  hold. ISOs, templates and snippets are listed. See
+  hold. ISOs, templates and snippets are listed. With the optional
+  `backup_tools` roles granted it also shows backup volumes (metadata only). See
   [docs/TOOLS.md](docs/TOOLS.md).
 - **Matching a failure to the log:** the error and the stderr log lines carry
   the same `correlation_id` as the audit record.
