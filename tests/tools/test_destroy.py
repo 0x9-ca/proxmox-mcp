@@ -36,9 +36,11 @@ from tests.tools.test_destroy_dev import (
 def assert_refused_by_schema(result: CallToolResult, field: str) -> None:
     """Refused by the type of *field*, before any tool code: a schema error, not a policy one."""
     assert result.is_error
-    assert result.structured_content is None
+    assert result.structured_content is not None
+    err = result.structured_content["error"]
+    assert (err["code"], err["field"]) == ("invalid_input", field)
     text = "".join(getattr(c, "text", "") for c in result.content)
-    assert f"\n{field}\n" in text, text[:300]
+    assert "validation error" not in text, text[:300]
 
 
 def _echo(case: Case, **changes: Any) -> str:
