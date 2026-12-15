@@ -100,10 +100,11 @@ steps). See docs/VERSIONING.md.
   another user, move a copy you own into a private directory.
 - **Library use only:** code that adds its own tools to a server from `create_server` must register
   them through the registry, and must not call `register_enabled` twice (make a new server).
-- **Backups:** `pve_list_storage_content` no longer returns backup volumes. If you listed backups
-  with it (with the `backup_tools` roles granted), use `pve_list_backups`. A token accepted through
-  `allow_overprivileged_token` with `backup_tools` off loses backup listing: the old tool no
-  longer shows backups and the new one is not registered.
+- **Backups** (a named minor-release exception in docs/VERSIONING.md): `pve_list_storage_content`
+  no longer returns backup volumes. If you listed backups with it (with the `backup_tools` roles
+  granted), use `pve_list_backups`. A token accepted through `allow_overprivileged_token` with
+  `backup_tools` off loses backup listing: the old tool no longer shows backups and the new one
+  is not registered.
 - **To use the new tools:** set `backup_tools` and, for clones, `clone_tools` in the config file
   (both are file only; both need `allowed_storages`, and `clone_tools` needs `allowed_vmids` or
   `allowed_pools`), create the roles and grant them on the paths named in docs/PROXMOX_SETUP.md
