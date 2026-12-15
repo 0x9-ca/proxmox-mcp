@@ -205,8 +205,8 @@ _NIC_KEYS: Final = {
 }  # fmt: skip
 _IPCONFIG_KEYS: Final = ("ip", "gw", "ip6", "gw6")
 _NIC_MODELS: Final = frozenset(
-    {"virtio", "e1000", "e1000e", "rtl8139", "vmxnet3", "i82551", "i82557b", "i82559er",
-     "ne2k_isa", "ne2k_pci", "pcnet", "tulip"}
+    {"virtio", "e1000", "e1000-82540em", "e1000-82544gc", "e1000-82545em", "e1000e", "rtl8139",
+     "vmxnet3", "i82551", "i82557b", "i82559er", "ne2k_isa", "ne2k_pci", "pcnet", "tulip"}
 )  # fmt: skip
 
 

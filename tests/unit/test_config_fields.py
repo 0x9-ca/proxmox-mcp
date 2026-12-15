@@ -258,6 +258,14 @@ def test_a_field_outside_its_pattern_is_left_out_and_the_rest_stays() -> None:
     assert nic_fields(raw, kind="lxc") == {"bridge": "vmbr0", "mtu": "1500"}
 
 
+@pytest.mark.parametrize("model", ["e1000-82540em", "e1000-82544gc", "e1000-82545em"])
+def test_the_e1000_variants_are_shown_as_the_model(model: str) -> None:
+    assert nic_fields(f"{model}=AA:BB:CC:00:00:01,bridge=vmbr0", kind="qemu") == {
+        "model": model,
+        "bridge": "vmbr0",
+    }
+
+
 def test_the_model_key_and_container_only_keys_follow_the_kind() -> None:
     assert nic_fields("name=eth0,virtio=AA:BB:CC:00:00:01", kind="qemu") == {"model": "virtio"}
     assert nic_fields("virtio=AA:BB:CC:00:00:01,bridge=vmbr0", kind="lxc") == {"bridge": "vmbr0"}
