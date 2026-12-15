@@ -27,6 +27,7 @@ from proxmox_mcp.tools import REGISTRY
 VALUES: dict[str, Any] = {
     "node": "pve1",
     "vmid": 100,
+    "new_vmid": 150,  # pve_clone_vm, pve_clone_container
     "guest_type": "qemu",
     "snapname": "snap1",
     "storage": "local",
@@ -58,7 +59,9 @@ def _harness(harness: HarnessFactory, **settings: Any) -> ToolHarness:
         tier="destructive",
         confirm_destructive="client",
         backup_tools=True,
+        clone_tools=True,  # the two clone tools are registered only with the switch (T-257)
         allowed_storages=["local"],
+        allowed_vmids=["100-299"],
         **settings,
     )
 

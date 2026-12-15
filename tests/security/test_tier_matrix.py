@@ -200,7 +200,12 @@ async def test_destructive_call_with_unchecked_argument_names_is_refused(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str
 ) -> None:
     """SR-09 step 4: with the middleware gone even a valid, approved call sends nothing."""
-    h = harness(tier="destructive")
+    h = harness(
+        tier="destructive",
+        clone_tools=True,  # the clone tools exist only with the switch (T-257)
+        allowed_storages=["local-lvm"],
+        allowed_vmids=["100-299"],
+    )
     h.policy.confirmer = ElicitationConfirmer()
     h.server.middleware.pop()
     human = Human()

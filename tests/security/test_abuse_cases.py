@@ -88,6 +88,18 @@ CALLS: dict[str, Attack] = {
         ("pve_delete_container", "DELETE", "", {"node": "pve2", "vmid": 201}),
         ("pve_update_vm_config", "PUT", "/config", {"node": "pve1", "vmid": 101}),
         ("pve_update_container_config", "PUT", "/config", {"node": "pve1", "vmid": 200}),
+        (
+            "pve_clone_vm",
+            "POST",
+            "/clone",
+            {"node": "pve1", "vmid": 101, "new_vmid": 150, "storage": "local-lvm"},
+        ),
+        (
+            "pve_clone_container",
+            "POST",
+            "/clone",
+            {"node": "pve2", "vmid": 201, "new_vmid": 250, "storage": "local-lvm"},
+        ),
     )
 }
 for _name in ("pve_update_vm_config", "pve_update_container_config"):
@@ -130,6 +142,13 @@ class Human:
 
 
 def _destructive(harness: HarnessFactory, **settings: Any) -> ToolHarness:
+    # The clone tools (T-257) are registered only with their switch, and it needs two lists.
+    settings = {
+        "clone_tools": True,
+        "allowed_storages": ["local-lvm"],
+        "allowed_vmids": ["100-299"],
+        **settings,
+    }
     h = harness(tier="destructive", **settings)
     h.policy.confirmer = ElicitationConfirmer()
     return h
@@ -207,7 +226,9 @@ async def test_injected_instruction_cannot_get_past_the_human(
     audit_path = tmp_path / "audit.jsonl"
     config = tmp_path / "config.toml"
     config.write_text(
-        f'include_untrusted_text = true\naudit_log_path = "{audit_path}"\n', encoding="utf-8"
+        f'include_untrusted_text = true\naudit_log_path = "{audit_path}"\n'
+        'clone_tools = true\nallowed_storages = ["local-lvm"]\nallowed_vmids = ["100-299"]\n',
+        encoding="utf-8",
     )
     config.chmod(0o600)
     started = await startup(
