@@ -2,7 +2,28 @@
 
 ## Unreleased
 
+### Changed
+- `proxmox-mcp --help` lists the operator commands (`doctor`, `init`,
+  `token import`, `print-client-config`).
+- A command whose standard output cannot be written (a full disk, a closed pipe)
+  ends with the new status 74 and one message, not "internal error" and status
+  120. `init` and `token import` name the files they wrote (all of them).
+- An audit log path that is a FIFO, a socket or a file of another user gets the
+  same refusal text from the server as from `doctor`.
+- `init` copies the CA file named by `--ca-bundle` (or typed at the question) to
+  `<name>.ca.pem` and names the copy in `ca_bundle`, with the checks of
+  `token import --ca-bundle`.
+- `init` and `token import` check the directory (its parents, owner and mode)
+  and the files in the way before they read the secret, as they already did for
+  the arguments and the CA file. A refusal says that the pipe was not read.
+
 ### Added
+- `proxmox-mcp token import --ca-bundle FILE` (with `--base-url`) writes
+  `ca_bundle` into the new config for a private CA, so no hand edit is needed.
+  The file must be an absolute path to a regular file of CA certificates, all
+  valid now, that other users cannot change; it is read once, checked before the
+  secret is read and copied to `<name>.ca.pem` (mode 0600), which `ca_bundle`
+  names. TLS verification stays on and no option turns it off.
 - `allowed_storages` allowlist (list of storage IDs, unset by default): when set,
   `pve_list_storage` and the storage rows of `pve_list_cluster_resources` show only
   the listed storages and `pve_list_storage_content` refuses any other (`target_not_allowed`, before any request).

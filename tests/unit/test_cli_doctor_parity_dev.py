@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import ssl
 import threading
 from collections.abc import Callable, Iterator
@@ -477,12 +478,83 @@ def test_the_corpus_reaches_every_start_up_status() -> None:
     }
 
 
-@pytest.mark.xfail(strict=True, reason="T201-2: doctor words this refusal differently (SR-47)")
-def test_a_fifo_as_audit_log_is_refused_in_the_servers_words(tmp_path: Path) -> None:
-    path = tmp_path / "audit.fifo"
-    os.mkfifo(path, 0o600)
+def _words(path: Path) -> tuple[str, str]:
+    """The refusal of *path* as an audit log, from ``doctor``'s prediction and from the server."""
     with pytest.raises(ConfigError) as predicted:
         check_audit_path(path)
     with pytest.raises(ConfigError) as real:
         AuditLogger(tls_verify=True, token_id="mcp@pve!qa", path=path, to_stderr=False)  # noqa: S106
-    assert predicted.value.safe_message() == real.value.safe_message()
+    return predicted.value.safe_message(), real.value.safe_message()
+
+
+def test_a_fifo_as_audit_log_is_refused_in_the_servers_words(tmp_path: Path) -> None:
+    """T-230 (T201-2): the same words, and the true reason."""
+    path = tmp_path / "audit.fifo"
+    os.mkfifo(path, 0o600)
+    predicted, real = _words(path)
+    assert predicted == real == "Audit log path is not a regular file."
+
+
+def test_a_socket_as_audit_log_is_refused_in_the_servers_words(tmp_path: Path) -> None:
+    path = tmp_path / "audit.sock"
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(path))
+        predicted, real = _words(path)
+    assert predicted == real == "Audit log path is not a regular file."
+
+
+def test_a_file_of_another_user_is_refused_in_the_servers_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another owner, as far as the code can tell (the test is not root)."""
+    path = tmp_path / "audit.log"
+    path.touch(mode=0o600)
+    mine = os.geteuid()
+    monkeypatch.setattr(os, "geteuid", lambda: mine + 1)
+    predicted, real = _words(path)
+    assert predicted == real == "Audit log file is not owned by this user."
+
+
+def test_a_file_the_server_cannot_open_because_of_its_owner_is_worded_as_doctor_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The open itself fails (EACCES, as for another user's 0600 file): what is there decides."""
+    path = tmp_path / "audit.log"
+    path.touch(mode=0o600)
+    mine = os.geteuid()
+    real_open = os.open
+
+    def refuse(target: Any, *args: Any, **kwargs: Any) -> int:
+        if target == path:
+            raise PermissionError(13, "denied")
+        return real_open(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "geteuid", lambda: mine + 1)
+    monkeypatch.setattr(os, "open", refuse)
+    predicted, real = _words(path)
+    assert predicted == real == "Audit log file is not owned by this user."
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o666])
+def test_a_loose_audit_file_is_refused_in_the_servers_words(tmp_path: Path, mode: int) -> None:
+    path = tmp_path / "audit.log"
+    path.touch(mode=0o600)
+    path.chmod(mode)
+    predicted, real = _words(path)
+    assert predicted == real == "Audit log file must not be group/other accessible (use 0600)."
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a file in mode 0400")
+def test_an_unwritable_audit_file_is_refused_in_the_servers_words(tmp_path: Path) -> None:
+    path = tmp_path / "audit.log"
+    path.touch(mode=0o400)
+    predicted, real = _words(path)
+    assert predicted == real == "Audit log file could not be opened safely."
+
+
+def test_a_symlink_and_a_directory_keep_the_generic_words(tmp_path: Path) -> None:
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "dir")
+    for name in ("dir", "link"):
+        predicted, real = _words(tmp_path / name)
+        assert predicted == real == "Audit log file could not be opened safely."

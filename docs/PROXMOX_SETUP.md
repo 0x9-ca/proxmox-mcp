@@ -396,8 +396,8 @@ chmod 600 ~/.config/proxmox-mcp/pve-root-ca.pem
 ```
 
 The modes matter: the commands that write there refuse a secret directory that
-is not `0700`, and `init` refuses (and `doctor` warns about) a CA file that others can
-write, which a umask of 002 would give you.
+is not `0700`, and `init` and `token import --ca-bundle` refuse (and `doctor` warns
+about) a CA file that others can write, which a umask of 002 would give you.
 
 The CA certificate is public, so it doesn't need to be secret, but make sure
 it is the right one. Compare the fingerprint with the one on the node,
@@ -489,8 +489,11 @@ file.
 
 The token is created on the node whether or not the local command succeeds. If
 it refuses, the secret is lost, and you make a new one
-([rotate](#rotate)). So check first that `~/.config/proxmox-mcp` holds no
-`read.toml`, `token-read.secret` or `read.intent` already.
+([rotate](#rotate)). `init` refuses what it can see before it reads the pipe
+(the CA file, the directory and its parents, files already there), and then says
+that the pipe was not read; it cannot stop `ssh` from having made the token. So
+check first that `~/.config/proxmox-mcp` holds no `read.toml`, `token-read.secret`
+or `read.intent` already, and that the CA file is yours and not writable by others.
 
 Then check the result, after setting the ACLs:
 
@@ -521,13 +524,22 @@ proxmox-mcp init --name read
 
 To store only the secret, for a config you write yourself, use
 [`token import`](CONFIGURATION.md#token-import). With `--base-url` it also
-writes a `read`-tier config, without `ca_bundle` or allowlists:
+writes a `read`-tier config without allowlists. For a node with its own CA,
+copy the CA first ([section 9](#9-tls-trust-the-cluster-ca)) and add
+`--ca-bundle`, which writes `ca_bundle` into that config, so no hand edit is
+needed:
 
 ```sh
-proxmox-mcp token import --name read --token-id 'mcp@pve!read'
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+  --base-url https://pve.example.com:8006 \
+  --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
 ```
 
-It prints the lines your config needs.
+The CA file is read once and checked before the secret is read (absolute path,
+only CA certificates, all valid now, not writable by others), then copied to
+`read.ca.pem` beside the secret, and `ca_bundle` names the copy. TLS verification
+stays on.
+Without `--base-url` it prints the lines your config needs.
 
 A secret pasted into the prompt has been in your clipboard, and any clipboard
 manager may have kept it. The one-step pipeline avoids that.

@@ -129,6 +129,8 @@ class ExitCode(IntEnum):
     """``doctor --strict`` found warnings (CLI only; the server never exits with it)."""
     INTERNAL = 70
     """Unexpected failure (details in the log only)."""
+    OUTPUT = 74
+    """CLI only: standard output could not be written (full disk, closed pipe; T-231)."""
     INTERRUPTED = 130
 
 
@@ -457,10 +459,22 @@ class StderrArgumentParser(argparse.ArgumentParser):
             sys.stderr.write(message)
 
 
+OPERATOR_COMMANDS_HELP: Final = """\
+operator commands (run one with --help for its options):
+  doctor               check what the server would do with a configuration
+  init                 create a new configuration from a few questions
+  token import         store an API token secret that Proxmox has issued
+  print-client-config  print the entry that makes an MCP client start the server
+"""
+"""T-241: the top-level help names the operator commands that `__main__` routes away."""
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = StderrArgumentParser(
         prog="proxmox-mcp",
         description="Secure-by-default MCP server for the Proxmox VE API (stdio only).",
+        epilog=OPERATOR_COMMANDS_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--config",

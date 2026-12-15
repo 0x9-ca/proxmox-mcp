@@ -42,7 +42,8 @@ their logs. No option takes the token secret; see
 The operator commands `doctor`, `token import`, `init` and
 [`print-client-config`](#print-client-config) are described below. Every command except `doctor` removes
 `PROXMOX_MCP_TOKEN_SECRET` from its environment and does not use it. They are
-written and tested for Linux only.
+written and tested for Linux only. `proxmox-mcp --help` lists them (on stderr);
+`proxmox-mcp COMMAND --help` shows the options of one.
 
 A new setup goes: `init` (or `token import`), then `doctor --online`, then
 `print-client-config`. The
@@ -86,7 +87,7 @@ some clients replace. A name is letters, digits, `_` and `-`, starts with a
 letter or digit, and must not hold 36 characters of `0-9`, `a-f` and `-` in a
 row (the form of a token secret). Exit status: 0
 printed; 2 bad command line; 3 or 8 as the server for a config it refuses; 4 no
-usable secret file.
+usable secret file; 74 standard output could not be written.
 
 ### `doctor`
 
@@ -129,6 +130,7 @@ the fingerprint. The secret is never printed.
 | 8 | The token is refused: `root@pam`; online, also the privilege check, or a permissions answer that cannot be used. |
 | 9 | Warnings only, with `--strict`. |
 | 70 | Internal error (no details, a correlation id only). |
+| 74 | Standard output could not be written (a full disk, a closed pipe or descriptor, a character its encoding cannot show). The report is incomplete and the real status is not known; run it again to a file or a terminal. |
 | 130 | Interrupted. |
 
 Each line of the report is `[OK]`, `[INFO]`, `[WARN]` or `[FAIL]`, a check
@@ -159,8 +161,10 @@ opening it.
 #### Online checks
 
 With `--online`, `doctor` uses the server's own client and start-up functions
-to send, at most, three requests, all `GET`: `/version`,
-`/access/permissions` and `/cluster/resources?type=vm`. It uses the configured
+to send three kinds of `GET`, one request of each: `/version`,
+`/access/permissions` and `/cluster/resources?type=vm`. Each is retried as the
+server retries a `GET`: up to 2 more times, only after a connection failure
+that is not a TLS failure. It uses the configured
 URL, TLS settings, proxy and token; no option changes them. It names the host,
 port, proxy and token ID on stderr before the first request. Nothing is sent if
 an earlier step fails.
@@ -227,7 +231,7 @@ value.
 
 ```
 proxmox-mcp token import --name NAME [--from prompt|stdin|pveum-json|bundle]
-    [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL]
+    [--token-id USER@REALM!TOKENID] [--dir DIR] [--base-url URL [--ca-bundle FILE]]
     [--replace] [--allow-nonstandard-secret]
 ```
 
@@ -244,7 +248,8 @@ Proxmox. No option takes the secret itself.
 | `--token-id` | Required with `prompt` and `stdin`; refused with `pveum-json` and `bundle`. |
 | `--dir DIR` | Absolute path of a directory of its own. Default: `.config/proxmox-mcp` in your account's home (from the password database, not `$HOME` or `$XDG_CONFIG_HOME`). |
 | `--base-url URL` | Also write `<name>.toml`, which must not exist yet. |
-| `--replace` | Overwrite the secret and intent files. A config is never rewritten. |
+| `--ca-bundle FILE` | For a private CA (a Proxmox node's own certificate, for example): copy the CA certificate into the secret directory as `<name>.ca.pem` (mode 0600) and write `ca_bundle` naming that copy into the new `<name>.toml`. Needs `--base-url`, is refused with `--from bundle` (the bundle carries its own CA), and leaves `ca_bundle` out when you leave it out (the system CA store). The file is read once and checked before the secret is read: an absolute path to a regular file of at most 64 KiB that [others cannot change](#a-ca-file-others-can-change), holding only CA certificates, **every one valid now** (an expired CA hidden by a valid one is refused). A refusal of the file exits with status 2. A `<name>.ca.pem` that already holds the same content is kept; one with other content is never replaced (status 3, before the secret is read). TLS verification stays on: no option turns it off. |
+| `--replace` | Overwrite the secret and intent files. A config is never rewritten, so a `ca_bundle` in it stays. |
 | `--allow-nonstandard-secret` | Accept a secret that is not 36 characters of `0-9`, `a-f` and `-`. |
 
 Files written, each with mode 0600:
@@ -253,12 +258,17 @@ Files written, each with mode 0600:
 |---|---|
 | `token-<name>.secret` | The secret, without a newline. |
 | `<name>.intent` | The token ID, the secret's fingerprint, from `pveum-json` or a bundle the expiry, and from a bundle the tier and allowlists ([intent file](#the-intent-file)). |
-| `<name>.ca.pem` | Only from a bundle that carries a CA certificate. |
-| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`. No allowlist and no `ca_bundle`: add them by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
+| `<name>.ca.pem` | Only from a bundle that carries a CA certificate, or a copy of the file named by `--ca-bundle`. |
+| `<name>.toml` | Only with `--base-url`: `base_url`, `token_id`, `token_secret_file` and `tier = "read"`, and `ca_bundle` naming `<name>.ca.pem` with `--ca-bundle`. No allowlist: add one by hand. From a bundle: its tier and allowlists, and `ca_bundle` naming `<name>.ca.pem`. |
 
 Without a bundle, for a `lifecycle` or `destructive` token, set `tier` and the
 allowlists in the config yourself; the server refuses a token that holds more
 than its tier.
+Before the secret is read, the command checks everything that does not depend on
+it: the arguments, the CA file, the directory (its parents, owner and mode) and
+the files in the way (status 3, 2 for an argument). A refusal then says that the
+piped input was not read. What depends on the secret itself or on a bundle's CA
+is checked after the read.
 The command never rewrites a config file, whose tier, allowlists and audit
 settings are yours: with `--base-url`, if `<name>.toml` exists, it stops before
 the secret is read, with or without `--replace`. To rotate a secret, use
@@ -296,6 +306,7 @@ issued the secret, make a new one and import it
 | 4 | The secret, the `pveum` JSON or the bundle was rejected. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
+| 74 | Standard output could not be written (a full disk, a closed pipe or descriptor, a character its encoding cannot show). The files are all written; stderr names them. Check them with `doctor`. |
 | 130 | Interrupted. |
 
 On success it prints the files, the fingerprint and the `doctor` command to run.
@@ -343,7 +354,7 @@ otherwise nothing is written (status 3). To change a CA, remove the file first.
 #### A CA file others can change
 
 Whoever can change `ca_bundle` can impersonate your node and read the token.
-`doctor` warns (D-09), and `init` refuses, when the file is writable by group or
+`doctor` warns (D-09), and `init` and `token import --ca-bundle` refuse, when the file is writable by group or
 others, belongs to another user (not root), or lies under a directory that is
 world-writable (`/tmp` included, sticky or not) or belongs to another user, both
 as written and with links resolved. A umask of 002 creates group-writable files:
@@ -369,9 +380,11 @@ is sent to Proxmox.
 It asks on the terminal for what the options don't give: the URL, the token ID
 (not with `pveum-json`), the tier (default `read`), the three allowlists (comma
 separated, default none) and a CA certificate file (default: the system CA
-store). The CA file is referenced where it is, not copied; it must hold a CA
-certificate that is valid now, and it must not be
-[one that others can change](#a-ca-file-others-can-change). `init` does not take
+store). The CA file is copied to `<name>.ca.pem` in the secret directory (0600), as
+`token import --ca-bundle` does, and `ca_bundle` names the copy. It must hold only
+`CERTIFICATE` blocks of CA certificates, all valid now, and it must not be
+[one that others can change](#a-ca-file-others-can-change); an existing
+`<name>.ca.pem` with other content stops `init` before it reads the secret. `init` does not take
 `--from bundle`. Then it shows what it is about to write, and you
 type:
 
@@ -398,10 +411,13 @@ to widen access. They are not a sandbox: a program running as you can create a
 terminal for itself, or edit the file directly (see
 [DEPLOYMENT_HARDENING.md](DEPLOYMENT_HARDENING.md)).
 
-With a `pveum` pipe, `init` reads the whole pipe before the first question (so
-an `ssh` password prompt is finished), and a refusal after that loses the
-secret: make a new one ([rotation](PROXMOX_SETUP.md#rotate)). Without an expiry in the JSON, `init` and `token
-import` warn.
+With a `pveum` pipe, `init` only checks that the controlling terminal can be
+opened before it reads the pipe; it changes nothing on the terminal, so an `ssh`
+password prompt can finish. It reads the whole pipe, then asks the questions. A
+refusal after that (a bad answer, no confirmation, a secret that is also in an
+answer, a write that fails) loses the secret, if a command made it as it was piped
+in: make a new one ([rotation](PROXMOX_SETUP.md#rotate)). Without an expiry in the
+JSON, `init` and `token import` warn.
 
 | Status | Meaning |
 |---|---|
@@ -411,6 +427,7 @@ import` warn.
 | 4 | The secret or the `pveum` JSON was rejected, or the secret also appears in a name or value. |
 | 8 | A `root@pam` token. |
 | 70 | Internal error. |
+| 74 | Standard output could not be written (a full disk, a closed pipe or descriptor, a character its encoding cannot show). The files are all written; stderr names them. Check them with `doctor`. |
 | 130 | Interrupted. |
 
 ## Sources and precedence

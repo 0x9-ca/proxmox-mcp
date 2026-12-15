@@ -128,8 +128,10 @@ The last line lists the names the node's certificate covers; use one of them as 
 host in `base_url`. This fits a node with its default cluster certificate. If you
 replaced it (ACME or your own CA), `pve-root-ca.pem` is not its issuer: use the CA
 that issued it ([setup guide, section 9](docs/PROXMOX_SETUP.md#9-tls-trust-the-cluster-ca)).
-Do this step first and carefully: if `init` refuses the CA after the pipe was
-started, the secret is lost and the token has to be removed and made again. It
+Do this step first and carefully. `init` checks the CA, the directory (its parents,
+owner and mode) and the files in the way before it reads the pipe, but `ssh` has
+already made the token on the node by then: if `init` refuses, the secret is lost
+and the token has to be removed and made again. The message says so. `init`
 refuses a CA file or `--dir` under `/tmp` or any other world-writable directory,
 so keep both in your home directory, as here.
 
@@ -145,6 +147,15 @@ ssh -T root@pve1.example.lan 'pveum user token add mcp@pve read --privsep 1 --ex
       --base-url https://pve1.example.lan:8006 \
       --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem" \
       --dir "$HOME/.config/proxmox-mcp"
+```
+
+If you already have the secret and only want the files, `token import` writes the
+same CA into the config, as a copy in the secret directory ([details](docs/CONFIGURATION.md#token-import)):
+
+```sh
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+  --base-url https://pve1.example.lan:8006 \
+  --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
 ```
 
 `--dir` is where the files go. Without it `init` uses `.config/proxmox-mcp` in the

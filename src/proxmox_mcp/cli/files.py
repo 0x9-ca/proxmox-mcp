@@ -189,10 +189,25 @@ def _check_leaf(fd: int, path: Path, *, created: bool) -> None:
         )
 
 
-def _open_leaf(parent: int, path: Path) -> int:
-    """Open (creating if absent) the secret directory itself inside *parent*."""
-    created = _make_private(parent, path.name)
-    fd = os.open(path.name, _OPEN_DIR, dir_fd=parent)
+def _open_leaf(parent: int, path: Path, *, create: bool = True) -> int:
+    """Open (creating if absent) the secret directory itself inside *parent*.
+
+    With ``create=False`` nothing is made: an absent directory gives ``-1`` once
+    *parent* is known to let this user make it.
+    """
+    if not create:
+        try:
+            fd = os.open(path.name, _OPEN_DIR, dir_fd=parent)
+        except FileNotFoundError:
+            if not os.access(".", os.W_OK | os.X_OK, dir_fd=parent):
+                raise RefusedError(
+                    f"cannot open or create secret directory {_shown(path)}"
+                ) from None
+            return -1
+        created = False
+    else:
+        created = _make_private(parent, path.name)
+        fd = os.open(path.name, _OPEN_DIR, dir_fd=parent)
     try:
         _check_leaf(fd, path, created=created)
     except BaseException:
@@ -201,7 +216,12 @@ def _open_leaf(parent: int, path: Path) -> int:
     return fd
 
 
-def _open_dir(path: Path) -> int:
+def _open_dir(path: Path, *, create: bool = True) -> int:
+    """Walk to the secret directory, refusing what `open_secret_dir` refuses.
+
+    With ``create=False`` (T-243) nothing is made: ``-1`` says the directory is
+    absent and could be made.
+    """
     if not path.is_absolute() or ".." in path.parts or "\x00" in str(path):
         raise RefusedError("the secret directory must be an absolute path without '..'")
     if len(path.parts) == 1:
@@ -215,7 +235,7 @@ def _open_dir(path: Path) -> int:
                 os.close(parent)
                 parent = child
                 _check_ancestor(parent, path)
-            return _open_leaf(parent, path)
+            return _open_leaf(parent, path, create=create)
         finally:
             os.close(parent)
     except NotADirectoryError:
@@ -273,6 +293,35 @@ def make_default_parent(directory: Path) -> None:
                     f"{_shown(parent)} is a symlink or not a directory; give --dir with a "
                     "directory of its own"
                 )
+        finally:
+            os.close(home)
+    except OSError:
+        raise RefusedError(f"cannot create {_shown(parent)}; give --dir") from None
+
+
+def check_default_parent(directory: Path) -> bool:
+    """Refuse what `make_default_parent` would refuse, creating nothing (T-243).
+
+    True if ``.config`` is there, False if it is absent and could be made.
+    """
+    parent = directory.parent
+    try:
+        home = os.open(parent.parent, _TRAVERSE)
+        try:
+            if os.fstat(home).st_uid != os.geteuid():
+                raise RefusedError("the home directory belongs to another user; give --dir")
+            try:
+                st = os.stat(parent.name, dir_fd=home, follow_symlinks=False)
+            except FileNotFoundError:
+                if not os.access(".", os.W_OK | os.X_OK, dir_fd=home):
+                    raise RefusedError(f"cannot create {_shown(parent)}; give --dir") from None
+                return False
+            if not stat.S_ISDIR(st.st_mode):
+                raise RefusedError(
+                    f"{_shown(parent)} is a symlink or not a directory; give --dir with a "
+                    "directory of its own"
+                )
+            return True
         finally:
             os.close(home)
     except OSError:
@@ -340,14 +389,14 @@ class SecretDir:
             )
 
     def holds(self, name: str, data: bytes | bytearray | memoryview) -> bool:
-        """True if *name* is a file of this user, not writable by others, with exactly *data*."""
+        """True if *name* is a file of this user, 0600 or tighter, with exactly *data*."""
         try:
             fd = os.open(name, _READ, dir_fd=self._fd)
         except OSError:
             return False
         try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
                 return False
             with open(fd, "rb", closefd=False) as handle:
                 return handle.read(len(data) + 1) == data
@@ -404,6 +453,29 @@ def open_secret_dir(path: Path) -> Iterator[SecretDir]:
     """
     fd = _open_dir(path)
     try:
+        yield SecretDir(fd, path)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def check_secret_dir(path: Path, *, default: bool = False) -> Iterator[SecretDir | None]:
+    """Judge *path* as `open_secret_dir` will, but create nothing (T-243).
+
+    A command calls it before it reads a secret, so a refusal that does not
+    depend on the secret never uses the secret up. Yields the opened directory,
+    or None when it is absent and could be made.
+    """
+    if default and not check_default_parent(path):
+        yield None
+        return
+    fd = _open_dir(path, create=False)
+    if fd < 0:
+        yield None
+        return
+    try:
+        if not os.access(".", os.W_OK | os.X_OK, dir_fd=fd):  # a read-only file system, say
+            raise RefusedError(f"cannot open or create secret directory {_shown(path)}")
         yield SecretDir(fd, path)
     finally:
         os.close(fd)
