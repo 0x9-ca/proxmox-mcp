@@ -65,9 +65,12 @@ volumes), not to nodes or storages.
   refused before any request.
 - **Task types tied to a guest.** For the VMID and pool lists, a task belongs to a
   guest only if its type is `qm*`, `vz*`, `hastart`, `hastop`, `resize` or
-  `move_volume`. Every other type, including the console and session types
-  `vncproxy`, `vncshell`, `spiceproxy` and `spiceshell`, counts as node-level:
-  it is hidden from task lists and refused by ID (`target_not_allowed`).
+  `move_volume`. Every other type counts as node-level: it is hidden from task
+  lists and refused by ID (`target_not_allowed`). Hidden on purpose:
+  `vncproxy`, `vncshell`, `spiceproxy`, `spiceshell` (console and session
+  tasks); `pull_file`, `push_file` (their logs may carry file paths);
+  `hamigrate`, `harelocate`, `hashutdown` (HA tasks that may span guests or the
+  node); and any type not listed above.
 - **List** results are filtered by the allowlists first, then capped. The
   `total` and the items never reveal what the allowlist hides.
 - Every node name and VMID that Proxmox returns is re-validated in raw form
