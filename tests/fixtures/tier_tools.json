@@ -106,5 +106,9 @@
   ],
   "backup_switch_lifecycle": [
     "pve_create_backup"
+  ],
+  "clone_switch_destructive": [
+    "pve_clone_container",
+    "pve_clone_vm"
   ]
 }
