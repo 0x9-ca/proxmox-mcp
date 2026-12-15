@@ -7,6 +7,15 @@
   Registered only with `backup_tools = true`; absent from `tools/list` otherwise.
   Docs: docs/TOOLS.md.
 
+### Upgrade notes
+- Server start now refuses a `ca_bundle` that is group- or world-writable (exit status 5).
+  Under umask 002 (private-group distributions) a copied CA is group-writable, so the
+  server will not start after upgrading. Fix with one line: `chmod go-w /path/to/ca.pem`.
+- Library use only: a server from `create_server` no longer accepts `add_tool` or the
+  `tool()` decorator, and `register_enabled` runs once per server (a failed run cannot be
+  retried; make a new server). Code that added its own tools must register them through
+  the registry. The stdio server is unchanged.
+
 ### Changed
 - A `ca_bundle` that another local user could change (not owned by you or root,
   writable by group or others, or under a world-writable directory) now stops the
