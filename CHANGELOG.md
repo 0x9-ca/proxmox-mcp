@@ -15,6 +15,7 @@
 - A token accepted through `allow_overprivileged_token` with `backup_tools` off
   loses backup listing: the old tool no longer shows backups and the new one is
   not registered.
+- docs/TOOLS.md: a table of HA task types (guest task, visible under allowlists, stoppable; live check pending).
 - docs/TOOLS.md: with `wait: false` the `ok` result means only that Proxmox accepted the request, not that the task succeeded; a reboot of a VM with no OS agent can leave a pending reboot; the task of a deleted guest is refused under `allowed_pools`.
 
 ### Security-relevant
