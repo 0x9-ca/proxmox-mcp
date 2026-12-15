@@ -55,6 +55,10 @@ that is never answered leaves only the `confirmation_requested` record.
 | `declined` | A destructive call was not confirmed: declined, cancelled, not approved, no answer within 120 seconds, an unusable answer, or a client that cannot be asked while `confirm_destructive = require`. | `declined` |
 | `rate_limited` | The per-minute or per-session mutation limit, or mutations disabled (limit `0`). | `rate_limited` |
 
+A call to a tool name the server did not register writes a single `outcome` record:
+`denied`, `error_code` `unknown_tool`, `tool` and `tier` both `unknown`, `args` empty. The
+name that was sent is never recorded.
+
 Calls rejected by argument validation (wrong type or format) are rejected before
 policy runs and are **not** audited. A call refused because the unknown-argument
 check did not run on it is logged to stderr, not audited. Neither is an answer whose `requestState`
