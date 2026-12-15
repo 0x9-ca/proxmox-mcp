@@ -938,7 +938,7 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
      size fields and has at least 5 percent of its space free (`storage_not_usable`; a field that is
      missing or unreadable refuses);
   3. the guest has fewer than `backup_max_per_guest` backups on that storage
-     (`backup_limit_reached`), counted as `pve_list_backups` counts them; if that read fails the call
+     (`backup_limit_reached`), counted as `pve_list_backups` counts them (only backups with a standard vzdump file name; on a Proxmox Backup Server storage, and for backups with other names, nothing is counted and the cap does not apply); if that read fails the call
      is refused;
   4. no backup is running on the node (`backup_busy`): Proxmox takes a second backup and queues it
      behind a node-wide lock, so the server does not queue one. Any running `vzdump` task of any guest or
