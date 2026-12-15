@@ -154,7 +154,7 @@ def _parses[T](parse: Callable[[str], T], value: str) -> bool:
 
 
 def _label(value: str) -> bool:
-    return len(value) <= _LABEL_MAX and bool(_LABEL_RE.fullmatch(value))
+    return len(value) <= _LABEL_MAX and bool(_LABEL_RE.fullmatch(value)) and value.strip(".") != ""
 
 
 def _vlan(value: str) -> bool:

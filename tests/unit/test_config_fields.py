@@ -180,9 +180,25 @@ def test_the_line_is_never_cut_to_fit_a_cap() -> None:
 GOOD_BAD: dict[str, tuple[list[str], list[str]]] = {
     "name": (
         ["eth0", "net-1", "a_b.c", "x" * 64],
-        ["", "eth 0", "eth0;x", "a/b", "x" * 65, "e\u202eth", "\u0435th0", "eth0\n", "$(id)"],
+        [
+            "",
+            "eth 0",
+            "eth0;x",
+            "a/b",
+            "x" * 65,
+            "e\u202eth",
+            "\u0435th0",
+            "eth0\n",
+            "$(id)",
+            ".",
+            "..",
+            "...",
+        ],
     ),
-    "bridge": (["vmbr0", "vmbr4094", "x" * 64], ["", "vmbr 0", "a:b", "x" * 65, "vm\u200bbr0"]),
+    "bridge": (
+        ["vmbr0", "vmbr4094", "x" * 64],
+        ["", "vmbr 0", "a:b", "x" * 65, "vm\u200bbr0", ".", ".."],
+    ),
     "tag": (
         ["1", "20", "4094"],
         ["", "0", "4095", "01", "-1", "1e3", "20 ", "99999", "\uff12\uff10"],
