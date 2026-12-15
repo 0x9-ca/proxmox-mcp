@@ -9,8 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.integration.live import _support as sup
 from tests.integration.live._support import VM, err, err_code
 
