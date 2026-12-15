@@ -159,8 +159,8 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
 - **Clone roles (optional `clone_tools`).** Off by default, tier `destructive` only. With it on,
   the token holds `VM.Clone` on guest paths and `Datastore.AllocateSpace` on the listed
   storages, and may hold `SDN.Use` on bridge paths. In Proxmox that lets a token copy any guest
-  it can see into any pool it can allocate in, until the storage is full. The server offers one
-  full copy of one guest onto one listed storage under a new VMID from `allowed_vmids`, after
+  it holds `VM.Clone` on into any pool it can allocate in, until the storage is full. The server offers one
+  full copy of one guest onto one listed storage under a new VMID that passes the allowlists, after
   a question to a human; it cannot stop a clone and never removes a copy. `SDN.Use` (an optional
   separate role, `MCPCloneNetwork`) lets a guest of the token attach to that bridge; the copy appears
   on the same bridge as its source with the same addresses and a new MAC, and a container copy keeps

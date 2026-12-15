@@ -736,7 +736,7 @@ accept this.
 Registers `pve_clone_vm` and `pve_clone_container` at tier `destructive` and accepts the clone
 privileges at start-up: `VM.Clone` on guest paths, `Datastore.AllocateSpace` on the listed
 storages, and `SDN.Use` on bridge paths only. In Proxmox, `VM.Clone` with `VM.Allocate` and
-`Datastore.AllocateSpace` lets a token copy any guest it can see into any pool it can allocate in,
+`Datastore.AllocateSpace` lets a token copy any guest it holds `VM.Clone` on into any pool it can allocate in,
 until the storage is full, and the copy of a container has the same host name and addresses as
 its source. The server offers only one full copy of one guest, onto one listed storage, under a
 new VMID from the allowlist, after a question to a human, and it cannot stop or remove it. Use a

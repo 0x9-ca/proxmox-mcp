@@ -25,8 +25,8 @@
   one listed storage under a new VMID (`new_vmid`), start one task and return its ID. Registered
   only with `clone_tools = true` (file only; needs `allowed_storages` and `allowed_vmids` or
   `allowed_pools`). Both numbers must pass the allowlists, a human confirms
-  (`clone qemu 100 on pve1 to 150`), `full=1` is fixed, a running container is refused before any
-  request (`source_running`), the storage must be active and offer `images` or `rootdir` with
+  (`clone qemu 100 on pve1 to 150`), `full=1` is fixed, a running container is refused before the
+  clone request (`source_running`; one read of the guest list comes first), the storage must be active and offer `images` or `rootdir` with
   enough space (the larger of the source's `maxdisk` and its disk sizes, plus 5 percent), and with
   `wait` a finished task is read back (`clone_unverified` with a reason). Results carry fixed
   warnings (`onboot_copied`, `protected_copy`, `duplicate_hostname`, `network_copied`). New errors:

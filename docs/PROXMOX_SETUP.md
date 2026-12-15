@@ -850,17 +850,20 @@ of the privileges below on these paths, and the server refuses to start if it do
 
 Proxmox needs `VM.Clone` on the source, `VM.Allocate` on the pool or guest path of the new guest
 (the destructive role already has it), `Datastore.AllocateSpace` on the target storage and, only
-when the source has a network device, `SDN.Use` on the bridge path. Three small roles carry them:
+when the source has a network device, `SDN.Use` on the bridge path. Two new small roles carry the
+first and the last; the storage privilege is the one `MCPBackupStorage` of
+[section 13](#13-optional-the-backup-roles-backup_tools) already carries, and one grant of it
+serves both switches (create the role as shown there if you do not use `backup_tools`):
 
 ```sh
 pveum role add MCPGuestClone    --privs "VM.Clone"
-pveum role add MCPCloneStorage  --privs "Datastore.AllocateSpace"
-pveum role add MCPCloneNetwork  --privs "SDN.Use"        # optional, see below
+pveum role add MCPBackupStorage --privs "Datastore.AllocateSpace"   # as in section 13
+pveum role add MCPCloneNetwork  --privs "SDN.Use"                    # optional, see below
 
 # On the guest pool (or /vms/<id>), never on / or /vms
 pveum acl modify /pool/<pool> --tokens 'mcp@pve!clone' --roles MCPGuestRead,MCPGuestLifecycle,MCPGuestDestructive,MCPGuestClone
 # On each listed target storage only, never on / or /storage
-pveum acl modify /storage/<id> --tokens 'mcp@pve!clone' --roles MCPStorageAudit,MCPCloneStorage
+pveum acl modify /storage/<id> --tokens 'mcp@pve!clone' --roles MCPStorageAudit,MCPBackupStorage
 # On the bridge path of each bridge the guests to be cloned use (optional)
 pveum acl modify /sdn/zones/<zone>/<bridge> --tokens 'mcp@pve!clone' --roles MCPCloneNetwork
 ```

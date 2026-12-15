@@ -175,7 +175,7 @@ Privileges are granted by ACL path, using the path-split roles from
 | `MCPGuestDestructive` | the lifecycle three, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same; `destructive` tier only |
 | `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, every pool in `allowed_pools`; only if that list is set |
 | `MCPGuestClone` (optional, `clone_tools`) | `VM.Clone` | `/pool/<pool>` or `/vms/<id>`, never `/` or `/vms`; `destructive` tier only |
-| `MCPCloneStorage` (optional, `clone_tools`) | `Datastore.AllocateSpace` | `/storage/<id>` for each listed storage (the same privilege the backup switch uses) |
+| `MCPBackupStorage` (optional, `clone_tools` or `backup_tools`) | `Datastore.AllocateSpace` | `/storage/<id>` for each listed storage (one grant serves both switches) |
 | `MCPCloneNetwork` (optional, `clone_tools`) | `SDN.Use` | the bridge path of each bridge a cloned guest uses, never a whole zone, `/sdn` or `/` |
 
 `Sys.Audit` is never granted on `/vms`, `/vms/<id>`, `/pool/<pool>` or `/`.
@@ -1148,8 +1148,8 @@ storage under a new VMID you give, starts one task and returns the task ID.
 - **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
   check for the source); a new number outside the list, or equal to the source, is refused
   (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
-  same answer, whatever it is, unless it shows a lock (`clone_busy`). The server never reads the new
-  number back from Proxmox; the task ID and the result carry the validated one.
+  same answer, whatever it is, unless it shows a lock and the allowlists admit it (`clone_busy`). The
+  number in the result and in the task handle is the validated argument, never a value from Proxmox.
 - **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
   numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
   never shows a name, description or tag.
@@ -1184,6 +1184,8 @@ storage under a new VMID you give, starts one task and returns the task ID.
   `locked`, `storage_exhausted`), `new_vmid` and the task ID. The server removes nothing; check or
   remove the new guest in the Proxmox web interface. Without `wait`, or if the wait ends first
   (`status: running`), no read-back runs: check the new guest when the task has ended.
+  The pool check of the read-back needs `Pool.Audit` on that pool: without it a good clone reports
+  `wrong_pool` (the check fails closed).
 - **Verify a container clone before use.** A container cloned onto a storage that fills up during
   the copy can be reported by Proxmox as successful with an unusable root file system. The space rule
   and the read-back reduce this; they cannot remove it.
