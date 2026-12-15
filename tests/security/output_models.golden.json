@@ -7,7 +7,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -43,7 +43,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -54,7 +54,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -222,7 +222,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -258,7 +258,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -269,7 +269,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -437,7 +437,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -473,7 +473,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -484,7 +484,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -652,7 +652,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -688,7 +688,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -699,7 +699,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -1164,7 +1164,7 @@
               "type": "array"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -1665,7 +1665,7 @@
           "description": "The validated arguments, echoed from the call and never from Proxmox.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -1878,7 +1878,7 @@
               "type": "array"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -2432,7 +2432,7 @@
               "title": "Netout"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -2758,7 +2758,7 @@
               "default": null
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -2866,7 +2866,7 @@
         "TaskLogTask": {
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -2987,7 +2987,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -2998,7 +2998,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -3552,7 +3552,7 @@
               "type": "array"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -3903,7 +3903,7 @@
           "description": "The validated arguments, echoed from the call and never from Proxmox.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -4408,7 +4408,7 @@
               "type": "array"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -4821,7 +4821,7 @@
               "title": "Netout"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -5039,7 +5039,7 @@
               "type": "integer"
             },
             "volid": {
-              "maxLength": 256,
+              "maxLength": 200,
               "title": "Volid",
               "type": "string"
             }
@@ -5211,7 +5211,7 @@
               "title": "Mem"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -5297,7 +5297,7 @@
               "title": "Maxdisk"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -5461,14 +5461,14 @@
               "title": "Name"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
             "pool": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -5711,7 +5711,7 @@
             "node": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 63,
                   "type": "string"
                 },
                 {
@@ -5910,7 +5910,7 @@
               "title": "Mem"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -5991,14 +5991,14 @@
               "type": "boolean"
             },
             "name": {
-              "maxLength": 128,
+              "maxLength": 40,
               "title": "Name",
               "type": "string"
             },
             "parent": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 40,
                   "type": "string"
                 },
                 {
@@ -6471,7 +6471,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -6482,7 +6482,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -6752,7 +6752,7 @@
             "node": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 63,
                   "type": "string"
                 },
                 {
@@ -6860,7 +6860,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -6896,7 +6896,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -6907,7 +6907,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7075,7 +7075,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7111,7 +7111,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -7122,7 +7122,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7290,7 +7290,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7326,7 +7326,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -7337,7 +7337,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7505,7 +7505,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7541,7 +7541,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -7552,7 +7552,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7910,7 +7910,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -7946,7 +7946,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -7957,7 +7957,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8125,7 +8125,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8161,7 +8161,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -8172,7 +8172,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8340,7 +8340,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8376,7 +8376,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -8387,7 +8387,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8555,7 +8555,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8591,7 +8591,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -8602,7 +8602,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8770,7 +8770,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8806,7 +8806,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -8817,7 +8817,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -8985,7 +8985,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9034,7 +9034,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9070,7 +9070,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -9081,7 +9081,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9249,7 +9249,7 @@
           "description": "The task a mutating tool started.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9285,7 +9285,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -9296,7 +9296,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9464,7 +9464,7 @@
           "description": "The guest whose configuration was changed, from the call's own arguments.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9522,7 +9522,7 @@
           "description": "The guest whose configuration was changed, from the call's own arguments.",
           "properties": {
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
@@ -9597,7 +9597,7 @@
             "id": {
               "anyOf": [
                 {
-                  "maxLength": 256,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -9608,7 +9608,7 @@
               "title": "Id"
             },
             "node": {
-              "maxLength": 128,
+              "maxLength": 63,
               "title": "Node",
               "type": "string"
             },
