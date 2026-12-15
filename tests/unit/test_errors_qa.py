@@ -311,7 +311,7 @@ def test_field_names_that_are_not_identifiers_are_not_echoed() -> None:
 
 def _upstream(errors: object) -> dict[str, Any]:
     exc = e.UpstreamError(status=400, upstream_errors=errors)
-    payload = exc.to_client()["error"]
+    payload = exc.to_client(include_untrusted_text=True)["error"]
     assert isinstance(payload, dict)
     return payload
 
@@ -367,5 +367,7 @@ def test_upstream_errors_property_is_a_copy() -> None:
 
 def test_upstream_subclasses_share_the_rules() -> None:
     for cls in (e.UpstreamDataError, e.ResponseTooLarge):
-        payload = cls(upstream_errors={"x": "\x1b[31mred"}).to_client()["error"]
+        payload = cls(upstream_errors={"x": "\x1b[31mred"}).to_client(include_untrusted_text=True)[
+            "error"
+        ]
         assert payload["untrusted_text"] == {"upstream_errors": {"x": "red"}}  # type: ignore[index]

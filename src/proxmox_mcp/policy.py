@@ -952,8 +952,10 @@ def _outcome_for(err: ProxmoxMCPError) -> Outcome:
     return Outcome.ERROR
 
 
-def _error_result(err: ProxmoxMCPError, *, audit_degraded: bool = False) -> CallToolResult:
-    payload = err.to_client()
+def _error_result(
+    err: ProxmoxMCPError, *, include_untrusted_text: bool, audit_degraded: bool = False
+) -> CallToolResult:
+    payload = err.to_client(include_untrusted_text=include_untrusted_text)
     if audit_degraded:
         payload["audit_degraded"] = True
     return CallToolResult(
@@ -1207,7 +1209,7 @@ class Policy:
                 except Exception as audit_exc:  # noqa: BLE001
                     err = to_client_error(audit_exc, correlation_id=cid)
                     self._log_error(spec, err)
-            return _error_result(err)
+            return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
 
         env = ToolEnv(
             client=self.client,
@@ -1222,7 +1224,9 @@ class Policy:
             except Exception as exc:  # noqa: BLE001 - single boundary (SR-22)
                 err = to_client_error(exc, correlation_id=cid)
                 self._log_error(spec, err)
-                return _error_result(err)
+                return _error_result(
+                    err, include_untrusted_text=self.settings.include_untrusted_text
+                )
 
         # Step 5: audited mutation. The attempt record fails closed (D-07).
         try:
@@ -1237,7 +1241,7 @@ class Policy:
         except Exception as exc:  # noqa: BLE001
             err = to_client_error(exc, correlation_id=cid)
             self._log_error(spec, err)
-            return _error_result(err)
+            return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
         env = dataclasses.replace(env, record_upid=call.bind_upid)
         try:
             result = await spec.handler(env, **kwargs)
@@ -1255,7 +1259,11 @@ class Policy:
                 http_status=scope.http_status,  # else the error's own status
                 error=err,
             )
-            return _error_result(err, audit_degraded=degraded)
+            return _error_result(
+                err,
+                include_untrusted_text=self.settings.include_untrusted_text,
+                audit_degraded=degraded,
+            )
         degraded = call.finish(Outcome.SUCCESS, http_status=scope.http_status)
         if degraded:
             payload["audit_degraded"] = True
@@ -1305,7 +1313,7 @@ class Policy:
         _log.log(
             logging.INFO, "tool call refused or failed", extra={"tool": tool, **err.log_fields()}
         )
-        return _error_result(err)
+        return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
 
     # ---------------------------------------------------------- MCP glue
 
@@ -1319,7 +1327,9 @@ class Policy:
             if _UNKNOWN_ARGUMENTS.get() is None:
                 err = PolicyDenied("Arguments were not checked; call refused.")
                 self._log_error(spec, err)
-                return _error_result(err)
+                return _error_result(
+                    err, include_untrusted_text=self.settings.include_untrusted_text
+                )
             return await self.call(spec, kwargs, ctx if isinstance(ctx, Context) else None)
 
         params = [

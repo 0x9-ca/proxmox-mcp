@@ -1,6 +1,7 @@
 """Developer unit tests for proxmox_mcp.errors (T-010, SR-22)."""
 
 import asyncio
+import json
 import traceback
 from collections.abc import Iterator
 
@@ -170,7 +171,7 @@ def test_upstream_errors_are_sanitized_capped_and_labelled() -> None:
     raw = {f"p{i}": "\x1b[31m‮evil​ " + "y" * 1000 for i in range(20)}
     raw["‮"] = "dropped: empty key after sanitizing"
     err = e.UpstreamError(status=400, upstream_errors=raw)
-    payload = err.to_client()["error"]
+    payload = err.to_client(include_untrusted_text=True)["error"]
     assert isinstance(payload, dict)
     detail = payload["untrusted_text"]["upstream_errors"]
     assert 1 <= len(detail) <= e.UPSTREAM_DETAIL_ITEMS
@@ -375,3 +376,22 @@ def test_secret_with_zero_width_char_masked_in_uncut_error(registered_secret: st
     split = registered_secret[:6] + "​" + registered_secret[6:]
     out = _detail({"p": f"x {split} y"})
     assert _no_piece(registered_secret, out["p"])
+
+
+def test_upstream_text_absent_when_opt_in_off() -> None:
+    err = e.UpstreamError(status=400, upstream_errors={"digest": "proxmox wrote this"})
+    payload = err.to_client()["error"]
+    assert isinstance(payload, dict)
+    assert "untrusted_text" not in payload
+    assert "_notice" not in payload
+    assert "proxmox wrote this" not in json.dumps(err.to_client(include_untrusted_text=False))
+    assert payload["code"] == "upstream_error"
+    assert payload["correlation_id"]
+
+
+def test_upstream_text_under_untrusted_text_when_opt_in_on() -> None:
+    err = e.UpstreamError(status=400, upstream_errors={"digest": "proxmox wrote this"})
+    payload = err.to_client(include_untrusted_text=True)["error"]
+    assert isinstance(payload, dict)
+    assert payload["untrusted_text"] == {"upstream_errors": {"digest": "proxmox wrote this"}}
+    assert "proxmox wrote this" not in payload["message"]

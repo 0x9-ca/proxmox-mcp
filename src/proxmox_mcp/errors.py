@@ -171,11 +171,15 @@ class ProxmoxMCPError(Exception):
         """The client-safe message (printable ASCII, at most `MESSAGE_MAX` chars)."""
         return self._message
 
-    def _extra_client_fields(self) -> dict[str, object]:
+    def _extra_client_fields(self, *, include_untrusted_text: bool) -> dict[str, object]:
         return {}
 
-    def to_client(self) -> dict[str, object]:
-        """The structured error payload returned to the MCP client."""
+    def to_client(self, *, include_untrusted_text: bool = False) -> dict[str, object]:
+        """The structured error payload returned to the MCP client.
+
+        Text written by Proxmox is included, under ``untrusted_text``, only when
+        *include_untrusted_text* is true (the operator opt-in, SR-24).
+        """
         err: dict[str, object] = {
             "category": self.category.value,
             "code": self.code,
@@ -186,7 +190,7 @@ class ProxmoxMCPError(Exception):
             err["http_status"] = self._http_status
         if self._outcome_unknown:
             err["outcome_unknown"] = True
-        err.update(self._extra_client_fields())
+        err.update(self._extra_client_fields(include_untrusted_text=include_untrusted_text))
         return {"error": err}
 
     def log_fields(self) -> dict[str, object]:
@@ -266,7 +270,7 @@ class InputValidationError(ProxmoxMCPError, ValueError):
             message = f"Invalid value for '{self.field}': {message}"
         super().__init__(message, correlation_id=correlation_id)
 
-    def _extra_client_fields(self) -> dict[str, object]:
+    def _extra_client_fields(self, *, include_untrusted_text: bool) -> dict[str, object]:
         return {"field": self.field} if self.field is not None else {}
 
     @classmethod
@@ -406,8 +410,8 @@ class UpstreamError(ProxmoxMCPError):
     def upstream_errors(self) -> dict[str, str]:
         return dict(self._upstream_errors)
 
-    def _extra_client_fields(self) -> dict[str, object]:
-        if not self._upstream_errors:
+    def _extra_client_fields(self, *, include_untrusted_text: bool) -> dict[str, object]:
+        if not include_untrusted_text or not self._upstream_errors:
             return {}
         return {
             "untrusted_text": {"upstream_errors": dict(self._upstream_errors)},

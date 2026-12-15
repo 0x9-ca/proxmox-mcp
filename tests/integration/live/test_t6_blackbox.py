@@ -74,7 +74,6 @@ async def _stale_digest_error(s: sup.Session, vmid: int) -> dict[str, Any]:
     return err(result)
 
 
-@pytest.mark.xfail(reason="QS-LIVE-6: error text is returned without the opt-in", strict=False)
 async def test_an_upstream_error_carries_no_proxmox_text_by_default(
     live: sup.LiveEnv, cfgdir: Path
 ) -> None:

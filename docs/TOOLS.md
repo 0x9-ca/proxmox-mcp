@@ -102,7 +102,9 @@ any other field. The affected fields are listed per tool below. Each tool
 section says "None" where it has no free-text field.
 
 **Errors.** Failures return `{"error": {...}}` with `isError: true`, a
-client-safe code and a correlation ID. Proxmox error text is never echoed.
+client-safe code and a correlation ID. Proxmox error text is not returned by
+default. With `include_untrusted_text = true` it appears, sanitized and capped,
+under `untrusted_text.upstream_errors` with the untrusted-data notice.
 
 ## Privileges required (SR-35)
 
