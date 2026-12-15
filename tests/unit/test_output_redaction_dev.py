@@ -150,3 +150,33 @@ def test_split_literal_leaves_no_window_after_the_zero_width_split() -> None:
     for cut in range(1, len(SECRET)):
         out = sanitize_text(SECRET[:cut] + ZW + SECRET[cut:], max_len=200)
         _assert_no_window(out)
+
+
+# Forms the cut text may take: the registered secret is lower case and dashed.
+FORMS = {
+    "dashed": lambda v: v,
+    "upper": lambda v: v.upper(),
+    "undashed": lambda v: v.replace("-", ""),
+    "upper-undashed": lambda v: v.replace("-", "").upper(),
+}
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("kept", range(1, 33))
+def test_cut_secret_in_any_case_or_form_leaves_no_window(form: str, kept: int) -> None:
+    secret = FORMS[form](SECRET)
+    kept = min(kept, len(secret) - 1)
+    pre_cap = 64 * 4 + 64
+    out = sanitize_text(ZW * (pre_cap - kept) + secret, max_len=64)
+    _assert_no_window_of_forms(out)
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("kept", range(1, 33))
+def test_cut_tag_in_any_case_or_form_leaves_no_window(form: str, kept: int) -> None:
+    secret = FORMS[form](SECRET)
+    kept = min(kept, len(secret) - 1)
+    value = "x" * (NAME_MAX * TAGS_MAX - kept - 1) + ";" + secret
+    tags = project({"tags": value}, {"tags": FieldKind.TAGS}).get("tags", [])
+    assert isinstance(tags, list)
+    _assert_no_window_of_forms(" ".join(str(t) for t in tags))
