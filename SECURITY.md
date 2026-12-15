@@ -44,6 +44,8 @@ release notes. The maintainers' steps are in
 [docs/security/DISCLOSURE.md](docs/security/DISCLOSURE.md). Reporters are credited by the name or handle they choose, unless
 they ask not to be. There is no bounty.
 
+Hardening changes with no known attack path are listed in [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
+
 ### Scope
 
 In scope: this repository's code and its published releases, including the
@@ -56,14 +58,6 @@ this project is affected); a token you gave more privileges than the
 documentation asks for; and the residual risks listed below, which are known and
 documented. A way around a documented protection is in scope even if the
 residual-risk list is close to it.
-
-## Published name
-
-The PyPI distribution is **`proxmox-mcp-0x9`**. The project named `proxmox-mcp`
-on PyPI belongs to someone else and is not this project: do not install it. Check
-the project page and the PEP 740 attestations, which tie each release to the
-repository 0x9-ca/proxmox-mcp. See
-[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#published-name-and-lookalike-risk).
 
 ## Published name
 
