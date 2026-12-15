@@ -1482,6 +1482,8 @@ def register_enabled(
     )
     parameters: dict[str, frozenset[str]] = {}
     registered: dict[str, ToolSpec] = {}
+    # Mark the server used before any tool is added: a failure midway must not allow a retry.
+    server.registered_names = frozenset()
     server.middleware.append(_strict_arguments(parameters))
     server.argument_refusal = lambda tool, exc: policy.refuse_arguments(registered.get(tool), exc)
     server.unknown_tool_refusal = policy.refuse_unknown_tool
