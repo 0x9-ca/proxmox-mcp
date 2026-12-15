@@ -21,7 +21,7 @@ their MAC addresses are dropped; disks keep their volume specification. The
 ``description`` is free text and appears only under ``untrusted_text`` when
 ``include_untrusted_text`` is enabled (SR-24).
 
-``parse_options``, ``slot_sort_key``, ``text_value`` and ``upstream_mapping_text``
+``slot_sort_key``, ``text_value`` and ``upstream_mapping_text``
 are small helpers shared with ``lxc_read``.
 """
 
@@ -52,7 +52,7 @@ from proxmox_mcp.output import (
     UntrustedText,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
-from proxmox_mcp.tools._config_fields import disk_spec
+from proxmox_mcp.tools._config_fields import disk_spec, ipconfig_fields, nic_fields
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
@@ -90,16 +90,6 @@ def slot_sort_key(slot: str) -> tuple[str, int]:
     """Natural order for ``scsi2`` < ``scsi10``."""
     m = _SLOT_RE.fullmatch(slot)
     return (m.group(1), int(m.group(2))) if m else (slot, 0)
-
-
-def parse_options(value: str) -> list[tuple[str, str]]:
-    """Split a Proxmox ``a=1,b=2`` property string into pairs (a bare item has an empty value)."""
-    pairs: list[tuple[str, str]] = []
-    for part in value.split(","):
-        key, _, val = part.partition("=")
-        if key:
-            pairs.append((key, val))
-    return pairs
 
 
 def text_value(value: object) -> object:
@@ -372,21 +362,11 @@ _CONFIG_TEXT: Final = (
 _DISK_RE: Final = re.compile(r"(?:ide|sata|scsi|virtio)[0-9]{1,2}|efidisk0|tpmstate0", re.ASCII)
 _NET_RE: Final = re.compile(r"net[0-9]{1,2}", re.ASCII)
 _IPCONFIG_RE: Final = re.compile(r"ipconfig[0-9]{1,2}", re.ASCII)
-_NIC_MODELS: Final = frozenset(
-    {"virtio", "e1000", "e1000e", "rtl8139", "vmxnet3", "i82551", "i82557b", "i82559er",
-     "ne2k_isa", "ne2k_pci", "pcnet", "tulip"}
-)  # fmt: skip
 
 
 def nic_record(slot: str, value: str) -> dict[str, object]:
-    """One ``netN`` string reduced to the NIC allowlist; the MAC address is dropped."""
-    rec: dict[str, object] = {"slot": slot}
-    for key, val in parse_options(value):
-        if key in _NIC_MODELS:
-            rec["model"] = key
-        elif key in ("bridge", "tag", "rate", "mtu") or key in ("firewall", "link_down"):
-            rec[key] = val
-    return rec
+    """One ``netN`` string reduced to the fields that match their pattern; no MAC address."""
+    return {"slot": slot, **nic_fields(value, kind="qemu")}
 
 
 _MEMORY_KEYS: Final = frozenset({"current", "max", "virtio"})
@@ -430,9 +410,7 @@ def config_input(conf: Mapping[str, object], node: NodeName, vmid: VMID) -> dict
     row["networks"] = [nic_record(s, v) for s, v in slot_values(conf, _NET_RE)]
     ipconfigs: list[dict[str, object]] = []
     for slot, value in slot_values(conf, _IPCONFIG_RE):
-        rec: dict[str, object] = {"slot": slot}
-        rec.update({k: v for k, v in parse_options(value) if k in ("ip", "gw", "ip6", "gw6")})
-        ipconfigs.append(rec)
+        ipconfigs.append({"slot": slot, **ipconfig_fields(value)})
     row["ipconfigs"] = ipconfigs
     if "description" in conf:
         row["untrusted_text"] = {"description": conf["description"]}

@@ -14,10 +14,12 @@ without one (``tests/unit/test_config_fields.py`` pins this against the output m
 
 from __future__ import annotations
 
+import ipaddress
 import re
+from collections.abc import Callable
 from typing import Final, Literal
 
-__all__ = ["SPEC_UNRECOGNISED", "disk_spec"]
+__all__ = ["NIC_CHECKS", "SPEC_UNRECOGNISED", "disk_spec", "ipconfig_fields", "nic_fields"]
 
 SPEC_UNRECOGNISED: Final = "[unrecognised]"
 """Shown in place of a disk line whose volume is not a recognised volume ID."""
@@ -127,3 +129,117 @@ def disk_spec(value: str, *, kind: Literal["qemu", "lxc"]) -> str:
             break
         out = f"{out},{entry}"
     return out
+
+
+# ---------------------------------------------------------------- network fields
+
+_LABEL_RE: Final = re.compile(r"[-_.A-Za-z0-9]+", re.ASCII)
+_VLAN_RE: Final = re.compile(r"[1-9][0-9]{0,3}", re.ASCII)
+_RATE_RE: Final = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,3})?", re.ASCII)
+_MTU_RE: Final = re.compile(r"[1-9][0-9]{0,4}", re.ASCII)
+_FLAG_RE: Final = re.compile(r"[01]", re.ASCII)
+_V4_RE: Final = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}", re.ASCII)
+_V4_CIDR_RE: Final = re.compile(r"[0-9.]{7,15}/(?:0|[1-9][0-9]?)", re.ASCII)
+_V6_RE: Final = re.compile(r"[0-9A-Fa-f:.]{2,45}", re.ASCII)
+_V6_CIDR_RE: Final = re.compile(r"[0-9A-Fa-f:.]{2,45}/(?:0|[1-9][0-9]{0,2})", re.ASCII)
+
+
+def _parses[T](parse: Callable[[str], T], value: str) -> bool:
+    try:
+        parse(value)
+    except ValueError:  # includes AddressValueError and NetmaskValueError
+        return False
+    return True
+
+
+def _label(value: str) -> bool:
+    return len(value) <= _LABEL_MAX and bool(_LABEL_RE.fullmatch(value))
+
+
+def _vlan(value: str) -> bool:
+    return bool(_VLAN_RE.fullmatch(value)) and int(value) <= 4094
+
+
+def _mtu(value: str) -> bool:
+    return bool(_MTU_RE.fullmatch(value)) and int(value) <= 65535
+
+
+def _ip4_cidr(value: str) -> bool:
+    return bool(_V4_CIDR_RE.fullmatch(value)) and _parses(ipaddress.IPv4Interface, value)
+
+
+def _ip4(value: str) -> bool:
+    return bool(_V4_RE.fullmatch(value)) and _parses(ipaddress.IPv4Address, value)
+
+
+def _ip6_cidr(value: str) -> bool:
+    return bool(_V6_CIDR_RE.fullmatch(value)) and _parses(ipaddress.IPv6Interface, value)
+
+
+def _ip6(value: str) -> bool:
+    return bool(_V6_RE.fullmatch(value)) and _parses(ipaddress.IPv6Address, value)
+
+
+NIC_CHECKS: Final[dict[str, Callable[[str], bool]]] = {
+    "name": _label,
+    "bridge": _label,
+    "tag": _vlan,
+    "rate": lambda v: bool(_RATE_RE.fullmatch(v)),
+    "mtu": _mtu,
+    "type": lambda v: v == "veth",
+    "firewall": lambda v: bool(_FLAG_RE.fullmatch(v)),
+    "link_down": lambda v: bool(_FLAG_RE.fullmatch(v)),
+    "ip": lambda v: v in ("dhcp", "manual") or _ip4_cidr(v),
+    "gw": _ip4,
+    "ip6": lambda v: v in ("auto", "dhcp", "manual") or _ip6_cidr(v),
+    "gw6": _ip6,
+}
+"""Field name -> check for a value of one network field. A field not in here is never shown."""
+
+_NIC_KEYS: Final = {
+    "qemu": ("bridge", "tag", "rate", "mtu", "firewall", "link_down"),
+    "lxc": (
+        "name", "bridge", "ip", "gw", "ip6", "gw6", "tag", "type", "rate", "mtu", "firewall",
+        "link_down",
+    ),
+}  # fmt: skip
+_IPCONFIG_KEYS: Final = ("ip", "gw", "ip6", "gw6")
+_NIC_MODELS: Final = frozenset(
+    {"virtio", "e1000", "e1000e", "rtl8139", "vmxnet3", "i82551", "i82557b", "i82559er",
+     "ne2k_isa", "ne2k_pci", "pcnet", "tulip"}
+)  # fmt: skip
+
+
+def _fields(value: str, keys: tuple[str, ...], models: frozenset[str]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    seen: set[str] = set()
+    repeated: set[str] = set()
+    for part in value.split(","):
+        key, sep, val = part.partition("=")
+        if key in models:
+            name, shown = "model", key
+        elif sep and key in keys:
+            name, shown = key, val
+        else:
+            continue
+        if name in seen:
+            repeated.add(name)
+        seen.add(name)
+        if name == "model" or NIC_CHECKS[name](shown):
+            found.setdefault(name, shown)
+    return {k: v for k, v in found.items() if k not in repeated}
+
+
+def nic_fields(value: str, *, kind: Literal["qemu", "lxc"]) -> dict[str, str]:
+    """The shown fields of one ``netN`` value; the MAC address is never one of them.
+
+    A field is shown when its value matches the pattern of the field; otherwise it is left
+    out, never edited. A repeated field is left out, as Proxmox refuses it. The QEMU model
+    is the key naming a known NIC model (``virtio=<MAC>``).
+    """
+    return _fields(value, _NIC_KEYS[kind], _NIC_MODELS if kind == "qemu" else frozenset())
+
+
+def ipconfig_fields(value: str) -> dict[str, str]:
+    """The shown fields of one QEMU ``ipconfigN`` value, by the same patterns."""
+    return _fields(value, _IPCONFIG_KEYS, frozenset())
