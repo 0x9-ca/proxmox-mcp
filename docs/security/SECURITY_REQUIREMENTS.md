@@ -173,7 +173,11 @@ tools and hard stop/reset: `destructiveHint=True`.
 ### SR-16 Human confirmation for destructive actions (elicitation)
 A `destructive`-tier call MUST be confirmed by the human through MCP form
 elicitation before any request to Proxmox, pre-check `GET`s included (reviews
-T-113-prereview and T-113).
+T-113-prereview and T-113). One exception, for the two clone tools only (T-257): the
+guest list read (`GET /cluster/resources`, the read the pool allowlist uses) may precede
+the question, once per call, so that a refusal that needs no human comes first and the
+question can show whether the source is a template. No other request, and no request that
+changes anything, is sent before the answer.
 
 - **Who is asked.** Form-capable means `elicitation` is declared and (`form` is
   set or `url` is not). A capable client is always asked. Without the capability,
@@ -186,9 +190,11 @@ T-113-prereview and T-113).
   audit `attempt`, pre-checks, the one change.
 - **Question.** Server-authored ASCII, at most 600 characters: tool, node, VMID,
   guest type, snapshot name and a fixed consequence (a rollback says that a
-  snapshot with RAM state starts the guest). A config update adds the changed key
-  names, with values for integers and booleans only, and `(cleared)` for text that
-  will be sent empty. No Proxmox data, no free text, not the `confirm` string.
+  snapshot with RAM state starts the guest). A clone adds the new VMID, the storage, the
+  pool and whether the source is a template (`template: yes` or `no`, composed by the
+  server). A config update adds the changed key names, with values for integers and
+  booleans only, and `(cleared)` for text that will be sent empty. No Proxmox data, no
+  free text, not the `confirm` string.
 - **Answer.** Proceed only on `action == "accept"` and `approve is True` (one
   required boolean, no default, no coercion). Anything else is `declined`. No
   sampling, no URL-mode elicitation.
@@ -440,10 +446,9 @@ granted only where it is needed:
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same | `lifecycle` |
 | `MCPGuestDestructive` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same | `destructive` |
 | `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, each pool in `allowed_pools` | all, only with `allowed_pools` |
-| `MCPBackupStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `backup_tools` |
+| `MCPBackupStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `backup_tools` or `clone_tools` (one role and one grant serve both switches) |
 | `MCPGuestBackup` | `VM.Backup` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `backup_tools` |
 | `MCPGuestClone` | `VM.Clone` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `clone_tools`, tier `destructive` |
-| `MCPCloneStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `clone_tools` (or `backup_tools`) |
 | `MCPCloneNetwork` | `SDN.Use` | `/sdn/zones/<zone>/<bridge>` (bridge or vnet level), never a whole zone, `/sdn` or `/` | optional, only with `clone_tools`; the token may hold none |
 
 Rules:
@@ -451,11 +456,12 @@ Rules:
   `MCPBackupStorage` (`Datastore.AllocateSpace` on `/storage/<id>` for each storage in
   `allowed_storages`) and `MCPGuestBackup` (`VM.Backup` on the guest pool) are needed by
   the backup tools and allowed only when `backup_tools` is true. `MCPGuestClone`
-  (`VM.Clone` on the guest pool) and `MCPCloneStorage` (`Datastore.AllocateSpace` on the
-  listed storages) are needed by the clone tools (T-257) and allowed only when `clone_tools`
-  is true. `MCPCloneNetwork` (`SDN.Use` and nothing else) is a separate, optional role: it is
-  never part of `MCPGuestClone`, `MCPGuestDestructive` or a storage role, and is granted on
-  the bridge path of each bridge used by guests meant to be cloned. A clone of a guest with a
+  (`VM.Clone` on the guest pool) is needed by the clone tools (T-257) and allowed only when
+  `clone_tools` is true; the clone tools take their storage privilege from the same
+  `MCPBackupStorage` role (one role, not two with the same privilege). `MCPCloneNetwork`
+  (`SDN.Use` and nothing else) is a separate, optional role: it is never part of
+  `MCPGuestClone`, `MCPGuestDestructive` or a storage role, and is granted on the bridge
+  path of each bridge used by guests meant to be cloned. A clone of a guest with a
   network device needs it; the copy appears on the same bridge as its source with the same
   addresses and a new MAC address. None of the others is ever granted on `/`, `/storage`,
   `/vms` or `/pool`.
