@@ -37,6 +37,7 @@ from proxmox_mcp.output import (
     UntrustedText,
 )
 from proxmox_mcp.policy import REGISTRY, ToolEnv
+from proxmox_mcp.tools._config_fields import disk_spec
 from proxmox_mcp.tools._support import (
     api_client,
     build_page,
@@ -276,7 +277,9 @@ def config_input(conf: Mapping[str, object], node: NodeName, vmid: VMID) -> dict
     """Build the model input for a container config from the explicit allowlist (SR-25)."""
     row: dict[str, object] = {k: conf[k] for k in _CONFIG_PLAIN if k in conf}
     row.update(upstream_mapping_text(conf, _CONFIG_TEXT))
-    row["disks"] = [{"slot": s, "spec": v} for s, v in slot_values(conf, _DISK_RE)]
+    row["disks"] = [
+        {"slot": s, "spec": disk_spec(v, kind="lxc")} for s, v in slot_values(conf, _DISK_RE)
+    ]
     row["networks"] = [nic_record(s, v) for s, v in slot_values(conf, _NET_RE)]
     if "description" in conf:
         row["untrusted_text"] = {"description": conf["description"]}
