@@ -341,6 +341,19 @@ class Declined(PolicyDenied):
     default_message = "Operation was not confirmed by the user."
 
 
+class UnknownTool(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied naming
+    """The tool name is not one this server registered (T-248).
+
+    The same answer for a name that never existed and for one above the enabled tier or
+    behind a switch that is off, so the reply says nothing about what exists.
+    """
+
+    category = ErrorCategory.NOT_FOUND
+    code = "unknown_tool"
+    default_message = "Unknown tool."
+    security_event = True
+
+
 class RateLimited(ProxmoxMCPError):  # noqa: N818 - name fixed by T-010
     """The mutation rate limit was exceeded (SR-17)."""
 

@@ -175,6 +175,7 @@ from proxmox_mcp.errors import (
     RateLimited,
     TargetNotAllowed,
     TierNotEnabled,
+    UnknownTool,
     new_correlation_id,
     to_client_error,
 )
@@ -1333,6 +1334,20 @@ class Policy:
         )
         return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
 
+    def refuse_unknown_tool(self) -> CallToolResult:
+        """The envelope for a tool name that is not registered (no name, no list of tools).
+
+        Nothing the caller supplied is returned or logged. Like an argument refusal, it
+        writes no audit record: there is no tool to classify as mutating.
+        """
+        err = UnknownTool(correlation_id=new_correlation_id())
+        _log.log(
+            logging.WARNING,
+            "tool call refused or failed",
+            extra={"tool": "unknown", **err.log_fields()},
+        )
+        return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
+
     # ---------------------------------------------------------- MCP glue
 
     def make_tool_function(
@@ -1379,10 +1394,16 @@ class _ToolServer(MCPServer[Any]):
     """
 
     argument_refusal: Callable[[str, ValidationError], CallToolResult] | None = None
+    unknown_tool_refusal: Callable[[], CallToolResult] | None = None
+    registered_names: frozenset[str] | None = None
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
     ) -> CallToolResult | InputRequiredResult:
+        # The SDK's own "unknown tool" text echoes the supplied name; answer first.
+        names, unknown = self.registered_names, self.unknown_tool_refusal
+        if names is not None and unknown is not None and name not in names:
+            return unknown()
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as exc:
@@ -1449,6 +1470,7 @@ def register_enabled(
     registered: dict[str, ToolSpec] = {}
     server.middleware.append(_strict_arguments(parameters))
     server.argument_refusal = lambda tool, exc: policy.refuse_arguments(registered.get(tool), exc)
+    server.unknown_tool_refusal = policy.refuse_unknown_tool
     for spec in registry.specs:
         if not settings.tier.allows(spec.tier):
             continue
@@ -1464,4 +1486,5 @@ def register_enabled(
             annotations=spec.annotations,
             structured_output=False,
         )
+    server.registered_names = frozenset(registered)
     return policy

@@ -48,6 +48,7 @@ STABLE_CODES: dict[str, tuple[str, str]] = {
     "InputValidationError": ("invalid_input", "validation"),
     "PolicyDenied": ("policy_denied", "forbidden"),
     "TierNotEnabled": ("tier_not_enabled", "forbidden"),
+    "UnknownTool": ("unknown_tool", "not_found"),
     "TargetNotAllowed": ("target_not_allowed", "forbidden"),
     "Declined": ("declined", "forbidden"),
     "RateLimited": ("rate_limited", "rate_limited"),

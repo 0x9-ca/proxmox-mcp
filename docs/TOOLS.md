@@ -111,6 +111,11 @@ client-safe code and a correlation ID. Proxmox error text is not returned by
 default. With `include_untrusted_text = true` it appears, sanitized and capped,
 under `untrusted_text.upstream_errors` with the untrusted-data notice.
 
+A call to a tool name this server did not register returns the same error shape with
+code `unknown_tool` and category `not_found`. The name you sent is not repeated, and a
+tool above the enabled tier, or one behind a switch that is off, gets exactly the same
+answer as a name that does not exist.
+
 ## Privileges required (SR-35)
 
 Privileges are granted by ACL path, using the path-split roles from

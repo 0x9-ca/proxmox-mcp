@@ -8,6 +8,9 @@
   Docs: docs/TOOLS.md.
 
 ### Changed
+- Calling an unknown tool name returns the standard error envelope with code `unknown_tool`
+  and category `not_found`. It no longer repeats the supplied name, and a tool above the
+  enabled tier looks the same as a name that does not exist. Docs: docs/TOOLS.md.
 - `pve_list_storage_content` no longer returns backup volumes. With
   `content=backup` it answers an empty list without a request; unfiltered, backup
   volumes are dropped. Its backup `notes` output is removed. Backups are listed by
