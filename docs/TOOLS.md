@@ -363,7 +363,8 @@ marked; it is never cut to a shorter value that would look valid.
   other key (`serial`, `wwn` and the like) is left out. When the volume ID is not
   recognised, or an option key is repeated, `spec` is the fixed text
   `[unrecognised]`. This includes a QEMU drive that passes a host CD-ROM device and a
-  container bind mount by host path; they are not shown. A line that would exceed 256
+  container bind mount by host path, and a volume name that contains a space (for example an ISO
+  file name with a space in it); they are not shown. A line that would exceed 256
   characters ends before the first option that does not fit; no option is shortened.
 - **Network fields** are checked one by one: `name` and `bridge` (letters, digits, `_`,
   `.`, `-`, at most 64 characters; the schema sets no limit, so 64 is a documented
@@ -1156,7 +1157,9 @@ storage under a new VMID you give, starts one task and returns the task ID.
 - **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
   check for the source); a new number outside the list, or equal to the source, is refused
   (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
-  same answer, whatever it is, unless it shows a lock and the allowlists admit it (`clone_busy`). The
+  same answer, whatever it is, unless it shows a lock and the allowlists admit it (`clone_busy`).
+  This includes a number that a guest outside your pools holds: the server asks Proxmox and gives the
+  same answer, with no Proxmox text and with no sign that anything may have been applied. The
   number in the result and in the task handle is the validated argument, never a value from Proxmox.
 - **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
   numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
