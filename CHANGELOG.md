@@ -46,8 +46,11 @@
   256 (unchanged), volume ID 256 in `pve_list_storage_content` (unchanged) and 200 in
   `pve_list_backups` (was 256). Only values above the new cap are affected: before, a
   node name, task `id`, or volume ID over the cap was cut and marked; now it is not
-  shown. A snapshot, task or volume row with such a value is no longer listed, and
-  `total` does not count it. Other short text fields keep their caps (names and tags 128,
+  shown. A row with such a value is no longer listed; it still counts in `total`
+  (the rows that passed the allowlists), so with `truncated` false a `total` above the
+  rows listed means rows were left out, and the server logs one line per call with the
+  count. A task ID over 256 characters (the format allows 512) is left out of a task
+  list; a by-ID read or wait for one fails with `upstream_invalid_data`, as before. Other short text fields keep their caps (names and tags 128,
   other short text 256); tighter caps for them wait for a live check against the Proxmox
   schema. No field is added, removed or retyped. This reduces the room another party has
   in a field that is always returned; it does not stop instruction text inside the
