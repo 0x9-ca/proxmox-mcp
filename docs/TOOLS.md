@@ -1162,9 +1162,11 @@ storage under a new VMID you give, starts one task and returns the task ID.
 - **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
   check for the source); a new number outside the list, or equal to the source, is refused
   (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
-  same answer, whatever it is, unless it shows a lock and the allowlists admit it (`clone_busy`).
-  This includes a number that a guest outside your pools holds: the server asks Proxmox and gives the
-  same answer. The number in the result and in the task handle is the validated argument, never a value from Proxmox.
+  same answer, whatever it is, except that a VM clone onto a number held by a container outside
+  your pools is accepted by Proxmox and the task then fails (`ok: false`, `exitstatus: error`,
+  nothing left behind), unless it shows a lock and the allowlists admit it (`clone_busy`).
+  This includes a number that a guest outside your pools holds: the server asks Proxmox and gives
+  the same answer (for that one case see above). The number in the result and in the task handle is the validated argument, never a value from Proxmox.
 - **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
   numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
   never shows a name, description or tag.
