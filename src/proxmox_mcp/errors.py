@@ -35,7 +35,7 @@ from typing import ClassVar, Final
 
 from pydantic import ValidationError
 
-from proxmox_mcp.output import UNTRUSTED_NOTICE, sanitize_text
+from proxmox_mcp.output import UNTRUSTED_NOTICE, sanitize_text, sanitize_text_ex
 
 __all__ = [
     "MESSAGE_MAX",
@@ -443,8 +443,15 @@ def _clean_redacted(text: str, max_len: int) -> str:
     # Imported here: logsetup imports this module (ProxmoxMCPError) at load time.
     from proxmox_mcp.logsetup import redact_text
 
-    raw = redact_text(text[: _REDACT_WINDOW * 4])
-    wide = redact_text(sanitize_text(raw, max_len=_REDACT_WINDOW))
+    # The text is cut here, before redaction. The end of a cut text may be the start of a
+    # secret, which the inner call masks (`cut`) from the cleaned text. Masking the raw cut
+    # text first would turn the start of that secret into a mask and hide it from the tail
+    # check, so a cut text goes to the inner call unmasked.
+    cut = len(text) > _REDACT_WINDOW * 4
+    raw = text[: _REDACT_WINDOW * 4]
+    if not cut:
+        raw = redact_text(raw)
+    wide = redact_text(sanitize_text_ex(raw, max_len=_REDACT_WINDOW, cut=cut)[0])
     return sanitize_text(wide, max_len=max_len)
 
 

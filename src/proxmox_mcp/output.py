@@ -231,8 +231,25 @@ def _clip(text: str, max_len: int) -> tuple[str, bool]:
     return text[: max_len - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER, True
 
 
-def sanitize_text_ex(text: str, *, max_len: int, multiline: bool = False) -> tuple[str, bool]:
-    """Like `sanitize_text` but also return whether the value was truncated."""
+def _mask_secrets(text: str, *, cut: bool = False) -> str:
+    """Mask registered secrets and token headers, as the log redactor does.
+
+    With *cut*, the input was already cut by length: the end of the text may be the start of a
+    secret, which is masked as well.
+    """
+    # Deferred: logsetup imports errors.py, which imports this module.
+    from proxmox_mcp.logsetup import redact_cut_tail, redact_text
+
+    return redact_text(redact_cut_tail(text) if cut else text)
+
+
+def sanitize_text_ex(
+    text: str, *, max_len: int, multiline: bool = False, cut: bool = False
+) -> tuple[str, bool]:
+    """Like `sanitize_text` but also return whether the value was truncated.
+
+    *cut* says the caller already cut *text* by length (a piece of a longer string).
+    """
     if not isinstance(text, str):
         raise TypeError("sanitize_text() expects str")  # noqa: TRY003
     # Pre-clip very large inputs so the per-character work is bounded. A margin
@@ -241,9 +258,12 @@ def sanitize_text_ex(text: str, *, max_len: int, multiline: bool = False) -> tup
     pre_truncated = len(text) > pre_cap
     if pre_truncated:
         text = text[:pre_cap]
+    # Mask registered secrets after stripping (invisible characters cannot split a
+    # literal past the redactor) and before clipping (a cut cannot leave half of one).
     cleaned = strip_controls(text, multiline=multiline)
     if not multiline:
         cleaned = cleaned.strip()
+    cleaned = _mask_secrets(cleaned, cut=cut or pre_truncated)
     clipped, truncated = _clip(cleaned, max_len)
     if pre_truncated and not truncated:
         # The input was cut before stripping; the marker must still show it.
@@ -384,11 +404,15 @@ def _shape_value(value: object, rule: FieldRule) -> tuple[object, bool] | None:
     if kind is FieldKind.TAGS:
         if not isinstance(value, str):
             return None
+        tags_cut = len(value) > cap * TAGS_MAX
         raw_tags = [t for t in _TAG_SPLIT_RE.split(value[: cap * TAGS_MAX]) if t]
         tags: list[str] = []
         truncated = len(raw_tags) > TAGS_MAX
-        for raw in raw_tags[:TAGS_MAX]:
-            tag, t_trunc = sanitize_text_ex(raw, max_len=cap)
+        for index, raw in enumerate(raw_tags[:TAGS_MAX]):
+            # The last tag of a cut string may be the start of a secret.
+            tag, t_trunc = sanitize_text_ex(
+                raw, max_len=cap, cut=tags_cut and index == len(raw_tags) - 1
+            )
             truncated = truncated or t_trunc
             if tag:
                 tags.append(tag)

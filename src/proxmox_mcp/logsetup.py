@@ -92,6 +92,7 @@ __all__ = [
     "cap_library_loggers",
     "configure_logging",
     "ensure_redaction",
+    "redact_cut_tail",
     "redact_text",
     "register_redaction_literal",
 ]
@@ -183,6 +184,27 @@ def redact_text(text: str) -> str:
         text = secret_re.sub(REDACTED, text)
     text = _STATIC_PATTERNS[0].sub(lambda m: m.group(1) + REDACTED, text)
     return _STATIC_PATTERNS[1].sub(REDACTED, text)
+
+
+def redact_cut_tail(text: str) -> str:
+    """Mask the longest tail of *text* that begins a registered secret.
+
+    For text that was cut by length before it reached the redactor: a secret split by the
+    cut is no whole literal, so `redact_text` cannot see it. Anything at the end that is the
+    start of a registered literal is replaced; a literal inside the text is left to
+    `redact_text`.
+    """
+    with _lock:
+        fragments = tuple(_secret_fragments)
+    lowered = text.lower()
+    longest = 0
+    for fragment in fragments:
+        head = fragment.lower()
+        for size in range(min(len(head), len(text)), longest, -1):
+            if lowered.endswith(head[:size]):
+                longest = size
+                break
+    return text[:-longest] + REDACTED if longest else text
 
 
 # ---------------------------------------------------------------- records

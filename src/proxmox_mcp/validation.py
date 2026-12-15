@@ -305,6 +305,14 @@ list filter and the by-ID task tools cannot disagree about which tasks are guest
 """
 
 
+_GUEST_TASK_TYPE: Final = re.compile(r"(?:qm|vz)[a-z]+|ha(?:start|stop)", re.ASCII)
+"""UPID task types that act on one guest: ``qm*`` (QEMU), ``vz*`` (LXC), HA start/stop.
+
+An allowlist: any other type (``cephcreatepool``, ``srvstart``, ...) is node-level, even
+when its ID happens to be all digits.
+"""
+
+
 def task_guest_vmid(task_id: object) -> VMID | None:
     """The guest a task ID (the ``id`` field of a task or UPID) names, else ``None``.
 
@@ -321,10 +329,15 @@ def task_guest_vmid(task_id: object) -> VMID | None:
 def upid_guest_vmid(value: object) -> VMID | None:
     """The guest a task belongs to, from its UPID: ``None`` for a task with no single guest.
 
-    See `task_guest_vmid`. An invalid UPID raises `ValueError` too, so policy
+    Only a guest task type (`_GUEST_TASK_TYPE`) with a numeric ID names a guest; any other
+    type is node-level and fails closed under a VMID allowlist. See `task_guest_vmid`.
+    An invalid UPID raises `ValueError` too, so policy
     refuses it rather than treating it as a node-level task (fail closed, SR-12).
     """
-    return task_guest_vmid(parse_upid(value).task_id)
+    upid = parse_upid(value)
+    if _GUEST_TASK_TYPE.fullmatch(upid.task_type) is None:
+        return None
+    return task_guest_vmid(upid.task_id)
 
 
 # ---------------------------------------------------------------- bounded ints and text

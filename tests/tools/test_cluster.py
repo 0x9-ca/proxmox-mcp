@@ -464,3 +464,33 @@ async def test_node_status_ignores_upstream_node_value(
     st = hn.ok(await hn.call("pve_get_node_status", {"node": "pve1"}))["status"]
     assert st["node"] == "pve1"
     assert fake_pve.request_paths == ["/nodes/pve1/status"]
+
+
+@pytest.mark.parametrize("form", ["dashed", "upper", "undashed"])
+@pytest.mark.parametrize("kept", [1, 7, 12, 31])
+async def test_secret_cut_by_the_upstream_text_window_is_masked(
+    harness: HarnessFactory, fake_pve: FakePVE, secret_canary: SecretCanary, kept: int, form: str
+) -> None:
+    """Upstream error text is cut before redaction; a secret split by the cut is still masked.
+
+    The filler is invisible, so what is left after cleaning is the start of the secret.
+    """
+    window = 4096 * 4
+    secret = {
+        "dashed": secret_canary.secret,
+        "upper": secret_canary.secret.upper(),
+        "undashed": secret_canary.secret.replace("-", ""),
+    }[form]
+    text = "\u200b" * (window - kept) + secret
+    body = {"data": None, "errors": {"x": text}}
+    fake_pve.inject(
+        RawBody(json.dumps(body).encode(), content_type="application/json", status=500),
+        path="/nodes",
+    )
+    hn = harness(include_untrusted_text=True)
+    res = await hn.call("pve_list_nodes", {})
+    assert res.is_error
+    shown = json.dumps(res.structured_content)
+    assert "upstream_errors" in shown  # the upstream text did reach the client
+    for start in range(len(secret_canary.secret) - 5):
+        assert secret_canary.secret[start : start + 6].lower() not in shown.lower()
