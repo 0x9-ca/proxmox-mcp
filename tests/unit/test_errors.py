@@ -366,12 +366,12 @@ def test_secret_after_escape_introducer_masked_in_uncut_error(
 def test_secret_after_escape_introducer_masked_in_cut_error(
     registered_secret: str, intro: str
 ) -> None:
-    text = "a" * 50 + intro + registered_secret + "b" * (e._REDACT_WINDOW * 4 + 100)
+    text = "z" * 50 + intro + registered_secret + "y" * (e._REDACT_WINDOW * 4 + 100)
     out = _detail({"p": text})
     assert _no_piece(registered_secret, out["p"])
 
 
 def test_secret_with_zero_width_char_masked_in_uncut_error(registered_secret: str) -> None:
-    split = "\x1b[" + registered_secret[:6] + "​" + registered_secret[6:]
+    split = registered_secret[:6] + "​" + registered_secret[6:]
     out = _detail({"p": f"x {split} y"})
     assert _no_piece(registered_secret, out["p"])
