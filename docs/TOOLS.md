@@ -359,11 +359,12 @@ marked; it is never cut to a shorter value that would look valid.
   `aio`, `ssd`, `iothread`, `snapshot`, `detect_zeroes`, `queues`, `efitype`,
   `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
   also `mp` (an absolute path of at most 128 safe characters), `acl`, `quota` and
-  `mountoptions` (`discard`, `lazytime`, `noatime`, `nodev`, `noexec`, `nosuid`). Every other key (`serial`, `wwn` and the like) is left out. When the
-  volume ID is not recognised, or an option key is repeated, `spec` is the fixed text
+  `mountoptions` (`discard`, `lazytime`, `noatime`, `nodev`, `noexec`, `nosuid`). Every
+  other key (`serial`, `wwn` and the like) is left out. When the volume ID is not
+  recognised, or an option key is repeated, `spec` is the fixed text
   `[unrecognised]`. This includes a QEMU drive that passes a host CD-ROM device and a
-  container bind mount by host path; they are not shown. A line that would exceed 256 characters ends before the first option
-  that does not fit; no option is shortened.
+  container bind mount by host path; they are not shown. A line that would exceed 256
+  characters ends before the first option that does not fit; no option is shortened.
 - **Network fields** are checked one by one: `name` and `bridge` (letters, digits, `_`,
   `.`, `-`, at most 64 characters; the schema sets no limit, so 64 is a documented
   choice), `tag` (1 to 4094), `rate` (a number), `mtu` (1 to 65535), `type` (`veth`),
