@@ -22,7 +22,7 @@ from pydantic import Field
 
 from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import InternalError
+from proxmox_mcp.errors import InternalError, TargetNotAllowed
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
     UNTRUSTED_KEY,
@@ -105,6 +105,8 @@ async def list_storage(env: ToolEnv, node: NodeName) -> StorageList:
     records = upstream_records(data)
     for record in records:
         revalidate_upstream(StorageId, record.get("storage"))  # raw, before any reuse (SR-06)
+    if env.settings.allowed_storages is not None:  # SR-35: a listed storage or nothing
+        records = [r for r in records if env.settings.storage_allowed(r.get("storage"))]
     rows = [_with_text(r, "comment") for r in records]
     page = build_page(rows, StorageRecord, env.settings)
     return StorageList(storages=page.items, total=page.total, truncated=page.truncated)
@@ -135,6 +137,12 @@ class StorageContentList(ToolOutput):
     truncated: bool
 
 
+def _precheck_storage(settings: Settings, args: Mapping[str, object]) -> None:
+    """``allowed_storages`` (SR-35): refuse an unlisted storage before any request."""
+    if not settings.storage_allowed(args.get("storage")):
+        raise TargetNotAllowed()
+
+
 @REGISTRY.tool(
     "pve_list_storage_content",
     tier=Tier.READ,
@@ -148,6 +156,7 @@ class StorageContentList(ToolOutput):
     idempotent=True,
     open_world=False,
     targets={"node": "node", "vmid": "vmid"},  # vmid optional (D-14)
+    precheck=_precheck_storage,
 )
 async def list_storage_content(
     env: ToolEnv,

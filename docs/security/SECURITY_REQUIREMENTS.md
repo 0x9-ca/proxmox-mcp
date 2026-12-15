@@ -423,8 +423,27 @@ granted only where it is needed:
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same | `lifecycle` |
 | `MCPGuestDestructive` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same | `destructive` |
 | `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, each pool in `allowed_pools` | all, only with `allowed_pools` |
+| `MCPBackupStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `backup_tools` |
+| `MCPGuestBackup` | `VM.Backup` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `backup_tools` |
 
 Rules:
+- **Optional roles (M7, decision D3).** Off by default. They are not part of a tier.
+  `MCPBackupStorage` (`Datastore.AllocateSpace` on `/storage/<id>` for each storage in
+  `allowed_storages`) and `MCPGuestBackup` (`VM.Backup` on the guest pool) are needed by
+  the backup tools and allowed only when `backup_tools` is true. `MCPGuestClone`
+  (`VM.Clone` on the guest pool) is planned for the clone tools and allowed only when
+  `clone_tools` is true; that switch and role are not implemented yet, so `VM.Clone` is
+  still refused. None of them is ever granted on `/`, `/storage`, `/vms` or `/pool`.
+
+  In Proxmox, `Datastore.AllocateSpace` with `VM.Backup` also permits deleting the
+  guest's backups, reading their content, starting backups, restoring over the guest and
+  allocating disk images on the storage. The server offers none of these unless a tool
+  for it exists at its tier; for these privileges the boundary is the server's only.
+  Operators who do not accept that leave the switches off. The never-grant line for
+  guests and storage reads: `VM.Backup`, `VM.Clone` and `Datastore.AllocateSpace` are
+  never granted **unless the matching switch is on, and then only on the paths above**.
+  `Datastore.Allocate`, `Datastore.AllocateTemplate`, `VM.Migrate`, `SDN.Use` and the
+  rest of the list are unchanged. (T-170a, from the T-165 pre-review.)
 - **`Sys.Audit` is never granted on `/vms`, `/vms/<id>` or `/pool/<pool>`,
   or on any role assigned there.** From PVE 9, `Sys.Audit` on `/vms/<id>`
   allows HMP `info` commands through `POST .../qemu/<vmid>/monitor`. It is
@@ -531,8 +550,20 @@ to a WARNING:**
 - any SR-35 privilege that belongs to a higher tier than the configured one;
 - any known PVE privilege that no v1 role uses, for example
   `Datastore.AllocateSpace` or `VM.Config.Disk`. Exceptions: `Pool.Audit` is
-  allowed, and `SDN.Audit` and `Mapping.Audit` get the warnings below;
+  allowed, `SDN.Audit` and `Mapping.Audit` get the warnings below, and the optional
+  roles follow the paragraph below;
 - `Sys.Audit` on any `/vms…` or `/pool…` path (SR-35, D-04, D-11).
+
+**Optional roles (T-170a).** With a switch off, its privileges are classified as above
+(refused). With `backup_tools` true: `Datastore.AllocateSpace` is accepted on
+`/storage/<id>` for an ID in `allowed_storages`, and refused on any other path;
+`VM.Backup` is accepted on `/pool/<pool>` and `/vms/<id>` paths and refused on `/`, `/vms`
+and `/pool` (the refusal is an override-able one, like the list above). With `clone_tools`
+true (not implemented yet): `VM.Clone` likewise. A switch that is on while the token
+lacks the privilege on a listed storage, or holds no `VM.Backup`, is a warning that
+says the backup tools will list nothing. `backup_tools` without a non-empty
+`allowed_storages` refuses to start, with no override: the configuration is not
+accepted, before Proxmox is contacted.
 
 **WARNING only:**
 - `SDN.Audit` or `Mapping.Audit`. These come with built-in roles such as
@@ -567,6 +598,13 @@ to a WARNING:**
   - `Sys.Audit` on `/pool/mcp` → refused, and starts with a warning under
     the override;
   - an unknown name such as `VM.Future` → starts with a warning;
+  - optional roles (T-170a): `backup_tools` off and `VM.Backup` present → refused;
+    `backup_tools` on and both privileges on listed paths → starts (with the config
+    warning); `Datastore.AllocateSpace` on `/` → refused; on a storage not in
+    `allowed_storages` → refused; `VM.Backup` on `/` → refused; `backup_tools` on and no
+    `allowed_storages` → exits non-zero even with the override; a listed storage without
+    the privilege → starts with a warning; `VM.Clone` with only `backup_tools` on →
+    refused;
   - token `root@pam!x` → exits non-zero even with the override;
   - malformed responses (a list, nested non-0/1 values, oversized) → exit
     non-zero even with the override.

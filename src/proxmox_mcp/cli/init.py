@@ -27,35 +27,38 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 from proxmox_mcp.auth import TokenId
-from proxmox_mcp.cli.ask import Terminal, controlling_terminal
+from proxmox_mcp.cli.ask import Terminal, check_terminal, controlling_terminal
 from proxmox_mcp.cli.bundle import WIDE_VMIDS, vmid_width
-from proxmox_mcp.cli.emit import emit
-from proxmox_mcp.cli.files import ca_exposure, default_secret_dir, secret_file_name, validate_name
+from proxmox_mcp.cli.emit import OutputError, emit
+from proxmox_mcp.cli.files import default_secret_dir, secret_file_name, validate_name
 from proxmox_mcp.cli.intent_writer import Intent, intent_file_name, render_intent
 from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.cli.token_import import (
     CONSUMED,
+    NOT_READ,
     SOURCES,
     Files,
     Received,
+    ca_file_name,
+    files_written_note,
     fingerprint_of,
+    load_ca_file,
     receive,
     require_openly_storable,
+    require_targets_free,
     require_usable_directory,
     write_files,
 )
-from proxmox_mcp.cli.tomlemit import render_config
+from proxmox_mcp.cli.tomlemit import render_config, render_toml
 from proxmox_mcp.config import Settings, Tier, VmidRange
-from proxmox_mcp.errors import ProxmoxMCPError, TLSError, TokenRefused
+from proxmox_mcp.errors import ProxmoxMCPError, TokenRefused
 from proxmox_mcp.server import ExitCode
-from proxmox_mcp.tls import ca_certificates
 
 __all__ = ["DESCRIPTION", "add_arguments", "run"]
 
@@ -159,20 +162,7 @@ def _allowlist(key: str) -> Callable[[str], list[str] | None]:
 def _ca_bundle(text: str) -> str | None:
     if not text:
         return None
-    if not text.isprintable() or not os.path.isabs(text):  # noqa: PTH117 - a plain string
-        raise RefusedError("the CA bundle path must be absolute")
-    try:
-        certificates = ca_certificates(Path(text))
-    except TLSError as exc:
-        raise RefusedError(exc.safe_message()) from None
-    now = time.time()
-    if not any(starts <= now < ends for _, starts, ends in certificates):
-        raise RefusedError("no CA certificate in that file is valid now")
-    if (exposed := ca_exposure(Path(text))) is not None:
-        raise RefusedError(
-            f"another user could change that CA file: {exposed}; "
-            "keep a copy that only you can write (chmod go-w), in a directory of yours"
-        )
+    load_ca_file(text)  # the checks of `token import --ca-bundle`; the copy is made later
     _check_setting("ca_bundle", text)
     return text
 
@@ -288,7 +278,8 @@ def _summary(answers: _Answers, token_id: str, directory: Path, name: str) -> st
     for key in _LISTS:
         items = getattr(answers, key)
         lines.append(f"{key + ':':<15}{'no limit' if items is None else ', '.join(items)}")
-    lines.append(f"CA:            {answers.ca_bundle or 'the system CA store'}")
+    ca = f"a copy of {answers.ca_bundle}" if answers.ca_bundle else "the system CA store"
+    lines.append(f"CA:            {ca}")
     lines.append(f"files:         {directory / name}.toml and its secret and intent files")
     return "\n".join(lines) + "\n"
 
@@ -338,9 +329,13 @@ def _check_arguments(args: argparse.Namespace) -> Path:
     return directory
 
 
+def _new_file_names(name: str) -> tuple[str, str, str]:
+    return f"{name}.toml", secret_file_name(name), intent_file_name(name)
+
+
 def _require_new_files(directory: Path, name: str) -> None:
     """Refuse before a question or a secret: ``init`` never overwrites (T197-1)."""
-    for file_name in (f"{name}.toml", secret_file_name(name), intent_file_name(name)):
+    for file_name in _new_file_names(name):
         if os.path.lexists(directory / file_name):
             raise RefusedError(
                 f"{directory / file_name} exists and init never overwrites a file; give "
@@ -355,8 +350,28 @@ def _require_secret_free(
     require_openly_storable((args.name, str(directory), token_id, *answers.shown()))
 
 
+def _ca_copy(args: argparse.Namespace, directory: Path, answers: _Answers) -> str | None:
+    """The PEM text of the CA to store as ``<name>.ca.pem``, checked before any secret is read.
+
+    The file is read again here, whole, so what is stored is what was just checked;
+    an existing ``<name>.ca.pem`` with other content is refused now.
+    """
+    if answers.ca_bundle is None:
+        return None
+    pem = load_ca_file(answers.ca_bundle)
+    name = ca_file_name(args.name)
+    targets: Files = [(n, b"", False) for n in _new_file_names(args.name)]
+    targets.append((name, pem.encode("ascii"), False))
+    require_targets_free(directory, targets, default=args.dir is None, anchor=name)
+    return pem
+
+
 def _plan(
-    args: argparse.Namespace, directory: Path, answers: _Answers, received: Received
+    args: argparse.Namespace,
+    directory: Path,
+    answers: _Answers,
+    received: Received,
+    ca_pem: str | None,
 ) -> tuple[str, str, Files]:
     """The fingerprint, the config's name and the files, the secret first; nothing is written."""
     token_id = str(received.token_id)
@@ -370,8 +385,9 @@ def _plan(
         "tier": answers.tier.value,
         **lists,
     }
-    if answers.ca_bundle is not None:
-        values["ca_bundle"] = answers.ca_bundle
+    checked = render_config(values)  # the server's rules, before a CA copy is named
+    if ca_pem is not None:
+        values["ca_bundle"] = str(directory / ca_file_name(args.name))
     intent = Intent(
         token_id=token_id,
         tier=answers.tier.value,
@@ -384,8 +400,10 @@ def _plan(
     files: Files = [
         (secret_file_name(args.name), received.secret.view(), False),
         (intent_file_name(args.name), render_intent(intent).encode("utf-8"), False),
-        (config, render_config(values).encode("utf-8"), False),
     ]
+    if ca_pem is not None:  # before the config that names it
+        files.append((ca_file_name(args.name), ca_pem.encode("ascii"), False))
+    files.append((config, (render_toml(values) if ca_pem is not None else checked).encode(), False))
     return fingerprint, config, files
 
 
@@ -394,15 +412,26 @@ def run(args: argparse.Namespace, say: Say) -> int:
     piped = args.source != "prompt" and not os.isatty(0)
     written: list[Path] = []
     received: Received | None = None
+    consumed = False
     stage = ExitCode.USAGE
     try:
         directory = _check_arguments(args)
         stage = ExitCode.CONFIG
         _require_new_files(directory, args.name)
+        # Before any secret is read: a refusal now must not use it up (T-243).
+        free: Files = [(name, b"", False) for name in _new_file_names(args.name)]
+        require_targets_free(directory, free, default=args.dir is None)
         stage = ExitCode.USAGE
         answers = _unattended(args) if args.non_interactive else None
-        if args.source != "prompt":
+        ca_pem: str | None = None
+        if answers is None:
+            check_terminal()  # can be opened; nothing is changed while ssh may ask on it (R1)
+        else:
+            stage = ExitCode.CONFIG
+            ca_pem = _ca_copy(args, directory, answers)
+        if args.source != "prompt":  # the pipe is finished, ssh's password prompt too
             stage = ExitCode.SECRET
+            consumed = True
             received = receive(args, say)
         if answers is None:
             stage = ExitCode.USAGE
@@ -414,16 +443,25 @@ def run(args: argparse.Namespace, say: Say) -> int:
                     stage = ExitCode.SECRET
                     _require_secret_free(args, directory, token_id, answers)
                 stage = ExitCode.CONFIG
+                ca_pem = _ca_copy(args, directory, answers)
                 _confirm(terminal, answers, str(token_id), directory, args.name)
         if received is None:
             stage = ExitCode.SECRET
+            consumed = True
             received = receive(
                 argparse.Namespace(**{**vars(args), "token_id": answers.token_id}), say
             )
         stage = ExitCode.SECRET
-        fingerprint, config, files = _plan(args, directory, answers, received)
+        fingerprint, config, files = _plan(args, directory, answers, received, ca_pem)
         stage = ExitCode.CONFIG
-        write_files(directory, files, say, written, default=args.dir is None)
+        write_files(
+            directory,
+            files,
+            say,
+            written,
+            default=args.dir is None,
+            anchor=ca_file_name(args.name) if ca_pem is not None else None,
+        )
     except RefusedError as exc:
         say(str(exc))
         return stage
@@ -434,12 +472,17 @@ def run(args: argparse.Namespace, say: Say) -> int:
         if received is not None:
             received.secret.wipe()
         if piped and not written:
-            say(CONSUMED)
-    emit(f"created a tier {answers.tier.value} configuration for {received.token_id}")
-    for path in written:
-        emit(f"wrote {path}")
-    emit(f"fingerprint: {fingerprint}")
-    if args.source == "pveum-json":
-        emit(f"expires: {received.expires or 'never'}")
-    emit(f"check it with: proxmox-mcp doctor --config {shlex.quote(str(directory / config))}")
+            say(CONSUMED if consumed else NOT_READ)
+    try:
+        emit(f"created a tier {answers.tier.value} configuration for {received.token_id}")
+        for path in written:
+            emit(f"wrote {path}")
+        emit(f"fingerprint: {fingerprint}")
+        if args.source == "pveum-json":
+            emit(f"expires: {received.expires or 'never'}")
+        emit(f"check it with: proxmox-mcp doctor --config {shlex.quote(str(directory / config))}")
+    except OutputError as exc:
+        exc.settle()
+        say(files_written_note(written, exc))
+        return ExitCode.OUTPUT
     return ExitCode.OK

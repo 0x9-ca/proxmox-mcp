@@ -274,6 +274,7 @@ def test_the_json_of_a_regenerated_token_is_accepted(
 
 
 CONSUMED = "the piped input was used up"
+NOT_READ = "the piped input was not read"
 
 
 def assert_works_on_pve_8(message: str) -> None:
@@ -321,8 +322,11 @@ def test_a_refused_pipe_says_that_the_secret_is_gone(
         expected = ExitCode.INTERRUPTED if case == "interrupt" else ExitCode.INTERNAL
     assert run(data, keys, *extra, source="pveum-json") == expected
     leak_check.check()
-    assert leak_check.stderr.count(CONSUMED) == 1
-    assert_works_on_pve_8(leak_check.stderr[leak_check.stderr.index(CONSUMED) :])
+    # Refused before the read (T-243): the same advice, in words that say it was not read.
+    said = CONSUMED if case in ("shape", "interrupt", "internal") else NOT_READ
+    assert leak_check.stderr.count(said) == 1
+    assert (CONSUMED in leak_check.stderr) is (said == CONSUMED)
+    assert_works_on_pve_8(leak_check.stderr[leak_check.stderr.index(said) :])
 
 
 @pytest.mark.parametrize("case", ["success", "secret written", "prompt", "terminal"])
@@ -343,6 +347,7 @@ def test_nothing_is_said_to_be_lost_when_it_is_not(
         assert command(keys, "--name", "../x") == ExitCode.USAGE
     leak_check.check()
     assert CONSUMED not in leak_check.stderr
+    assert NOT_READ not in leak_check.stderr
 
 
 def test_bytes_that_are_not_utf8_are_refused(keys: Path, leak_check: LeakChecker) -> None:

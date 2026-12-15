@@ -274,7 +274,7 @@ def test_read_and_execute_bits_do_not_expose_a_ca_file(tmp_path: Path, mode: int
 
 
 @pytest.mark.parametrize("mode", [*_WRITABLE_BY_OTHERS, *_NOT_WRITABLE_BY_OTHERS], ids=oct)
-def test_a_written_file_is_held_only_while_others_cannot_write_it(
+def test_a_written_file_is_held_only_while_group_and_others_have_no_access(
     tmp_path: Path, mode: int
 ) -> None:
     data = b"content-0000"
@@ -284,7 +284,8 @@ def test_a_written_file_is_held_only_while_others_cannot_write_it(
         assert not opened.holds("token.secret", data + b"1")
         assert not opened.holds("token.secret", data[:-1])
         path.chmod(mode | stat.S_IRUSR)
-        assert opened.holds("token.secret", data) is (mode in _NOT_WRITABLE_BY_OTHERS)
+        # A kept file is 0600 or tighter: a stored CA copy that others can read is not kept (S6c).
+        assert opened.holds("token.secret", data) is (mode & 0o077 == 0)
 
 
 @pytest.mark.parametrize(

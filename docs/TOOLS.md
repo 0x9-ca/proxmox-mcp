@@ -469,7 +469,8 @@ Storages configured on one node, with usage.
 - **Free text:** `untrusted_text.comment`, only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; checked before the request.
-  Storage IDs are re-validated raw. There is no storage allowlist; use ACLs.
+  Storage IDs are re-validated raw. With `allowed_storages` set, only the listed
+  storages are shown; otherwise there is no storage allowlist, so use ACLs.
 
 ### `pve_list_storage_content`
 
@@ -504,13 +505,19 @@ Volumes in one storage.
   server sends the plain request and returns what Proxmox answers, so an empty
   list does not prove that a storage holds no disks or backups. Listing backups
   needs a privileged role and is a separate decision (see the product backlog).
+  **With the optional backup roles** (`backup_tools = true`, section 13 of
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md)) Proxmox does list backup volumes to the
+  token, and this tool returns them: metadata only (volume ID, owner VMID, size,
+  time; notes under `untrusted_text` with free text on), filtered by the existing
+  allowlists, with no strict volume-ID or owner check beyond them.
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.
 - **Free text:** `untrusted_text.notes` (backup notes), only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; a given `vmid` must be in
-  `allowed_vmids`; both are checked before the request. Under a VMID
+  `allowed_vmids`; with `allowed_storages` set, `storage` must be listed
+  (`target_not_allowed`); all are checked before the request. Under a VMID
   allowlist, volumes of other guests are dropped, as are guest-type volumes
   (`images`, `rootdir`, `backup`) with no VMID. Volumes that are not
   guest-owned (ISOs, templates, snippets) stay visible.
