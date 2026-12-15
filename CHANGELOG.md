@@ -134,7 +134,9 @@ steps). See docs/VERSIONING.md.
   must be active, offer `images` or `rootdir` and have room for the source (the larger of its
   `maxdisk` and its disk sizes, plus 5 percent); with `wait`, a finished task is read back
   (`clone_unverified`, with a reason). Results carry fixed warnings (`onboot_copied`,
-  `protected_copy`, `duplicate_hostname`, `network_copied`). New error: `clone_busy`. Docs:
+  `protected_copy`, `duplicate_hostname`, `network_copied`). New error: `clone_busy`. A new number
+  held by a guest the token cannot see gets the same answer as any other unusable number
+  (`target_not_allowed`), not an "outcome unknown" error. Docs:
   docs/TOOLS.md, docs/PROXMOX_SETUP.md section 14.
 - New confirmation target `new_vmid`: the question and the `confirm` string name both numbers, and
   both are locked while a clone runs.

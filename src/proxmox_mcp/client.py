@@ -162,6 +162,7 @@ __all__ = [
     "GET_RETRIES",
     "JSON_MAX_DEPTH",
     "JSON_MAX_INT_DIGITS",
+    "REASON_KEY",
     "CallScope",
     "JSONLimitError",
     "ProxmoxClient",
@@ -176,7 +177,8 @@ GET_RETRIES: Final = 2
 JSON_MAX_DEPTH: Final = 32
 JSON_MAX_INT_DIGITS: Final = 32
 _RETRY_DELAY: Final = 0.25
-_REASON_KEY: Final = "_reason"
+REASON_KEY: Final = "_reason"
+"""The key under which the sanitized HTTP reason phrase sits in `UpstreamError.upstream_errors`."""
 _USER_AGENT: Final = f"proxmox-mcp/{__version__}"
 _JSON_CT_RE: Final = re.compile(r"application/json\s*(;.*)?", re.IGNORECASE | re.ASCII)
 _REJECTED_STATUSES: Final = frozenset({400, 401, 403, 404})
@@ -801,14 +803,14 @@ def _map_status(
     details: dict[str, str] = {}
     reason = response.reason_phrase
     if isinstance(reason, str) and reason:
-        details[_REASON_KEY] = reason
+        details[REASON_KEY] = reason
     try:
         parsed = parse_json_bounded(body) if body else None
     except ValueError:
         parsed = None
     if isinstance(parsed, dict) and isinstance(parsed.get("errors"), dict):
         for key, value in parsed["errors"].items():
-            if isinstance(key, str) and isinstance(value, str) and key != _REASON_KEY:
+            if isinstance(key, str) and isinstance(value, str) and key != REASON_KEY:
                 details[key] = value
     if status == 595:
         message = "Proxmox could not reach the target node."

@@ -1376,6 +1376,184 @@ async def test_the_network_hint_is_given_for_the_proxmox_form(
     assert message(h, result) == SDN_USE_DENIED_TEXT
 
 
+# ---------------------------------------------------------------- a number the token cannot see
+#
+# Live check: the guest list hides a guest the token holds no VM.Audit on, so the pre-check
+# lets its number through, the POST goes out and Proxmox refuses it at once with HTTP 500 and a
+# status-line text that names the number and says it exists. Nothing is changed. The tools map
+# that one shape (status exactly 500, the phrase `already exists`, the caller's own number as a
+# whole number) to the answer for every other unusable number. Recorded forms: a VM, on PVE 8.4
+# and PVE 9.3 (the status-line text is the same on both). The container form was NOT recorded
+# by the lab: the container tool is tested with the VM form, since the rule reads only the phrase
+# and the number; the lab must record the container wording.
+
+HIDDEN = 102
+RECORDED = "unable to create VM {n}: config file already exists"  # {n} is the number
+TAKEN_TEXT = TargetNotAllowed().safe_message()
+
+
+def hide(fake: FakePVE, vmid: int = HIDDEN) -> None:
+    """The token holds no VM.Audit on this guest, so /cluster/resources has no row for it."""
+    fake.state.permissions[f"/vms/{vmid}"] = {}
+
+
+@BOTH
+@pytest.mark.parametrize("lock", [None, "clone"], ids=["unlocked", "locked"])
+@pytest.mark.parametrize("scope", ["vmids", "pools"])
+async def test_a_hidden_taken_number_gets_the_text_of_not_available(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, lock: str | None, scope: str
+) -> None:
+    """BUG 2. Mutants: the mapping removed; the outcome-unknown text left active; Proxmox text or
+    the number shown; a second request after the refusal."""
+    hide(fake_pve)
+    if lock is not None:
+        fake_pve.guest(HIDDEN).config["lock"] = lock
+    extra: dict[str, Any] = {}
+    over: dict[str, Any] = {"new_vmid": HIDDEN}
+    if scope == "pools":
+        fake_pve.guest({VM: 101, CT: 200}[tool]).pool = "dev"
+        fake_pve.guest(HIDDEN).pool = "prod"
+        extra = {"allowed_pools": ["dev"], "allowed_vmids": None}
+        over["pool"] = "dev"
+    h = on(harness, fake_pve, include_untrusted_text=True, **extra)
+    result = await clone(h, tool, **over)
+    assert h.error_code(result) == "target_not_allowed"
+    error = result.structured_content["error"]
+    assert error["message"] == TAKEN_TEXT
+    assert set(error) == {"category", "code", "message", "correlation_id"}  # no outcome_unknown
+    text = json.dumps(result.structured_content)
+    assert not any(word in text for word in ("exist", "unable", "config file"))
+    assert str(HIDDEN) not in error["message"]
+    assert len(posts(fake_pve)) == 1  # exactly one request that changes anything: refused
+
+
+async def test_the_answer_is_the_one_a_visible_taken_number_gets(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    h = on(harness, fake_pve)
+    visible = await clone(h, VM, new_vmid=HIDDEN)  # a visible row: refused before any POST
+    assert posts(fake_pve) == []
+    hide(fake_pve)
+    hidden = await clone(h, VM, new_vmid=HIDDEN)
+    assert h.error_code(visible) == h.error_code(hidden) == "target_not_allowed"
+    assert message(h, visible) == message(h, hidden)
+
+
+FREE = 150  # a number nobody holds, in the allowed range
+NEAR_MISSES = [
+    pytest.param(400, RECORDED, FREE, id="status-400"),
+    pytest.param(595, RECORDED, FREE, id="status-595"),
+    pytest.param(502, RECORDED, FREE, id="status-502"),
+    pytest.param(501, RECORDED, FREE, id="status-501"),
+    pytest.param(500, RECORDED.replace("{n}", "151"), FREE, id="other-number"),
+    pytest.param(500, RECORDED.replace("{n}", "1500"), FREE, id="number-then-digit"),
+    pytest.param(500, RECORDED.replace("{n}", "2150"), FREE, id="digit-then-number"),
+    pytest.param(500, RECORDED.replace("{n}", "1501"), FREE, id="digit-after"),
+    pytest.param(500, RECORDED.replace("{n}", "1001"), 100, id="100-in-1001"),
+    pytest.param(500, RECORDED.replace("{n}", "100"), 1000, id="1000-vs-100"),
+    pytest.param(500, "unable to create VM {n}: config file does not exist", FREE, id="no-phrase"),
+    pytest.param(500, "unable to create VM {n}: config file Already Exists", FREE, id="case"),
+    pytest.param(500, "unable to create VM {n}: config file already exist", FREE, id="phrase"),
+    pytest.param(500, "unable to create VM: config file already exists", FREE, id="no-number"),
+    pytest.param(500, "storage 'x' already exists", FREE, id="phrase-only"),
+    pytest.param(500, "unable to create VM {n}", FREE, id="number-only"),
+    pytest.param(500, "", FREE, id="empty-reason"),
+    pytest.param(500, "boom", FREE, id="other-500"),
+]
+
+
+@pytest.mark.parametrize(("status", "reason", "new_vmid"), NEAR_MISSES)
+async def test_a_refusal_that_is_not_the_exact_shape_stays_an_upstream_error(
+    harness: HarnessFactory, fake_pve: FakePVE, status: int, reason: str, new_vmid: int
+) -> None:
+    """BUG 2 near-misses. Mutants: the status test dropped (any status); the number test
+    dropped; the number matched as a substring; the phrase test dropped; the phrase made
+    case-blind."""
+    if new_vmid == 100:  # the source's neighbour: a free number needs the guest moved off it
+        del fake_pve.state.guests[100]
+    fake_pve.inject(Status(status, reason.replace("{n}", str(new_vmid))), method="POST")
+    h = on(harness, fake_pve, allowed_vmids=["100-1100"])
+    result = await clone(h, VM, new_vmid=new_vmid)
+    assert result.is_error
+    error = result.structured_content["error"]
+    assert error["code"] == "upstream_error"
+    assert error["http_status"] == status
+    assert error.get("outcome_unknown") is (True if status != 400 else None)
+    assert len(posts(fake_pve)) == 1
+
+
+async def test_the_match_reads_the_sanitized_reason_not_the_body(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutant: the raw response body (or another errors key) matched instead of the reason."""
+    fake_pve.inject(
+        Status(500, "boom", errors={"newid": RECORDED.format(n=FREE)}),
+        method="POST",
+        path=CLONE_PATH[VM],
+    )
+    h = on(harness, fake_pve)
+    result = await clone(h, VM, new_vmid=FREE)
+    assert h.error_code(result) == "upstream_error"
+    assert len(posts(fake_pve)) == 1
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        RECORDED.format(n=FREE),
+        f"VM {FREE} already exists on node 'pve1'",
+        "x" * 40 + f" CT {FREE} already exists",
+    ],
+    ids=["recorded", "short", "padded"],
+)
+async def test_other_wordings_with_the_phrase_and_the_number_map_too(
+    harness: HarnessFactory, fake_pve: FakePVE, reason: str
+) -> None:
+    """The rule is the phrase plus the caller's own number, not one recorded sentence."""
+    fake_pve.inject(Status(500, reason), method="POST", path=CLONE_PATH[VM])
+    h = on(harness, fake_pve)
+    assert h.error_code(await clone(h, VM, new_vmid=FREE)) == "target_not_allowed"
+    assert len(posts(fake_pve)) == 1
+
+
+async def test_the_audit_line_of_the_mapped_refusal_has_no_proxmox_text(
+    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path
+) -> None:
+    """Mutant: the reason stored in the audit record."""
+    hide(fake_pve)
+    h = on(harness, fake_pve)
+    await clone(h, VM, new_vmid=HIDDEN)
+    last = audit(tmp_path)[-1]
+    assert last["error_code"] == "target_not_allowed"
+    assert last["outcome"] == "denied"
+    assert last["args"]["new_vmid"] == HIDDEN
+    dump = json.dumps(last)
+    assert not any(word in dump for word in ("exists", "unable", "config file"))
+
+
+async def test_the_mapped_error_drops_the_proxmox_exception_from_its_chain(
+    harness: HarnessFactory, fake_pve: FakePVE, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutant: `raise ... from None` replaced by a plain raise or a chained one."""
+    from proxmox_mcp import policy
+    from proxmox_mcp.errors import to_client_error
+
+    seen: list[BaseException] = []
+    real = to_client_error
+
+    def spy(exc: BaseException, **kw: Any) -> Any:
+        seen.append(exc)
+        return real(exc, **kw)
+
+    monkeypatch.setattr(policy, "to_client_error", spy, raising=True)
+    hide(fake_pve)
+    h = on(harness, fake_pve)
+    await clone(h, VM, new_vmid=HIDDEN)
+    (err,) = [e for e in seen if type(e).__name__ == "NewNumberTaken"]
+    assert err.__cause__ is None
+    assert err.__suppress_context__ is True
+
+
 # ---------------------------------------------------------------- the audit record (CL-19)
 
 

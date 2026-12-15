@@ -41,18 +41,21 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Field, StrictBool
 
+from proxmox_mcp.client import REASON_KEY
 from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId, ParamValue
 from proxmox_mcp.errors import (
     CloneBusy,
     CloneUnverified,
     InternalError,
+    NewNumberTaken,
     NotFound,
     ProxmoxMCPError,
     SourceRunning,
     StorageNotUsable,
     TargetNotAllowed,
     UpstreamDataError,
+    UpstreamError,
 )
 from proxmox_mcp.output import NameStr, PoolIdStr, ToolOutput, ToolWarning
 from proxmox_mcp.policy import REGISTRY, ToolEnv
@@ -309,6 +312,28 @@ def _config_warnings(config: Mapping[str, object], kind: GuestKind) -> list[Tool
     return warnings
 
 
+# ---------------------------------------------------------------- a taken number (live check)
+
+_TAKEN_PHRASE: Final = "already exists"
+
+
+def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
+    """True only for Proxmox's own immediate refusal of a number that exists.
+
+    All of: the HTTP status is exactly 500; the sanitized reason phrase (never the body, never
+    another key) holds the literal lowercase phrase ``already exists``; and it holds the
+    caller's own *new_vmid* as a whole number, built from the validated integer (digits not
+    next to other digits). No other wording is read: a refusal about another number, or no
+    number, or another condition, stays an upstream error.
+    """
+    reason = exc.upstream_errors.get(REASON_KEY, "")
+    return (
+        exc.http_status == 500
+        and _TAKEN_PHRASE in reason
+        and re.search(rf"(?<![0-9]){int(new_vmid)}(?![0-9])", reason, re.ASCII) is not None
+    )
+
+
 # ---------------------------------------------------------------- running clone (ruling 4.2)
 
 
@@ -502,13 +527,21 @@ async def _clone(
         body["pool"] = str(pool)
     if name is not None:
         body["name"] = name
-    upid = await api.start_task(
-        _CLONE_ENDPOINT[kind],
-        params=body,
-        correlation_id=env.correlation_id,
-        node=node,
-        vmid=vmid,
-    )
+    try:
+        upid = await api.start_task(
+            _CLONE_ENDPOINT[kind],
+            params=body,
+            correlation_id=env.correlation_id,
+            node=node,
+            vmid=vmid,
+        )
+    except UpstreamError as exc:
+        if _refused_as_taken(exc, int(new_vmid)):
+            # A guest the token cannot see holds the number (the guest list hides it, so the
+            # pre-check passed). Nothing was changed: the answer for every unusable number,
+            # with no Proxmox text anywhere in the chain.
+            raise NewNumberTaken(correlation_id=env.correlation_id) from None
+        raise
     ref = TaskRef.from_upstream(upid, node=node, vmid=vmid)
     started = await tracker_for(env).follow(ref, wait=wait, timeout_s=timeout_s)
     status = started.task_status

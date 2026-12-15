@@ -54,6 +54,7 @@ __all__ = [
     "ErrorCategory",
     "InputValidationError",
     "InternalError",
+    "NewNumberTaken",
     "NotFound",
     "PermissionDenied",
     "PolicyDenied",
@@ -342,6 +343,21 @@ class TargetNotAllowed(PolicyDenied):
 
     code = "target_not_allowed"
     default_message = "Target is not in the configured allowlist."
+
+
+class NewNumberTaken(TargetNotAllowed):
+    """A clone's new number is held by a guest the token cannot see (live check, BUG 2).
+
+    The pre-check reads the guest list, which hides a guest outside the token's pools, so the
+    request goes out and Proxmox refuses it at once (HTTP 500: the number exists). Nothing was
+    changed, so the answer is the one for every other unusable number: same code, same fixed
+    text, no VMID, no Proxmox words, no ``untrusted_text``. `mark_outcome_unknown` does nothing,
+    so the generic "outcome unknown" text never replaces it (as for `CloneUnverified`).
+    """
+
+    def mark_outcome_unknown(self) -> None:
+        """Keep the fixed text: Proxmox refused before it changed anything."""
+        self._outcome_unknown = False
 
 
 class Declined(PolicyDenied):

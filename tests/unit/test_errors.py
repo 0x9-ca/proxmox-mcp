@@ -50,6 +50,7 @@ STABLE_CODES: dict[str, tuple[str, str]] = {
     "TierNotEnabled": ("tier_not_enabled", "forbidden"),
     "UnknownTool": ("unknown_tool", "not_found"),
     "TargetNotAllowed": ("target_not_allowed", "forbidden"),
+    "NewNumberTaken": ("target_not_allowed", "forbidden"),
     "BackupBusy": ("backup_busy", "forbidden"),
     "BackupCheckBlind": ("backup_check_blind", "forbidden"),
     "BackupLimitReached": ("backup_limit_reached", "forbidden"),
@@ -431,3 +432,21 @@ def test_backup_check_blind_is_a_policy_denial_with_its_whole_fixed_text() -> No
     assert err.safe_message() == e.BackupCheckBlind.default_message
     assert not err.safe_message().endswith("...")
     assert "Sys.Audit" in err.safe_message()
+
+
+def test_new_number_taken_is_the_not_available_answer_and_keeps_its_text() -> None:
+    """BUG 2. Mutants: another code or text; `mark_outcome_unknown` active; Proxmox text shown."""
+    err = e.NewNumberTaken()
+    plain = e.TargetNotAllowed()
+    assert issubclass(e.NewNumberTaken, e.TargetNotAllowed)
+    assert (err.code, err.category) == (plain.code, plain.category)
+    assert err.safe_message() == plain.safe_message()
+    err.mark_outcome_unknown()
+    assert not err.outcome_unknown
+    assert err.safe_message() == plain.safe_message()
+    payload = err.to_client(include_untrusted_text=True)["error"]
+    assert isinstance(payload, dict)
+    assert set(payload) == {"category", "code", "message", "correlation_id"}
+    other = e.TargetNotAllowed()
+    other.mark_outcome_unknown()  # the base class still swaps the text: only the new one does not
+    assert other.outcome_unknown

@@ -1728,11 +1728,9 @@ class FakePVE:
                     403, "Permission check failed (/sdn/zones/localnetwork/vmbr0, SDN.Use)"
                 )
             if int(newid) in s.guests:
-                return _error(
-                    500,
-                    f"unable to create VM {newid} - VM {newid} already exists on node "
-                    f"'{guest.node}'",
-                )
+                # The status-line text of the live check on PVE 8.4 and 9.3 (a VM; the lab did
+                # not record the container form).
+                return _error(500, f"unable to create VM {newid}: config file already exists")
             task = self.add_task(
                 guest.node,
                 f"{task_prefix}clone",
