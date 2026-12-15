@@ -76,8 +76,9 @@ volumes), not to nodes or storages.
   lists and refused by ID (`target_not_allowed`). Hidden on purpose:
   `vncproxy`, `vncshell`, `spiceproxy`, `spiceshell` (console and session
   tasks); `pull_file`, `push_file` (their logs may carry file paths);
-  `hamigrate` (hidden on purpose); `harelocate`, `hashutdown` (HA tasks that
-  may span guests or the node); and any type not listed above.
+  `hamigrate` (hidden on purpose); `harelocate`, `hashutdown` (not produced by
+  Proxmox 8.4 or 9.3 in the lab; hidden and refused by ID anyway, because any
+  type not listed above counts as node-level); and any type not listed above.
 - **List** results are filtered by the allowlists first, then capped. The
   `total` and the items never reveal what the allowlist hides.
 - Every node name and VMID that Proxmox returns is re-validated in raw form
@@ -85,18 +86,23 @@ volumes), not to nodes or storages.
 
 **HA task types.** How the server treats the tasks that Proxmox HA starts, from
 `_GUEST_TASK_TYPE` and `STOPPABLE_TASK_TYPES`. "Live check" says whether a live
-HA-managed guest has shown the type; until it says `confirmed`, the row is what
-the code does, not what was seen.
+HA-managed guest has shown the type. A type that was not seen is not evidence of absence
+on other Proxmox versions.
 
 | Task type | Treated as a guest task | Visible under `allowed_pools` and `allowed_vmids` | Stoppable by `pve_stop_task` | Live check |
 |---|---|---|---|---|
 | `hastart` | yes | yes, when its ID is an allowed guest | no | confirmed on PVE 8.4 and 9.3 |
 | `hastop` | yes | yes, when its ID is an allowed guest | no | confirmed on PVE 8.4 and 9.3 |
-| `hamigrate` | no | no (hidden, refused by ID) | no | pending |
-| `harelocate` | no | no (hidden, refused by ID) | no | pending |
-| `hashutdown` | no | no (hidden, refused by ID) | no | pending |
+| `hamigrate` | no | no (hidden, refused by ID) | no | confirmed on PVE 8.4 and 9.3: started by an API migrate of an HA-managed guest (VM and container); the type string is `hamigrate` and the ID is the guest VMID |
+| `harelocate` | no | no (hidden, refused by ID) | no | not seen on PVE 8.4 or 9.3 (API and command-line migrate and relocate tried; the name was not found in the sources read); kept hidden in case another version produces it |
+| `hashutdown` | no | no (hidden, refused by ID) | no | not seen on PVE 8.4 or 9.3 (a web-interface label only, nothing forks it); kept hidden in case another version produces it |
 | any other `ha*` type | no | no | no | not applicable |
 
+`hamigrate` stays hidden and is not stoppable even though its ID is a guest VMID.
+Command-line HA migrate and relocate (`ha-manager migrate`, `ha-manager crm-command
+relocate`) start no `ha*` task: the cluster uses ordinary guest migrate (`qmigrate`,
+`vzmigrate`), shutdown and start tasks, which this server shows as such. A node reboot
+starts a node-level `stopall` task, which stays hidden.
 
 **Caps and truncation.** Lists are cut to `max_list_items` (default 500,
 range 1-10000) after allowlist filtering. List results carry:
