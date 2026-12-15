@@ -1554,10 +1554,12 @@ killed. Restore test on the previous live tests: 4 of 4 failed.
 | ID | Sev | Finding | Reproduce |
 |---|---|---|---|
 | T201-1 | Low | `doctor` (text and `--json`) prints the token secret, exit 0, if it was put into the token name as well as the secret file. D-07 is redacted when it is added, which is before the secret is loaded. Fix idea: redact again when rendering | `token_id = "user@realm!<secret>"` (the secret must start with a letter), `doctor --config` |
-| T201-2 | Info | SR-47 "same message": for a FIFO or socket as `audit_log_path`, or a file of another user, `doctor` and the server word the refusal differently. Exit status is the same (3) | `mkfifo`, point `audit_log_path` at it |
-| T201-3 | Info | With stdout unwritable (full disk, closed pipe) a command ends with "internal error" and status 120, which is in no table; `token import` has by then stored the files | `... >/dev/full` |
+| T201-2 | Info | SR-47 "same message": for a FIFO or socket as `audit_log_path`, or a file of another user, `doctor` and the server word the refusal differently. Exit status is the same (3). **Fixed later (T-230):** the server words the refusal by what is at the path, as `doctor` does | `mkfifo`, point `audit_log_path` at it |
+| T201-3 | Info | With stdout unwritable (full disk, closed pipe) a command ends with "internal error" and status 120, which is in no table; `token import` has by then stored the files. **Fixed later (T-231):** one message and status 74, which is in the status tables of `CONFIGURATION.md`; the files a command stored are named on stderr | `... >/dev/full` |
 
 Both strict xfails (T201-1, T201-2) turn red when the defect is fixed: remove the marker then.
+Both are removed since: T201-1 was fixed before the sign-off below, T201-2 by T-230. The
+offline suite has no xfail left.
 T-198 Info gap T198-2 is closed (`0aa8102`): the injection is typed into every question.
 
 ### Audit of the M6.1 developer tests
@@ -1612,10 +1614,13 @@ Not shown live: the client programs, a cluster, and the changes made after the l
 
 ### Open defects
 
-No High, Medium or Low finding is open. T221-1, T221-2, T221-3 and T201-1 are fixed. Open
-Info: T201-2 (the one xfail), T201-3, T193-5, T194-1, T194-2 (T-230 to T-232), and those
-accepted earlier (`T-202.md` section 4). Not a defect but short of the sprint goal: with a
-private CA, `token import --base-url` still needs `ca_bundle` added by hand (T-228).
+At this sign-off no High, Medium or Low finding was open. T221-1, T221-2, T221-3 and T201-1
+are fixed. The Info items that were open here are closed since (Sprint 3): T201-2 and T194-2
+(T-230), T201-3 (T-231), T193-5 and T194-1 (T-232). Still open as Info: those accepted earlier
+(`T-202.md` section 4). The gap to the sprint goal is closed too (T-228): with a private CA,
+`token import --ca-bundle` and `init` store a checked copy of the CA file in the secret
+directory (mode 0600) and write `ca_bundle` naming that copy. Findings of the Sprint 3
+reviews are kept in those reviews, not here.
 
 ### Runtime
 
@@ -1725,4 +1730,33 @@ Not fixed here (product code); for the PO to schedule.
 ### Open defects now
 
 T229-1 (Low, above); the Info items of the first sign-off; T-228 (`ca_bundle` by hand with a
-private CA) and T-233 (test harness debt), both backlog.
+private CA) and T-233 (test harness debt), both backlog. Since then (Sprint 3) T-228 and
+T-233 (below) are done and those Info items are closed: see "Open defects" of the first
+sign-off.
+
+## T-233 test harness debt (Sprint 3)
+
+* **No `select()` in tests.** The last uses (`tests/integration/test_stdio_smoke.py`, two
+  waits; `tests/scripts/test_pve_lab_export.py`, one) now call `tests/fakes/waiting.readable`
+  (`poll`, no descriptor limit); the pty person in `tests/fakes/terminal.py` uses the same
+  helper. `tests/harness/test_no_select.py` scans every test file and fails on `select.select`
+  (checked: a reintroduced call fails it).
+* **The descriptor build-up.** Cause: `AuditLogger` keeps its file open until `close()`, and
+  nothing in the tests closed it: the `harness` fixture (hundreds of tests) and about forty
+  direct uses each left one `audit.jsonl` descriptor open. Measured with a plugin that
+  lists descriptors after every test (`-n 4`, old code): one worker held 376 descriptors after
+  357 tests, 238 of the new ones were `audit.jsonl`. The autouse `_audit_files_closed` in
+  `tests/conftest.py` closes every logger at the end of its test. After: 13 descriptors on every
+  worker through 5211 tests (`tests/tools` plus the audit, policy and guard tests), none left
+  on `audit.jsonl`. Guard: `test_safety_nets.py::test_a_test_does_not_leave_the_audit_file_open_for_the_next`
+  (fails with the `close()` call removed).
+* **A stuck test dumps a traceback (RA-16, QS-TEST-18).** `pyproject.toml` sets
+  `faulthandler_timeout = 180` and `faulthandler_exit_on_timeout = true`: after 180 s a test
+  dumps every thread's stack, the process ends, and under `-n` xdist reports the worker as
+  crashed, so the run fails and names the test. `tests/harness/test_stuck_test.py` runs a
+  planted `time.sleep(60)` with a 2 s limit, serial and under xdist, and checks the dump and the
+  failure; it also pins the two settings (each set the other way: fails). `make fuzz` sets
+  `faulthandler_timeout=0` because one property test there runs for minutes.
+* **Hang rule.** A test that waits on a descriptor, process or thread uses a bounded wait
+  (`readable(fd, seconds)`, `join(timeout)`, `proc.wait(timeout=...)`), never an unbounded
+  read; the 180 s limit is the net, not the plan.

@@ -496,6 +496,9 @@ def _summary(report: Report, settings: Settings) -> None:
         else listed([str(r) for r in settings.allowed_vmids])
     )
     report.info("D-12", f"allowlists: nodes {nodes}, pools {pools}, VMIDs {vmids}")
+    if settings.backup_tools or settings.allowed_storages is not None:
+        stores = "all" if settings.allowed_storages is None else len(settings.allowed_storages)
+        report.info("D-12", f"storages {stores}, backup_tools {settings.backup_tools}")
     path = settings.audit_log_path
     if path is None:
         report.info("D-12", "audit log: stderr only")

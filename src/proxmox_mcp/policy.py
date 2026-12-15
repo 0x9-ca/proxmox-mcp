@@ -157,9 +157,10 @@ from typing import Any, Final, Literal, Protocol, TypeVar
 
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp_types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from proxmox_mcp.audit import AuditLogger, Confirmation, Outcome
 from proxmox_mcp.client import CallScope, call_scope
@@ -951,8 +952,10 @@ def _outcome_for(err: ProxmoxMCPError) -> Outcome:
     return Outcome.ERROR
 
 
-def _error_result(err: ProxmoxMCPError, *, audit_degraded: bool = False) -> CallToolResult:
-    payload = err.to_client()
+def _error_result(
+    err: ProxmoxMCPError, *, include_untrusted_text: bool, audit_degraded: bool = False
+) -> CallToolResult:
+    payload = err.to_client(include_untrusted_text=include_untrusted_text)
     if audit_degraded:
         payload["audit_degraded"] = True
     return CallToolResult(
@@ -1206,7 +1209,7 @@ class Policy:
                 except Exception as audit_exc:  # noqa: BLE001
                     err = to_client_error(audit_exc, correlation_id=cid)
                     self._log_error(spec, err)
-            return _error_result(err)
+            return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
 
         env = ToolEnv(
             client=self.client,
@@ -1221,7 +1224,9 @@ class Policy:
             except Exception as exc:  # noqa: BLE001 - single boundary (SR-22)
                 err = to_client_error(exc, correlation_id=cid)
                 self._log_error(spec, err)
-                return _error_result(err)
+                return _error_result(
+                    err, include_untrusted_text=self.settings.include_untrusted_text
+                )
 
         # Step 5: audited mutation. The attempt record fails closed (D-07).
         try:
@@ -1236,7 +1241,7 @@ class Policy:
         except Exception as exc:  # noqa: BLE001
             err = to_client_error(exc, correlation_id=cid)
             self._log_error(spec, err)
-            return _error_result(err)
+            return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
         env = dataclasses.replace(env, record_upid=call.bind_upid)
         try:
             result = await spec.handler(env, **kwargs)
@@ -1254,7 +1259,11 @@ class Policy:
                 http_status=scope.http_status,  # else the error's own status
                 error=err,
             )
-            return _error_result(err, audit_degraded=degraded)
+            return _error_result(
+                err,
+                include_untrusted_text=self.settings.include_untrusted_text,
+                audit_degraded=degraded,
+            )
         degraded = call.finish(Outcome.SUCCESS, http_status=scope.http_status)
         if degraded:
             payload["audit_degraded"] = True
@@ -1292,6 +1301,20 @@ class Policy:
             level, "tool call refused or failed", extra={"tool": spec.name, **err.log_fields()}
         )
 
+    def refuse_arguments(self, spec: ToolSpec | None, exc: ValidationError) -> CallToolResult:
+        """The envelope for arguments the SDK refused to validate (field names only).
+
+        Nothing of the rejected input or pydantic's text is returned, logged or audited. As
+        before, a call refused by an argument type writes no audit record (SR-31, G-7).
+        """
+        cid = new_correlation_id()
+        err = to_client_error(exc, correlation_id=cid)
+        tool = spec.name if spec is not None else "unknown"
+        _log.log(
+            logging.INFO, "tool call refused or failed", extra={"tool": tool, **err.log_fields()}
+        )
+        return _error_result(err, include_untrusted_text=self.settings.include_untrusted_text)
+
     # ---------------------------------------------------------- MCP glue
 
     def make_tool_function(
@@ -1304,7 +1327,9 @@ class Policy:
             if _UNKNOWN_ARGUMENTS.get() is None:
                 err = PolicyDenied("Arguments were not checked; call refused.")
                 self._log_error(spec, err)
-                return _error_result(err)
+                return _error_result(
+                    err, include_untrusted_text=self.settings.include_untrusted_text
+                )
             return await self.call(spec, kwargs, ctx if isinstance(ctx, Context) else None)
 
         params = [
@@ -1325,9 +1350,38 @@ class Policy:
         return tool_fn
 
 
+class _ToolServer(MCPServer[Any]):
+    """An ``MCPServer`` that answers an argument validation failure with the error envelope.
+
+    The SDK validates arguments before the tool function runs, so `Policy.call` never sees
+    a failure there, and the SDK's own text echoes the rejected value and a pydantic URL.
+    `call_tool` catches that failure (a plain `ToolError` caused by a pydantic
+    `ValidationError`) and hands it to *argument_refusal*, set by `register_enabled`.
+    Anything else is raised unchanged.
+    """
+
+    argument_refusal: Callable[[str, ValidationError], CallToolResult] | None = None
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as exc:
+            cause = exc.__cause__
+            refusal = self.argument_refusal
+            if (
+                refusal is None
+                or isinstance(exc, UnexpectedToolError)
+                or not isinstance(cause, ValidationError)
+            ):
+                raise
+            return refusal(name, cause)
+
+
 def create_server(name: str = "proxmox-mcp", version: str = "") -> MCPServer[Any]:
     """An ``MCPServer`` with the fixed-surface settings SR-33 needs (no subscriptions bus)."""
-    return MCPServer(name, version=version, subscriptions=False)
+    return _ToolServer(name, version=version, subscriptions=False)
 
 
 def _check_fixed_surface(server: MCPServer[Any]) -> None:
@@ -1363,6 +1417,8 @@ def register_enabled(
     changes afterwards (SR-14, SR-33).
     """
     _check_fixed_surface(server)
+    if not isinstance(server, _ToolServer):
+        raise ConfigError("MCP server must come from create_server().")
     policy = Policy(
         settings,
         client=client,
@@ -1372,11 +1428,14 @@ def register_enabled(
         clock=clock,
     )
     parameters: dict[str, frozenset[str]] = {}
+    registered: dict[str, ToolSpec] = {}
     server.middleware.append(_strict_arguments(parameters))
+    server.argument_refusal = lambda tool, exc: policy.refuse_arguments(registered.get(tool), exc)
     for spec in registry.specs:
         if not settings.tier.allows(spec.tier):
             continue
         parameters[spec.name] = frozenset(spec.signature.parameters)
+        registered[spec.name] = spec
         server.add_tool(
             policy.make_tool_function(spec),
             name=spec.name,

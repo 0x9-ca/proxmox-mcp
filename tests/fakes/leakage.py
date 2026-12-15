@@ -39,16 +39,30 @@ PERMISSIONS = {
 }
 
 
+def _suffix() -> str:
+    """Twelve hex characters with at least one letter and one digit.
+
+    A canary is searched for as written. With a letter in it, a change of case always gives
+    another string, so a name built from the upper-cased canary (an environment variable,
+    which the server may show) is never the canary itself. Twelve digits would be: one draw
+    in about 280.
+    """
+    while True:
+        text = uuid.uuid4().hex[:12]
+        if not text.isdigit() and not text.isalpha():
+            return text
+
+
 @dataclass(frozen=True)
 class Canaries:
     """Fresh unique strings for one test. Each is long and unlikely to occur by chance."""
 
-    name: str = field(default_factory=lambda: f"CNRYNAME{uuid.uuid4().hex[:12]}")
-    free: str = field(default_factory=lambda: f"CNRYFREE{uuid.uuid4().hex[:12]}")
-    task: str = field(default_factory=lambda: f"CNRYTASK{uuid.uuid4().hex[:12]}")
-    error: str = field(default_factory=lambda: f"CNRYERROR{uuid.uuid4().hex[:12]}")
-    argument: str = field(default_factory=lambda: f"CNRYARG~{uuid.uuid4().hex[:12]}")
-    poison: str = field(default_factory=lambda: f"CNRYPOISON{uuid.uuid4().hex[:12]}")
+    name: str = field(default_factory=lambda: f"CNRYNAME{_suffix()}")
+    free: str = field(default_factory=lambda: f"CNRYFREE{_suffix()}")
+    task: str = field(default_factory=lambda: f"CNRYTASK{_suffix()}")
+    error: str = field(default_factory=lambda: f"CNRYERROR{_suffix()}")
+    argument: str = field(default_factory=lambda: f"CNRYARG~{_suffix()}")
+    poison: str = field(default_factory=lambda: f"CNRYPOISON{_suffix()}")
 
     def all(self) -> list[str]:
         return [self.name, self.free, self.task, self.error, self.argument, self.poison]

@@ -193,8 +193,7 @@ Measured with a hostile task log and guest fields
   QS-SEC-3 for the open exception).
 - The truncation marker cannot be forged exactly: NFKC turns a guest's `…` into three dots,
   and only the server appends the real one. It is a hint for a reader, not a control.
-- Error text is redacted before it is clipped, so a secret that straddles the 512-character
-  cut leaves no prefix (probed 50 offsets).
+- Error text is redacted before it is clipped.
 - Log redaction matches the whole secret and its dash-separated parts of 8 or more
   characters. A secret cut in the middle by a library (a shortened `repr`) leaves the short
   parts: `logsetup.redact_text` on the first 20 characters of a UUID masks the first group

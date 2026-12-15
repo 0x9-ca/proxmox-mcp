@@ -321,9 +321,11 @@ async def test_traversal_and_bulk_identifiers_are_refused_by_every_mutating_tool
         for tool in takers:
             result = await client.call_tool(tool, {**CALLS[tool].args, field: value})
             assert result.is_error, tool
-            assert result.structured_content is None, tool  # a schema error, not a policy one
+            assert result.structured_content is not None, tool
+            err = result.structured_content["error"]  # the envelope: a schema refusal, no echo
+            assert (err["code"], err["field"]) == ("invalid_input", field), tool
             text = "".join(getattr(c, "text", "") for c in result.content)
-            assert f"\n{field}\n" in text, (tool, text[:300])
+            assert "validation error" not in text, (tool, text[:300])
     fake_pve.assert_no_requests()
     assert human.asked == []
     assert h.policy.rate_limiter.used == 0

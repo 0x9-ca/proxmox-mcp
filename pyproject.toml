@@ -133,6 +133,12 @@ addopts = [
     "--cov-report=term-missing",
 ]
 filterwarnings = ["error"]
+# A stuck test dumps every thread's traceback after this many seconds and ends the process;
+# under -n, xdist then reports the test as "worker crashed" and the run fails, not hangs
+# (T-233, RA-16). The slowest test takes a few seconds; the margin is for a loaded machine.
+# `make fuzz` turns it off: one property test there runs for minutes.
+faulthandler_timeout = 180
+faulthandler_exit_on_timeout = true
 
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]

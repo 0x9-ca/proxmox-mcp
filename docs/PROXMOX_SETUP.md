@@ -29,6 +29,7 @@ cluster-wide, so you only do it once.
 10. [Store the token secret](#10-store-the-token-secret)
 11. [Rotation and revocation](#11-rotation-and-revocation)
 12. [What never to grant](#12-what-never-to-grant)
+13. [Optional: the backup roles (`backup_tools`)](#13-optional-the-backup-roles-backup_tools)
 
 ## 1. Overview
 
@@ -395,8 +396,8 @@ chmod 600 ~/.config/proxmox-mcp/pve-root-ca.pem
 ```
 
 The modes matter: the commands that write there refuse a secret directory that
-is not `0700`, and `init` refuses (and `doctor` warns about) a CA file that others can
-write, which a umask of 002 would give you.
+is not `0700`, and `init` and `token import --ca-bundle` refuse (and `doctor` warns
+about) a CA file that others can write, which a umask of 002 would give you.
 
 The CA certificate is public, so it doesn't need to be secret, but make sure
 it is the right one. Compare the fingerprint with the one on the node,
@@ -488,8 +489,11 @@ file.
 
 The token is created on the node whether or not the local command succeeds. If
 it refuses, the secret is lost, and you make a new one
-([rotate](#rotate)). So check first that `~/.config/proxmox-mcp` holds no
-`read.toml`, `token-read.secret` or `read.intent` already.
+([rotate](#rotate)). `init` refuses what it can see before it reads the pipe
+(the CA file, the directory and its parents, files already there), and then says
+that the pipe was not read; it cannot stop `ssh` from having made the token. So
+check first that `~/.config/proxmox-mcp` holds no `read.toml`, `token-read.secret`
+or `read.intent` already, and that the CA file is yours and not writable by others.
 
 Then check the result, after setting the ACLs:
 
@@ -520,13 +524,22 @@ proxmox-mcp init --name read
 
 To store only the secret, for a config you write yourself, use
 [`token import`](CONFIGURATION.md#token-import). With `--base-url` it also
-writes a `read`-tier config, without `ca_bundle` or allowlists:
+writes a `read`-tier config without allowlists. For a node with its own CA,
+copy the CA first ([section 9](#9-tls-trust-the-cluster-ca)) and add
+`--ca-bundle`, which writes `ca_bundle` into that config, so no hand edit is
+needed:
 
 ```sh
-proxmox-mcp token import --name read --token-id 'mcp@pve!read'
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+  --base-url https://pve.example.com:8006 \
+  --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
 ```
 
-It prints the lines your config needs.
+The CA file is read once and checked before the secret is read (absolute path,
+only CA certificates, all valid now, not writable by others), then its certificates are copied to
+`read.ca.pem` beside the secret (any other text in the file is not copied), and `ca_bundle` names the copy. TLS verification
+stays on.
+Without `--base-url` it prints the lines your config needs.
 
 A secret pasted into the prompt has been in your clipboard, and any clipboard
 manager may have kept it. The one-step pipeline avoids that.
@@ -672,8 +685,11 @@ start** if the token holds any of them (SR-35, SR-37), unless
   `Sys.Incoming`, `Sys.AccessNetwork`
 - Guests: `VM.Console`, `VM.Monitor` (PVE 8 and earlier only),
   `VM.GuestAgent.*`, `VM.Migrate`, `VM.Backup`, `VM.Clone`
+  (`VM.Backup` only on the paths of [section 13](#13-optional-the-backup-roles-backup_tools),
+  and only with `backup_tools = true`)
 - Storage and pools: `Datastore.Allocate`, `Datastore.AllocateTemplate`,
-  `Pool.Allocate`
+  `Pool.Allocate` (and `Datastore.AllocateSpace`, apart from the case in
+  [section 13](#13-optional-the-backup-roles-backup_tools))
 - SDN and mappings: `SDN.Allocate`, `Mapping.Modify`, `Mapping.Use`
 - Built-in roles: `Administrator`, `PVEAdmin`, `PVEVMAdmin`
 
@@ -692,6 +708,9 @@ What the startup check does with other findings:
 | `SDN.Audit`, `Mapping.Audit` (the built-in `PVEAuditor` role carries them) | Warning |
 | Tier privilege granted on the wrong path | Warning |
 | Privilege name the server doesn't recognise | Warning |
+| `VM.Backup` or `Datastore.AllocateSpace` with `backup_tools = false` | Refuse (as above) |
+| The backup pair with `backup_tools = true`, on its own paths | Allowed; a warning if a listed storage lacks `Datastore.AllocateSpace` or no `VM.Backup` is held |
+| The backup pair with `backup_tools = true`, on any other path | Refuse; warning only with `allow_overprivileged_token = true` |
 | `Pool.Audit` | Allowed silently. **Missing on a pool in `allowed_pools`: refuse, no override** |
 | Token of `root@pam`, or a malformed permissions response | Refuse, no override |
 
@@ -706,3 +725,86 @@ single privilege on PVE 8 and is split on PVE 9 (`VM.GuestAgent.Audit`,
 `.FileRead`, `.FileWrite`, `.FileSystemMgmt`, `.Unrestricted`). The
 server's startup check matches names as strings and `VM.GuestAgent.*` by
 prefix, so it handles both versions.
+
+## 13. Optional: the backup roles (`backup_tools`)
+
+Off by default and not part of any tier. Do this section only if you want the
+server to accept a token that can see backups. **No dedicated backup tool
+exists yet:** this release adds the start-up policy for the roles, so that the
+tools of a later release have a boundary to stand on. **But the existing
+`pve_list_storage_content` already shows backup volumes once the roles are
+granted** (Proxmox then lists them to the token): volume ID, owner VMID, size,
+time and, with free text on, notes, filtered only by the existing allowlists
+(`allowed_vmids`, `allowed_pools`, `allowed_storages`). It reads no backup
+content. With `backup_tools = false` (the
+default) the token must hold neither privilege below, and the server refuses to
+start if it does (section 12).
+
+Proxmox shows a backup volume only to a caller that holds
+`Datastore.AllocateSpace` on the storage **and** `VM.Backup` on the guest the
+backup belongs to ([TEST_REPORT.md](TEST_REPORT.md), F-2). Two roles carry
+them, path-split like the others:
+
+```sh
+pveum role add MCPBackupStorage --privs "Datastore.AllocateSpace"
+pveum role add MCPGuestBackup   --privs "VM.Backup"
+
+# On each listed storage only, never on / or /storage
+pveum acl modify /storage/<id> --tokens 'mcp@pve!backup' --roles MCPStorageAudit,MCPBackupStorage
+# On the guest pool (or /vms/<id>), never on / or /vms
+pveum acl modify /pool/<pool> --tokens 'mcp@pve!backup' --roles MCPGuestRead,MCPGuestBackup
+```
+
+A token never has more than its user, so grant the same roles on the same paths
+to the user, and keep the user's other roles as in [section 6](#6-set-the-acls).
+
+Server configuration (file only; an environment variable is refused):
+
+```toml
+backup_tools = true
+allowed_storages = ["backups"]   # mandatory and non-empty with backup_tools
+```
+
+**What the pair allows in Proxmox, whatever this server offers.** A token with
+`Datastore.AllocateSpace` on a storage and `VM.Backup` on a guest can, through
+direct API calls:
+
+- delete that guest's backups and change their notes;
+- read the guest configuration stored in a backup, and read files inside a
+  backup on a Proxmox Backup Server storage;
+- start new backups of the guest;
+- restore a backup over the guest;
+- allocate disk images on that storage until it is full.
+
+The server offers none of this. Only the server's own controls stand between
+the model and these actions, so the Proxmox ACL no longer backs up the `read`
+tier for the guests and storages the roles cover. If you do not accept that,
+leave `backup_tools` off.
+
+Recommendations:
+
+- Use a storage that holds backups only, not guest disks, ISO images or
+  templates, so that `Datastore.AllocateSpace` there cannot be used against
+  them.
+- Give the roles to a token of its own, used by a server instance of its own,
+  so that a plain `read` deployment keeps a token that can only read.
+- Keep `protected` backups and storage-side retention under an administrator.
+
+What the start-up check does with `backup_tools = true`:
+
+- `Datastore.AllocateSpace` is accepted on `/storage/<id>` for an ID in
+  `allowed_storages`, and refused on any other path (`/`, `/storage`, an
+  unlisted storage, a node).
+- `VM.Backup` is accepted on `/pool/<pool>` and `/vms/<id>`, and refused on `/`,
+  `/vms` and `/pool`.
+- A listed storage without `Datastore.AllocateSpace`, or a token with no
+  `VM.Backup` at all, is a warning: the backup tools would list nothing.
+- `backup_tools = true` without a non-empty `allowed_storages` stops the server
+  at configuration load, with no override.
+- `backup_tools = true` refuses `PROXMOX_MCP_ALLOWED_STORAGES` from the
+  environment: the list that decides where `Datastore.AllocateSpace` is accepted
+  comes from the file.
+- `allowed_storages` also narrows the three existing storage tools to the listed
+  storages: `pve_list_storage` and the storage rows of
+  `pve_list_cluster_resources` show only the listed ones, and
+  `pve_list_storage_content` refuses an unlisted storage.
