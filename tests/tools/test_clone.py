@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from tests.fakes.harness import HarnessFactory, ToolHarness
-from tests.fakes.pve import FakePVE, Json, Status, Timeout
+from tests.fakes.pve import FakePVE, Guest, Json, Status, Timeout
 
 from proxmox_mcp.client import SDN_USE_DENIED_TEXT
 from proxmox_mcp.errors import TargetNotAllowed
@@ -459,6 +459,27 @@ async def test_a_new_number_that_is_taken_gets_the_text_of_not_available(
     assert message(h, taken) == message(outside, refused)
     assert posts(fake_pve) == []
     assert [(r.method, r.path) for r in fake_pve.requests].count(("GET", RES)) == 1
+
+
+@pytest.mark.parametrize("status", ["stopped", "running"])
+async def test_a_vm_clone_onto_a_number_held_by_a_visible_container_is_refused_with_no_post(
+    harness: HarnessFactory, fake_pve: FakePVE, status: str
+) -> None:
+    """The visible cross-kind case (Sprint 6 pre-check backlog, T-267): the new number is held by
+    a container the token can see, so the guest list shows a row and the refusal comes before any
+    request that changes anything, with the same text as every other unusable number.
+
+    Mutants: the new-number check compares only rows of the tool's own kind (a container row is
+    ignored, the VM clone goes out); the check dropped.
+    """
+    fake_pve.state.guests[150] = Guest(150, NODE, "lxc", status, {"hostname": "held"})
+    h = on(harness, fake_pve)
+    taken = await clone(h, VM, new_vmid=150)
+    assert h.error_code(taken) == "target_not_allowed"
+    assert posts(fake_pve) == []  # zero POSTs: nothing that changes anything was sent
+    outside = on(harness, fake_pve, allowed_vmids=["100-149", "250"])
+    assert message(h, taken) == message(outside, await clone(outside, VM, new_vmid=160))
+    assert "150" not in message(h, taken)
 
 
 @BOTH

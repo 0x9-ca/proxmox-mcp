@@ -153,6 +153,35 @@ async def test_a_failed_clone_is_reported_and_not_read_back(
     assert "QQHOSTILE" not in json.dumps(out)
 
 
+@pytest.mark.parametrize("include_text", [False, True], ids=["text-off", "text-on"])
+async def test_a_clone_task_that_ends_in_error_is_not_ok_and_carries_no_proxmox_text(
+    harness: HarnessFactory, fake_pve: FakePVE, include_text: bool
+) -> None:
+    """The VM clone onto a number held by a container the token cannot see: Proxmox accepts the
+    request and the task ends with an error (T-267 is the pre-check). The result is `ok: false`
+    with `exitstatus: error` and no detail, even with untrusted text switched on, and nothing is
+    read back or cleaned up.
+
+    Mutants: `ok` true for an error exit; the exit word copied from Proxmox or read as
+    `WARNINGS`; the task's exit text added to the result; a read-back or a DELETE after the
+    failed task.
+    """
+    # The fake cannot hold a guest the token cannot see and still accept the POST, so the
+    # accepted request and the failing task are set directly: the guest list shows no row for 150.
+    fake_pve.clone_exitstatus = "unable to create VM 150: QQHOSTILE config file already exists"
+    h = on(harness, fake_pve, include_untrusted_text=include_text)
+    result = await clone_waiting(h, VM, new_vmid=150)
+    out = h.ok(result)
+    assert (out["ok"], out["status"], out["exitstatus"]) == (False, "stopped", "error")
+    assert out["task"]["new_vmid"] == 150
+    assert out["status_unavailable"] is False
+    blob = json.dumps(result.structured_content)
+    assert not any(word in blob for word in ("QQHOSTILE", "already exists", "unable")), blob
+    assert "untrusted_text" not in out
+    assert {m for m, _ in after_the_post(fake_pve)} == {"GET"}
+    assert [p for m, p in after_the_post(fake_pve) if "/status" not in p] == []
+
+
 @BOTH
 async def test_a_task_that_ends_with_warnings_is_read_back(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str
