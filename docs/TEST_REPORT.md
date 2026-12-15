@@ -5,8 +5,9 @@
 > only). PVE 8.4 and 9.3 were covered later, with the 40 tools of 1.0.0: see
 > [M6.1 live check on two nodes](#m61-live-check-on-two-nodes-t-221-2026-12-14),
 > whose blocks 2 and 3 replace its own "Findings so far" and "Not run yet" parts.
-> Still not covered anywhere: clusters, HA-managed guests, and an MCP client
-> showing the confirmation to a person.
+> Still not covered anywhere: the server's tools on a cluster or on HA-managed guests,
+> and an MCP client showing the confirmation to a person. The HA task types were
+> observed on two-node clusters in Sprint 5 (last section).
 
 Run on a disposable lab (`scripts/lab/pve-lab.sh`), harness `tests/integration/live/`, branch
 `m5-T-063-live-harness`. One Proxmox VE: **9.2** (`pve-manager/9.2.4`), single node `pve`, not
@@ -493,3 +494,35 @@ and the extra pool removed; no lock; the deleted guests rebuilt with `pve-lab.sh
 9101, 9111, 9114 and container 200 running. Not tested: the client programs that
 `print-client-config` targets, a cluster, and `token export` as a server command (the export
 is `pve-lab.sh export`).
+
+## Sprint 5 lab checks (2026-12-15): HA task types, backup and clone behaviour
+
+Run by hand on a disposable lab, before `pve_create_backup`, `pve_clone_vm` and `pve_clone_container`
+were built: PVE 8.4 and 9.3, single nodes for the backup and clone checks and two-node clusters for
+the HA checks. The built tools were not run in this lab (a live check of them is still open), so
+nothing here says the tools themselves work on a live node. No addresses, IDs or secrets appear.
+
+**HA task types.** For an HA-managed guest (VM and container) the API starts tasks of type
+`hastart`, `hastop` and `hamigrate`; the task ID is the guest VMID and the user is the caller. All
+three were confirmed on both versions. A command-line `ha-manager migrate` or `crm-command relocate`
+starts no `ha*` task: the cluster does the work with `qmigrate` or `vzmigrate` plus a shutdown and a
+start task. `harelocate` was not produced by any operation tried, and its name was not found in the
+Proxmox sources read. `hashutdown` exists only as a label in the web interface and nothing forks it.
+A node reboot starts a node-level `stopall` task and a shutdown task per guest. An unobserved type is
+not evidence of absence on other versions: the server keeps `harelocate` and `hashutdown` hidden
+anyway, because every type that is not a listed guest type counts as node-level (docs/TOOLS.md).
+Rebooting one node of a two-node cluster reset the other when it was the HA master (quorum lost).
+
+**Backup (`vzdump`) behaviour the tool relies on.** The task type is `vzdump` and the ID is the VMID
+for one guest (empty for a list). A second backup is accepted and queued on a node-wide lock, not
+refused. With `remove=0` nothing is pruned (when the storage limit is reached the job fails and
+removes nothing); without it, the same token can prune. A failed or stopped backup leaves its log
+file but no archive. On PVE 9.3 one read of the running-task list as the token returned an empty
+body that was not explained; it worked on PVE 8.4.
+
+**Clone behaviour the tool relies on.** The task types are `qmclone` and `vzclone`; the task ID is
+the source VMID, never the new one. A clone needs `VM.Clone` on the source, `VM.Allocate` on the
+target pool, `Datastore.AllocateSpace` on the target storage and, only when the source has a network
+device, `SDN.Use` on the bridge; it is refused for `SDN.Use` before anything is created. A stopped or
+failed clone is cleaned up by Proxmox. The copy keeps start-at-boot, tags, protection, description
+and network settings; a container copy keeps the source's host name.
