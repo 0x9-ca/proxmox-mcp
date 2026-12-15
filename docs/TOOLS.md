@@ -88,8 +88,8 @@ the code does, not what was seen.
 
 | Task type | Treated as a guest task | Visible under `allowed_pools` and `allowed_vmids` | Stoppable by `pve_stop_task` | Live check |
 |---|---|---|---|---|
-| `hastart` | yes | yes, when its ID is an allowed guest | no | pending |
-| `hastop` | yes | yes, when its ID is an allowed guest | no | pending |
+| `hastart` | yes | yes, when its ID is an allowed guest | no | confirmed on PVE 8.4 and 9.3 |
+| `hastop` | yes | yes, when its ID is an allowed guest | no | confirmed on PVE 8.4 and 9.3 |
 | `hamigrate` | no | no (hidden, refused by ID) | no | pending |
 | `harelocate` | no | no (hidden, refused by ID) | no | pending |
 | `hashutdown` | no | no (hidden, refused by ID) | no | pending |
