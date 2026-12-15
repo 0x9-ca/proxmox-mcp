@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 from tests.integration.live import _support as sup
 from tests.integration.live._support import VM, err_code
 
@@ -128,19 +126,21 @@ async def test_storage_and_content_filtered_by_vmid(live: sup.LiveEnv, cfgdir: P
     assert all(live.in_lab(v["vmid"]) for v in no_filter["volumes"] if v["vmid"] is not None)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="TEST_REPORT F-2: Proxmox 9.2 lists no volumes for the documented read role; "
-    "delete this marker when fixed",
-)
-async def test_storage_content_shows_the_lab_disks(live: sup.LiveEnv, cfgdir: Path) -> None:
+async def test_storage_content_lists_no_guest_disks_or_backups(
+    live: sup.LiveEnv, cfgdir: Path
+) -> None:
+    """The documented limit (TEST_REPORT F-2, TOOLS.md).
+
+    Proxmox lists guest disks only to a caller with VM.Config.Disk on the guest, and
+    backups only with Datastore.AllocateSpace and VM.Backup. The tool roles hold none
+    of them (SR-35), so neither kind of volume is ever listed. ISOs and templates are.
+    """
     async with sup.live_session(live, cfgdir, "read") as s:
         storages = (await s.ok("pve_list_storage", node=live.node))["storages"]
         storage = live.storage or storages[0]["storage"]
-        content = await s.ok(
-            "pve_list_storage_content", node=live.node, storage=storage, vmid=live.vmid(0)
-        )
-    assert any(v["vmid"] == live.vmid(0) for v in content["volumes"])
+        content = await s.ok("pve_list_storage_content", node=live.node, storage=storage)
+    kinds = {v["content"] for v in content["volumes"]}
+    assert not kinds & {"images", "rootdir", "backup"}
 
 
 async def test_tasks_list_status_log_wait(live: sup.LiveEnv, cfgdir: Path) -> None:

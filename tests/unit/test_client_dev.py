@@ -496,6 +496,34 @@ async def test_in_memory_body_over_cap_without_true_content_length(
         assert isinstance(await _fail(c.request(EndpointId.NODES)), ResponseTooLarge)
 
 
+@pytest.mark.parametrize("declared", ["\u00b2", "\u00b9\u00b2", "1\u00b3"])
+async def test_non_ascii_digit_content_length_is_not_parsed(
+    secret_canary: SecretCanary, declared: str
+) -> None:
+    """A Content-Length of non-ASCII digits is ignored, not passed to ``int`` (QS-SEC-13).
+
+    ``str.isdigit`` is true for superscript digits and ``int`` refuses them. h11 rejects
+    such a header on a real connection, so only an in-process transport can deliver one;
+    the capped read is the control either way.
+    """
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        headers = [
+            (b"Content-Type", b"application/json"),
+            (b"Content-Length", declared.encode("latin-1")),
+        ]
+        response = httpx2.Response(200, headers=headers, content=b'{"data": []}')
+        assert response.headers["Content-Length"] == declared
+        return response
+
+    async with ProxmoxClient(
+        make_settings(max_response_bytes=CAP),
+        make_token(secret_canary),
+        transport=httpx2.MockTransport(handler),
+    ) as c:
+        assert await c.request(EndpointId.NODES) == []
+
+
 @pytest.mark.parametrize(
     ("content", "content_type"),
     [

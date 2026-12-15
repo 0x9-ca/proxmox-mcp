@@ -28,6 +28,9 @@ Server-path isolation (T-201), autouse: ``_server_path_isolation`` clears the ma
 ``server.startup`` leaves on the process (SR-34). While it is set, ``cli.emit`` refuses,
 so a command test run by the same worker after a server test would exit 70.
 
+Audit files (T-233), autouse: ``_audit_files_closed`` closes every `AuditLogger` a test made,
+so a test worker does not collect one descriptor per test (``select()`` fails from 1024 up).
+
 Safety net: an autouse fixture blocks outbound IP connections, so no test can
 reach a real Proxmox host by accident. Mark a test ``@pytest.mark.allow_network``
 to opt out (only the opt-in live suite, T-063, should need that).
@@ -35,6 +38,8 @@ to opt out (only the opt-in live suite, T-063, should need that).
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import logging
 import os
 import socket
@@ -192,6 +197,28 @@ def _server_path_isolation() -> Iterator[None]:
     server_mod._SERVER_PATH.clear()
 
 
+@pytest.fixture(autouse=True)
+def _audit_files_closed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Close every `AuditLogger` a test made, at its end (T-233).
+
+    A logger holds its file open until `close()`, and the tests (the `harness` fixture and
+    some forty direct uses) never called it: a test worker gained one descriptor per test
+    that built a server, hundreds by the end of a run, and `select()` refuses numbers from
+    1024 up. Set up first, so it is torn down last, after the fixtures that use a logger.
+    """
+    opened: list[AuditLogger] = []
+    original = AuditLogger.__init__
+
+    def tracking(self: AuditLogger, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(AuditLogger, "__init__", tracking)
+    yield
+    for audit in opened:
+        audit.close()
+
+
 _CANARY_KEY = pytest.StashKey[SecretCanary]()
 
 
@@ -330,13 +357,39 @@ async def harness(
 
 
 def _register_hypothesis_profiles() -> None:
-    """``make fuzz`` selects the ``fuzz`` profile (T-132); ``make check`` keeps the default."""
+    """The three Hypothesis profiles, written down instead of inherited (QS-TEST-7).
+
+    ``ci``       GitHub Actions. Hypothesis loads the profile of this name by itself when
+                 it sees ``CI`` or ``GITHUB_ACTIONS``. Derandomized: the examples of a test
+                 depend on the test alone, so a red build is a change in the code, never
+                 a new draw, and a rerun shows the same. It explores nothing new.
+    ``default``  a local ``make check``: new random examples on every run (this is where
+                 the suite explores), the failing one kept in ``.hypothesis/`` and printed
+                 as a ``@reproduce_failure`` line. No deadline: the built-in 200 ms per
+                 example fails at random on a machine that is busy with other suites.
+    ``fuzz``     ``make fuzz`` (T-132): tens of thousands of examples a test.
+
+    ``tests/harness/test_hypothesis_profiles.py`` pins all three.
+    """
     from hypothesis import HealthCheck, settings
 
+    settings.register_profile(
+        "ci",
+        settings.get_profile("ci"),
+        derandomize=True,
+        database=None,
+        deadline=None,
+        print_blob=True,
+        suppress_health_check=[HealthCheck.too_slow],
+    )
+    settings.register_profile(
+        "default", settings.get_profile("default"), deadline=None, print_blob=True
+    )
     settings.register_profile(
         "fuzz",
         max_examples=int(os.environ.get("FUZZ_EXAMPLES", "20000")),
         deadline=None,
+        print_blob=True,
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
     )
 
@@ -350,8 +403,15 @@ def _fsync_without_the_disk(fd: Any) -> None:
     No test can see durability, and the fault sweep alone made thousands of real
     syncs that queued behind the other workers' writes (T-229). Tests that make
     fsync fail or watch it patch ``os.fsync`` themselves.
+
+    It refuses what the kernel refuses: a closed descriptor, and one opened with
+    ``O_PATH`` (``fstat`` accepts that one, ``fsync`` answers ``EBADF``; QS-TEST-6).
+    ``tests/harness/test_fsync_stand_in.py`` compares the two and runs the secret
+    writer on the real call.
     """
     os.fstat(fd)
+    if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_PATH:
+        raise OSError(errno.EBADF, os.strerror(errno.EBADF))
 
 
 os.fsync = _fsync_without_the_disk

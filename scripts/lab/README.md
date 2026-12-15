@@ -71,13 +71,13 @@ No `jq`, no `curl`, nothing is installed.
 | `--node` (`PVE_LAB_NODE`) | `hostname -s` | Node the guests live on. |
 | `--storage` (`PVE_LAB_STORAGE`) | `local-lvm` | Storage for disks and root filesystems. Must allow snapshots: LVM-thin, ZFS, btrfs or Ceph RBD. On a file storage (`dir`, NFS, CIFS) containers cannot be snapshotted, so only `--no-lxc --disk-format qcow2` is accepted; thick LVM and iSCSI are refused. `setup` checks this before it makes anything. `local-lvm` does not exist on Proxmox VE installed on Debian: pass `--storage`. |
 | `--disk-format` (`PVE_LAB_DISK_FORMAT`) | unset | `raw`, `qcow2` or `vmdk`, appended to the VM disks. |
-| `--template-storage` | `local` | Where the Alpine LXC template lives. |
-| `--template VOLID` | newest Alpine for this host found | Use this template volume. Refused if its name ends in another architecture than the host's (`dpkg --print-architecture`) or has no architecture suffix. |
+| `--template-storage` (`PVE_LAB_TEMPLATE_STORAGE`) | `local` | Where the Alpine LXC template lives. |
+| `--template VOLID` (`PVE_LAB_TEMPLATE`) | newest Alpine for this host found | Use this template volume. Refused if its name ends in another architecture than the host's (`dpkg --print-architecture`) or has no architecture suffix. |
 | `--download-template` | off | Allow `pveam update` and `pveam download` of the newest Alpine template **for this host's architecture**. This is the only download the script does. `--yes` does **not** imply it. Without the flag an interactive run asks; a non-interactive run stops. |
 | `--no-lxc` | off | Create no containers (no template needed). |
-| `--iso VOLID` | unset | Attach an ISO you already have to the running VM (see below). Never downloaded. |
+| `--iso VOLID` (`PVE_LAB_ISO`) | unset | Attach an ISO you already have to the running VM (see below). Never downloaded. |
 | `--user` (`PVE_LAB_USER`) | `mcp-lab@pve` | Service account (pve realm only). |
-| `--token-days` | `30` | Token lifetime. |
+| `--token-days` (`PVE_LAB_TOKEN_DAYS`) | `30` | Token lifetime. |
 | `--secrets-dir` (`PVE_LAB_SECRETS_DIR`) | `/root/mcp-lab-secrets` | Mode 0700 directory for the token secrets and intent files. |
 | `--tier` | unset | `export` only: `read`, `lifecycle` or `destructive`. |
 | `--yes` | off | Skip the confirmation questions. |

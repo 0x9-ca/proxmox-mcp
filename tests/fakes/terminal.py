@@ -3,25 +3,15 @@
 from __future__ import annotations
 
 import os
-import select
 import termios
 import threading
 import time
 from typing import Any
 
+from tests.fakes.waiting import readable as _readable
+
 FIRST = b"Token secret (input is hidden): "
 SECOND = b"Enter it again: "
-
-
-def _readable(fd: int, wait: float) -> bool:
-    """Wait up to *wait* seconds for *fd*.
-
-    With ``poll``: ``select`` refuses descriptors from 1024 up, which a long-running test
-    worker reaches. The person's thread then died and the prompt waited for ever.
-    """
-    poller = select.poll()
-    poller.register(fd, select.POLLIN)
-    return bool(poller.poll(wait * 1000))
 
 
 class Terminal:

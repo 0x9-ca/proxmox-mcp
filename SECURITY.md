@@ -6,16 +6,64 @@ Report privately through GitHub: on
 [0x9-ca/proxmox-mcp](https://github.com/0x9-ca/proxmox-mcp), open the
 **Security** tab and choose **Report a vulnerability**
 ([direct link](https://github.com/0x9-ca/proxmox-mcp/security/advisories/new)).
-Do not open a public issue or pull request for a suspected vulnerability.
+Do not open a public issue or pull request for a suspected vulnerability, and do
+not post details in a discussion, a comment or a chat.
 
-Include the commit, your configuration (without secrets), steps to reproduce
-and the impact. Never send a token secret; if one may have leaked, revoke it in
-Proxmox first.
+Include the version (`proxmox-mcp --version`) or commit, the tier and a
+configuration with secrets, token ids, addresses and host names removed, the
+steps to reproduce, and the impact. **Never send a token secret.** If one may
+have leaked, revoke the token in Proxmox first.
 
-## Supported versions
+GitHub private vulnerability reporting is the only way to report a
+vulnerability for now. Please do not send details by any other route.
 
-Version 1.0.0 is the current release. Only the latest release is supported;
-there are no backports.
+### Supported versions
+
+Only the latest release is supported and receives security fixes. There are no
+backports to older releases; upgrade to the latest release. See
+[docs/VERSIONING.md](docs/VERSIONING.md).
+
+### What to expect
+
+This is a volunteer project, so these are targets, not guarantees:
+
+- **Acknowledgement:** within 7 days.
+- **First assessment** (whether we can reproduce it, and how serious we think it
+  is): within 14 days of the acknowledgement.
+- **Fix:** depends on the severity and the work. We aim to ship a fix for a
+  confirmed high-severity issue within 90 days of the report, and we will tell
+  you if it will take longer.
+- **Disclosure:** coordinated with you. We publish an advisory when a fixed
+  release is available, or after 90 days if you ask us to, whichever is first.
+  If you want a different date, say so in the report.
+
+When we confirm a vulnerability we publish it as a GitHub security advisory,
+request a CVE through GitHub where it applies, fix it in a new release, and
+describe it under "Security-relevant" in the [changelog](CHANGELOG.md) and the
+release notes. The maintainers' steps are in
+[docs/security/DISCLOSURE.md](docs/security/DISCLOSURE.md). Reporters are credited by the name or handle they choose, unless
+they ask not to be. There is no bounty.
+
+### Scope
+
+In scope: this repository's code and its published releases, including the
+security model below (tiers, allowlists, the privilege check, output handling,
+audit log, secret handling) and the build and release workflow.
+
+Out of scope: vulnerabilities in Proxmox VE itself (report them to Proxmox), in
+an MCP client or a model, or in a dependency (report those upstream; tell us if
+this project is affected); a token you gave more privileges than the
+documentation asks for; and the residual risks listed below, which are known and
+documented. A way around a documented protection is in scope even if the
+residual-risk list is close to it.
+
+## Published name
+
+The PyPI distribution is **`proxmox-mcp-0x9`**. The project named `proxmox-mcp`
+on PyPI belongs to someone else and is not this project: do not install it. Check
+the project page and the PEP 740 attestations, which tie each release to the
+repository 0x9-ca/proxmox-mcp. See
+[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#published-name-and-lookalike-risk).
 
 ## Published name
 
@@ -98,6 +146,15 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
 - **Snapshot privilege.** Proxmox `VM.Snapshot` also permits rollback and
   snapshot deletion. For a `lifecycle` token only this server prevents them; a
   stolen token is not so limited.
+- **Backup roles (optional `backup_tools`).** Off by default. With it on, the token
+  holds `Datastore.AllocateSpace` on the listed storages and `VM.Backup` on guests.
+  In Proxmox that pair also deletes backups, reads their content, starts backups,
+  restores over the guest and fills the storage; the server offers none of these,
+  so for these privileges the boundary is the server's only. The existing
+  `pve_list_storage_content` then also shows backup volumes (metadata only). Use a
+  storage that holds backups only and a token of its own
+  ([docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 13); leave the switch off
+  if this is not acceptable.
 - **Environment-variable secret.** MCP client configs often store it in plain
   text, and `/proc/<pid>/environ` keeps it after the server removes it from its
   environment. Prefer the secret file.

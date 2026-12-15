@@ -344,8 +344,10 @@ round-robin data.
   a value, `cpu`, `maxcpu`, `mem`, `maxmem`, `disk`, `maxdisk`, `diskread`,
   `diskwrite`, `netin`, `netout` (otherwise `null`). Unknown keys are dropped.
   A non-numeric value or a missing `time` fails the whole call
-  (`upstream_invalid_data`). The shape of the series on a live node is
-  unverified.
+  (`upstream_invalid_data`). Checked on live PVE 8.4, 9.2 and 9.3 nodes
+  ([TEST_REPORT.md](TEST_REPORT.md)): for `timeframe=day` PVE 9 sent about 1440
+  points and PVE 8.4 sent 70, and the pressure and `memhost` keys PVE 9 adds are
+  dropped.
 - **Caps:** at most 500 points (fewer if `max_list_items` is lower), oldest
   first. When the time frame holds more, an evenly spaced sample across all of it
   is returned, including the first and the newest point, so short peaks can be
@@ -458,7 +460,8 @@ Storages configured on one node, with usage.
 - **Free text:** `untrusted_text.comment`, only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; checked before the request.
-  Storage IDs are re-validated raw. There is no storage allowlist; use ACLs.
+  Storage IDs are re-validated raw. With `allowed_storages` set, only the listed
+  storages are shown; otherwise there is no storage allowlist, so use ACLs.
 
 ### `pve_list_storage_content`
 
@@ -475,18 +478,37 @@ Volumes in one storage.
 
 - **Endpoint:** `GET /nodes/{node}/storage/{storage}/content`, with optional
   `content` and `vmid` query parameters.
-- **Privilege:** `Datastore.Audit` on `/storage/<id>`. Proxmox also filters the
-  list by what the token may see of each volume: on a live 9.2 node the documented
-  read, lifecycle and destructive roles got an empty list for a ZFS storage that
-  holds guest disks. The server sends the plain request and returns what Proxmox
-  answers, so an empty list does not prove that the storage is empty.
+- **Privilege:** `Datastore.Audit` on `/storage/<id>`. Proxmox also checks each
+  volume before it lists it (`PVE::Storage::check_volume_access`), so what the
+  token sees depends on the content type:
+
+  | Content | Privileges Proxmox requires to list a volume |
+  |---|---|
+  | `iso`, `vztmpl`, `snippets`, `import` | `Datastore.Audit` on `/storage/<id>` |
+  | `images`, `rootdir` (guest disks) | `Datastore.Audit` on `/storage/<id>` and `VM.Config.Disk` on `/vms/<id>` |
+  | `backup` | `Datastore.AllocateSpace` on `/storage/<id>` and `VM.Backup` on `/vms/<id>` |
+
+  `Datastore.Allocate` passes every check but is an administrator privilege. The
+  read, lifecycle and destructive roles hold none of `VM.Config.Disk`,
+  `VM.Backup` or `Datastore.AllocateSpace` (SR-35 forbids them), so **the tool
+  lists ISOs, templates, snippets and import images, and never guest disks or
+  backups.** This is the same on PVE 8.4 and 9.3. It is not a server fault: the
+  server sends the plain request and returns what Proxmox answers, so an empty
+  list does not prove that a storage holds no disks or backups. Listing backups
+  needs a privileged role and is a separate decision (see the product backlog).
+  **With the optional backup roles** (`backup_tools = true`, section 13 of
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md)) Proxmox does list backup volumes to the
+  token, and this tool returns them: metadata only (volume ID, owner VMID, size,
+  time; notes under `untrusted_text` with free text on), filtered by the existing
+  allowlists, with no strict volume-ID or owner check beyond them.
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.
 - **Free text:** `untrusted_text.notes` (backup notes), only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; a given `vmid` must be in
-  `allowed_vmids`; both are checked before the request. Under a VMID
+  `allowed_vmids`; with `allowed_storages` set, `storage` must be listed
+  (`target_not_allowed`); all are checked before the request. Under a VMID
   allowlist, volumes of other guests are dropped, as are guest-type volumes
   (`images`, `rootdir`, `backup`) with no VMID. Volumes that are not
   guest-owned (ISOs, templates, snippets) stay visible.
@@ -695,7 +717,11 @@ confirmation** for these tools; approval is up to the MCP client.
   host RAM, nothing is written to storage and the guest is not hibernated; its
   network connections can time out. `pve_resume_vm` sends no parameter, and
   Proxmox refuses a guest that holds a lock (for example a backup or a
-  migration). Live behaviour is unverified.
+  migration). Checked on live PVE 8.4, 9.2 and 9.3 nodes
+  ([TEST_REPORT.md](TEST_REPORT.md)): the suspend task has type `qmpause`, the VM
+  shows `qmpstatus` `paused`, and suspending a paused VM or resuming a running one
+  ends `OK` and changes nothing. Suspend or resume of a stopped VM fails in
+  Proxmox and is reported with `outcome_unknown`, although nothing happened.
 
 ### `pve_stop_task`
 
@@ -761,8 +787,10 @@ Registered only when `tier` is `destructive`. All six are
 `idempotentHint: false`, and take a required `confirm` string.
 
 > **Warning: these can lose data permanently.** There is no undo, and this
-> server makes no backup or snapshot first. Behaviour has been verified only
-> against a fake Proxmox server. Use a small `allowed_vmids` list.
+> server makes no backup or snapshot first. The tools were run on live single
+> nodes (PVE 8.4, 9.2 and 9.3, [TEST_REPORT.md](TEST_REPORT.md)), not on a
+> cluster or on HA-managed guests, and that the disks of a deleted guest are gone
+> was not checked. Use a small `allowed_vmids` list.
 
 ### Confirmation
 

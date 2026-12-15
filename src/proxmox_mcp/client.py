@@ -685,7 +685,9 @@ class ProxmoxClient:
     ) -> bytes | ProxmoxMCPError:
         cap = self._max_bytes
         declared = response.headers.get("Content-Length")
-        if declared is not None and declared.strip().isdigit() and int(declared) > cap:
+        # ASCII digits only: str.isdigit() also accepts digits that int() refuses.
+        size = declared.strip() if declared is not None and declared.isascii() else ""
+        if size.isdigit() and int(size) > cap:
             return ResponseTooLarge(status=response.status_code, correlation_id=correlation_id)
         if response.is_stream_consumed:
             # Body already in memory (only for in-process transports in tests);

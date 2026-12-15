@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest a tool, option or change.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste secrets or identifying details** (token secret, token
+        id, addresses, host names). Write `REDACTED` instead.
+
+        This server keeps a small, fixed set of tools and a strict security
+        model (see [SECURITY.md](https://github.com/0x9-ca/proxmox-mcp/blob/main/SECURITY.md)).
+        A request that needs a new Proxmox privilege, a generic API call or a
+        shell is unlikely to be accepted. Say what you need, not only how.
+  - type: textarea
+    attributes:
+      label: The problem you want to solve
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you would like to happen
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Tier it would belong to
+      options: [read, lifecycle, destructive, not sure]
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proxmox privileges it would need
+      description: If you know them. A new privilege requirement needs a security review.
+  - type: textarea
+    attributes:
+      label: Alternatives you tried

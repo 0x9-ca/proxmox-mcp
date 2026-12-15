@@ -131,7 +131,9 @@ that issued it ([setup guide, section 9](docs/PROXMOX_SETUP.md#9-tls-trust-the-c
 Do this step first and carefully. `init` checks the CA, the directory (its parents,
 owner and mode) and the files in the way before it reads the pipe, but `ssh` has
 already made the token on the node by then: if `init` refuses, the secret is lost
-and the token has to be removed and made again. The message says so.
+and the token has to be removed and made again. The message says so. `init`
+refuses a CA file or `--dir` under `/tmp` or any other world-writable directory,
+so keep both in your home directory, as here.
 
 ### 4. Create the token and the config in one step
 
@@ -166,6 +168,7 @@ allowlists; press Enter for each (tier `read`, no limit) and type `yes`:
 
 ```
 Tier: read, lifecycle or destructive [read]:
+Allowlists limit what the server may reach. Enter leaves one unset.
 allowed_nodes (comma separated) [no limit]:
 allowed_vmids (comma separated) [no limit]:
 allowed_pools (comma separated) [no limit]:
@@ -300,8 +303,12 @@ by the privilege check.
   [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md). `root@pam` tokens are always refused.
 - **`permission_denied` from Proxmox:** the token lacks the ACL for that node,
   guest or storage. A deleted guest also reports `permission_denied`.
-- **`pve_list_storage_content` returns an empty list on ZFS storage:** known
-  issue seen on PVE 9.2 (F-2), cause unexplained; `pve_list_storage` works.
+- **`pve_list_storage_content` shows no guest disks or backups:** by design.
+  Proxmox lists them only to a caller with `VM.Config.Disk` (disks) or
+  `Datastore.AllocateSpace` and `VM.Backup` (backups), which the tool roles do not
+  hold. ISOs, templates and snippets are listed. With the optional
+  `backup_tools` roles granted it also shows backup volumes (metadata only). See
+  [docs/TOOLS.md](docs/TOOLS.md).
 - **Matching a failure to the log:** the error and the stderr log lines carry
   the same `correlation_id` as the audit record.
 - **Destructive tool refused:** the client does not support form elicitation.
@@ -320,6 +327,10 @@ by the privilege check.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the server is built
 - [SECURITY.md](SECURITY.md): reporting, security model, residual risks
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup and quality gates
+- [SUPPORT.md](SUPPORT.md): where to ask for help, and what is supported
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): how we work together
+- [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/): bug, feature and setup-help forms
+- [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), [.github/CODEOWNERS](.github/CODEOWNERS) and [.github/labels.yml](.github/labels.yml)
 - [docs/security/](docs/security/): security requirements, threat model, reviews
 
 ## Licence

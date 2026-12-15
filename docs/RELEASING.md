@@ -24,10 +24,34 @@ Do these once, before pushing a `v*` tag. Nothing publishes without them.
 3. GitHub, Settings, Tags: protect `v*` so only maintainers can create them.
 4. GitHub, Settings, Branches: protect `main` (the release workflow requires the
    tagged commit to be on `main`).
+5. GitHub, Issues, Labels: create every label in
+   [`.github/labels.yml`](../.github/labels.yml) before the issue forms go live,
+   in particular `needs-triage`, `setup-help`, `needs-info`, `security-relevant`,
+   `privilege-change`, `proxmox-8` and `proxmox-9`. A form that names a missing
+   label files the issue without it. Keep the forms' `labels:` in sync with
+   that file.
 
 Already done in the repository: workflow action SHAs are resolved
 (`make wflint`), `LICENSE` (Apache-2.0) and the `license` field exist, and the
 package ships `py.typed`.
+
+## Pre-tag checklist
+
+Do not push the tag until every line is true. Tags are not reused.
+
+- [ ] The manual steps above are done and the `pypi` environment is as intended
+      (including whether it has a required reviewer).
+- [ ] `[project].version` in `pyproject.toml` is the version to release, and
+      `uv.lock` is up to date (`uv lock --check`).
+- [ ] `CHANGELOG.md` has a section `## X.Y.Z (YYYY-MM-DD)` with the real date,
+      and it follows the [notes template](#release-notes-template).
+- [ ] The version number follows [VERSIONING.md](VERSIONING.md): a new Proxmox
+      privilege is a minor release at least, and the notes carry a
+      "Security-relevant" heading and an upgrade step.
+- [ ] The tested Proxmox versions in the notes match [TEST_REPORT.md](TEST_REPORT.md).
+- [ ] `make check` is green on the commit to be tagged, and that commit is on `main`.
+- [ ] `make build`, `make repro` and `make sbom` pass locally (see below).
+- [ ] No secret, token id, address or host name in the changelog, docs or fixtures.
 
 ## Cutting a release
 
@@ -38,5 +62,154 @@ package ships `py.typed`.
    publishes from the `pypi` environment with build provenance and PEP 740
    attestations. It waits for approval only if the environment has a required
    reviewer (currently none).
+5. Create the GitHub release from the tag ([below](#github-release-text)), then run
+   the [post-publish check](#post-publish-check).
 
 Local checks: `make build`, `make repro`, `make sbom`, `make audit-canary`.
+`make build` writes `dist/`; `make repro` builds twice in clean directories and
+fails if the hashes differ (`KEEP_DIST=1 make repro` keeps `dist/`).
+
+## Release notes template
+
+Each `CHANGELOG.md` section, newest first, uses these headings. Leave a heading
+out only when it has nothing to say, except "Security-relevant" and "Tested on".
+
+```markdown
+## X.Y.Z (YYYY-MM-DD)
+
+One or two sentences: what this release is for.
+
+### Security-relevant
+- New or changed Proxmox privilege requirements, tier changes, tightened or
+  loosened checks, changes to security test goldens. Write "None." if none.
+
+### Upgrade steps
+- What an operator must do: a role to add, a config key to change, a tool that
+  was renamed. Write "None." if none.
+
+### Added
+### Changed
+### Deprecated
+### Removed
+### Fixed
+
+### Tested on
+- Proxmox VE versions and the kind of setup (single node or cluster).
+
+### Known limits
+- Open problems a user can run into.
+```
+
+## GitHub release text
+
+The GitHub release for tag `vX.Y.Z` is made from the changelog, not written
+again:
+
+- Title: `vX.Y.Z`.
+- Body: the `CHANGELOG.md` section for `X.Y.Z`, then these lines:
+
+```markdown
+Install: `uv tool install proxmox-mcp-0x9==X.Y.Z` (the command is `proxmox-mcp`).
+The PyPI name is `proxmox-mcp-0x9`; the project named `proxmox-mcp` is not this one.
+To check a download, see [Verify a release](https://github.com/0x9-ca/proxmox-mcp/blob/vX.Y.Z/docs/RELEASING.md#verify-a-release).
+```
+
+- Do not attach files by hand. The files are the ones on PyPI; the build
+  workflow keeps the SBOM as a workflow artifact (90 days).
+
+## Post-publish check
+
+Within a day of the tag:
+
+1. The `Release` workflow run is green, and the project page
+   <https://pypi.org/project/proxmox-mcp-0x9/> shows `X.Y.Z` with the attestation
+   marked as verified.
+2. In a clean directory, install the release and run it:
+   `uvx --from proxmox-mcp-0x9==X.Y.Z proxmox-mcp --version` prints `X.Y.Z`.
+3. Run "Verify a release" below against the downloaded files.
+4. The GitHub release exists, its text is the changelog section, and the links work.
+5. If anything is wrong, say so in the release text and fix it in a new patch
+   release. Do not move or delete a tag, and do not re-upload a file: PyPI
+   does not allow the same file name twice, and the attestations would no longer
+   match. If a release is dangerous, yank it (see below) and say why in the release text.
+
+## Yanking a release
+
+A yank hides a version from new installs without deleting it. On PyPI, open the
+project, Manage, the release, Options, Yank, and give a reason. Then publish a
+new patch release with the fix; never reuse the version or the tag. For a
+security release, see [DISCLOSURE.md](security/DISCLOSURE.md).
+
+## Verify a release
+
+Anyone can check that a release came from this repository's workflow and that
+the files are the ones that were built. Use the version you intend to install.
+Steps 1 and 2 need network access to PyPI and GitHub.
+
+1. **Get the files and note their hashes.** Use a new, empty directory:
+
+   ```sh
+   mkdir verify && cd verify
+   pip download proxmox-mcp-0x9==X.Y.Z --no-deps -d .
+   sha256sum *.whl
+   ```
+
+   The hash must equal the one on the file's page on PyPI (Download files, view
+   hashes). `pip download --no-binary :all:` does not work for the sdist (pip
+   tries to build it and fails). Download the `.tar.gz` from the PyPI "Download
+   files" page, or take its URL from
+   `https://pypi.org/pypi/proxmox-mcp-0x9/X.Y.Z/json` (`urls`), and check its
+   hash the same way. The GitHub release has no attached files; the PyPI files
+   are the release files.
+
+2. **Check the build attestation.** Each file is attested with GitHub build
+   provenance. With the [GitHub CLI](https://cli.github.com), version 2.49 or
+   newer (older versions have no `gh attestation` command):
+
+   ```sh
+   gh attestation verify proxmox_mcp_0x9-X.Y.Z-py3-none-any.whl --repo 0x9-ca/proxmox-mcp
+   gh attestation verify proxmox_mcp_0x9-X.Y.Z.tar.gz --repo 0x9-ca/proxmox-mcp
+   ```
+
+   The result must say the file was built by the repository `0x9-ca/proxmox-mcp`
+   with the workflow `.github/workflows/release.yml` on tag `vX.Y.Z`. The PyPI
+   page also shows the PEP 740 attestation; it must name the same repository,
+   workflow and the `pypi` environment. The same record is at
+   `https://pypi.org/integrity/proxmox-mcp-0x9/X.Y.Z/<file name>/provenance`. If the repository, workflow or tag is
+   different, do not install the file.
+
+3. **Check the name.** The PyPI project must be `proxmox-mcp-0x9`. The project
+   `proxmox-mcp` is someone else's.
+
+4. **Optional: rebuild it.** The build is reproducible. Check out the tag
+   `vX.Y.Z`, run `make repro`, and compare the hashes of the files in `dist/` with
+   step 1. Build tool versions are pinned (`uv`, see `Makefile` and the workflow),
+   but a different `uv` version can give a different file; if the hashes differ,
+   run the pinned one before you conclude anything.
+
+5. **Optional: read the SBOM.** The workflow run for the tag keeps `sbom.cdx.json`
+   (CycloneDX 1.5, runtime dependencies as locked) as an artifact for 90 days.
+   Download it from the run page, or make the same file with `make sbom` on the
+   tag. It lists what the release depends on; check it with your own scanner.
+
+A release that fails step 2 must not be used. Report it through
+[private reporting](https://github.com/0x9-ca/proxmox-mcp/security/advisories/new).
+
+### Verification record: 1.0.0
+
+Checked by someone other than the author against the published 1.0.0 files.
+
+- Hashes: the wheel (`1cafc0f3...d676b`) and the sdist (`6bebb9ab...f46a9`) from
+  PyPI equal the hashes PyPI lists, and the full values are in the build
+  attestation.
+- Build attestation: the GitHub attestation records for both files name
+  `.github/workflows/release.yml` of `0x9-ca/proxmox-mcp` at `refs/tags/v1.0.0`
+  with the matching hashes. The PEP 740 record on PyPI names the repository,
+  `release.yml` and the `pypi` environment. The cryptographic check with
+  `gh attestation verify` was not run, because the GitHub CLI used (2.45) is too
+  old; run it with 2.49 or newer.
+- Reproducible build: `make repro` on the tag, with the commit time as
+  `SOURCE_DATE_EPOCH`, gives the same wheel and sdist hashes as the release.
+- SBOM: `make sbom` on the tag gives the same components as the `sbom` artifact
+  of the release run (the timestamp and serial number differ).
+- Name: the project is `proxmox-mcp-0x9`.

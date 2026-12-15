@@ -1,10 +1,9 @@
-# Product backlog, Sprint 3 and beyond (Product Owner)
+# Product backlog and roadmap
 
 Owner: Product Owner. Written 2026-12-14, the day the repository became public. This
 document orders the work; [`BACKLOG_V1X.md`](BACKLOG_V1X.md) keeps the detailed M7 and M8
 stories and their acceptance criteria and is not repeated here. Where the two differ, this
-one wins. The Scrum Master's Sprint 3 plan is a separate document and takes its scope from
-here.
+one wins.
 
 Release labels: 1.0.0 is the first public release (M6, M6.1 and the README Quickstart; the
 earlier "1.1" was folded into it). The next minor is **1.1.0**, then 1.2.0. M7 was labelled
@@ -23,11 +22,10 @@ user decision.
 
 ## 2. Ordered backlog
 
-Points are the PO's rough sizing, for the SM to re-estimate with the team. Velocity is 44, 46
-(average 45). Reserve about 20 % (9 points) of every sprint for findings from the Quality and
-Security Manager.
+Priorities: P0 blocks the release it is listed for, P1 is needed for the next release, P2 is
+worth doing.
 
-### Gate 0: before the `v1.0.0` tag (not a sprint item; blocks the Senior Manager)
+### Gate 0: before the `v1.0.0` tag
 
 | ID | Item | Who | Why now |
 |----|------|-----|---------|
@@ -35,33 +33,32 @@ Security Manager.
 | G0-2 | The PyPI name `proxmox-mcp` is taken; the pending publisher is `proxmox-mcp-0x9`. Rename the distribution in `pyproject.toml` (the command, import name and `uvx` lines in README and CONFIGURATION change with it), rebuild, check the reproducible build. | dev + docs | A tag on the wrong name fails or publishes under a name we do not control |
 | G0-3 | Repository settings the project already assumes: secret scanning with push protection, Dependabot alerts, private vulnerability reporting (on). | user | Free, one click each; the project is now a target |
 
-G0-2 is a small code and docs change (about 3 points) and goes in the first days of Sprint 3
-or earlier if the Senior Manager wants the tag first.
+G0-2 is a small code and docs change and goes first, or earlier if the tag should come first.
 
-### Sprint 3 candidate order (34 points plus the 9-point reserve)
+### Next release candidates (in rank order)
 
-| Rank | ID | Item | Pts | Pri | Value / risk reasoning |
-|------|----|------|-----|-----|------------------------|
-| 1 | T-236 | Community health files: issue forms (bug, feature, "doctor says no"), PR template, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, `CODEOWNERS`, labels list, `.github/` links in README | 3 | P0 | The first outside users arrive now; every unanswered or misrouted report costs more than any feature |
-| 2 | T-237 | Security policy flow: `SECURITY.md` states acknowledgement and fix targets, the advisory-to-CVE-to-release path, supported versions, safe-harbour wording, what is out of scope (a user's own over-privileged token); a runbook `docs/security/DISCLOSURE.md` for the team; the issue forms warn against pasting secrets, addresses, token ids | 2 | P0 | A vulnerability report mishandled in public is the worst outcome for a security-first project |
-| 3 | T-238 | Release hygiene: `docs/VERSIONING.md` (SemVer: what is breaking for this project: tool names, argument names, tier membership, config keys, output models, privilege needs; deprecation rule; supported latest only; Proxmox versions supported), release-notes template and checklist in `RELEASING.md`, "how to verify a release" (attestations, SBOM, hash), GitHub release text from `CHANGELOG.md` | 3 | P0 | The first tag is irreversible; the policy must exist before the second one |
-| 4 | T-228 | `token import --base-url` writes `ca_bundle` for a private CA (T-221) | 2 | P1 (was P2) | A self-signed or private CA is the normal Proxmox install, so a hand edit sits on the main path of the first-user flow |
-| 5 | T-239 | Hygiene bundle: T-230 (`doctor` words FIFO/foreign audit path as the server; strict xfail turns green; refused report has no `connected` line, T194-2), T-231 (unwritable stdout gives a documented status, not 120), T-232 (`client.py` docstring, `CONFIGURATION.md` on retried GETs) | 4 | P2 | Small and Security-accepted as Info; one batch, one review |
-| 6 | T-233 | Test harness debt: no `select()`, find the descriptor build-up, stuck-test traceback (RA-16) | 3 | P1 | Contributors will run `make check`; a flaky or slow gate turns away the first outside PR |
-| 7 | T-166 | Fix or explain F-2 (storage content lists nothing on the lab) | 3 | P0 for 1.1.0 | Blocks every backup tool; a "no" kills `pve_list_backups` and reshapes M7 |
-| 8 | T-170 | `pve_list_backups` (read tier, no new privilege), with its QA and docs share | 5 + 3 | P1 | First new feature people ask for; read-only; no data leaves a boundary. Ships **alone** as 1.1.0 if clone is not decided yet |
-| 9 | T-165 | Security pre-review of M7 (clone, backup, restore) | 5 | P1, starts only if decision D3 is yes | Needed to plan Sprint 4; docs only, no risk |
-| 10 | T-240 | First-user feedback loop: a README "if something goes wrong" section (`doctor`, `--json`), triage labels and a weekly look at new issues by the PO | 1 | P1 | Closes the loop between T-236 and the backlog |
+| Rank | ID | Item | Pri | Value / risk reasoning |
+|------|----|------|-----|------------------------|
+| 1 | T-236 | Community health files: issue forms (bug, feature, "doctor says no"), PR template, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, `CODEOWNERS`, labels list, `.github/` links in README | P0 | The first outside users arrive now; every unanswered or misrouted report costs more than any feature |
+| 2 | T-237 | Security policy flow: `SECURITY.md` states acknowledgement and fix targets, the advisory-to-CVE-to-release path, supported versions, safe-harbour wording, what is out of scope (a user's own over-privileged token); a maintainer runbook `docs/security/DISCLOSURE.md`; the issue forms warn against pasting secrets, addresses, token ids | P0 | A vulnerability report mishandled in public is the worst outcome for a security-first project |
+| 3 | T-238 | Release hygiene: `docs/VERSIONING.md` (SemVer: what is breaking for this project: tool names, argument names, tier membership, config keys, output models, privilege needs; deprecation rule; supported latest only; Proxmox versions supported), release-notes template and checklist in `RELEASING.md`, "how to verify a release" (attestations, SBOM, hash), GitHub release text from `CHANGELOG.md` | P0 | The first tag is irreversible; the policy must exist before the second one |
+| 4 | T-228 | `token import --base-url` writes `ca_bundle` for a private CA (T-221) | P1 (was P2) | A self-signed or private CA is the normal Proxmox install, so a hand edit sits on the main path of the first-user flow |
+| 5 | T-239 | Hygiene bundle: T-230 (`doctor` words FIFO/foreign audit path as the server; strict xfail turns green; refused report has no `connected` line, T194-2), T-231 (unwritable stdout gives a documented status, not 120), T-232 (`client.py` docstring, `CONFIGURATION.md` on retried GETs) | P2 | Small and accepted by Security as Info; one batch, one review |
+| 6 | T-233 | Test harness debt: no `select()`, find the descriptor build-up, stuck-test traceback (RA-16) | P1 | Contributors will run `make check`; a flaky or slow gate turns away the first outside PR |
+| 7 | T-166 | Explain F-2 (storage content lists nothing on the lab): cause recorded, limit documented | P0 for 1.1.0 | Answered: not a server bug; Proxmox lists guest disks and backups only to a privileged caller |
+| 8 | T-170 | `pve_list_backups`: needs an optional, more privileged role. Proxmox lists a backup volume only to a caller with `Datastore.AllocateSpace` on the storage and `VM.Backup` on the guest, which the standard roles never hold (SR-35). Starts only after the Security pre-review of the backup tools (T-165) passes, and then only under that optional role. | on hold until T-165 passes | High value, medium risk. Decision D3 is yes, so it returns under the optional role only |
+| 9 | T-165 | Security pre-review of M7 (clone, backup, restore) | P1, started (D3 is yes) | Needed to plan the clone and backup work; docs only, no risk |
+| 10 | T-240 | First-user feedback loop: a README "if something goes wrong" section (`doctor`, `--json`), triage labels and a weekly look at new issues by the PO | P1 | Closes the loop between T-236 and the backlog |
 
-Sum of ranks 1 to 10: 34 points (29 without T-165), plus the reserve: 43, under the average of 45. If velocity drops, descope in this order: T-165, T-240, T-239, T-233; never
-T-236, T-237, T-238.
+Ranks 1 to 3 (T-236, T-237, T-238) are never deferred; ranks 9 and 10 go first if the list
+has to be cut.
 
-### Sprint 4 and later (release order)
+### Later releases (release order)
 
 | Release | Content | Ranking reason |
 |---------|---------|----------------|
-| 1.1.0 | `pve_list_backups` (T-166, T-170); and, if D3 is yes, the M7 foundations that do not yet touch privilege (T-167 golden-first, T-168 `allowed_storages`, new-VMID target) | Read-only first, user value early, nothing a token needs more for |
-| 1.2.0 | `pve_clone_vm`, `pve_clone_container`, `pve_create_backup` (T-169, T-171, T-173 role `MCPGuestProvision`, QA, live check T-176, gate T-178) | Highest requested feature after backups; privilege grows (`VM.Clone`, `VM.Backup`, `Datastore.AllocateSpace`); needs the pre-review and D3 |
+| 1.1.0 | T-166 closed as a documented limit (cause and exact privileges recorded); `pve_list_backups` under the optional role once T-165 passes (rank 8); first backup-role groundwork if the pre-review allows (T-167 golden-first, T-168 `allowed_storages`, new-VMID target) | Read-only first, user value early; the privileged role is added only after the Security pre-review |
+| 1.2.0 | `pve_clone_vm`, `pve_clone_container`, `pve_create_backup` under the same optional role (T-169, T-171, T-173 role `MCPGuestProvision`, QA, live check T-176, gate T-178) | Highest requested feature after backups; privilege grows (`VM.Clone`, `VM.Backup`, `Datastore.AllocateSpace`); needs the pre-review and D3 (yes, after the pre-review) |
 | 1.3.0 | `pve_restore_vm`, `pve_restore_container` (T-172, T-175) at `destructive` | Highest risk of the set (confused deputy, arbitrary archive content). Last, separately decided, own security gate |
 | 1.4.0 | Transport trust: TLS fingerprint pinning (T-179 to T-182), HA read tools (T-183 to T-185), PVE 8 and cluster verification (T-186, T-187), workflow lint (T-188) | Pinning helps self-signed users but `ca_bundle` plus T-228 already covers them; a long spike with a stop rule; ranked after the clone and backup user value |
 
@@ -76,7 +73,7 @@ Ranked by user value then risk. None crosses into code before a Security pre-rev
 
 | Rank | Candidate | Value | Risk | PO position |
 |------|-----------|-------|------|-------------|
-| 1 | List backups (T-170) | High | Low (read) | Accept, sprint 3 |
+| 1 | List backups (T-170) | High | Medium risk: needs the optional privileged role (`Datastore.AllocateSpace`, `VM.Backup`) | Accepted after the Security pre-review (D3) |
 | 2 | Clone to a new VMID, full clone only | High | Medium (new guests, storage use) | Accept after D3 |
 | 3 | Create one backup (snapshot mode, allowlisted storage) | High | Medium (storage exhaustion, backup lock) | Accept after D3 |
 | 4 | HA state of guests (`hastate` in existing outputs; `pve_list_ha_resources`) | Medium | Low (read) | Accept; `hastate` first, `ha/status/current` needs `Sys.Audit`, decline unless a spike shows otherwise |
@@ -86,29 +83,26 @@ Ranked by user value then risk. None crosses into code before a Security pre-rev
 | 8 | Disk resize and add or move disk, NIC changes | Medium | High (data loss) | Decline for 1.x; revisit with a real request |
 | 9 | Migration and replication | Low to Medium | High (cluster-wide effect) | Decline for 1.x |
 | 10 | Create VM or container from nothing, templates, ISO upload, cloud-init | Medium | High (provisioning scope, supply chain) | Decline; clone covers the safe part |
-| 11 | Console, guest exec, node shell, user or ACL management, firewall and SDN writes | - | Catastrophic | Never (PLAN section 5, SR-19) |
+| 11 | Console, guest exec, node shell, user or ACL management, firewall and SDN writes | - | Catastrophic | Never (v1 non-goals, SR-19) |
 
-### Findings from the Quality and Security Manager
+### How security and QA findings are prioritised
 
-`mgr-qsec` reports through the Senior Manager. Rule: every finding enters this document as a
-row `Q-nn` with severity and one owner within one working day, and is placed by this table,
-not by the order it arrives. When the first report lands, the PO adds the rows here.
+Every finding from security review or QA is recorded with a severity and one owner, and is
+placed by severity, not by the order it arrives.
 
 | Severity | Placement | Examples |
 |----------|-----------|----------|
-| Critical (data loss, leak, auth bypass) | Stops the sprint. Fix first; a hotfix release if 1.0.0 is already out. Never descoped | secret in a log, a guard that fails open |
-| High | In the current sprint, ahead of every feature | allowlist bypass with a plausible input |
-| Medium | Next sprint, inside the 9-point reserve | wrong refusal category, missing audit field |
-| Low and Info | One batch per sprint (as T-239), descoped before features | docstrings, wording, test gaps |
+| Critical (data loss, leak, auth bypass) | Stops other work. Fix first; a hotfix release if 1.0.0 is already out. Never deferred | secret in a log, a guard that fails open |
+| High | Next, ahead of every feature | allowlist bypass with a plausible input |
+| Medium | The next release, alongside planned work | wrong refusal category, missing audit field |
+| Low and Info | Batched (as T-239) and done before features are added on top | docstrings, wording, test gaps |
 
-| ID | Severity | Finding | Owner | Placed |
-|----|----------|---------|-------|--------|
-| (none received yet) | | | | |
+No findings are currently open against this backlog.
 
 ## 3. Acceptance criteria for the top stories
 
-Every story also meets the Definition of Done in D-22 (`make check`, QA sign-off, Security
-gate where the table says so). "Docs" means the text exists and each command in it was run.
+Every story also meets the project's definition of done (`make check`, QA sign-off, Security
+gate where the story says so). "Docs" means the text exists and each command in it was run.
 
 **G0-2 PyPI name.** The distribution name in `pyproject.toml` equals the PyPI pending
 publisher; the console command and import package are unchanged unless Security says
@@ -138,12 +132,12 @@ no tag is made by the developer.
   expected window, what earns an advisory and a CVE request, supported versions, and what is
   out of scope (a token the operator over-privileged; a lab setup; a missing hardening the
   docs already name).
-- `docs/security/DISCLOSURE.md` is the team runbook: who reads advisories, where a fix is
-  developed (private fork or temporary private branch), how a fixed release is cut and
+- `docs/security/DISCLOSURE.md` is the maintainer runbook: who reads advisories, where a fix
+  is developed (the advisory's temporary private fork or a local clone that is not pushed), how a fixed release is cut and
   announced, how a reporter is credited, how a leaked token in a report is treated.
 - The SECURITY.md text contains no promise the team cannot keep (no SLA, no bounty).
-- Pass: Security reviews the text (`reviews/T-237.md`); the Senior Manager walks one mock
-  advisory through the runbook and the result is noted in the review.
+- Pass: Security reviews the text; one mock advisory is walked through the runbook and the
+  result is noted in the review.
 
 **T-238 release hygiene.**
 - `docs/VERSIONING.md` defines breaking and non-breaking for this project (tool names and
@@ -189,36 +183,33 @@ is named in the commit; a stuck test dumps a traceback (`faulthandler_timeout`, 
 lost (the test count and the mutation proofs of the changed tests are stated).
 
 **T-166 and T-170 list backups.**
-- T-166: the root cause of the empty content listing is shown on the lab (token ACL path,
-  `vmid` filter or a Proxmox rule) and either fixed or documented with the exact privilege;
-  the strict xfail is green or replaced by a written limit. If the privilege cannot be held
-  by the server, T-170 is dropped the same day and the PO is told.
-- T-170 is as in `BACKLOG_V1X.md` (filtered by allowlists and by the volume id; `notes` only
-  under untrusted text; list cap). Added by the PO: it needs no new privilege and does not
-  change the SR-35 roles. The surface, registry and output-model goldens change only with
-  Security.
-- Live: run on PVE 8 and PVE 9 with a real backup present; result recorded in
-  `TEST_REPORT.md`, one commit per block (RA-19).
+- T-166: the cause of the empty content listing is recorded with the exact privileges
+  (guest disks: `Datastore.Audit` and `VM.Config.Disk`; backups: `Datastore.AllocateSpace`
+  and `VM.Backup`; ISOs and templates: `Datastore.Audit`) in `TOOLS.md`,
+  `TEST_REPORT.md` and `DEPLOYMENT_HARDENING.md`; the strict xfail is replaced by a written
+  limit. The server cannot hold those privileges under the standard roles (SR-35).
+- T-170: ships only under the optional role; the standard read, lifecycle and destructive
+  roles gain no new privilege; `privcheck` accepts the backup privileges only for tokens
+  configured with that role; docs say what the role grants and what storage exposure it
+  adds. Filtered by allowlists and by the volume id; `notes` only under untrusted text; list
+  cap. The surface, registry and output-model goldens change only with Security.
+- T-165 (pre-review) answers: which privileges the role holds, whether `allowed_storages` is
+  mandatory, the restore tier, and what changes in SR-35 and SR-37.
 
-**T-165 pre-review.** As in `BACKLOG_V1X.md`; the PO adds that it must answer D3 and D3b in
-writing (the restore tier and whether `allowed_storages` is mandatory) so Sprint 4 can be
-planned from it.
-
-## 4. Decisions the user must make
+## 4. Decisions
 
 | # | Decision | Recommendation | Needed by |
 |---|----------|----------------|-----------|
 | D1 | The PyPI distribution name (`proxmox-mcp` is taken; the pending publisher is `proxmox-mcp-0x9`). | Publish as `proxmox-mcp-0x9`; keep the command `proxmox-mcp` and the import name; do not wait for a name transfer. | Before the tag |
-| D2 | Add the required reviewer (you) and the `v*` rule to the `pypi` environment; enable secret scanning with push protection and Dependabot alerts. | Yes, all of it, before any tag. A tag publishes without approval until then. | Before the tag |
-| D3 | Cross the PLAN section 5 non-goals "no provisioning" and "no backup/restore" for clone and backup (the M7 group), with the new optional role `MCPGuestProvision` and the new `allowed_storages` list. D3b: restore, on top, at `destructive` tier. | Yes to clone and create-backup after the Security pre-review (T-165); yes to restore only as the last step and only after a second look at the pre-review's confused-deputy findings. Reword PLAN section 5 to "no provisioning except clone and restore into a new, allowlisted VMID". | Before T-165 (Sprint 3, week 2) |
-| D4 | Contribution policy now that the repository is public: external pull requests and discussions. | Issues and pull requests welcome; features start as an issue; docs and bug fixes may go straight to a PR; GitHub Discussions off; every merge needs your review; no response-time promise beyond "best effort". | With T-236 |
-| D5 | The support and versioning promise: SemVer, latest release only, Proxmox 8.4 and 9.x as tested, no backports, a new privilege requirement is never a patch. | Adopt as written in T-238. | With T-238 |
-| D6 | Sprint 3 theme: first-user experience and release hygiene (ranks 1 to 10), then clone and backup, before pinning. | Yes (as above). Swap to pinning first only if you value transport trust over features. | Sprint 3 planning |
+| D2 | Add the required reviewer and the `v*` rule to the `pypi` environment; enable secret scanning with push protection and Dependabot alerts. | Yes, all of it, before any tag. A tag publishes without approval until then. | Before the tag |
+| D3 | Cross the v1 non-goals "no provisioning" and "no backup/restore" for clone and backup (the M7 group), with the new optional role `MCPGuestProvision` and the new `allowed_storages` list. D3b: restore, on top, at `destructive` tier. | Decided: yes, for clone and create-backup only, under the optional role and after the Security pre-review (T-165). Restore is a separate later decision (D3b), taken only after a second look at the pre-review's confused-deputy findings. The non-goal now reads "no provisioning except clone and restore into a new, allowlisted VMID". | Decided 2026-12-14 |
+| D4 | Contribution policy now that the repository is public: external pull requests and discussions. | Decided, as recommended: issues and pull requests welcome; features start as an issue; docs and bug fixes may go straight to a PR; GitHub Discussions off; every merge needs a maintainer review; no response-time promise beyond "best effort". | Decided 2026-12-14 |
+| D5 | The support and versioning promise: SemVer, latest release only, Proxmox 8.4 and 9.x as tested, no backports, a new privilege requirement is never a patch. | Decided, as recommended: adopted as written in T-238. | Decided 2026-12-14 |
+| D6 | Theme of the next release: first-user experience and release hygiene (ranks 1 to 10), then clone and backup, before pinning. | Yes (as above). Swap to pinning first only if transport trust is valued over features. | Before the next release is scoped |
 | D7 | Keep guest-agent reads (for example guest IPs) out of scope. | Keep out of scope for 1.x; reconsider on a concrete request with its own threat model. | Not urgent |
 
 ## 5. Not decided here
 
-Points and sprint capacity belong to the Scrum Master; the tag, release and merge to `main`
-stay with the Senior Manager and the user. Security-owned goldens
-(`tests/security/*.golden.json`, `tests/fixtures/tier_tools.json`) change only with
+The tag, the release and the merge to `main` stay with the maintainer. Security-owned
+goldens (`tests/security/*.golden.json`, `tests/fixtures/tier_tools.json`) change only with
 Security's say-so.

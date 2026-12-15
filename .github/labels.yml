@@ -1,0 +1,48 @@
+# Labels used by the issue forms and for triage. Create them once under
+# Issues, Labels (or with `gh label create`). The file is the reference list.
+# All labels used by .github/ISSUE_TEMPLATE/*.yml (needs-triage, setup-help,
+# bug, enhancement) and triage and security labels (needs-info, security-relevant,
+# privilege-change, proxmox-8, proxmox-9) must exist before the forms go live
+# (repository admin step, see docs/RELEASING.md). Keep the forms in sync.
+- name: bug
+  color: d73a4a
+  description: Something does not work as documented
+- name: enhancement
+  color: a2eeef
+  description: A new tool, option or change
+- name: setup-help
+  color: 0e8a16
+  description: Install, config or doctor problem
+- name: needs-triage
+  color: fbca04
+  description: Not looked at yet
+- name: needs-info
+  color: d876e3
+  description: Waiting for details from the reporter
+- name: documentation
+  color: 0075ca
+  description: Docs only
+- name: good first issue
+  color: 7057ff
+  description: Small and well defined
+- name: help wanted
+  color: 008672
+  description: Contributions welcome
+- name: security-relevant
+  color: b60205
+  description: Touches the security model; needs a maintainer security review
+- name: privilege-change
+  color: b60205
+  description: Needs a new Proxmox privilege (minor release at least)
+- name: proxmox-8
+  color: c5def5
+  description: Specific to Proxmox VE 8.x
+- name: proxmox-9
+  color: c5def5
+  description: Specific to Proxmox VE 9.x
+- name: wontfix
+  color: ffffff
+  description: Out of scope or against the security model
+- name: duplicate
+  color: cfd3d7
+  description: Already reported

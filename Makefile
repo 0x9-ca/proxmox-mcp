@@ -92,4 +92,4 @@ audit-canary:
 # examples per test (default 20000). Failing inputs are saved in .hypothesis/; pin each
 # one as an @example in tests/fuzz/test_fuzz.py.
 fuzz:
-	$(RUN) pytest tests/fuzz --hypothesis-profile=fuzz --no-cov -p no:randomly -n logical
+	$(RUN) pytest tests/fuzz --hypothesis-profile=fuzz --no-cov -p no:randomly -n logical -o faulthandler_timeout=0

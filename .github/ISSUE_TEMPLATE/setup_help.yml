@@ -1,0 +1,53 @@
+name: Setup help (doctor says no)
+description: "`proxmox-mcp doctor` reports a failure or warning and you cannot fix it."
+labels: ["setup-help", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read the "If something fails" table in the
+        [README](https://github.com/0x9-ca/proxmox-mcp#if-something-fails) first.
+
+        **Do not paste secrets or identifying details.** Before you post,
+        replace with `REDACTED`: the token secret, the token id
+        (`user@realm!name`), IP addresses, host names, node names, guest
+        names, file paths that contain your user name. `doctor` does not
+        print the secret, but check the output anyway.
+  - type: checkboxes
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed every secret, token id, address and host name from this report.
+          required: true
+  - type: textarea
+    attributes:
+      label: Redacted `proxmox-mcp doctor --online` output
+      description: Include the `[FAIL]` and `[WARN]` lines and the last line with the exit status.
+      render: text
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: proxmox-mcp version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Tier of the config
+      options: [read, lifecycle, destructive]
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Proxmox VE version
+      placeholder: "8.4"
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Proxmox TLS certificate
+      options: [Signed by a public CA, Private or cluster CA, Self-signed, Not sure]
+  - type: textarea
+    attributes:
+      label: What you already tried

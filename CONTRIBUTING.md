@@ -8,6 +8,29 @@ The PyPI distribution is `proxmox-mcp-0x9` (the bare `proxmox-mcp` on PyPI is
 someone else's). The command stays `proxmox-mcp` and the import package
 `proxmox_mcp`. See [docs/RELEASING.md](docs/RELEASING.md).
 
+## What contributions are welcome
+
+Issues and pull requests are welcome. Please follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+- **Features start as an issue.** Open a "Feature request" and agree the design
+  before you write code. A request that adds a generic API call, a shell, or a
+  privilege the token does not need today is unlikely to be accepted.
+- **Bug fixes and documentation changes** may go straight to a pull request.
+  Link the issue if there is one.
+- **One maintainer reviews every merge**, and changes to `src/`,
+  `tests/security/`, `docs/security/` and `.github/` are listed in
+  [CODEOWNERS](.github/CODEOWNERS). CODEOWNERS is advisory: the `main` ruleset
+  does not require code-owner review, and with one maintainer there is no second
+  reviewer. The pull request template lists
+  what to check first.
+- **Replies are best effort.** No response time is promised.
+- Use issues, not GitHub Discussions. Questions about setup are in
+  [SUPPORT.md](SUPPORT.md). A suspected vulnerability goes through
+  [private reporting](SECURITY.md), never an issue or pull request.
+- Never put a secret, token id, address or host name in an issue, pull request,
+  test or fixture.
+
 ## Dev setup
 
 Python 3.12 is pinned in `.python-version`. Install [uv](https://docs.astral.sh/uv/)
