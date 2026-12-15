@@ -5,12 +5,12 @@ from __future__ import annotations
 import fcntl
 import os
 import resource
-import select
 from collections.abc import Iterator
 
 import pytest
 
 from tests.fakes.terminal import Terminal
+from tests.fakes.waiting import readable
 
 _HIGH = 1100  # past FD_SETSIZE, the limit of select()
 
@@ -43,9 +43,7 @@ def test_the_person_types_on_descriptors_past_1023() -> None:
         fd = os.open(person.path, os.O_RDWR | os.O_NOCTTY)
         try:
             os.write(fd, b"ask: ")
-            waiting = select.poll()
-            waiting.register(fd, select.POLLIN)
-            assert waiting.poll(5000), "nobody answered the prompt"
+            assert readable(fd, 5), "nobody answered the prompt"
             assert os.read(fd, 100) == b"yes\n"
         finally:
             os.close(fd)

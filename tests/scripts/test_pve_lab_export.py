@@ -14,7 +14,6 @@ import json
 import os
 import pwd
 import re
-import select
 import shlex
 import stat
 import subprocess
@@ -32,6 +31,7 @@ from proxmox_mcp.auth import ApiToken, TokenId, read_secret_file, secret_fingerp
 from proxmox_mcp.cli.intent import read_intent
 from proxmox_mcp.config import Tier, VmidRange
 from proxmox_mcp.server import ExitCode
+from tests.fakes.waiting import readable
 from tests.scripts.test_pve_lab import SCRIPT, TIERS, Lab, fake_cli, lab, setup_ok
 from tests.unit.test_cli_token_import_dev import piped
 from tests.unit.test_tls import make_ca
@@ -145,7 +145,7 @@ def test_export_refuses_a_terminal_and_writes_nothing_to_it(lab: Lab) -> None:
             timeout=60,
         )
         shown = b""
-        while select.select([master], [], [], 0.2)[0]:
+        while readable(master, 0.2):
             shown += os.read(master, 4096)
     finally:
         os.close(slave)
