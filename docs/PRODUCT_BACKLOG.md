@@ -49,7 +49,8 @@ G0-2 is a small code and docs change and goes first, or earlier if the tag shoul
 | 8 | T-170 | `pve_list_backups`: needs an optional, more privileged role. Proxmox lists a backup volume only to a caller with `Datastore.AllocateSpace` on the storage and `VM.Backup` on the guest, which the standard roles never hold (SR-35). Starts only after the Security pre-review of the backup tools (T-165) passes, and then only under that optional role. | on hold until T-165 passes | High value, medium risk. Decision D3 is yes, so it returns under the optional role only |
 | 9 | T-165 | Security pre-review of M7 (clone, backup, restore) | P1, started (D3 is yes) | Needed to plan the clone and backup work; docs only, no risk |
 | 10 | T-240 | First-user feedback loop: a README "if something goes wrong" section (`doctor`, `--json`), triage labels and a weekly look at new issues by the PO | P1 | Closes the loop between T-236 and the backlog |
-| 11 | T-244 | Document two tool behaviours in `TOOLS.md`. (1) With `wait=false`, `ok` means only that Proxmox accepted the request; it is not the result of the task, which the caller reads with `pve_wait_for_task` or the task tools. (2) `pve_reboot_vm` on a guest with no OS agent: Proxmox can leave a reboot pending that restarts the VM after a later stop, and on PVE 9 a snapshot taken in that state fails as a task while the tool answer says `ok` with the error exit status shown. Same behaviour in 1.0.0. Acceptance: both statements appear in `TOOLS.md` in generic wording (no lab details), each checked against the code and a run on PVE 9; no code change, no Security re-check, no 1.0.x patch. | Closed in Sprint 4 except the PVE 9 snapshot clause, pending live confirmation | Docs only Status: statement (1) and the reboot statement are in `TOOLS.md`, checked against the code. The PVE 9 snapshot clause is not in `TOOLS.md`: the code and test report do not show it, so it waits for a live run on PVE 9 (see the HA live-check request). |
+| 11 | T-244 | Document two tool behaviours in `TOOLS.md`. (1) With `wait=false`, `ok` means only that Proxmox accepted the request; it is not the result of the task, which the caller reads with `pve_wait_for_task` or the task tools. (2) `pve_reboot_vm` on a guest with no OS agent: Proxmox can leave a reboot pending that restarts the VM after a later stop, and on PVE 9 a snapshot taken in that state fails as a task while the tool answer says `ok` with the error exit status shown. Same behaviour in 1.0.0. Acceptance: both statements appear in `TOOLS.md` in generic wording (no lab details), each checked against the code and a run on PVE 9; no code change, no Security re-check, no 1.0.x patch. | Closed in Sprint 4 except the PVE 9 snapshot clause, pending live confirmation | Docs only Status: statement (1) and the reboot statement are in `TOOLS.md`, checked against the code. The PVE 9 snapshot clause is not in `TOOLS.md`: the code and test report do not show it, so it waits for a live run on PVE 9 (see the HA live-check request).. The HA live check for `hastart` and `hastop` is confirmed on PVE 8.4 and 9.3 (`TOOLS.md`). |
+| 12 | T-256 | Build story for the T-246 output-scoping outcome (option B): scope what tool output shows to the caller's allowed scope. Minor release with a Security-relevant entry in `CHANGELOG.md`. Conditions: identifier fields never clip, and the drop is per row (a row outside scope is dropped whole, not edited); any size cap needs the live schema check first; goldens change only together with Security; the full conditions are in the sign-off in the Security-approved design note. | P1 | Minor release, Security-relevant | Open, Security gate before merge |
 
 Ranks 1 to 3 (T-236, T-237, T-238) are never deferred; ranks 9 and 10 go first if the list
 has to be cut.
@@ -98,7 +99,16 @@ placed by severity, not by the order it arrives.
 | Medium | The next release, alongside planned work | wrong refusal category, missing audit field |
 | Low and Info | Batched (as T-239) and done before features are added on top | docstrings, wording, test gaps |
 
-No findings are currently open against this backlog.
+Open Info items from the Security review of sprint 4 (batched as T-239 is):
+
+| Item | Info finding | Status |
+|------|--------------|--------|
+| I-1 | Removing a tool from a created server leaves its name registered | Candidate |
+| I-2 | A call to an unknown tool writes a log line but no audit record | Candidate |
+| I-3 | Add a comment on the `add_tool` guard that the private tool manager is outside the boundary | Candidate |
+| I-4 | The CA check-then-load gap is accepted: exploiting it needs write access, which the rule already excludes | Accepted risk |
+
+No other findings are currently open against this backlog.
 
 ## 3. Acceptance criteria for the top stories
 
