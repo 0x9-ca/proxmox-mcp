@@ -74,6 +74,41 @@ async def test_start_up_registers_exactly_the_tools_of_the_tier(
     assert sorted(names) == TIERS[tier]
 
 
+@pytest.mark.parametrize("tier", ["read", "lifecycle", "destructive"])
+async def test_the_backup_switch_adds_exactly_its_tools_to_each_tier(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tier: str, tmp_path: Path
+) -> None:
+    """T-170b: the switch key is separate; the three tier lists stay as they are."""
+    config = tmp_path / "backup.toml"
+    config.write_text('backup_tools = true\nallowed_storages = ["backups"]\n', encoding="utf-8")
+    config.chmod(0o600)
+    fake_pve.state.permissions = {
+        "/vms": dict.fromkeys(VM_PRIVILEGES[tier], 1),
+        "/storage": {"Datastore.Audit": 1},
+        "/nodes/pve1": {"Sys.Audit": 1},
+    }
+    started = await startup(
+        config_path=config,
+        environ={
+            "PROXMOX_MCP_BASE_URL": "https://pve.test:8006",
+            "PROXMOX_MCP_TOKEN_ID": secret_canary.token_id,
+            "PROXMOX_MCP_TOKEN_SECRET": secret_canary.secret,
+            "PROXMOX_MCP_TIER": tier,
+        },
+        transport=fake_pve.transport,
+        stderr=io.StringIO(),
+    )
+    try:
+        async with Client(started.server) as client:
+            names = [t.name for t in (await client.list_tools()).tools]
+    finally:
+        await started.aclose()
+    assert sorted(names) == sorted([*TIERS[tier], *TIERS["backup_switch"]])
+    assert not set(TIERS["backup_switch"]) & {
+        n for k in TIERS if k != "backup_switch" for n in TIERS[k]
+    }
+
+
 @pytest.mark.parametrize("tier", ["read", "lifecycle"])
 async def test_calling_a_tool_of_a_higher_tier_by_name_does_nothing(
     harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, tier: str

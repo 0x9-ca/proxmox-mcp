@@ -83,6 +83,7 @@ def _read_calls(upids: list[str]) -> dict[str, dict[str, Any]]:
         "pve_list_snapshots": {**vm, "guest_type": "qemu"},
         "pve_list_storage": {"node": "pve1"},
         "pve_list_storage_content": {"node": "pve1", "storage": "local"},
+        "pve_list_backups": {"node": "pve1", "storage": "local"},
         "pve_list_tasks": {"node": "pve1"},
         "pve_get_task_status": {"node": "pve1", "upid": upids[1]},
         "pve_get_task_log": {"node": "pve1", "upid": upids[1], "start": 0, "limit": 50},
@@ -175,12 +176,22 @@ async def running(
     logsetup.configure_logging(logging.DEBUG)
     fake = FakePVE()
     fake.state.permissions = PERMISSIONS
+    fake.state.storage_content[("pve1", "local")].append(  # a backup for pve_list_backups
+        {
+            "volid": "local:backup/vzdump-qemu-100-2026_12_01-03_00_00.vma.zst",
+            "content": "backup",
+            "vmid": 100,
+            "size": 1024,
+            "ctime": 1_764_558_000,
+        }
+    )
     upids = plant(fake, c)
     audit_path = tmp_path / "audit.jsonl"
     config = tmp_path / "config.toml"
     audit_line = f'audit_log_path = "{audit_path}"\n' if audit_file else ""
     config.write_text(
         f"include_untrusted_text = {str(free_text).lower()}\n{audit_line}"
+        'backup_tools = true\nallowed_storages = ["local", "local-lvm"]\n'
         "mutations_per_minute = 600\nmutations_per_session = 100000\n",
         encoding="utf-8",
     )

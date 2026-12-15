@@ -37,6 +37,7 @@
     "pve_update_vm_config"
   ],
   "list_filtered": [
+    "pve_list_backups",
     "pve_list_cluster_resources",
     "pve_list_containers",
     "pve_list_storage_content",

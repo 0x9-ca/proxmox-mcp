@@ -1,7 +1,9 @@
 # Tools reference
 
 This page documents every registered tool: 40 in total. Tiers are cumulative: the `read` tier
-registers 22, `lifecycle` 34 and `destructive` all 40. It is written
+registers 22, `lifecycle` 34 and `destructive` all 40. With the optional
+`backup_tools` switch one more read tool, `pve_list_backups`, is registered at every tier
+(23, 35 and 41). It is written
 from the code in `src/proxmox_mcp/tools/` and the endpoint registry in
 `src/proxmox_mcp/endpoints.py`. If this page and the code disagree, the code
 is right; please file an issue.
@@ -14,7 +16,7 @@ Contents:
 - [Cluster and nodes](#cluster-and-nodes): `pve_list_nodes`, `pve_get_node_status`, `pve_get_cluster_status`, `pve_list_cluster_resources`
 - [QEMU virtual machines](#qemu-virtual-machines): `pve_list_vms`, `pve_get_vm_status`, `pve_get_vm_config`, `pve_get_vm_metrics`, `pve_get_vm_pending`
 - [LXC containers](#lxc-containers): `pve_list_containers`, `pve_get_container_status`, `pve_get_container_config`, `pve_get_container_metrics`, `pve_get_container_pending`
-- [Storage](#storage): `pve_list_storage`, `pve_list_storage_content`
+- [Storage](#storage): `pve_list_storage`, `pve_list_storage_content`, `pve_list_backups` (only with `backup_tools`)
 - [Snapshots](#snapshots): `pve_list_snapshots`
 - [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
 - [Lifecycle tools](#lifecycle-tools): ten power tools, `pve_create_snapshot`, `pve_stop_task`
@@ -138,6 +140,7 @@ Summary by tool:
 | `pve_get_vm_status`, `pve_get_vm_config`, `pve_get_container_status`, `pve_get_container_config` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_snapshots` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_list_storage`, `pve_list_storage_content` | `Datastore.Audit` | `/storage/<id>` |
+| `pve_list_backups` (only with `backup_tools`) | `Datastore.Audit`, plus `Datastore.AllocateSpace` on `/storage/<id>` and `VM.Backup` on the guest | as listed |
 | `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log` | the token sees its own tasks; `Sys.Audit` is needed to see all tasks | `/nodes/<node>` |
 | `pve_list_cluster_resources` | none beyond ACL filtering (`VM.Audit`, `Datastore.Audit`, `Sys.Audit` decide what appears) | pool, storage and node paths |
 | `pve_get_vm_metrics`, `pve_get_container_metrics`, `pve_get_vm_pending`, `pve_get_container_pending` | `VM.Audit` | `/pool/<pool>` or `/vms/<id>` |
@@ -507,22 +510,78 @@ Volumes in one storage.
   server sends the plain request and returns what Proxmox answers, so an empty
   list does not prove that a storage holds no disks or backups. Listing backups
   needs a privileged role and is a separate decision (see the product backlog).
-  **With the optional backup roles** (`backup_tools = true`, section 13 of
-  [PROXMOX_SETUP.md](PROXMOX_SETUP.md)) Proxmox does list backup volumes to the
-  token, and this tool returns them: metadata only (volume ID, owner VMID, size,
-  time; notes under `untrusted_text` with free text on), filtered by the existing
-  allowlists, with no strict volume-ID or owner check beyond them.
+  **Backup volumes are never returned by this tool**, whatever the token holds:
+  with `content=backup` the answer is an empty list and no request is sent, and
+  without a content filter volumes of content type `backup` (or whose volume ID has
+  `backup/` right after the storage name) are dropped before the cap. Backups are
+  listed by `pve_list_backups`, which exists only with `backup_tools = true`.
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.
-- **Free text:** `untrusted_text.notes` (backup notes), only when
-  `include_untrusted_text` is on.
+- **Free text:** none.
 - **Allowlist:** `node` must be in `allowed_nodes`; a given `vmid` must be in
   `allowed_vmids`; with `allowed_storages` set, `storage` must be listed
   (`target_not_allowed`); all are checked before the request. Under a VMID
   allowlist, volumes of other guests are dropped, as are guest-type volumes
   (`images`, `rootdir`, `backup`) with no VMID. Volumes that are not
   guest-owned (ISOs, templates, snippets) stay visible.
+
+### `pve_list_backups`
+
+Registered only with `backup_tools = true` (file-only setting, section 13 of
+[PROXMOX_SETUP.md](PROXMOX_SETUP.md)). With the switch off the tool is absent from
+`tools/list` and calling it is an "unknown tool" error. It lists the vzdump backups
+in one storage, as metadata only; it reads no backup content and changes nothing.
+
+- **Parameters:**
+
+  | Name | Type | Notes |
+  |---|---|---|
+  | `node` | node | required |
+  | `storage` | storage ID | required, must be in `allowed_storages` |
+  | `vmid` | vmid | optional: only this guest's backups |
+
+  No other argument is accepted.
+- **Endpoint:** `GET /nodes/{node}/storage/{storage}/content` with `content=backup`
+  always sent (and `vmid` when given). No other request, except the one guest-list
+  read described under Allowlist.
+- **Privilege:** `Datastore.Audit` on `/storage/<id>`, and Proxmox lists a backup only
+  to a token that also holds `Datastore.AllocateSpace` on the storage and `VM.Backup` on
+  the guest. A token without them gets an empty list from Proxmox, not an error.
+- **Output:** `backups`, `total`, `truncated`. Each: `volid`, `storage`, `vmid`,
+  `guest_type` (`qemu` or `lxc`), `time`, `format`, and when Proxmox sends a valid value
+  `size` (bytes), `ctime` (epoch seconds) and `protected`. `time` is the time in the
+  file name, which is the node's local time with no zone; it is not UTC. `ctime` is the
+  epoch value Proxmox computed from that name in the node's zone. The `vmid`,
+  `guest_type`, `time` and `format` come from the volume ID, never from other fields of
+  the row. Not returned: verification state, encryption, task IDs, parent, any other field.
+- **Rows that are dropped.** A row is left out silently (not an error, and not counted)
+  unless all of this holds: its content type is `backup`; its volume ID is exactly
+  `<storage>:backup/vzdump-<qemu|lxc>-<vmid>-YYYY_MM_DD-HH_MM_SS.<ext>` for the requested
+  storage, with a valid date, a VMID of 100 to 999999999 without leading zero, and `<ext>`
+  one of `vma`, `vma.gz`, `vma.lzo`, `vma.zst`, `vma.bz2`, `tar`, `tar.gz`, `tar.lzo`,
+  `tar.zst`, `tar.bz2`, `tgz`, and a length of at most 200; a `vmid` field, if the row has
+  one, is the same plain integer; and with `vmid` given it is that guest. Other names
+  (sidecar `.log`, `.notes` and `.protected` files, `openvz` names, any non-standard
+  name) are never listed. A Proxmox Backup Server volume ID has a different form and is
+  not accepted: **for an operator whose backups are all on such a storage the list is
+  empty, which does not mean there are no backups.**
+- **Caps:** `max_list_items`, applied after all filters. `total` counts the rows that
+  passed them.
+- **Free text:** `untrusted_text.notes` (backup notes), only when
+  `include_untrusted_text` is on.
+- **Allowlist:** the storage must be listed in `allowed_storages`; the tool refuses
+  (`target_not_allowed`, before any request) when `backup_tools` is off, when
+  `allowed_storages` is unset, or when the storage is not listed, with the same answer
+  for an absent and an unlisted storage. `node` and a given `vmid` follow the usual
+  allowlists, checked before the request. Each listed backup's owner VMID must pass
+  `allowed_vmids`. With `allowed_vmids` or `allowed_pools` set, the guest that has that
+  VMID now must exist, be in an allowed pool and be on an allowed node, using one read of
+  the cluster guest list (if it fails, the whole call fails and nothing is listed); a
+  backup of a guest that no longer exists is hidden. A VMID can be reused, so a listed
+  backup may belong to an earlier guest that had the number. `allowed_nodes` alone does
+  not filter backups by the guest's node (backups can sit on shared storage); it only
+  applies to the `node` of the call.
 
 ## Snapshots
 

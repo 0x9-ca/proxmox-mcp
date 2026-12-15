@@ -729,14 +729,15 @@ prefix, so it handles both versions.
 ## 13. Optional: the backup roles (`backup_tools`)
 
 Off by default and not part of any tier. Do this section only if you want the
-server to accept a token that can see backups. **No dedicated backup tool
-exists yet:** this release adds the start-up policy for the roles, so that the
-tools of a later release have a boundary to stand on. **But the existing
-`pve_list_storage_content` already shows backup volumes once the roles are
-granted** (Proxmox then lists them to the token): volume ID, owner VMID, size,
-time and, with free text on, notes, filtered only by the existing allowlists
-(`allowed_vmids`, `allowed_pools`, `allowed_storages`). It reads no backup
-content. With `backup_tools = false` (the
+server to accept a token that can see backups. **The switch adds one tool,
+`pve_list_backups`**, which lists the vzdump backups of a listed storage (volume ID,
+owner VMID, guest type, file-name time, format, size and, with free text on, notes),
+filtered by `allowed_storages`, `allowed_vmids`, `allowed_pools` and `allowed_nodes`
+([TOOLS.md](TOOLS.md)). It reads no backup content. `pve_list_storage_content` never
+returns backup volumes. A token that holds the pair while `backup_tools` is false is
+refused at start-up (or warned about with the override), and then cannot list backups
+through any tool. Backups on a Proxmox Backup Server storage are not listed; an empty
+list for such an operator does not mean there are no backups. With `backup_tools = false` (the
 default) the token must hold neither privilege below, and the server refuses to
 start if it does (section 12).
 
