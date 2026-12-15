@@ -857,7 +857,9 @@ async def test_an_injected_upstream_error_follows_include_untrusted_text(
         run.fake.inject(Status(400, f"bad {canaries.error}", errors={"vmid": canaries.error}))
         await run.call("failing", "pve_list_vms", {})
         _, _, result = run.results[-1]
+    assert isinstance(result, CallToolResult)
     assert result.is_error
+    assert result.structured_content is not None
     error = result.structured_content["error"]
     if opt_in:
         assert error["untrusted_text"]["upstream_errors"]["vmid"]
