@@ -729,8 +729,8 @@ prefix, so it handles both versions.
 ## 13. Optional: the backup roles (`backup_tools`)
 
 Off by default and not part of any tier. Do this section only if you want the
-server to accept a token that can see backups. **The switch adds one tool,
-`pve_list_backups`**, which lists the vzdump backups of a listed storage (volume ID,
+server to accept a token that can see backups and start them. **The switch adds two tools:
+`pve_create_backup` (tier `lifecycle` and up) starts one backup, and `pve_list_backups`** lists the vzdump backups of a listed storage (volume ID,
 owner VMID, guest type, file-name time, format, size and, with free text on, notes),
 filtered by `allowed_storages`, `allowed_vmids` and `allowed_pools`; with a guest list
 set, the guest that has the VMID now must exist and be on an allowed node.
@@ -775,11 +775,15 @@ direct API calls:
 - delete that guest's backups and change their notes;
 - read the guest configuration stored in a backup, and read files inside a
   backup on a Proxmox Backup Server storage;
-- start new backups of the guest;
+- start new backups of the guest, of a list of guests, of all guests or of a whole pool in
+  one request, and, by leaving out the retention switch, make Proxmox prune older backups
+  under the storage's own keep-last limit (a deletion the token could not otherwise make);
 - restore a backup over the guest;
 - allocate disk images on that storage until it is full.
 
-The server offers none of this. Only the server's own controls stand between
+The server offers only the start of one backup of one guest, with `remove=0` fixed (nothing
+is pruned or deleted), `mode=snapshot` and `compress=zstd`; the other actions are offered
+nowhere. A request with a list, `all` or a pool cannot leave the server. Only the server's own controls stand between
 the model and these actions, so the Proxmox ACL no longer backs up the `read`
 tier for the guests and storages the roles cover. If you do not accept that,
 leave `backup_tools` off.
@@ -792,6 +796,17 @@ Recommendations:
 - Give the roles to a token of its own, used by a server instance of its own,
   so that a plain `read` deployment keeps a token that can only read.
 - Keep `protected` backups and storage-side retention under an administrator.
+- Set `backup_max_per_guest` (file only, default 5, 1 to 50) at or below the storage's own
+  keep-last limit. At the storage's limit Proxmox fails the job and removes nothing; this
+  server has no delete, so free space by removing old backups in the Proxmox web interface.
+- The server starts one backup at a time per node (it refuses with `backup_busy` while a backup
+  runs) and cannot stop a backup once started; stop it in the web interface.
+
+A failed or stopped backup leaves its log file but no archive. A suspend-mode backup of a
+container may leave a temporary directory in the backup storage that only an administrator can
+remove (not verified in the lab). On Proxmox 9 a running guest agent may be asked to adjust the
+guest clock after a snapshot-mode backup (not observed in the lab). The node's notification setup
+runs after each backup, so guest names can appear in notifications that administrators receive.
 
 What the start-up check does with `backup_tools = true`:
 
@@ -801,7 +816,10 @@ What the start-up check does with `backup_tools = true`:
 - `VM.Backup` is accepted on `/pool/<pool>` and `/vms/<id>`, and refused on `/`,
   `/vms` and `/pool`.
 - A listed storage without `Datastore.AllocateSpace`, or a token with no
-  `VM.Backup` at all, is a warning: the backup tools would list nothing.
+  `VM.Backup` at all, is a warning: the backup tools would list and start nothing.
+- A listed storage that holds backups together with guest disks (`images` or `rootdir`), and
+  one whose content cannot be read, are warned about at start and by `doctor --online` (D-22),
+  with counts and no storage names.
 - `backup_tools = true` without a non-empty `allowed_storages` stops the server
   at configuration load, with no override.
 - `backup_tools = true` refuses `PROXMOX_MCP_ALLOWED_STORAGES` from the

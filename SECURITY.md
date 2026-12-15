@@ -142,10 +142,15 @@ roles in [docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md).
   stolen token is not so limited.
 - **Backup roles (optional `backup_tools`).** Off by default. With it on, the token
   holds `Datastore.AllocateSpace` on the listed storages and `VM.Backup` on guests.
-  In Proxmox that pair also deletes backups, reads their content, starts backups,
-  restores over the guest and fills the storage; the server offers none of these,
-  so for these privileges the boundary is the server's only. The read
-  tool `pve_list_backups` is then registered and lists backups (metadata only). Use a
+  In Proxmox that pair also deletes backups, reads their content, starts backups
+  (of a list of guests, of all guests or of a pool in one request, and, by leaving out
+  the retention switch, with pruning of older backups), restores over the guest and
+  fills the storage. The server offers none of these but one: `pve_create_backup`
+  (tier `lifecycle`) starts a backup of one guest with `remove=0`, `mode=snapshot` and
+  `compress=zstd` fixed, so it never prunes or deletes; it refuses a second backup
+  while one runs and a guest over `backup_max_per_guest`. For the other privileges the
+  boundary is the server's only. The read
+  tool `pve_list_backups` is also registered and lists backups (metadata only). Use a
   storage that holds backups only and a token of its own
   ([docs/PROXMOX_SETUP.md](docs/PROXMOX_SETUP.md) section 13); leave the switch off
   if this is not acceptable.
