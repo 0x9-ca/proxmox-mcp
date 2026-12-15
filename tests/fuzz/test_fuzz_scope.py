@@ -327,7 +327,10 @@ def test_only_the_exact_echo_passes(case: tuple[str, object]) -> None:
     tool, wrong = case
     with pytest.raises(InputValidationError) as refused:
         check_confirm(tool, _ARGS, wrong)
-    assert _EXPECTED[tool] not in str(refused.value)  # the answer is not handed back
+    # The answer is not handed back. Every string checked is fixed here, none is drawn, so a
+    # drawn value can never be a piece of the fixed message by chance (T-266).
+    message = str(refused.value)
+    assert all(echo not in message for echo in _EXPECTED.values())
 
 
 # ---------------------------------------------------------------- secret intake (SR-44)
@@ -347,6 +350,20 @@ _PRINTABLE = st.text(
 ).map(str.encode)
 _ENDING = st.sampled_from([b"", b"\n", b"\r\n", b"\r", b"\n\n", b" ", b"\x00", b"\t\n"])
 
+# A drawn value can be a piece of the fixed wording ("rejected", ten stars), so a test
+# that looks for it inside a message would fail by chance (T-266). The messages and the
+# repr are therefore compared whole against the text written here: any leak changes them,
+# wherever it is placed, and no drawn value is ever searched for.
+_REFUSED_SHAPE = (
+    f"input rejected: a token secret is {SECRET_MIN_LEN}-{SECRET_MAX_LEN} printable "
+    "ASCII characters without spaces"
+)
+_REFUSED_FORM = (
+    "input rejected: not the 36-character form of a Proxmox token secret "
+    "(--allow-nonstandard-secret accepts another form)"
+)
+_SECRET_REPR = "Secret(**********)"  # noqa: S105 - the masked form, not a secret
+
 
 @fuzz
 @given(
@@ -358,6 +375,9 @@ _ENDING = st.sampled_from([b"", b"\n", b"\r\n", b"\r", b"\n\n", b" ", b"\x00", b
 @example(body=b"0123456789ABCDEF0123456789abcdef-012", ending=b"", nonstandard=False)
 @example(body=b"x" * 512, ending=b"\r\n", nonstandard=True)
 @example(body=b"x" * 7, ending=b"\n", nonstandard=True)
+# A value that is a piece of the fixed wording must not look like a leak (T-266).
+@example(body=b"rejected", ending=b"", nonstandard=False)
+@example(body=b"*" * 10, ending=b"", nonstandard=True)
 def test_the_stored_secret_is_the_input_less_one_line_end_or_nothing(
     body: bytes, ending: bytes, nonstandard: bool
 ) -> None:
@@ -369,12 +389,30 @@ def test_the_stored_secret_is_the_input_less_one_line_end_or_nothing(
     if not accepted:
         with pytest.raises(RefusedError) as refused:
             secret_from_input(given_buffer, allow_nonstandard=nonstandard)
-        if len(value) >= SECRET_MIN_LEN:
-            assert value.decode("latin-1") not in str(refused.value)
+        in_range = SECRET_MIN_LEN <= len(value) <= SECRET_MAX_LEN
+        shape_ok = in_range and all(0x21 <= b <= 0x7E for b in value)
+        assert str(refused.value) == (_REFUSED_FORM if shape_ok else _REFUSED_SHAPE)
         return
     with secret_from_input(given_buffer, allow_nonstandard=nonstandard) as secret:
         assert bytes(secret.view()) == value
-        assert value.decode("ascii") not in repr(secret) + str(secret)
+        assert repr(secret) == str(secret) == _SECRET_REPR
         view = secret.view()
     assert bytes(view) == bytes(len(value))  # wiped on the way out
     assert bytes(given_buffer) == raw  # the caller's buffer is the caller's to wipe
+
+
+# A fixed secret that no fixed wording contains, so a plain `not in` is exact here.
+_FIXED_SECRET = "Zq7mK2xLp9vWd4Rt"  # noqa: S105 - a test value
+
+
+@pytest.mark.parametrize("nonstandard", [True, False])
+def test_a_fixed_secret_is_in_no_message_and_no_repr(nonstandard: bool) -> None:
+    raw = (_FIXED_SECRET + "\n").encode()
+    assert _FIXED_SECRET not in _REFUSED_SHAPE + _REFUSED_FORM + _SECRET_REPR  # the premise
+    if not nonstandard:
+        with pytest.raises(RefusedError) as refused:
+            secret_from_input(bytearray(raw), allow_nonstandard=False)
+        assert _FIXED_SECRET not in str(refused.value)
+        return
+    with secret_from_input(bytearray(raw), allow_nonstandard=True) as secret:
+        assert _FIXED_SECRET not in repr(secret) + str(secret)
