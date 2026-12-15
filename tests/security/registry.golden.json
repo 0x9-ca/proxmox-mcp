@@ -52,6 +52,23 @@
       "template": "/cluster/status",
       "tier": "read"
     },
+    "lxc_clone": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "full",
+        "newid",
+        "pool",
+        "storage"
+      ],
+      "pinned": {
+        "full": 1
+      },
+      "privilege": "VM.Clone + VM.Allocate + Datastore.AllocateSpace (+ SDN.Use for a network device)",
+      "template": "/nodes/{node}/lxc/{vmid}/clone",
+      "tier": "destructive"
+    },
     "lxc_config": {
       "bounds": {},
       "method": "GET",
@@ -209,6 +226,24 @@
       "privilege": "(authenticated; ACL-filtered)",
       "template": "/nodes",
       "tier": "read"
+    },
+    "qemu_clone": {
+      "bounds": {},
+      "method": "POST",
+      "mutating": true,
+      "params": [
+        "full",
+        "name",
+        "newid",
+        "pool",
+        "storage"
+      ],
+      "pinned": {
+        "full": 1
+      },
+      "privilege": "VM.Clone + VM.Allocate + Datastore.AllocateSpace (+ SDN.Use for a network device)",
+      "template": "/nodes/{node}/qemu/{vmid}/clone",
+      "tier": "destructive"
     },
     "qemu_config": {
       "bounds": {},
