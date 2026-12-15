@@ -52,6 +52,10 @@ Do not push the tag until every line is true. Tags are not reused.
 - [ ] `make check` is green on the commit to be tagged, and that commit is on `main`.
 - [ ] `make build`, `make repro` and `make sbom` pass locally (see below).
 - [ ] No secret, token id, address or host name in the changelog, docs or fixtures.
+- [ ] Every item that a Security ruling marks "before the tag" is on this checklist as its
+      own line, with a named owner, and is done. The person who writes the ruling adds the
+      line and the owner the same day; the person who cuts the release reads the rulings
+      for the release once more before tagging.
 
 ## Cutting a release
 
