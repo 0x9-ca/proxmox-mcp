@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import os
 import pty
-import select
 import signal
 import sys
 import termios
@@ -19,6 +18,7 @@ import time
 from pathlib import Path
 
 import pytest
+from tests.fakes.waiting import readable
 
 from proxmox_mcp.cli import intake
 from proxmox_mcp.cli.ask import check_terminal
@@ -64,8 +64,7 @@ class Session:
     def wait_for(self, text: bytes, seconds: float = 20.0) -> None:
         end = time.monotonic() + seconds
         while text not in self.out and time.monotonic() < end:
-            ready, _, _ = select.select([self.master], [], [], 0.2)
-            if ready:
+            if readable(self.master, 0.2):
                 try:
                     self.out += os.read(self.master, 4096)
                 except OSError:
