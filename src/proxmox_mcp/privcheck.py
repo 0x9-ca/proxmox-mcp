@@ -244,7 +244,8 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
         " (/storage/<id> for a listed storage, /pool/<pool> or /vms/<id> for guests)"
     ),
     FindingKind.OPTIONAL_MISSING: (
-        "backup_tools is on and the token lacks the privilege; the backup tools will list and start nothing"
+        "backup_tools is on and the token lacks the privilege; the backup tools will list and"
+        " start nothing"
     ),
 }
 
