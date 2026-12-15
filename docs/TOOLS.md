@@ -49,7 +49,7 @@ supply a path or query string.
 | `node` | Proxmox node name: a DNS label, 1-63 ASCII letters, digits and inner hyphens. |
 | `vmid` | Guest ID, an integer 100-999999999. |
 | `storage` | Storage ID: starts with a letter, then letters, digits, `.`, `_`, `-`; ends with a letter or digit; at most 100 characters. |
-| `upid` | Proxmox task ID (`UPID:node:...`), at most 512 characters. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
+| `upid` | Proxmox task ID (`UPID:node:...`), at most 256 characters; a longer one is refused as `invalid_input` before any request. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
 
 Integers are strict (no strings or floats), and so are booleans: only JSON `true` and
 `false` are accepted (not `"yes"`, `"true"`, `1` or `"1"`). Values are validated before any
@@ -134,8 +134,9 @@ cap, as before; the row stays. Another defect in a row, such as an identifier of
 length that is invalid, still fails the whole call.
 
 **Task ID (UPID) limit.** A task ID is shown only up to 256 characters, although the
-format allows 512. A longer one is left out of a task list, and a by-ID read or a
-wait for such a task fails with `upstream_invalid_data`, as it already did. Real task
+format allows 512. A longer one is left out of a task list, and a task ID you send that
+is over 256 characters is refused as `invalid_input` before any request. The task `id`
+in a status read is taken from the validated task ID, not from Proxmox's reply. Real task
 IDs are well under 100 characters; the limit has not yet been checked against a live
 node.
 

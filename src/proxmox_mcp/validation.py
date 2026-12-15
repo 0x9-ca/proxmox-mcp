@@ -59,6 +59,7 @@ from proxmox_mcp.output import strip_controls
 __all__ = [
     "DESCRIPTION_MAX",
     "UPID",
+    "UPID_ARGUMENT_MAX_LEN",
     "VMID",
     "DescriptionText",
     "GuestType",
@@ -227,6 +228,11 @@ class GuestType(StrEnum):
 # ---------------------------------------------------------------- UPID
 
 _UPID_MAX_LEN: Final = 512
+"""The parser's own limit, shared by every path. Do not lower it: a task row from Proxmox
+between 257 and 512 characters must still parse, so it is left out whole, not a failed call."""
+UPID_ARGUMENT_MAX_LEN: Final = 256
+"""The longest UPID a client may send (the longest one that fits an output string). Argument
+side only: `UPID.parse_argument`, the tool input schemas and `TaskRef.from_argument`."""
 _UPID_FREE = r"[!-$&-.0-9;-\[\]-~]"  # printable ASCII except space : / % \
 _UPID_RE: Final = re.compile(
     r"UPID:"
@@ -255,12 +261,17 @@ class UPID:
     raw: str
 
     @classmethod
-    def parse(cls, value: object, *, expected_node: object = None) -> UPID:
-        """Parse and validate *value*; if *expected_node* is given the UPID's node must equal it."""
+    def parse(
+        cls, value: object, *, expected_node: object = None, max_len: int = _UPID_MAX_LEN
+    ) -> UPID:
+        """Parse and validate *value*; if *expected_node* is given the UPID's node must equal it.
+
+        *max_len* is the longest text accepted; the default is the shared parser limit.
+        """
         # A UPID instance is re-parsed from its raw text: the dataclass could
         # have been constructed directly, bypassing validation.
         raw = _require_str(value.raw if isinstance(value, UPID) else value, "upid")
-        m = _UPID_RE.fullmatch(raw) if len(raw) <= _UPID_MAX_LEN else None
+        m = _UPID_RE.fullmatch(raw) if len(raw) <= max_len else None
         if m is None or ".." in raw:
             raise _invalid("upid", "is not a valid Proxmox UPID")
         upid = cls(
@@ -277,6 +288,11 @@ class UPID:
             raise _invalid("upid", "UPID belongs to a different node")
         return upid
 
+    @classmethod
+    def parse_argument(cls, value: object, *, expected_node: object = None) -> UPID:
+        """`parse` for a UPID given by the client: at most `UPID_ARGUMENT_MAX_LEN` characters."""
+        return cls.parse(value, expected_node=expected_node, max_len=UPID_ARGUMENT_MAX_LEN)
+
     def __str__(self) -> str:
         return self.raw
 
@@ -286,8 +302,8 @@ class UPID:
     ) -> core_schema.CoreSchema:
         del source, handler
         return core_schema.no_info_after_validator_function(
-            cls.parse,
-            core_schema.str_schema(strict=True, max_length=_UPID_MAX_LEN),
+            cls.parse_argument,
+            core_schema.str_schema(strict=True, max_length=UPID_ARGUMENT_MAX_LEN),
             serialization=core_schema.plain_serializer_function_ser_schema(str),
         )
 

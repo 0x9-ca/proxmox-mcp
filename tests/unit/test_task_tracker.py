@@ -37,7 +37,7 @@ from proxmox_mcp.auth import ApiToken, TokenId
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings, Tier
 from proxmox_mcp.endpoints import EndpointId
-from proxmox_mcp.errors import UpstreamDataError
+from proxmox_mcp.errors import InputValidationError, UpstreamDataError
 from proxmox_mcp.policy import ToolEnv, ToolRegistry, create_server, register_enabled
 from proxmox_mcp.server import ServerClient
 from proxmox_mcp.task_tracker import (
@@ -48,7 +48,7 @@ from proxmox_mcp.task_tracker import (
     TaskTracker,
 )
 from proxmox_mcp.tools._support import api_client, tracker_for
-from proxmox_mcp.validation import VMID, NodeName
+from proxmox_mcp.validation import VMID, NodeName, parse_upid
 
 NODE = NodeName("pve1")
 STATUS_PATH = "/nodes/{node}/tasks/{upid}/status"
@@ -377,3 +377,62 @@ async def test_rejected_upid_is_neither_polled_nor_echoed(
     assert [r.method for r in fake_pve.requests] == ["POST"]
     assert "qqmarker" not in json.dumps(result.structured_content)
     assert "qqmarker" not in audit_path.read_text()
+
+
+# ------------------------------------------------------------ T-256.3: length of a UPID argument
+
+
+def test_from_argument_refuses_a_upid_over_256_at_input() -> None:
+    # Kills: from_argument parsing with the shared 512 limit (a 257 to 512 UPID got through
+    # and failed later as upstream_invalid_data, after a request).
+    at_cap = _upid_of_length(256)
+    assert TaskRef.from_argument(at_cap, node=NODE).upid.raw == at_cap
+    for length in (257, 300):
+        with pytest.raises(InputValidationError):
+            TaskRef.from_argument(_upid_of_length(length), node=NODE)
+
+
+def test_the_shared_parser_limit_stays_above_256_for_the_upstream_side() -> None:
+    # Kills: lowering the shared parser limit to 256 (an over-256 upstream task row would then
+    # fail the whole list instead of being left out whole). Only the argument side is tighter.
+    longest = make_upid(
+        "n" * 63, "t" * 64, "i" * 128, "u" * 128, pid=0xFFFFFFFF, pstart=0xFFFFFFFFF
+    )
+    assert 256 < len(longest) <= 512  # the grammar's own ceiling is below the shared limit
+    assert parse_upid(longest).raw == longest
+    # The upstream path still says "upstream data" (not "input") for it: it parses, then the
+    # output-string check refuses it.
+    with pytest.raises(UpstreamDataError):
+        TaskRef.from_upstream(longest, node=NodeName("n" * 63), vmid=None)
+    with pytest.raises(InputValidationError):
+        TaskRef.from_argument(longest, node=NodeName("n" * 63))
+
+
+# ---------------------------------------------------------------- T-256.3: status id from the UPID
+
+
+@pytest.mark.parametrize("upstream_id", ["i" * 129, "i" * 5000, "999", None])
+@pytest.mark.parametrize("method", ["status", "await_task", "follow"])
+async def test_status_id_is_the_upids_never_the_upstream_value(
+    api: ProxmoxClient, fake_pve: FakePVE, method: str, upstream_id: str | None
+) -> None:
+    # Kills: taking `id` from the upstream status body. An over-cap (or disagreeing) upstream
+    # `id` failed a status read, and after a mutation turned an accepted change into
+    # status_unavailable.
+    ref = _ref(fake_pve)
+    body: dict[str, Any] = {"status": "stopped", "exitstatus": "OK", "type": "qmstart"}
+    if upstream_id is not None:
+        body["id"] = upstream_id
+    fake_pve.set_json("GET", _status_path(ref), body)
+    tracker = _tracker(api, VirtualTime())
+    if method == "status":
+        record = await tracker.status(ref)
+    elif method == "await_task":
+        record = (await tracker.await_task(ref, 10)).record
+    else:
+        out = await tracker.follow(ref, wait=True, timeout_s=10)
+        assert out.status_unavailable is False
+        assert out.task_status is not None
+        record = out.task_status
+    assert record.id == ref.upid.task_id == "100"
+    assert "i" * 129 not in json.dumps(record.model_dump(mode="json"))

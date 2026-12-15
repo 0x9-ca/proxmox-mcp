@@ -226,9 +226,12 @@ async def test_task_list_node_over_the_cap_removes_only_its_row(
     assert TOO_LONG_MARK not in _text(result)
 
 
-async def test_task_status_id_at_the_cap_is_shown_whole_and_over_it_fails_closed(
+async def test_task_status_id_is_the_upids_even_when_upstream_sends_one_over_the_cap(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
+    # T-256.3(b): the status `id` comes from the validated UPID (at most 128 characters), never
+    # from the upstream body, so an over-cap upstream `id` cannot fail the read (it used to be
+    # refused as upstream_invalid_data). The over-cap text is never shown.
     from urllib.parse import quote
 
     upid = make_upid(NODE, "qmstart", str(VMID))
@@ -241,12 +244,12 @@ async def test_task_status_id_at_the_cap_is_shown_whole_and_over_it_fails_closed
         harness, fake_pve, path, {**body, "id": at_cap}, "pve_get_task_status", args
     )
     assert not result.is_error, result.structured_content
-    assert result.structured_content["task"]["id"] == at_cap
+    assert result.structured_content["task"]["id"] == str(VMID)
 
     over = _padded(TOO_LONG_MARK, TASK_ID_CAP + 1)
     result = await _call(harness, fake_pve, path, {**body, "id": over}, "pve_get_task_status", args)
-    assert result.is_error
-    assert result.structured_content["error"]["code"] == "upstream_invalid_data"
+    assert not result.is_error, result.structured_content
+    assert result.structured_content["task"]["id"] == str(VMID)
     assert TOO_LONG_MARK not in _text(result)
     assert set(fake_pve.request_paths) == {path}
 
