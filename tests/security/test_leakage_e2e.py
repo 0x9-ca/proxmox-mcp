@@ -7,6 +7,8 @@ does at level DEBUG. Every registered tool is called in several phases:
 * ``ok``        the normal answer, with canary guest names, free text and task text
 * ``failing``   Proxmox answers every request with an error whose text is a canary
 * ``broken``    the transport raises an exception whose text holds a canary and the secret
+* ``unknown``   the tool name is not registered: every answer is the ``unknown_tool``
+                envelope (category ``not_found``) and repeats nothing the caller sent
 * ``invalid``   the arguments are wrong: wrong types, unknown names, bad values; these
                 are the paths on which the MCP SDK repeats the caller's own value
 
@@ -20,7 +22,9 @@ FREE       description, notes, task log and exit text: output only under
 ERROR      text of a Proxmox error or of a library exception: only under
            ``untrusted_text`` of an error, as the sanitized ``upstream_errors``, and
            only when ``include_untrusted_text`` is on
-ARGUMENT   a value the caller sent: only in the SDK's refusal of that same call
+ARGUMENT   a value the caller sent: only in the SDK's own refusal of arguments that are
+           not an object (a string result in phase ``invalid``); never in an error
+           envelope, and never in the answer to an unknown tool name
 =========  ===========================================================================
 
 None of the five may reach stderr, a log record (any field, exception chain included),
@@ -251,6 +255,33 @@ def _result_strings(result: CallToolResult) -> Iterator[tuple[tuple[str, ...], s
             yield ("<text>",), text
 
 
+def _argument_may_appear(phase: str, result: CallToolResult | str) -> bool:
+    """The one shape in which the caller's own argument may be echoed (T-247).
+
+    Only the SDK's refusal of ``arguments`` that is not an object: a plain string result, from
+    the invalid phase, that is the SDK's request-parameter validation text. An error envelope
+    from the server never repeats an argument.
+    """
+    return (
+        phase == "invalid"
+        and isinstance(result, str)
+        and result.startswith("ValidationError:")
+        and "CallToolRequestParams" in result
+    )
+
+
+def _unknown_tool_problems(where: str, result: CallToolResult | str) -> list[str]:
+    """An unknown name must get exactly the ``unknown_tool`` / ``not_found`` envelope."""
+    if isinstance(result, str) or not result.is_error:
+        return [f"{where}: UNKNOWN tool not answered with an error envelope"]
+    error = (result.structured_content or {}).get("error")
+    if not isinstance(error, dict):
+        return [f"{where}: UNKNOWN tool answer has no error envelope"]
+    if error.get("code") != "unknown_tool" or error.get("category") != "not_found":
+        return [f"{where}: UNKNOWN tool answered with {error.get('code')}/{error.get('category')}"]
+    return []
+
+
 def _sinks(
     run: Run, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
 ) -> dict[str, list[str]]:
@@ -299,12 +330,18 @@ def _assert_sieve(
         problems += [f"{where}: SETUP {n}" for n in (*run.setup, "pve.test") if n in text]
         if isinstance(result, str):
             # The SDK refused the call before it reached the server (no result object).
+            if phase == "unknown":
+                problems += _unknown_tool_problems(where, result)
+            if c.argument in result and not _argument_may_appear(phase, result):
+                problems.append(f"{where}: ARGUMENT outside an SDK refusal of the arguments")
             problems += [f"{where}: {n}" for n in (c.name, c.free, c.task, c.error) if n in result]
             continue
         failed = bool(result.is_error)
+        if phase == "unknown":
+            problems += _unknown_tool_problems(where, result)
         for path, value in _result_strings(result):
             under_untrusted = "untrusted_text" in path
-            if c.argument in value and not (failed and phase == "invalid"):
+            if c.argument in value and not _argument_may_appear(phase, result):
                 problems.append(f"{where}: ARGUMENT outside an SDK refusal at {path}")
             if c.name in value and failed:
                 problems.append(f"{where}: NAME in a failed call at {path}")
@@ -482,6 +519,13 @@ async def _phase_invalid(run: Run, c: Canaries) -> None:
             await run.call("invalid", tool, args)
 
 
+async def _phase_unknown(run: Run, c: Canaries) -> None:
+    """Names the server never registered, one of them made of the argument canary."""
+    for name in (f"{c.argument}_tool", c.argument, "pve_no_such_tool", "", "pve_\x00\n<b>"):
+        for args in ({}, {c.argument: c.argument}):
+            await run.call("unknown", name, args)
+
+
 # ---------------------------------------------------------------- the tests
 
 
@@ -501,6 +545,7 @@ async def test_no_canary_leaks_from_any_tool_at_debug(
         await _phase_failing(run, canaries)
         await _phase_broken(run, canaries, secret_canary)
         await _phase_invalid(run, canaries)
+        await _phase_unknown(run, canaries)
         await _phase_failed_tasks(run, canaries)
         await _phase_task_status_fails(run, canaries, secret_canary)
         await _phase_elicitation_fails(run, canaries, secret_canary)
@@ -530,6 +575,7 @@ async def test_no_canary_leaks_when_the_audit_log_goes_to_stderr(
         await _phase_ok(run, wait=True)
         await _phase_failing(run, canaries)
         await _phase_invalid(run, canaries)
+        await _phase_unknown(run, canaries)
         await _phase_poison(run, canaries)
         sinks = _sinks(run, caplog, capfd)
         assert not run.audit_path.exists()
@@ -574,6 +620,62 @@ async def test_the_sieve_is_not_vacuous(
         with pytest.raises(AssertionError, match="ERROR text"):
             _assert_sieve(run, clean, secret_canary, canaries, free_text=False)
         run.results[-1] = ("ok", "pve_list_vms", _fake_result({"x": canaries.argument}))
+        with pytest.raises(AssertionError, match="ARGUMENT"):
+            _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+
+
+def _old_argument_rule_allows(phase: str, result: CallToolResult | str) -> bool:
+    """The rule before T-247: any failed call in the invalid phase may hold the argument."""
+    return phase == "invalid" and not isinstance(result, str) and bool(result.is_error)
+
+
+async def test_the_argument_rule_allows_only_the_sdk_refusal_shape(
+    tmp_path: Path,
+    secret_canary: SecretCanary,
+    canaries: Canaries,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """An invalid-phase result that echoes the argument outside the allowed shape is named."""
+    caplog.set_level(logging.DEBUG)
+    async with running(tmp_path, secret_canary, canaries, free_text=True) as run:
+        await run.call("invalid", "pve_list_vms", canaries.argument)  # the SDK's own refusal
+        await run.call("unknown", "pve_no_such_tool", {})
+        clean = _sinks(run, caplog, capfd)
+        _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+        echoing = {"error": {"code": "invalid_arguments", "message": canaries.argument}}
+        wrong_shapes: list[CallToolResult | str] = [
+            _fake_result(echoing, error=True),  # an error envelope that repeats the argument
+            _fake_result({"error": {"untrusted_text": canaries.argument}}, error=True),
+            f"ValueError: {canaries.argument}",  # a string, but not the SDK's validation text
+            "ToolError: bad " + canaries.argument,
+        ]
+        for wrong in wrong_shapes:
+            # The old rule let the envelope through, so the old sieve passed it.
+            if isinstance(wrong, CallToolResult):
+                assert _old_argument_rule_allows("invalid", wrong)
+            run.results.append(("invalid", "pve_list_vms", wrong))
+            with pytest.raises(AssertionError, match="ARGUMENT"):
+                _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+            run.results.pop()
+        # The SDK text is allowed in the invalid phase only.
+        sdk = next(r for p, _, r in run.results if p == "invalid")
+        assert isinstance(sdk, str)
+        run.results.append(("failing", "pve_list_vms", sdk))
+        with pytest.raises(AssertionError, match="ARGUMENT"):
+            _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+        run.results.pop()
+        # An unknown name answered with any other error, or repeating the name, is named.
+        other = {"error": {"code": "invalid_arguments", "category": "validation"}}
+        for bad in (_fake_result(other, error=True), _fake_result({"ok": True}), "ToolError: x"):
+            run.results.append(("unknown", canaries.argument, bad))
+            with pytest.raises(AssertionError, match="UNKNOWN tool"):
+                _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+            run.results.pop()
+        echoed = {
+            "error": {"code": "unknown_tool", "category": "not_found", "m": canaries.argument}
+        }
+        run.results.append(("unknown", canaries.argument, _fake_result(echoed, error=True)))
         with pytest.raises(AssertionError, match="ARGUMENT"):
             _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
 
