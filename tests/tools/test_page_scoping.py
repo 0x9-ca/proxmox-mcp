@@ -50,7 +50,7 @@ def test_an_identifier_exactly_at_the_cap_is_kept() -> None:
     rows = _rows(2)
     rows[0]["vol"] = "v" * VOLID_CAP
     page = build_page(rows, Row, settings())
-    assert [r.vol for r in page.items][0] == "v" * VOLID_CAP
+    assert page.items[0].vol == "v" * VOLID_CAP
     assert page.dropped == 0
 
 

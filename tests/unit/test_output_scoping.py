@@ -38,7 +38,7 @@ IDENTIFIER_TYPES: list[tuple[Any, int]] = [
 
 def _record_for(tp: Any) -> type[UntrustedRecord]:
     class Rec(UntrustedRecord):
-        ident: tp  # type: ignore[valid-type]
+        ident: tp
         other: int = 0
 
     return Rec
@@ -102,14 +102,11 @@ def test_drop_helper_still_raises_for_any_other_defect() -> None:
 def test_drop_helper_does_not_chain_the_raw_value() -> None:
     model = _record_for(NodeIdStr)
     secret_like = "tok" + "x" * 80
-    try:
+    with pytest.raises(UpstreamDataError) as info:
         model.from_upstream_or_drop({"ident": secret_like, "other": "bad"})
-    except UpstreamDataError as exc:
-        assert exc.__cause__ is None
-        assert exc.__suppress_context__
-        assert secret_like not in repr(exc)
-    else:  # pragma: no cover
-        pytest.fail("expected UpstreamDataError")
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
+    assert secret_like not in repr(info.value)
 
 
 def test_a_validation_error_from_the_model_itself_is_not_an_identifier_drop() -> None:

@@ -396,7 +396,7 @@ def test_every_string_and_array_has_a_cap() -> None:
 
 
 def test_identifier_caps_hold() -> None:
-    """T-256: identifier-valued properties stay at or under their ceilings, in the current models."""
+    """T-256: identifier-valued properties stay at or under their ceilings (current models)."""
     problems = [
         p
         for tool, schema in _current()["tools"].items()
