@@ -569,11 +569,14 @@ in one storage, as metadata only; it reads no backup content and changes nothing
 - **Caps:** `max_list_items`, applied after all filters. `total` counts the rows that
   passed them.
 - **Free text:** `untrusted_text.notes` (backup notes), only when
-  `include_untrusted_text` is on.
+  `include_untrusted_text` is on. Proxmox returns only the first line of a notes file.
 - **Allowlist:** the storage must be listed in `allowed_storages`; the tool refuses
   (`target_not_allowed`, before any request) when `backup_tools` is off, when
   `allowed_storages` is unset, or when the storage is not listed, with the same answer
-  for an absent and an unlisted storage. `node` and a given `vmid` follow the usual
+  for an absent and an unlisted storage. In a running server the first two cannot occur:
+  with `backup_tools` on, an unset or empty `allowed_storages` is a start-up configuration
+  error (exit 3) and the environment variable is refused, and a token that holds the backup
+  pair on an unlisted storage is refused at start-up (exit 8). The checks are a second line. `node` and a given `vmid` follow the usual
   allowlists, checked before the request. Each listed backup's owner VMID must pass
   `allowed_vmids`. With `allowed_vmids` or `allowed_pools` set, the guest that has that
   VMID now must exist, be in an allowed pool and be on an allowed node, using one read of

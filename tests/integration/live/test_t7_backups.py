@@ -20,6 +20,10 @@ from tests.integration.live import _support as sup
 _RE_TIME = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
 
 
+def _any_stderr_says(cfgdir: Path, text: str) -> bool:
+    return any(text in p.read_text() for p in cfgdir.glob("*.stderr"))
+
+
 def _storage() -> str:
     storage = os.environ.get("PVE_LIVE_BACKUP_STORAGE", "").strip()
     if not storage:
@@ -31,9 +35,18 @@ def _config(storage: str) -> dict[str, Any]:
     return {"backup_tools": True, "allowed_storages": [storage]}
 
 
-async def test_the_tool_is_absent_without_the_switch(live: sup.LiveEnv, cfgdir: Path) -> None:
-    async with sup.live_session(live, cfgdir, "read") as s:
-        assert "pve_list_backups" not in await s.tool_names()
+async def test_the_pair_with_the_switch_off_is_refused_at_start_up(
+    live: sup.LiveEnv, cfgdir: Path
+) -> None:
+    """With ``backup_tools`` off the server never runs with this token, so the tool cannot
+    be absent-but-reachable: the read token of this module holds the backup pair, and the
+    start-up check refuses it (exit 8, ``token_refused``) by design. The absence of the tool
+    without the switch is proved offline (``tests/tools/test_backups.py``)."""
+    with pytest.raises(BaseException):  # noqa: B017, PT011 - any start-up failure of the child
+        async with sup.live_session(live, cfgdir, "read"):
+            pass
+    # not another failure (node unreachable, bad secret)
+    assert _any_stderr_says(cfgdir, "code=token_refused")
 
 
 async def test_backups_of_lab_guests_are_listed_with_the_pair(
@@ -68,8 +81,10 @@ async def test_one_guest_filter_and_a_guest_outside_the_allowlist(
         every = await s.ok("pve_list_backups", node=live.node, storage=storage)
         first = every["backups"][0]["vmid"]
         one = await s.ok("pve_list_backups", node=live.node, storage=storage, vmid=first)
-        outside = await s.call(
-            "pve_list_backups", node=live.node, storage=storage, vmid=live.vmid_base - 1
+        # The harness range guard of `s.call` would stop this before anything is sent.
+        outside = await s.client.call_tool(
+            "pve_list_backups",
+            {"node": live.node, "storage": storage, "vmid": live.vmid_base - 1},
         )
     assert {b["vmid"] for b in one["backups"]} == {first}
     assert outside.is_error
@@ -93,3 +108,10 @@ async def test_the_content_tool_never_lists_backups(live: sup.LiveEnv, cfgdir: P
         every = await s.ok("pve_list_storage_content", node=live.node, storage=storage)
     assert asked["volumes"] == []
     assert not [v for v in every["volumes"] if v.get("content") == "backup"]
+
+
+# Not reachable live, and why: with ``backup_tools`` on, an unset or empty ``allowed_storages``
+# is a start-up configuration error (exit 3) and the environment variable is refused, so the
+# runtime ``target_not_allowed`` for "unset" is covered offline only. A token that holds the pair
+# on a storage that is not listed is refused at start-up (exit 8). Proxmox returns only the first
+# line of a notes file, so a multi-line note is shorter here than in the notes file.
