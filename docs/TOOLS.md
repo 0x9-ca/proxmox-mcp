@@ -331,6 +331,41 @@ Guests, storages or nodes from the cluster resource list, one kind per call.
 - **A guest that no longer exists** gives `permission_denied` (403), not
   `not_found`, because the token has no ACL on a path that is gone.
 
+### Disk lines and network fields (T-263)
+
+The disk, mount point and network values of a guest config are set by whoever can edit
+that guest, so they are shown only when they match a strict pattern. The config tools and
+the pending tools use the same rules. A value that does not match is left out whole or
+marked; it is never cut to a shorter value that would look valid.
+
+- **Disk and mount lines (`spec`)** are rebuilt from the volume ID and the options that
+  match a known key and value pattern. The volume ID is `storage:name` (storage in
+  lowercase letters, digits, `_`, `.`, `-`; name in letters, digits, `_`, `.`, `+`, `@`,
+  `/`, `-`, no `..`; at most 200 characters in all), `none` for an empty QEMU drive, or a
+  `/dev/` path for QEMU. Shown option keys: `size`, `format`, `media`, `cache`, `discard`,
+  `aio`, `ssd`, `iothread`, `snapshot`, `detect_zeroes`, `queues`, `efitype`,
+  `pre-enrolled-keys`, `version`, `backup`, `replicate`, `ro`, `shared`; for containers
+  also `mp` (an absolute path of at most 128 safe characters), `acl`, `quota` and
+  `mountoptions` (`discard`, `lazytime`, `noatime`, `nodev`, `noexec`, `nosuid`). Every other key (`serial`, `wwn` and the like) is left out. When the
+  volume ID is not recognised, or an option key is repeated, `spec` is the fixed text
+  `[unrecognised]`. This includes a QEMU drive that passes a host CD-ROM device and a
+  container bind mount by host path; they are not shown. A line that would exceed 256 characters ends before the first option
+  that does not fit; no option is shortened.
+- **Network fields** are checked one by one: `name` and `bridge` (letters, digits, `_`,
+  `.`, `-`, at most 64 characters; the schema sets no limit, so 64 is a documented
+  choice), `tag` (1 to 4094), `rate` (a number), `mtu` (1 to 65535), `type` (`veth`),
+  `firewall` and `link_down` (`0` or `1`), `ip` and `ip6` (`dhcp`, `manual`, `auto` for
+  IPv6, or an address with a prefix length), `gw` and `gw6` (an address). Addresses are
+  parsed, so a scope, a netmask in dotted form or a trailing text is refused. A field that
+  does not match, or that appears twice in one value, is not returned (the key is `null`
+  or absent). `null` means "not shown", not "off" and not "not set": the value may exist in
+  the config and have been left out. Letters are ASCII only on purpose (lookalike letters
+  cannot be shown), so a name with other letters is left out. Names made only of dots are
+  left out. The MAC address is never returned.
+- **Limit:** a value that matches its pattern is shown, so a short string of allowed
+  characters can still be chosen by another party. This reduces the room, it does not stop
+  instruction text inside the allowed pattern.
+
 ## QEMU virtual machines
 
 ### `pve_list_vms`
@@ -378,10 +413,12 @@ Selected configuration fields of one VM.
   `arch`, `boot`, `bootdisk`, `startup`, `cpu`, `cores`, `sockets`, `vcpus`,
   `cpulimit`, `cpuunits`, `numa`, `memory`, `balloon`, `scsihw`, `vga`, plus:
   - `disks`: `slot` and `spec` for `ideN`, `sataN`, `scsiN`, `virtioN`,
-    `efidisk0`, `tpmstate0`. `spec` is the volume specification string.
+    `efidisk0`, `tpmstate0`. `spec` is the volume ID followed by the options
+    that match a known pattern (see [Disk lines and network fields](#disk-lines-and-network-fields-t-263)).
   - `networks`: `slot`, `model`, `bridge`, `tag` (VLAN), `firewall`,
-    `link_down`, `rate`, `mtu`. No MAC address.
-  - `ipconfigs`: `slot`, `ip`, `gw`, `ip6`, `gw6`.
+    `link_down`, `rate`, `mtu`. No MAC address. Each value is shown only
+    when it matches the pattern of its field.
+  - `ipconfigs`: `slot`, `ip`, `gw`, `ip6`, `gw6`, by the same rule.
 - **Caps:** per-string caps; the three lists are limited to 10000 entries.
 - **Free text:** `untrusted_text.description`, only when
   `include_untrusted_text` is on.
@@ -483,9 +520,12 @@ Selected configuration fields of one container.
   `lock`, `onboot`, `protection`, `template`, `unprivileged`, `ostype`,
   `arch`, `features`, `startup`, `cores`, `cpulimit`, `cpuunits`, `memory`,
   `swap`, plus:
-  - `disks`: `slot` and `spec` for `rootfs` and `mpN`.
+  - `disks`: `slot` and `spec` for `rootfs` and `mpN`. `spec` is the volume ID
+    followed by the options that match a known pattern (see
+    [Disk lines and network fields](#disk-lines-and-network-fields-t-263)).
   - `networks`: `slot`, `name`, `bridge`, `ip`, `gw`, `ip6`, `gw6`, `tag`,
-    `type`, `firewall`, `link_down`, `rate`, `mtu`. No MAC address.
+    `type`, `firewall`, `link_down`, `rate`, `mtu`. No MAC address. Each value
+    is shown only when it matches the pattern of its field.
 - **Caps:** per-string caps; lists limited to 10000 entries.
 - **Free text:** `untrusted_text.description`, only when
   `include_untrusted_text` is on.
