@@ -997,12 +997,14 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
      is refused;
   4. no backup is running on the node (`backup_busy`): Proxmox takes a second backup and queues it
      behind a node-wide lock, so the server does not queue one. Any running `vzdump` task of any guest or
-     user counts, a list or all-guests job included. **If the running-task list cannot be read, the
-     call goes ahead and the result carries the warning `busy_check_unavailable`.** This is the one
+     user counts, a list or all-guests job included. **If the running-task list cannot be read, or the
+     node status read fails, the call goes ahead and the result carries the warning
+     `busy_check_unavailable`.** This is the one
      place this tool does not refuse on a failed read. It is best effort: several server instances or
      scheduled jobs can still start a backup at the same moment, and then the Proxmox lock queues it.
-     If the token cannot see other users' tasks on the node (no `Sys.Audit` there), the call is
-     refused (`backup_check_blind`) before any request that changes anything.
+     If the token cannot see other users' tasks on the node (no `Sys.Audit` there), the node status
+     read answers 403 and the call is refused (`backup_check_blind`) before any request that
+     changes anything.
 - **Output:** `task` (`upid`, `node`, `vmid`, `storage`), `task_status`, `timed_out`,
   `status_unavailable`, `warnings` (only `busy_check_unavailable`). No volume name and no Proxmox text.
   With `wait`, the task status is read for at most `timeout_s` seconds; the backup is not stopped when
