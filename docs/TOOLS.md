@@ -3,7 +3,9 @@
 This page documents every registered tool: 40 in total. Tiers are cumulative: the `read` tier
 registers 22, `lifecycle` 34 and `destructive` all 40. With the optional
 `backup_tools` switch two more tools are registered: the read tool `pve_list_backups` at every
-tier, and the lifecycle tool `pve_create_backup` from tier `lifecycle` up (23, 36 and 42). It is written
+tier, and the lifecycle tool `pve_create_backup` from tier `lifecycle` up (23, 36 and 42). With the
+optional `clone_tools` switch the two destructive tools `pve_clone_vm` and `pve_clone_container`
+are registered at tier `destructive` only (42 there; 44 with both switches). It is written
 from the code in `src/proxmox_mcp/tools/` and the endpoint registry in
 `src/proxmox_mcp/endpoints.py`. If this page and the code disagree, the code
 is right; please file an issue.
@@ -20,7 +22,7 @@ Contents:
 - [Snapshots](#snapshots): `pve_list_snapshots`
 - [Tasks](#tasks): `pve_list_tasks`, `pve_get_task_status`, `pve_wait_for_task`, `pve_get_task_log`
 - [Lifecycle tools](#lifecycle-tools): ten power tools, `pve_create_snapshot`, `pve_stop_task`, `pve_create_backup` (only with `backup_tools`)
-- [Destructive tools](#destructive-tools): rollback and delete snapshot, delete VM and container, update VM and container config
+- [Destructive tools](#destructive-tools): rollback and delete snapshot, delete VM and container, update VM and container config, `pve_clone_vm` and `pve_clone_container` (only with `clone_tools`)
 - [What is never returned](#what-is-never-returned)
 
 ## Conventions
@@ -172,6 +174,9 @@ Privileges are granted by ACL path, using the path-split roles from
 | `MCPGuestLifecycle` | `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot` | same; `lifecycle` tier only |
 | `MCPGuestDestructive` | the lifecycle three, `VM.Snapshot.Rollback`, `VM.Allocate`, `VM.Config.Options`, `VM.Config.CPU`, `VM.Config.Memory` | same; `destructive` tier only |
 | `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, every pool in `allowed_pools`; only if that list is set |
+| `MCPGuestClone` (optional, `clone_tools`) | `VM.Clone` | `/pool/<pool>` or `/vms/<id>`, never `/` or `/vms`; `destructive` tier only |
+| `MCPCloneStorage` (optional, `clone_tools`) | `Datastore.AllocateSpace` | `/storage/<id>` for each listed storage (the same privilege the backup switch uses) |
+| `MCPCloneNetwork` (optional, `clone_tools`) | `SDN.Use` | the bridge path of each bridge a cloned guest uses, never a whole zone, `/sdn` or `/` |
 
 `Sys.Audit` is never granted on `/vms`, `/vms/<id>`, `/pool/<pool>` or `/`.
 The privilege is needed on the node path only. Grant the role to both the
@@ -198,6 +203,7 @@ Summary by tool:
 | `pve_stop_task` | the token's own tasks need none; other tasks need `Sys.Modify`, which is never granted (and are refused anyway) | n/a |
 | `pve_create_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_create_backup` (only with `backup_tools`) | `VM.Backup` on the guest, `Datastore.AllocateSpace` on `/storage/<id>`; nothing new beyond the pair `pve_list_backups` already needs | `/pool/<pool>` or `/vms/<id>`, and the listed storage |
+| `pve_clone_vm`, `pve_clone_container` (only with `clone_tools`) | `VM.Clone` on the source, `VM.Allocate` on the pool (or guest path) of the new guest, `Datastore.AllocateSpace` on the target storage, and `SDN.Use` on the bridge path only if the source has a network device; `VM.Audit` for the checks | `/pool/<pool>` or `/vms/<id>`, the listed storage, the bridge path |
 | `pve_rollback_snapshot` | `VM.Snapshot.Rollback`; `VM.Audit` for the protection check | `/pool/<pool>` or `/vms/<id>` |
 | `pve_delete_snapshot` | `VM.Snapshot` | `/pool/<pool>` or `/vms/<id>` |
 | `pve_delete_vm`, `pve_delete_container` | `VM.Allocate`; `VM.Audit` for the pre-checks | `/pool/<pool>` or `/vms/<id>` |
@@ -1012,7 +1018,7 @@ guest into one listed storage and returns the task ID. Nothing is pruned or dele
 
 ## Destructive tools
 
-Registered only when `tier` is `destructive`. All six are
+Registered only when `tier` is `destructive` (the two clone tools also need `clone_tools`). All of them are
 [audited](AUDIT_LOG.md), carry `destructiveHint: true` and
 `idempotentHint: false`, and take a required `confirm` string.
 
@@ -1069,6 +1075,8 @@ mismatch is refused (`invalid_input`) before the human is asked.
 | `pve_delete_container` | `delete container {vmid} on {node}` |
 | `pve_update_vm_config` | `update vm {vmid} on {node}` |
 | `pve_update_container_config` | `update container {vmid} on {node}` |
+| `pve_clone_vm` | `clone qemu {vmid} on {node} to {new_vmid}` |
+| `pve_clone_container` | `clone lxc {vmid} on {node} to {new_vmid}` |
 
 `{guest_type}` is `qemu` or `lxc`.
 
@@ -1113,6 +1121,83 @@ mismatch is refused (`invalid_input`) before the human is asked.
 - **Endpoint:** `DELETE /nodes/{node}/qemu/{vmid}` or `.../lxc/{vmid}`, with
   `purge=0` and `destroy-unreferenced-disks=0` fixed. Unreferenced disks are
   kept, and backup job, replication and HA entries are not removed.
+
+### `pve_clone_vm`, `pve_clone_container`
+
+Registered only with `clone_tools = true` (and `allowed_storages` plus `allowed_vmids` or
+`allowed_pools` set) at tier `destructive`; with the switch off they are absent from `tools/list`
+and a call is an "unknown tool" error. Each makes one **full copy** of one guest onto one listed
+storage under a new VMID you give, starts one task and returns the task ID.
+
+> **Warning:** the copy is a new guest with its own disks. It fills the target storage, keeps the
+> source's start-at-boot flag, tags, protection, description and network settings, and for a
+> container the **same host name and addresses**: do not start both on one network before changing
+> them. A protected source gives a protected copy; remove protection in the Proxmox web interface
+> before deleting it (this server's delete and config tools withhold protection). The server cannot
+> stop a clone and removes nothing if one goes wrong.
+
+- **Parameters:** `node`, `vmid` (the source), `new_vmid` (the new guest; one integer, 100 to
+  999999999), `storage` (an ID in `allowed_storages`), `confirm`; optional `pool` (required when
+  `allowed_pools` is set, and then it must be listed), `name` (VM only, the new guest's name),
+  `wait`, `timeout_s` as above. Nothing else is accepted: no `full`, `snapname`, `target`,
+  `bwlimit`, `format`, `description` and no container host name; a list or a second guest cannot be
+  sent. The Proxmox key is `newid`; the server sends it from the validated `new_vmid`.
+- **Endpoint:** `POST /nodes/{node}/qemu/{vmid}/clone` or `.../lxc/{vmid}/clone`. The body is
+  `newid`, `storage`, the pinned `full=1` and, if given, `pool` and `name`. Linked clones do not
+  exist here; a template source gives a normal guest.
+- **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
+  check for the source); a new number outside the list, or equal to the source, is refused
+  (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
+  same answer, whatever it is, unless it shows a lock (`clone_busy`). The server never reads the new
+  number back from Proxmox; the task ID and the result carry the validated one.
+- **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
+  numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
+  never shows a name, description or tag.
+- **Checks before the request** (each refuses, nothing is sent). The guest-row checks 1 to 3 run
+  once before the question, so a refusal for them is not preceded by a prompt (that read of the
+  guest list is the only request sent before the question); the storage, space and running-task
+  checks run after the answer, on a fresh read:
+  1. the source exists, is on the node given and in the allowed pools, and the new number is free
+     (`target_not_allowed`);
+  2. neither guest shows a `lock` (`clone_busy`), and no clone of the source is running on the node
+     (`clone_busy`, checked after the answer);
+  3. for `pve_clone_container` the source status must be exactly `stopped`
+     (`source_running`: "Stop the container first; a running container is not cloned."); a running
+     VM is copied live and the copy is crash-consistent;
+  4. the storage is active, on the node, lists `images` (VM) or `rootdir` (container) as an exact
+     content entry, and reports readable size fields (`storage_not_usable`);
+  5. space: the required size is the larger of the source's `maxdisk` and the sum of every disk size
+     in its config (disks, EFI and TPM disks, container root and mount points); the call is refused if
+     `avail` is below that plus 5 percent of the storage's total, or if any disk size cannot be
+     read. A thin or sparse storage may be refused although it would fit.
+  If the running-task list cannot be read the call goes ahead with the warning
+  `busy_check_unavailable`, as for the backup tool.
+- **Output:** `ok`, `task` (`upid`, `node`, `source_vmid`, `new_vmid`, `guest_type`, `pool`,
+  `storage`), `status`, `exitstatus` (`OK`, `WARNINGS` or `error`; no Proxmox text), `status_unavailable`
+  and `warnings`, from a fixed list: `onboot_copied`, `protected_copy`, `duplicate_hostname` (every
+  container clone), `network_copied` (the source has a network device: same bridge and addresses, new
+  MAC), `busy_check_unavailable`.
+- **Read-back.** With `wait`, when the task ends `OK` or `WARNINGS` the server reads the new guest
+  once: it must exist, be on the requested node and pool, show no lock and have every disk on the
+  requested storage, and the storage must have at least 1 percent free. Otherwise the call returns the
+  error `clone_unverified` with `reason` (`missing`, `wrong_node`, `wrong_pool`, `wrong_storage`,
+  `locked`, `storage_exhausted`), `new_vmid` and the task ID. The server removes nothing; check or
+  remove the new guest in the Proxmox web interface. Without `wait`, or if the wait ends first
+  (`status: running`), no read-back runs: check the new guest when the task has ended.
+- **Verify a container clone before use.** A container cloned onto a storage that fills up during
+  the copy can be reported by Proxmox as successful with an unusable root file system. The space rule
+  and the read-back reduce this; they cannot remove it.
+- **Network device.** A source with a network device can be cloned only if the token holds `SDN.Use`
+  on its bridge path; otherwise Proxmox refuses the clone before anything is created, and the call
+  returns `permission_denied` with a pointer to the setup guide
+  ([PROXMOX_SETUP.md](PROXMOX_SETUP.md), clone section). A source without a network device needs no
+  `SDN.Use`.
+- **Cannot be stopped from here:** `pve_stop_task` refuses a clone task (`qmclone`, `vzclone`). The
+  task appears under the source guest in the Proxmox task views.
+- **Hints:** `destructiveHint: true`, `idempotentHint: false`, `readOnlyHint: false`.
+- **Audit:** tool, node, both numbers, storage and the task ID.
+- **Storage types.** Full clones were tested onto a ZFS pool and a directory storage. Others (LVM,
+  Ceph, NFS) pass through Proxmox's own checks.
 
 ### `pve_update_vm_config`, `pve_update_container_config`
 

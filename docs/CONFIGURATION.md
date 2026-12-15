@@ -177,7 +177,7 @@ an earlier step fails.
 | D-19 | Privileges the tier needs that the token holds on no path, with the tools that will fail (warning). A privilege held on one path counts, so this does not show which guests, nodes or storages are covered. |
 | D-20 | Scope preview: how many guests the token sees, how many the allowlists leave, at most 20 of their VMIDs and pool names. |
 | D-21 | After a 401, what it can mean, and whether the secret's fingerprint is the one the intent file records. |
-| D-22 | With `backup_tools`: a warning for listed storages that hold backups together with guest disks, and for storages whose content cannot be read. Counts only, no storage names. Reads `GET /nodes` and `GET /nodes/{node}/storage`. |
+| D-22 | With `backup_tools` or `clone_tools`: a warning for listed storages that hold backups together with guest disks, and for storages whose content cannot be read. Counts only, no storage names. Reads `GET /nodes` and `GET /nodes/{node}/storage`. |
 
 Proxmox answers 401 in the same way for an expired token, a removed token, a
 disabled user, and a wrong or regenerated secret (checked on PVE 8.4 and 9.3,
@@ -523,6 +523,7 @@ is active.
 | `allowed_storages` | list of storage IDs | unset (every storage the token sees) | Non-empty if set; at most 1024 entries; duplicates collapse; each a storage ID (2–100 of `A-Z a-z 0-9 . _ -`, letter first, alphanumeric last). Matched exactly (case-sensitive). When set it narrows `pve_list_storage` and the storage rows of `pve_list_cluster_resources` to the listed storages and refuses `pve_list_storage_content` for any other (`target_not_allowed`, before any request); it narrows and never adds. **Mandatory and non-empty when `backup_tools` is true**, otherwise the server refuses to start. The start-up summary and `doctor` show the count, never the names. | yes | no |
 | `backup_max_per_guest` | integer | `5` | 1 to 50 (strict integer). With `backup_tools` on, `pve_create_backup` refuses a guest that already has this many backups on the storage (counted as `pve_list_backups` counts them: only backups with a standard vzdump file name count, so on a Proxmox Backup Server storage and for non-standard names the cap is silently inactive); a failed count refuses. Set it at or below the storage's own keep-last limit: at that limit Proxmox fails the job and removes nothing. **File only**; shown in the start-up summary when `backup_tools` is on. | **no, file only** | no |
 | `backup_tools` | bool | `false` | Accept the optional backup privilege pair at start-up: `Datastore.AllocateSpace` on `/storage/<id>` for each ID in `allowed_storages`, and `VM.Backup` on `/pool/<pool>` or `/vms/<id>` (SR-35, SR-37; [PROXMOX_SETUP.md](PROXMOX_SETUP.md) section 13). Off: the pair is refused, exactly as without the key. On: the same privileges on any other path are refused. **File only**: an environment variable is refused. On: the read tool `pve_list_backups` is registered at every tier and the lifecycle tool `pve_create_backup` from tier `lifecycle` up (with the switch off both are absent), and `pve_list_storage_content` never returns backup volumes. A token accepted through `allow_overprivileged_token` with the switch off therefore loses backup listing. With the key on, `PROXMOX_MCP_ALLOWED_STORAGES` is refused from the environment: the list must come from the file. | **no, file only** | **yes** |
+| `clone_tools` | bool | `false` | Register the two clone tools `pve_clone_vm` and `pve_clone_container` (tier `destructive` only) and accept at start-up `VM.Clone` on `/pool/<pool>` or `/vms/<id>`, `Datastore.AllocateSpace` on `/storage/<id>` for each ID in `allowed_storages`, and, optionally, `SDN.Use` on bridge paths (SR-35, SR-37; [PROXMOX_SETUP.md](PROXMOX_SETUP.md) section 14). Off: those privileges are refused, exactly as without the key, and both tools are absent. **Needs `allowed_storages` and `allowed_vmids` or `allowed_pools`**, otherwise the server refuses to start. **File only**: an environment variable is refused, and so is `PROXMOX_MCP_ALLOWED_STORAGES` while the key is on. Warned on every start. | **no, file only** | **yes** |
 | `include_untrusted_text` | bool | `false` | Return Proxmox free text (descriptions, notes, snapshot descriptions, comments, task logs, task error text, Proxmox error text) under `untrusted_text` (SR-24). | yes | **yes** |
 | `confirm_destructive` | `require` \| `client` | `require` | What destructive tools do when the MCP client doesn't support form elicitation. `require` refuses them; `client` relies on the client's own approval prompt (SR-16). | yes | **yes** (`client`) |
 | `allow_overprivileged_token` | bool | `false` | Start even if the token is over-privileged (SR-37); refusals become warnings. A `root@pam` token or a malformed permissions response is refused regardless. See [the startup privilege check](#allow_overprivileged_token--true). | yes | **yes** |
@@ -730,6 +731,20 @@ Use a storage that holds backups only and a token of its own
 ([PROXMOX_SETUP.md](PROXMOX_SETUP.md) section 13). Leave it off if you do not
 accept this.
 
+### `clone_tools = true`
+
+Registers `pve_clone_vm` and `pve_clone_container` at tier `destructive` and accepts the clone
+privileges at start-up: `VM.Clone` on guest paths, `Datastore.AllocateSpace` on the listed
+storages, and `SDN.Use` on bridge paths only. In Proxmox, `VM.Clone` with `VM.Allocate` and
+`Datastore.AllocateSpace` lets a token copy any guest it can see into any pool it can allocate in,
+until the storage is full, and the copy of a container has the same host name and addresses as
+its source. The server offers only one full copy of one guest, onto one listed storage, under a
+new VMID from the allowlist, after a question to a human, and it cannot stop or remove it. Use a
+small `allowed_vmids` list and a storage of its own. `SDN.Use` is optional and lets a guest of the
+token attach to that bridge; the copy appears on the same bridge as its source. Without it, guests
+with a network device cannot be cloned. File only. See [TOOLS.md](TOOLS.md) and
+[PROXMOX_SETUP.md](PROXMOX_SETUP.md) section 14.
+
 ### `allow_overprivileged_token = true`
 
 At startup the server reads `GET /access/permissions` and compares the
@@ -747,13 +762,18 @@ Outcomes:
     inherit it, and on PVE 9 it opens the QEMU monitor;
   - with `backup_tools = true`, `Datastore.AllocateSpace` or `VM.Backup` on a
     path outside the allowed ones (`/storage/<id>` for a listed storage;
-    `/pool/<pool>` or `/vms/<id>` for guests).
+    `/pool/<pool>` or `/vms/<id>` for guests);
+  - with `clone_tools = true`, `VM.Clone` or `Datastore.AllocateSpace` on a path outside the
+    allowed ones, and `SDN.Use` anywhere but on a bridge or vnet path below a zone (`/`, `/sdn`
+    and `/sdn/zones` included).
 - **Warning only:** `SDN.Audit` and `Mapping.Audit` (for example from the
   built-in `PVEAuditor` role; use the custom roles instead), a privilege
   the tier needs but granted on the wrong path, and privilege names the
   server doesn't recognise. `Pool.Audit` is allowed silently. With
   `backup_tools = true`, a listed storage without `Datastore.AllocateSpace`, or
-  a token with no `VM.Backup`, also warns.
+  a token with no `VM.Backup`, also warns. With `clone_tools = true`, a token with no
+  `VM.Clone`, a listed storage without `Datastore.AllocateSpace` and `SDN.Use` on a whole zone
+  also warn, and a token with no `SDN.Use` gets one info line.
 - **Always refused, no override:** a `root@pam` token, a malformed
   permissions response, and, with `allowed_pools` set, a token that lacks
   `Pool.Audit` on any listed pool.

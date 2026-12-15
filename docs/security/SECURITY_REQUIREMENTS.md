@@ -442,15 +442,23 @@ granted only where it is needed:
 | `MCPPoolAudit` | `Pool.Audit` | `/pool/<pool>`, each pool in `allowed_pools` | all, only with `allowed_pools` |
 | `MCPBackupStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `backup_tools` |
 | `MCPGuestBackup` | `VM.Backup` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `backup_tools` |
+| `MCPGuestClone` | `VM.Clone` | `/pool/<pool>` (or `/vms/<id>`) | optional, only with `clone_tools`, tier `destructive` |
+| `MCPCloneStorage` | `Datastore.AllocateSpace` | `/storage/<id>`, each storage in `allowed_storages` | optional, only with `clone_tools` (or `backup_tools`) |
+| `MCPCloneNetwork` | `SDN.Use` | `/sdn/zones/<zone>/<bridge>` (bridge or vnet level), never a whole zone, `/sdn` or `/` | optional, only with `clone_tools`; the token may hold none |
 
 Rules:
 - **Optional roles (M7, decision D3).** Off by default. They are not part of a tier.
   `MCPBackupStorage` (`Datastore.AllocateSpace` on `/storage/<id>` for each storage in
   `allowed_storages`) and `MCPGuestBackup` (`VM.Backup` on the guest pool) are needed by
   the backup tools and allowed only when `backup_tools` is true. `MCPGuestClone`
-  (`VM.Clone` on the guest pool) is planned for the clone tools and allowed only when
-  `clone_tools` is true; that switch and role are not implemented yet, so `VM.Clone` is
-  still refused. None of them is ever granted on `/`, `/storage`, `/vms` or `/pool`.
+  (`VM.Clone` on the guest pool) and `MCPCloneStorage` (`Datastore.AllocateSpace` on the
+  listed storages) are needed by the clone tools (T-257) and allowed only when `clone_tools`
+  is true. `MCPCloneNetwork` (`SDN.Use` and nothing else) is a separate, optional role: it is
+  never part of `MCPGuestClone`, `MCPGuestDestructive` or a storage role, and is granted on
+  the bridge path of each bridge used by guests meant to be cloned. A clone of a guest with a
+  network device needs it; the copy appears on the same bridge as its source with the same
+  addresses and a new MAC address. None of the others is ever granted on `/`, `/storage`,
+  `/vms` or `/pool`.
 
   In Proxmox, `Datastore.AllocateSpace` with `VM.Backup` also permits deleting the
   guest's backups, reading their content, starting backups, restoring over the guest and
@@ -576,7 +584,15 @@ to a WARNING:**
 `/storage/<id>` for an ID in `allowed_storages`, and refused on any other path;
 `VM.Backup` is accepted on `/pool/<pool>` and `/vms/<id>` paths and refused on `/`, `/vms`
 and `/pool` (the refusal is an override-able one, like the list above). With `clone_tools`
-true (not implemented yet): `VM.Clone` likewise. A switch that is on while the token
+true (T-257): `VM.Clone` likewise on `/pool/<pool>` and `/vms/<id>`; `Datastore.AllocateSpace`
+as for `backup_tools`; `SDN.Use` is accepted on a bridge or vnet path below a zone
+(`/sdn/zones/<zone>/<bridge>`), accepted with a warning on a whole zone, and refused on `/`,
+`/sdn`, `/sdn/zones` and every other path (override-able). A token with no `SDN.Use` starts
+with one info line; a token with no `VM.Clone` starts with a warning that says Proxmox will
+refuse the clone tools. With `clone_tools` false, `SDN.Use` anywhere stays refused. The
+three network texts are fixed and name no path or ID. `clone_tools` without a non-empty
+`allowed_storages`, or without `allowed_vmids` or `allowed_pools`, refuses to start, with no
+override, and is accepted from the configuration file only. A switch that is on while the token
 lacks the privilege on a listed storage, or holds no `VM.Backup`, is a warning that
 says the backup tools will list and start nothing. `backup_tools` without a non-empty
 `allowed_storages` refuses to start, with no override: the configuration is not
@@ -628,6 +644,10 @@ For `pve_list_backups` the list is mandatory: unset is refused, not read as ever
     `allowed_storages` → exits non-zero even with the override; a listed storage without
     the privilege → starts with a warning; `VM.Clone` with only `backup_tools` on →
     refused;
+    `clone_tools` on (T-257): `VM.Clone` on a pool or a guest path → starts; on `/`, `/vms` or
+    `/pool` → refused; `SDN.Use` on a bridge path → starts; on a whole zone → starts with a
+    warning; on `/`, `/sdn` or `/sdn/zones` → refused; no `SDN.Use` → starts with one info
+    line; every one of these with `clone_tools` off → refused;
   - token `root@pam!x` → exits non-zero even with the override;
   - malformed responses (a list, nested non-0/1 values, oversized) → exit
     non-zero even with the override.
