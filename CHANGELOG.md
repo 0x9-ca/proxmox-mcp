@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security-relevant
+- Hardening with no known attack path: the token secret is masked in tool output and in error text, as it is in the logs, since 1.1.0. See [docs/security/SECURITY_NOTES.md](docs/security/SECURITY_NOTES.md).
+
+### Changed
+- docs/TOOLS.md: with `wait: false` the `ok` result means only that Proxmox accepted the request, not that the task succeeded; a reboot of a VM with no OS agent can leave a pending reboot; the task of a deleted guest is refused under `allowed_pools`.
+
 ## 1.1.0 (2026-12-15)
 
 A minor release: new optional settings and two new privileges

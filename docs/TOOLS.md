@@ -63,6 +63,9 @@ volumes), not to nodes or storages.
   before any request is sent.
 - An **optional** `node`/`vmid` argument outside the allowlist is also
   refused before any request.
+- **A deleted guest.** Under `allowed_pools` the task of a guest that no longer
+  exists is refused with `target_not_allowed`, as the pool membership cannot be
+  read.
 - **Task types tied to a guest.** For the VMID and pool lists, a task belongs to a
   guest only if its type is `qm*`, `vz*`, `hastart`, `hastop`, `resize` or
   `move_volume`. Every other type counts as node-level: it is hidden from task
@@ -721,6 +724,12 @@ confirmation** for these tools; approval is up to the MCP client.
 
 - **Endpoints:** `POST /nodes/{node}/qemu/{vmid}/status/{action}`, or `lxc` in
   place of `qemu` for containers. The shutdown and reboot timeouts are fixed.
+- **With `wait: false`, `ok` is not the task result.** It means only that Proxmox
+  accepted the request. Read the task with `pve_get_task_status` or
+  `pve_wait_for_task` before you rely on the outcome.
+- **Reboot of a VM with no OS agent.** The reboot can stay pending, and the VM can
+  then restart after a later stop. Check the VM state after a reboot and after a
+  stop.
 - **Privilege:** `VM.PowerMgmt`.
 - **Suspend and resume are VM only.** LXC suspend is not offered: there is no
   container tool and the container suspend and resume paths are refused by the

@@ -34,15 +34,15 @@ required reviewer (accepted by the repository owner). Everything else is Low or 
 | QS-SEC-1 | Medium | Branch rules on `main` are weaker than the release documents assume | open, repository owner (settings) |
 | QS-SEC-2 | Medium | `pypi` environment has no required reviewer | accepted risk (repository owner) |
 | QS-SEC-3 | Low | Output shaping of some short text fields in the default mode | open, fix planned; detail withheld |
-| QS-SEC-4 | Low | Upstream text in error responses in the default mode | open, fix or doc change planned; detail withheld |
+| QS-SEC-4 | Low | Upstream text in error responses in the default mode | fixed in 1.1.0; detail withheld |
 | QS-SEC-5 | Low | Repository hygiene features that are off | open, repository owner (settings) |
 | QS-SEC-6 | Low | A file check the server leaves to the operator commands | open, fix planned; detail withheld |
 | QS-SEC-7 | Low | A private LAN address and a local user path were in public docs | fixed on the release branch (records moved out, placeholders in the rest); history keeps them |
 | QS-SEC-8 | Info | Release build runs dev tooling in the job that makes the artifacts | note |
 | QS-SEC-9 | Info | Config update can set very large resource values; the human is not shown new names | note |
 | QS-SEC-10 | Info | Residuals the documents already accept, confirmed | note |
-| QS-SEC-11 | Low | A masking step that one output path lacks | open, fix planned; detail withheld |
-| QS-SEC-12 | Info | Mapping of tasks to guests in an unusual naming case | open, fix planned; detail withheld |
+| QS-SEC-11 | Low | A masking step that one output path lacks | fixed in 1.1.0; detail withheld |
+| QS-SEC-12 | Info | Mapping of tasks to guests in an unusual naming case | fixed in 1.1.0; detail withheld |
 | QS-SEC-13 | Info | A `Content-Length` of non-ASCII digits raised `ValueError` out of the client | fixed here |
 | QS-SEC-14 | Info | What the sanitizer and the redactor leave, measured | note |
 | QS-SEC-15 | Info | Rename branch `rename-pypi-proxmox-mcp-0x9`, read-only review | note for its owner |
@@ -78,7 +78,7 @@ shaped less strictly than the free-text fields. The values are still length-capp
 cleaned of control, format and bidi characters. No request, tier or allowlist is affected.
 Fix planned with the developers; the field list and the reproduction follow with the fix.
 
-### QS-SEC-4 (Low, open): upstream text in error responses
+### QS-SEC-4 (Low, fixed in 1.1.0): upstream text in error responses
 
 Error responses can carry sanitized, redacted and length-capped upstream text in the
 default mode, labelled as untrusted. The security requirements describe this; the audit
@@ -150,7 +150,7 @@ text in the question; the design chose not to, which is right.
   effective values. A client entry from `print-client-config` carries no tier or env.
 - `confirm_destructive = client` is a downgrade the operator chooses; it is warned at start.
 
-### QS-SEC-11 (Low, open): a masking step that one output path lacks
+### QS-SEC-11 (Low, fixed in 1.1.0): a masking step that one output path lacks
 
 Secrets are masked in log records, in the audit log and in upstream error text
 (`test_registered_secret_is_masked_in_error_text`). One other output path does not have
@@ -158,7 +158,7 @@ the same defence-in-depth step. It is not a way to obtain a secret: the value wo
 to be in the data already, by an operator's slip. Fix planned with the developers; the
 reproduction follows with the fix.
 
-### QS-SEC-12 (Info, open): mapping of tasks to guests in an unusual naming case
+### QS-SEC-12 (Info, fixed in 1.1.0): mapping of tasks to guests in an unusual naming case
 
 The rule that decides which guest a task belongs to is broader than intended for one
 unusual way of naming a non-guest object. The effect is read-only and needs that naming on
@@ -300,7 +300,7 @@ Added by the second pass:
   text under `untrusted_text`. A task's guest comes from its UPID, a row whose `id` differs
   from its UPID fails the call, and with a VMID allowlist node-level and other guests'
   tasks are refused by status, log and list
-  (`test_task_scope_hides_node_level_and_other_guest_tasks`; QS-SEC-12 is the open exception).
+  (`test_task_scope_hides_node_level_and_other_guest_tasks`; QS-SEC-12 was the exception, fixed in 1.1.0).
   Log text is off by default and capped at 200 lines of 2048 characters when on.
 - **Pools and privileges.** `pools` decides the pool before anything else and fails closed
   on a guest with no pool reported; the pool is read again just before a mutation.
