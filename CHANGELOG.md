@@ -22,20 +22,6 @@
 - `doctor --online` D-22 and a start-up warning for listed storages that hold backups together with
   guest disks, or whose content cannot be read (counts only).
 
-### Security-relevant
-- New endpoint-registry entry `POST /nodes/{node}/vzdump` (tier `lifecycle`, privilege
-  `VM.Backup` plus `Datastore.AllocateSpace`, parameters `vmid` and `storage`, pins `mode=snapshot`,
-  `remove=0`, `compress=zstd`) and a narrow denylist exemption for exactly that template, POST only.
-  Every other `vzdump` or `backup` path stays refused for every method. No new privilege is needed
-  beyond the optional backup pair. The pin `remove=0` is a security control: without it Proxmox
-  prunes older backups with the same token. The server never prunes or deletes backups.
-- Golden files that change (Security regenerates them): `tests/security/registry.golden.json`,
-  `tests/fixtures/tier_tools.json`, `tests/security/output_models.golden.json`,
-  `tests/fixtures/pool_treatment.json`, and the new
-  `tests/security/mcp_surface_backup_lifecycle.golden.json`. With `backup_tools` off no existing
-  golden changes.
-- `pve_stop_task` keeps refusing backup and clone tasks; only the refusal text is new.
-
 ### Upgrade notes
 - Server start now refuses a `ca_bundle` that is group- or world-writable (exit status 5).
   Under umask 002 (private-group distributions) a copied CA is group-writable, so the
@@ -103,6 +89,18 @@
   - `pool_treatment.json`: an entry for `pve_list_backups`.
 - No registry endpoint is added. No new privilege is needed beyond the optional
   pair that `backup_tools` already accepts.
+- New endpoint-registry entry `POST /nodes/{node}/vzdump` (tier `lifecycle`, privilege
+  `VM.Backup` plus `Datastore.AllocateSpace`, parameters `vmid` and `storage`, pins `mode=snapshot`,
+  `remove=0`, `compress=zstd`) and a narrow denylist exemption for exactly that template, POST only.
+  Every other `vzdump` or `backup` path stays refused for every method. No new privilege is needed
+  beyond the optional backup pair. The pin `remove=0` is a security control: without it Proxmox
+  prunes older backups with the same token. The server never prunes or deletes backups.
+- Golden files that change: `tests/security/registry.golden.json` (one entry),
+  `tests/fixtures/tier_tools.json` (one group), `tests/security/output_models.golden.json` (one
+  model), `tests/fixtures/pool_treatment.json` (one row), and the new
+  `tests/security/mcp_surface_backup_lifecycle.golden.json`. With `backup_tools` off no existing
+  golden changes.
+- `pve_stop_task` keeps refusing backup and clone tasks; only the refusal text is new.
 
 ## 1.1.0 (2026-12-15)
 
