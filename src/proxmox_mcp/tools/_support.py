@@ -26,7 +26,7 @@ from typing import Final
 from proxmox_mcp.client import ProxmoxClient
 from proxmox_mcp.config import Settings
 from proxmox_mcp.errors import InternalError, UpstreamDataError
-from proxmox_mcp.output import UntrustedRecord, cap_list
+from proxmox_mcp.output import NODE_ID_MAX, UntrustedRecord, cap_list
 from proxmox_mcp.policy import ToolEnv, filter_by_allowlist
 from proxmox_mcp.pools import GuestSnapshot, pool_view
 from proxmox_mcp.task_tracker import TaskTracker
@@ -112,6 +112,8 @@ class RecordPage[R: UntrustedRecord]:
     total: int
     """Items that passed the allowlists, before the cap."""
     truncated: bool
+    dropped: int = 0
+    """Rows left out whole because an identifier was over its cap (never edited, T-256)."""
 
 
 def build_page[R: UntrustedRecord](
@@ -137,6 +139,12 @@ def build_page[R: UntrustedRecord](
     (SR-41, P-9).
     """
     records = upstream_records(data)
+    pre_dropped = 0
+    if node_key is not None:
+        # A node name over its cap is not a node: the row is left out before any decision uses it.
+        within = [r for r in records if not _over_cap(r.get(node_key), NODE_ID_MAX)]
+        pre_dropped = len(records) - len(within)
+        records = within
     kept = filter_by_allowlist(
         records,
         settings,
@@ -144,15 +152,35 @@ def build_page[R: UntrustedRecord](
         vmid_of=(lambda r: r.get(vmid_key)) if vmid_key is not None else None,
         guests=guests,
     )
-    capped = cap_list(kept, settings.max_list_items)
+    max_items = settings.max_list_items
+    cap_list([], max_items)  # validates the cap
     items: list[R] = []
-    for record in capped["items"]:
+    dropped = 0
+    scanned = 0
+    for record in kept:
+        if len(items) >= max_items:
+            break
+        scanned += 1
         checked: dict[str, object] = dict(record)
         if node_key is not None:
             checked[node_key] = str(revalidate_upstream(NodeName, record.get(node_key)))
         if vmid_key is not None:
             checked[vmid_key] = int(revalidate_upstream(VMID, record.get(vmid_key)))
-        items.append(
-            model.from_upstream(checked, include_untrusted_text=settings.include_untrusted_text)
+        row = model.from_upstream_or_drop(
+            checked, include_untrusted_text=settings.include_untrusted_text
         )
-    return RecordPage(items=items, total=capped["total"], truncated=capped["truncated"])
+        if row is None:
+            dropped += 1
+        else:
+            items.append(row)
+    return RecordPage(
+        items=items,
+        total=len(kept) - dropped,
+        truncated=scanned < len(kept),
+        dropped=pre_dropped + dropped,
+    )
+
+
+def _over_cap(value: object, max_len: int) -> bool:
+    """A string longer than *max_len*: an identifier that cannot be one (T-256)."""
+    return isinstance(value, str) and len(value) > max_len
