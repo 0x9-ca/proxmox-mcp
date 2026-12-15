@@ -14,7 +14,6 @@ from pathlib import Path
 __all__ = ["ca_exposure"]
 
 
-
 def _directories_above(path: Path) -> list[Path]:
     """Every directory on the way to *path*, as written and with links resolved."""
     written = Path(os.path.abspath(path))  # noqa: PTH100 - keeps the links, unlike resolve()
