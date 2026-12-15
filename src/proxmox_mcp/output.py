@@ -258,6 +258,13 @@ def sanitize_text_ex(
     pre_truncated = len(text) > pre_cap
     if pre_truncated:
         text = text[:pre_cap]
+    # Mask registered secrets before stripping control sequences (whole literals, and the
+    # tail of a cut text).
+    from proxmox_mcp.logsetup import redact_cut_tail, redact_whole_literals
+
+    text = redact_whole_literals(text)
+    if cut or pre_truncated:
+        text = redact_cut_tail(text)
     # Mask registered secrets after stripping (invisible characters cannot split a
     # literal past the redactor) and before clipping (a cut cannot leave half of one).
     cleaned = strip_controls(text, multiline=multiline)

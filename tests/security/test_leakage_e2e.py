@@ -18,7 +18,8 @@ NAME       a guest, storage or cluster name: tool output of a successful call on
 FREE       description, notes, task log and exit text: output only under
            ``untrusted_text`` and only when ``include_untrusted_text`` is on
 ERROR      text of a Proxmox error or of a library exception: only under
-           ``untrusted_text`` of an error, as the sanitized ``upstream_errors``
+           ``untrusted_text`` of an error, as the sanitized ``upstream_errors``, and
+           only when ``include_untrusted_text`` is on
 ARGUMENT   a value the caller sent: only in the SDK's refusal of that same call
 =========  ===========================================================================
 
@@ -299,9 +300,9 @@ def _assert_sieve(
             free = c.free in value or c.task in value
             if free and (not (free_text and under_untrusted) or failed):
                 problems.append(f"{where}: FREE text outside untrusted_text at {path}")
-            if c.error in value and not (under_untrusted and failed):
+            if c.error in value and not (under_untrusted and failed and free_text):
                 problems.append(f"{where}: ERROR text outside untrusted_text at {path}")
-            if c.poison in value and failed and not under_untrusted:
+            if c.poison in value and failed and not (under_untrusted and free_text):
                 problems.append(f"{where}: POISON in an error outside untrusted_text at {path}")
     assert not problems, "leaks:\n  " + "\n  ".join(sorted(set(problems)))
 
@@ -555,6 +556,12 @@ async def test_the_sieve_is_not_vacuous(
         run.results[-1] = ("ok", "pve_list_vms", _fake_result({"x": canaries.error}))
         with pytest.raises(AssertionError, match="ERROR text"):
             _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+        # Error text under `untrusted_text` of an error: allowed only with the setting on.
+        under = {"error": {"untrusted_text": {"upstream_errors": {"a": canaries.error}}}}
+        run.results[-1] = ("failing", "pve_list_vms", _fake_result(under, error=True))
+        _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
+        with pytest.raises(AssertionError, match="ERROR text"):
+            _assert_sieve(run, clean, secret_canary, canaries, free_text=False)
         run.results[-1] = ("ok", "pve_list_vms", _fake_result({"x": canaries.argument}))
         with pytest.raises(AssertionError, match="ARGUMENT"):
             _assert_sieve(run, clean, secret_canary, canaries, free_text=True)
@@ -857,3 +864,27 @@ async def test_bad_settings_and_secrets_at_start_up_leak_nothing(
         result = await boot(FakePVE(), secret_file=str(path))
         # Only the secret itself must stay out; the operator's own file path may be named.
         _assert_boot_clean(result, secret_canary, canaries, caplog, label, canaries=False)
+
+
+@pytest.mark.parametrize("opt_in", [False, True], ids=["opt-in-off", "opt-in-on"])
+async def test_an_injected_upstream_error_follows_include_untrusted_text(
+    tmp_path: Path, secret_canary: SecretCanary, canaries: Canaries, opt_in: bool
+) -> None:
+    """QS-LIVE-6, SR-24: Proxmox error text is in an error result only with the opt-in."""
+    async with running(tmp_path, secret_canary, canaries, free_text=opt_in) as run:
+        run.fake.inject(Status(400, f"bad {canaries.error}", errors={"vmid": canaries.error}))
+        await run.call("failing", "pve_list_vms", {})
+        _, _, result = run.results[-1]
+    assert isinstance(result, CallToolResult)
+    assert result.is_error
+    assert result.structured_content is not None
+    error = result.structured_content["error"]
+    if opt_in:
+        assert error["untrusted_text"]["upstream_errors"]["vmid"]
+        assert canaries.error in json.dumps(error["untrusted_text"])
+        assert error["_notice"]
+        outside = {k: v for k, v in error.items() if k not in ("untrusted_text", "_notice")}
+        assert canaries.error not in json.dumps(outside)
+    else:
+        assert canaries.error not in _result_text(result)
+        assert "untrusted_text" not in error

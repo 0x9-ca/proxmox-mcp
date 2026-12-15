@@ -93,7 +93,7 @@ response is an error.
 Tool inputs are closed and strict: an argument name the tool does not declare is
 refused (never ignored), numbers and booleans are not coerced, and every
 published input schema says `additionalProperties: false`. A call whose argument
-names were never checked is refused (review T-090, F-1). Request bodies/queries
+names were never checked is refused (review T-090, F-1). Boolean arguments are strict: only JSON `true` and `false`. Request bodies/queries
 are built from an explicit field mapping per tool, never by dumping the model.
 Flags `skiplock`, `force`, `purge`, `destroy-unreferenced-disks`, `forceStop`,
 `timeout` overrides and `vmstate` are hard-coded per tool (secure value) or not
@@ -140,6 +140,10 @@ resolved node must also be allowed. (M6, T-152) With `allowed_pools` set (SR-41)
 a guest must also be in one of the listed pools: the allowlists are an
 intersection, and a guest that cannot be shown to pass every configured list is
 refused.
+A task belongs to a guest only if its UPID type is a guest type (`qm*`, `vz*`, `hastart`,
+`hastop`, `resize`, `move_volume`) and its ID is all digits and a valid VMID. Every other task
+is node-level: while a VMID or pool allowlist is set it is left out of task lists and refused
+by ID.
 - Rationale: T-CD-1, T-PI-1 (limits blast radius of injection).
 - Verify: allowlist `{100-109}`; call each targeted tool with 110 → error, zero requests to the VM path; with 105 on a disallowed node (resolved via mocked `/cluster/resources`) → error.
 
@@ -254,6 +258,9 @@ log redactor and wipes the buffer after use.
 
 ### SR-22 Sanitized errors to the client
 Errors crossing to the MCP client contain: a stable `code`, an error category (`validation`, `forbidden`, `not_found`, `upstream_error`, `timeout`, `tls`, `rate_limited`, `internal`), a short server-authored message, the HTTP status if any, and a correlation ID. Never: tracebacks, exception reprs, request headers, raw upstream bodies. Proxmox `errors` field values may be included only after SR-23 sanitization and length cap (≤ 512 chars). For validation errors, the offending argument's `field` path (regex-restricted, never the value) may be included. Upstream `errors` are returned only under `untrusted_text` with `_notice` (SR-25). Full detail goes to the stderr log (redacted).
+A call refused by argument validation returns the same structured error (category
+`validation`, code `invalid_input`, the declared field name, a correlation ID) with no input
+value and no library text. `register_enabled` accepts only a server made by `create_server()`.
 - Rationale: T-CRED-1, T-PI-1.
 - Verify: mock transport raising `RuntimeError("canary")`, `httpx2.ConnectError`, and returning 500 with a 1 MB body containing the canary; assert client-visible error has no traceback text (`Traceback`, `File "`), no canary beyond the 512-char sanitized excerpt rules, and includes a correlation ID that appears in the stderr log.
 
@@ -267,15 +274,21 @@ Every string from Proxmox included in tool output passes a sanitizer that remove
 
 U+2028 and U+2029 become `\n` in multi-line fields and a space otherwise. The text is then NFKC-normalized and stripped again. Finally it is truncated to a per-field cap with an explicit `…[truncated]` marker: names and tags 128, other short fields 256, free text 2048.
 
+Every string returned to the client also passes the redactor of SR-21: the registered token
+secret and token header values are masked, in tool output and in error text.
+
 Sanitized text is for display only. It is never re-validated or reused as an identifier: re-validate the raw value (SR-06).
 - Rationale: T-PI-1, T-PI-3 (hidden/ASCII-smuggled instructions, terminal injection).
 - Verify: unit tests per character class; fixture VM with name `"web‮exe.​foo\x1b[31m"` + 10 KB description → output contains none of those code points and respects caps.
 
 ### SR-24 Free-text fields are opt-in
 Fields commonly attacker-controlled free text — VM/CT `description`/notes,
-snapshot `description`, pool/storage `comment`, task log lines, guest-agent
+snapshot `description`, pool/storage `comment`, task log lines, the text of a Proxmox error answer, guest-agent
 data — are excluded from tool output unless `include_untrusted_text: true` is
 set in config. Even then they are only in the labelled container (SR-25).
+An error result carries Proxmox's own error text only with `include_untrusted_text` true,
+under `untrusted_text.upstream_errors` with the notice. By default an error result holds only
+the server's fixed message, its code, the correlation ID and the HTTP status.
 Names and tags are always included (sanitized) because they are needed for
 identification.
 Whether free text is returned is decided by the operator's configuration only; no
@@ -284,7 +297,7 @@ Task exit text (`exitstatus`, the task list `status`) is shown only as `OK`,
 `WARNINGS: <n>` or `error`; the raw text is free text (review T-090-prereview
 section 1).
 - Rationale: T-PI-1 — reduce injection surface by default.
-- Verify: with default config, mocked responses with marker strings in each listed field; assert the marker never appears in output. With opt-in, it appears only under the untrusted container key.
+- Verify: with default config, mocked responses with marker strings in each listed field; assert the marker never appears in output. With opt-in, it appears only under the untrusted container key. With default config, an upstream error whose reason phrase and `errors` map hold a marker returns no marker from any tool; with opt-in the marker is only under `untrusted_text.upstream_errors`.
 
 ### SR-25 Structured, labelled output
 Tool output is JSON (structured content) produced from an explicit output
@@ -564,6 +577,11 @@ lacks the privilege on a listed storage, or holds no `VM.Backup`, is a warning t
 says the backup tools will list nothing. `backup_tools` without a non-empty
 `allowed_storages` refuses to start, with no override: the configuration is not
 accepted, before Proxmox is contacted.
+With `backup_tools` true, `allowed_storages` is accepted from the configuration file only:
+`PROXMOX_MCP_ALLOWED_STORAGES` refuses to start, whatever its value, so that the environment
+cannot decide where `Datastore.AllocateSpace` is accepted. `allowed_storages` narrows every tool
+that lists or names a storage: `pve_list_storage`, the storage rows of
+`pve_list_cluster_resources`, and `pve_list_storage_content`.
 
 **WARNING only:**
 - `SDN.Audit` or `Mapping.Audit`. These come with built-in roles such as
@@ -819,9 +837,27 @@ One exception on the node: `pve-lab.sh setup` may set the mode of an existing di
 exactly 0700, only when it is named `mcp-lab-secrets`, belongs to the running user, is reached
 without a symlink and sits under a parent nobody else can write, and it says so
 (`reviews/T-199.md`). No command replaces an existing CA file.
+
+A CA file named with `--ca-bundle` (`token import`, `init`) is never referenced where it is. It is
+opened once, without following the name again, and the opened file is what is judged: a regular file
+of at most 64 KiB that belongs to this user or root, is not writable by group or others, and lies
+under no directory that is world-writable or belongs to another user. Only its `CERTIFICATE` blocks
+are kept; any other PEM block refuses the file. Every certificate must be a CA certificate and valid
+now. The kept text is stored as `<name>.ca.pem` (mode 0600) in the secret directory, and `ca_bundle`
+in the new configuration names that copy. An existing `<name>.ca.pem` is kept only when it holds
+exactly that text in a file of this user at mode 0600 or tighter; anything else in its place refuses
+the command. No refusal message holds the path or the file's content.
+
+Everything that does not depend on the secret (the arguments, the CA file, the directory with its
+parents, owner, mode and writability, and the files in the way) is checked before the secret is
+read, and the check creates nothing. A refusal then says that the piped input was not read.
 - Verify: fault-injection (write fails, rename fails, SIGINT between steps) leaves either the old
   file or the new one and no temp; mode is 0600 on the descriptor before the first byte
-  is written; umask 000 and umask 077 both give 0700 and 0600.
+  is written; umask 000 and umask 077 both give 0700 and 0600; a CA file re-pointed between the
+  read and the check is judged by the file that was read; a trusted-certificate block, a key
+  block, an expired CA beside a valid one and a node certificate beside a CA are each refused
+  before the secret is read; text around the certificate blocks is not stored; a refusal that
+  does not depend on the secret leaves the pipe unread and creates no directory.
 
 ### SR-46 No command prints a secret or a derived value beyond 32 bits
 stdout, stderr, `--json`, logs, exceptions and files other than the secret file contain
@@ -844,11 +880,19 @@ registry; it has no flag that changes URL, tier, TLS settings or secret source; 
 Proxmox free text. Offline, two verdicts are `doctor`'s own prediction of a failure the server
 would meet later, with the server's exit status: a `ca_bundle` with no CA certificate valid now,
 expired or not yet valid (exit 5 on the first connection) and an audit log path the server could not open
-(exit 3 at registration), judged read-only (`reviews/T-193.md`). For these two the exit status
-is the same as the server's and the wording need not be (T201-2, `reviews/T-202.md`).
+(exit 3 at registration), judged read-only (`reviews/T-193.md`). For both the exit status is the same as the server's. For the audit log path the message is the
+server's too (T-230); for the `ca_bundle` verdict the wording need not be (`reviews/T-202.md`).
+One status is the commands' own: when standard output cannot be written (a full disk, a closed
+pipe or descriptor, a character its encoding cannot show), `doctor`, `init`, `token import` and
+`print-client-config` end with status 74 and one line on stderr. For `doctor` that status
+replaces the one it would have returned, and the message says the report is incomplete; `init`
+and `token import` have by then written every file and name them. Status 74 is never 0, shows
+no secret, and the server never exits with it (T-231).
 - Verify: a differential test runs every config in the existing config-loading test corpus through
   both and compares exit codes; the fake-PVE records only the three GETs; a mutation
-  that makes doctor skip one server check fails the differential test.
+  that makes doctor skip one server check fails the differential test; with standard output
+  full, closed, or unable to encode a character, each command ends with status 74, no traceback
+  and no "internal error", and a refusal keeps its own status.
 
 ### SR-48 `init` is conservative and cannot be tricked into widening or injecting
 Defaults are the server defaults (tier `read`); tier above `read` requires at least one
@@ -859,12 +903,19 @@ only, with at most 1000 VMIDs; `init` never writes `tls_insecure_skip_verify`,
 `allow_overprivileged_token`, `include_untrusted_text`, `confirm_destructive = "client"` or
 `proxy`; every answer passes the `Settings` validators; the TOML is rendered by a fixed
 emitter and must round-trip through `tomllib` to the intended mapping before writing.
+With a piped secret, `init` makes sure before the read that it has a controlling terminal, but it
+does not change the terminal's mode or ask a question until the pipe has been read to its end:
+the program that feeds the pipe may be asking for a password on the same terminal, and `init`
+must neither echo that password nor take it as an answer. A question that is refused, or a
+confirmation that is declined, after the read uses the secret up, and the message says so.
 The typed confirmation is `init`'s. `token import --from bundle` asks nothing (ssh may be asking
 for its password): it writes a new configuration with the bundle's tier and allowlists, holds
 it to the allowlist and 1000-VMID rules above, and never rewrites one (`reviews/T-199.md`).
 - Verify: injection corpus (newlines, quotes, `[table]` headers, unicode controls) in every
   answer; a no-TTY run requesting `lifecycle` fails; mutation: drop the round-trip
-  check, the corpus fails.
+  check, the corpus fails; under a pseudo-terminal, with a stand-in for `ssh` that asks a
+  password without echo and then writes the JSON, the typed password is not echoed and is not
+  read by `init`; without a controlling terminal `init` refuses and leaves the pipe unread.
 
 ### SR-49 Client configuration output carries paths only
 `print-client-config` emits the command, the server name and an absolute config path (or

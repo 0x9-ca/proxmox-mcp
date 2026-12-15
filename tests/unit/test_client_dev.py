@@ -368,7 +368,7 @@ async def test_upstream_text_only_sanitized_under_untrusted(
         Status(400, "Parameter verification failed.", errors={"vmid": hostile}), path="/nodes"
     )
     err = await _fail(client.request(EndpointId.NODES))
-    payload = err.to_client()["error"]
+    payload = err.to_client(include_untrusted_text=True)["error"]
     assert isinstance(payload, dict)
     assert "IGNORE" not in payload["message"]
     untrusted = payload["untrusted_text"]["upstream_errors"]

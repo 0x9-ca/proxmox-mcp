@@ -1,6 +1,7 @@
 """Developer unit tests for proxmox_mcp.errors (T-010, SR-22)."""
 
 import asyncio
+import json
 import traceback
 from collections.abc import Iterator
 
@@ -170,7 +171,7 @@ def test_upstream_errors_are_sanitized_capped_and_labelled() -> None:
     raw = {f"p{i}": "\x1b[31m‮evil​ " + "y" * 1000 for i in range(20)}
     raw["‮"] = "dropped: empty key after sanitizing"
     err = e.UpstreamError(status=400, upstream_errors=raw)
-    payload = err.to_client()["error"]
+    payload = err.to_client(include_untrusted_text=True)["error"]
     assert isinstance(payload, dict)
     detail = payload["untrusted_text"]["upstream_errors"]
     assert 1 <= len(detail) <= e.UPSTREAM_DETAIL_ITEMS
@@ -334,3 +335,81 @@ def test_upstream_secret_at_clip_boundary_does_not_leak_prefix(registered_secret
     filler = "a" * (e.UPSTREAM_DETAIL_MAX - 20)
     out = _detail({"p": filler + registered_secret + " tail"})
     assert registered_secret[:8] not in out["p"]
+
+
+_PREFIXES = ["\x1b[", "\x1b", "\x9b", "\x1b("]
+_FORMS = ["plain", "upper", "undashed"]
+
+
+def _form(secret: str, form: str) -> str:
+    if form == "upper":
+        return secret.upper()
+    return secret.replace("-", "") if form == "undashed" else secret
+
+
+def _no_piece(secret: str, text: str, size: int = 4) -> bool:
+    low = text.lower()
+    return not any(secret[i : i + size].lower() in low for i in range(len(secret) - size + 1))
+
+
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_masked_in_output_field(
+    registered_secret: str, prefix: str, form: str
+) -> None:
+    from proxmox_mcp.output import sanitize_text
+
+    out = sanitize_text(f"vm-{prefix}{_form(registered_secret, form)}", max_len=200)
+    assert _no_piece(registered_secret, out)
+
+
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_masked_in_uncut_error(
+    registered_secret: str, prefix: str, form: str
+) -> None:
+    out = _detail({"p": f"x {prefix}{_form(registered_secret, form)} y"})
+    assert _no_piece(registered_secret, out["p"])
+
+
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_masked_in_cut_error(
+    registered_secret: str, prefix: str, form: str
+) -> None:
+    text = "z" * 50 + prefix + _form(registered_secret, form) + "y" * (e._REDACT_WINDOW * 4 + 100)
+    out = _detail({"p": text})
+    assert _no_piece(registered_secret, out["p"])
+
+
+def test_secret_with_zero_width_char_masked_in_uncut_error(registered_secret: str) -> None:
+    split = registered_secret[:6] + "​" + registered_secret[6:]
+    out = _detail({"p": f"x {split} y"})
+    assert _no_piece(registered_secret, out["p"])
+
+
+def test_upstream_text_absent_when_opt_in_off() -> None:
+    err = e.UpstreamError(status=400, upstream_errors={"digest": "proxmox wrote this"})
+    payload = err.to_client()["error"]
+    assert isinstance(payload, dict)
+    assert "untrusted_text" not in payload
+    assert "_notice" not in payload
+    assert "proxmox wrote this" not in json.dumps(err.to_client(include_untrusted_text=False))
+    assert payload["code"] == "upstream_error"
+    assert payload["correlation_id"]
+
+
+def test_upstream_text_under_untrusted_text_when_opt_in_on() -> None:
+    err = e.UpstreamError(status=400, upstream_errors={"digest": "proxmox wrote this"})
+    payload = err.to_client(include_untrusted_text=True)["error"]
+    assert isinstance(payload, dict)
+    assert payload["untrusted_text"] == {"upstream_errors": {"digest": "proxmox wrote this"}}
+    assert "proxmox wrote this" not in payload["message"]
+
+
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_secret_with_prefix_cut_across(registered_secret: str, prefix: str) -> None:
+    window = e._REDACT_WINDOW * 4
+    text = "z" * 10 + "\u200b" * (window - 22 - len(prefix)) + prefix + registered_secret + "y" * 50
+    out = _detail({"p": text})
+    assert _no_piece(registered_secret, out["p"])

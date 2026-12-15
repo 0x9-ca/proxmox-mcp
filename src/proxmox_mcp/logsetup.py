@@ -94,6 +94,7 @@ __all__ = [
     "ensure_redaction",
     "redact_cut_tail",
     "redact_text",
+    "redact_whole_literals",
     "register_redaction_literal",
 ]
 
@@ -129,6 +130,8 @@ _STATIC_PATTERNS: Final = (
 
 _lock = threading.Lock()
 _secret_fragments: set[str] = set()
+_secret_literals: set[str] = set()
+_literal_re: re.Pattern[str] | None = None
 _secret_re: re.Pattern[str] | None = None
 
 
@@ -154,11 +157,16 @@ def register_redaction_literal(value: str) -> None:
         return
     with _lock:
         _secret_fragments.update(new)
+        _secret_literals.update(f for f in (value, value.replace("-", "")) if f)
         _rebuild_secret_re()
 
 
 def _rebuild_secret_re() -> None:
-    global _secret_re
+    global _secret_re, _literal_re
+    literals = sorted(_secret_literals, key=len, reverse=True)
+    _literal_re = (
+        re.compile("|".join(re.escape(a) for a in literals), re.IGNORECASE) if literals else None
+    )
     # Longest first, so the whole secret is replaced before any fragment of it.
     alternatives = sorted(_secret_fragments, key=len, reverse=True)
     _secret_re = (
@@ -170,9 +178,11 @@ def _rebuild_secret_re() -> None:
 
 def _clear_registered_secrets() -> None:
     """Forget all registered secrets and reset debug_tracebacks. For test isolation only."""
-    global _secret_re, _debug_tracebacks
+    global _secret_re, _literal_re, _debug_tracebacks
     with _lock:
         _secret_fragments.clear()
+        _secret_literals.clear()
+        _literal_re = None
         _secret_re = None
     _debug_tracebacks = False
 
@@ -184,6 +194,12 @@ def redact_text(text: str) -> str:
         text = secret_re.sub(REDACTED, text)
     text = _STATIC_PATTERNS[0].sub(lambda m: m.group(1) + REDACTED, text)
     return _STATIC_PATTERNS[1].sub(REDACTED, text)
+
+
+def redact_whole_literals(text: str) -> str:
+    """Mask whole registered literals only (not the short group forms) in *text*."""
+    literal_re = _literal_re
+    return literal_re.sub(REDACTED, text) if literal_re is not None else text
 
 
 def redact_cut_tail(text: str) -> str:
