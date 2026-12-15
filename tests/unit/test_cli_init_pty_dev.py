@@ -18,6 +18,10 @@ import termios
 import time
 from pathlib import Path
 
+import pytest
+
+from proxmox_mcp.cli import intake
+from proxmox_mcp.cli.ask import check_terminal
 from proxmox_mcp.server import ExitCode
 
 PASSWORD = b"hunter2-not-a-real-password"
@@ -148,3 +152,48 @@ def test_a_declined_confirmation_after_the_read_says_the_pipe_is_used_up(tmp_pat
     assert status == ExitCode.CONFIG
     assert b"the piped input was used up" in output
     assert not keys.exists()
+
+
+def test_the_terminal_probe_changes_nothing_and_keeps_what_was_typed_ahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R1: while ssh asks, the probe leaves modes alone and does not flush typed-ahead bytes."""
+    master, slave = pty.openpty()
+    try:
+        mode = termios.tcgetattr(slave)
+        mode[3] = (mode[3] | termios.ICANON) & ~termios.ECHO  # line mode, echo off
+        termios.tcsetattr(slave, termios.TCSANOW, mode)
+        before = termios.tcgetattr(slave)
+        os.write(master, b"typed ahead\n")
+        time.sleep(0.2)  # let the line reach the slave side
+        monkeypatch.setattr(intake, "TTY_PATH", os.ttyname(slave))
+        check_terminal()
+        assert termios.tcgetattr(slave) == before
+        os.set_blocking(slave, False)  # a flushed line must fail, not wait
+        assert os.read(slave, 100) == b"typed ahead\n"
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_a_probe_that_sets_modes_with_a_flush_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same checks fail for a probe that sets and restores the modes with a flush."""
+    master, slave = pty.openpty()
+    try:
+        mode = termios.tcgetattr(slave)
+        mode[3] = (mode[3] | termios.ICANON) & ~termios.ECHO
+        termios.tcsetattr(slave, termios.TCSANOW, mode)
+        os.write(master, b"typed ahead\n")
+        time.sleep(0.2)
+        fd = os.open(os.ttyname(slave), os.O_RDWR | os.O_NOCTTY)
+        try:  # what a mode-setting probe would do
+            saved = termios.tcgetattr(fd)
+            termios.tcsetattr(fd, termios.TCSAFLUSH, saved)
+        finally:
+            os.close(fd)
+        os.set_blocking(slave, False)
+        with pytest.raises(BlockingIOError):
+            os.read(slave, 100)  # the typed-ahead line is gone
+    finally:
+        os.close(master)
+        os.close(slave)
