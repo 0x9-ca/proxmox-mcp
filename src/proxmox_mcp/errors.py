@@ -443,14 +443,10 @@ def _clean_redacted(text: str, max_len: int) -> str:
     # Imported here: logsetup imports this module (ProxmoxMCPError) at load time.
     from proxmox_mcp.logsetup import redact_text
 
-    # The text is cut here, before redaction. The end of a cut text may be the start of a
-    # secret, which the inner call masks (`cut`) from the cleaned text. Masking the raw cut
-    # text first would turn the start of that secret into a mask and hide it from the tail
-    # check, so a cut text goes to the inner call unmasked.
+    # The text is cut here. The inner call masks the raw text (whole literals, and the tail
+    # of a cut text) before cleaning, then the cleaned text.
     cut = len(text) > _REDACT_WINDOW * 4
     raw = text[: _REDACT_WINDOW * 4]
-    if not cut:
-        raw = redact_text(raw)
     wide = redact_text(sanitize_text_ex(raw, max_len=_REDACT_WINDOW, cut=cut)[0])
     return sanitize_text(wide, max_len=max_len)
 

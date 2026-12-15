@@ -334,3 +334,44 @@ def test_upstream_secret_at_clip_boundary_does_not_leak_prefix(registered_secret
     filler = "a" * (e.UPSTREAM_DETAIL_MAX - 20)
     out = _detail({"p": filler + registered_secret + " tail"})
     assert registered_secret[:8] not in out["p"]
+
+
+_INTRODUCERS = ["\x1b[", "\x1b", "\x9b", "\x1b("]
+
+
+def _no_piece(secret: str, text: str, size: int = 4) -> bool:
+    low = text.lower()
+    return not any(secret[i : i + size].lower() in low for i in range(len(secret) - size + 1))
+
+
+@pytest.mark.parametrize("intro", _INTRODUCERS)
+def test_secret_after_escape_introducer_masked_in_output_field(
+    registered_secret: str, intro: str
+) -> None:
+    from proxmox_mcp.output import sanitize_text
+
+    out = sanitize_text(f"vm-{intro}{registered_secret}", max_len=200)
+    assert _no_piece(registered_secret, out)
+
+
+@pytest.mark.parametrize("intro", _INTRODUCERS)
+def test_secret_after_escape_introducer_masked_in_uncut_error(
+    registered_secret: str, intro: str
+) -> None:
+    out = _detail({"p": f"x {intro}{registered_secret} y"})
+    assert _no_piece(registered_secret, out["p"])
+
+
+@pytest.mark.parametrize("intro", _INTRODUCERS)
+def test_secret_after_escape_introducer_masked_in_cut_error(
+    registered_secret: str, intro: str
+) -> None:
+    text = "a" * 50 + intro + registered_secret + "b" * (e._REDACT_WINDOW * 4 + 100)
+    out = _detail({"p": text})
+    assert _no_piece(registered_secret, out["p"])
+
+
+def test_secret_with_zero_width_char_masked_in_uncut_error(registered_secret: str) -> None:
+    split = "\x1b[" + registered_secret[:6] + "​" + registered_secret[6:]
+    out = _detail({"p": f"x {split} y"})
+    assert _no_piece(registered_secret, out["p"])
