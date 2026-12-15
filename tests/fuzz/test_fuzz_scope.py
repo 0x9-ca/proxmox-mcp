@@ -362,7 +362,7 @@ _REFUSED_FORM = (
     "input rejected: not the 36-character form of a Proxmox token secret "
     "(--allow-nonstandard-secret accepts another form)"
 )
-_SECRET_REPR = "Secret(**********)"
+_SECRET_REPR = "Secret(**********)"  # noqa: S105 - the masked form, not a secret
 
 
 @fuzz
@@ -402,7 +402,7 @@ def test_the_stored_secret_is_the_input_less_one_line_end_or_nothing(
 
 
 # A fixed secret that no fixed wording contains, so a plain `not in` is exact here.
-_FIXED_SECRET = "Zq7mK2xLp9vWd4Rt"
+_FIXED_SECRET = "Zq7mK2xLp9vWd4Rt"  # noqa: S105 - a test value
 
 
 @pytest.mark.parametrize("nonstandard", [True, False])
