@@ -141,8 +141,8 @@ def _source_row(
     """The source's resources row, after every check that needs only that read (ruling 4.2, 4.4).
 
     In order: scope and node (`TargetNotAllowed`), the tool's guest kind, a lock on the source,
-    the new number (a row that is locked is busy, any other row is "not available", the same
-    text as for an allowlist refusal), and for a container that it is stopped.
+    the new number (a locked row that the allowlists admit is busy, any other row is "not
+    available", the same text as for an allowlist refusal), and for a container that it is stopped.
     """
     vmid, new, node = int(args["vmid"]), int(args["new_vmid"]), str(args["node"])  # type: ignore[call-overload]
     snapshot.require(vmid, settings, node=node)
@@ -152,7 +152,9 @@ def _source_row(
     if snapshot.is_locked(vmid):
         raise CloneBusy()
     if snapshot.has_row(new):
-        if snapshot.holds_lock(new):
+        # A lock is told only for a guest the allowlists admit; for any other the answer is the
+        # one for "not available", so the refusal shows no more than the lists already do.
+        if snapshot.admits(new, settings) and snapshot.holds_lock(new):
             raise CloneBusy()
         raise TargetNotAllowed()
     if kind == "lxc" and row.get("status") != "stopped":

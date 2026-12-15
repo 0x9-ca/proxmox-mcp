@@ -17,6 +17,7 @@ from tests.fakes.harness import HarnessFactory, ToolHarness
 from tests.fakes.pve import FakePVE, Json, Status
 
 from proxmox_mcp.client import SDN_USE_DENIED_TEXT
+from proxmox_mcp.errors import TargetNotAllowed
 from proxmox_mcp.target_guard import expected_confirm
 from proxmox_mcp.tools import REGISTRY
 from proxmox_mcp.tools import clone as module
@@ -470,6 +471,36 @@ async def test_a_new_number_whose_row_is_locked_is_busy(
     result = await clone(h, tool, new_vmid=102)
     assert h.error_code(result) == "clone_busy"
     assert posts(fake_pve) == []
+
+
+@BOTH
+@pytest.mark.parametrize("lock", [None, "clone", "backup"], ids=["unlocked", "clone", "backup"])
+async def test_a_new_number_outside_the_pool_list_answers_the_same_whatever_its_lock(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, lock: str | None
+) -> None:
+    """Review F-2: a locked guest outside the allowed pools must not be told apart from an
+    unlocked one. Mutant: the lock is reported for a row the allowlists do not admit."""
+    fake_pve.guest({VM: 101, CT: 200}[tool]).pool = "dev"
+    fake_pve.guest(102).pool = "prod"  # not in the list
+    if lock is not None:
+        fake_pve.guest(102).config["lock"] = lock
+    h = on(harness, fake_pve, allowed_pools=["dev"], allowed_vmids=None)
+    result = await clone(h, tool, new_vmid=102, pool="dev")
+    assert h.error_code(result) == "target_not_allowed"
+    assert message(h, result) == TargetNotAllowed().safe_message()
+    assert posts(fake_pve) == []
+
+
+@BOTH
+async def test_a_locked_new_number_inside_the_pool_list_is_still_busy(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    fake_pve.guest({VM: 101, CT: 200}[tool]).pool = "dev"
+    fake_pve.guest(102).pool = "dev"
+    fake_pve.guest(102).config["lock"] = "clone"
+    h = on(harness, fake_pve, allowed_pools=["dev"], allowed_vmids=None)
+    result = await clone(h, tool, new_vmid=102, pool="dev")
+    assert h.error_code(result) == "clone_busy"
 
 
 async def test_a_pool_is_required_when_pools_are_restricted_and_must_be_listed(
