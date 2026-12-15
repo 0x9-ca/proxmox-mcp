@@ -49,6 +49,7 @@ PROXMOX_MCP_LIVE=1 PVE_LIVE_BASE_URL=... uv run pytest tests/integration/live -n
 | `test_t3_destructive.py` | destructive tier: rollback (RAM state, plain, LXC `start=0`), snapshot delete, confirmation (approve, decline, no elicitation, wrong echo), every config key, digests, running and protected guests |
 | `test_t4_checklist.py` | `HTTPS_PROXY` ignored (SR-26), start-up privilege check (SR-37), lower-tier tokens get 403 (SR-35), lifecycle token and snapshots (D-01.3), protected rollback (S-2); with `PVE_LIVE_ALLOW_DELETE=1`: Proxmox refuses DELETE of running and protected guests |
 | `test_t5_delete.py` | needs `PVE_LIVE_ALLOW_DELETE=1`: delete a stopped VM and a stopped container |
+| `test_t6_blackbox.py` | from the v1.0.0 live audit: every guest tool refuses a guest outside the allowlists without asking for confirmation; an upstream error carries no Proxmox text unless `include_untrusted_text` is on (QS-LIVE-6, fixed: the behaviour follows the setting) |
 
 Observations (what Proxmox actually did) are printed at the end of the run and written to
 `PVE_LIVE_REPORT`; `docs/TEST_REPORT.md` records them.

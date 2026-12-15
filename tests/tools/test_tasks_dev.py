@@ -488,6 +488,19 @@ async def test_task_without_single_guest_refused_under_vmid_allowlist(
 
 
 @pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
+@pytest.mark.parametrize("task_type", ["cephcreatepool", "clustercreate", "srvstart"])
+async def test_digit_id_of_non_guest_task_refused_under_vmid_allowlist(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any], task_type: str
+) -> None:
+    """An all-digit ID names a guest only for a guest task type (QS-SEC-12)."""
+    task = fake_pve.add_task("pve1", task_type, "100")
+    h = harness(allowed_vmids=[100])
+    result = await h.call(tool, {"node": "pve1", "upid": task.upid, **extra})
+    assert h.error_code(result) == "target_not_allowed"
+    fake_pve.assert_no_requests()
+
+
+@pytest.mark.parametrize(("tool", "extra"), _TASK_TOOLS)
 @pytest.mark.parametrize("task_id", ["", "pveproxy", "100,200"])
 async def test_node_level_task_allowed_without_vmid_allowlist(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str, extra: dict[str, Any], task_id: str
@@ -812,3 +825,19 @@ async def test_list_exit_text_non_string_is_invalid(
     h = harness()
     result = await h.call("pve_list_tasks", {"node": "pve1"})
     assert h.error_code(result) == "upstream_invalid_data"
+
+
+async def test_task_log_masks_registered_secret(harness: HarnessFactory, fake_pve: FakePVE) -> None:
+    from proxmox_mcp import logsetup
+
+    secret = "feedface-1111-2222-3333-444455556666"  # noqa: S105
+    logsetup.register_redaction_literal(secret)
+    task = fake_pve.add_task("pve1", "qmstart", "100", log=[f"token {secret}", "TASK OK"])
+    h = harness(include_untrusted_text=True)
+    out = h.ok(
+        await h.call(
+            "pve_get_task_log", {"node": "pve1", "upid": task.upid, "start": 0, "limit": 5}
+        )
+    )
+    assert secret not in str(out)
+    assert out["lines"][1]["untrusted_text"]["text"] == "TASK OK"

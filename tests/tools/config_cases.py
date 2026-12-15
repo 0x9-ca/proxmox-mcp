@@ -171,11 +171,16 @@ def error_of(result: CallToolResult) -> dict[str, Any]:
 def assert_refused_for(rig: Rig, result: CallToolResult, parameter: str) -> None:
     """The SDK refused *parameter* itself: nothing was asked, sent or changed."""
     assert result.is_error, result.structured_content
-    assert result.structured_content is None
+    assert result.structured_content is not None
+    err = result.structured_content["error"]
+    assert (err["category"], err["code"], err["field"]) == (
+        "validation",
+        "invalid_input",
+        parameter,
+    )
     (content,) = result.content
     assert isinstance(content, TextContent)
-    assert "1 validation error" in content.text
-    assert f"\n{parameter}\n" in content.text
+    assert "validation error" not in content.text
     assert rig.prompts == []
     rig.fake.assert_no_requests()
 

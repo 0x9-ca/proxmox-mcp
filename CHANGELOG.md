@@ -1,5 +1,76 @@
 # Changelog
 
+## 1.1.0 (2026-12-15)
+
+A minor release: new optional settings and two new privileges
+(`Datastore.AllocateSpace` on listed storages and `VM.Backup` on guest paths),
+needed only by the optional backup roles. An existing config file works
+unchanged; the behaviour changes are listed below. See docs/VERSIONING.md.
+
+### Changed
+- An error answer carries Proxmox's own error text only when
+  `include_untrusted_text` is on, and then under `untrusted_text`; otherwise
+  it carries the category, the code, our own fixed message, the correlation ID
+  and the HTTP status where there is one.
+- An argument that fails validation gets the usual error envelope (category
+  `validation`, code `invalid_input`). Boolean arguments are strict: only JSON
+  `true` and `false` are accepted (docs/TOOLS.md).
+- Tool output is redacted in one consistent way. The token secret is masked in
+  tool output and in error text, as it is in the logs.
+- Guest task types are fixed (`qm*`, `vz*`, `hastart`, `hastop`, `resize`,
+  `move_volume`); every other task type counts as node-level. With a VMID or pool allowlist, tasks of other types
+  are left out of task lists and refused by ID. See docs/TOOLS.md.
+- `proxmox-mcp --help` lists the operator commands (`doctor`, `init`,
+  `token import`, `print-client-config`).
+- A command whose standard output cannot be written (a full disk, a closed pipe)
+  ends with the new status 74 and one message, not "internal error" and status
+  120. `init` and `token import` name the files they wrote (all of them).
+- An audit log path that is a FIFO, a socket or a file of another user gets the
+  same refusal text from the server as from `doctor`.
+- `init` copies the CA file named by `--ca-bundle` (or typed at the question) to
+  `<name>.ca.pem` and names the copy in `ca_bundle`, with the checks of
+  `token import --ca-bundle`.
+- `init` and `token import` check the directory (its parents, owner and mode)
+  and the files in the way before they read the secret, as they already did for
+  the arguments and the CA file. A refusal says that the pipe was not read.
+
+### Added
+- `proxmox-mcp token import --ca-bundle FILE` (with `--base-url`) writes
+  `ca_bundle` into the new config for a private CA, so no hand edit is needed.
+  The file must be an absolute path to a regular file of CA certificates, all
+  valid now, that other users cannot change; it is read once, checked before the
+  secret is read and copied to `<name>.ca.pem` (mode 0600), which `ca_bundle`
+  names. TLS verification stays on and no option turns it off.
+- `allowed_storages` allowlist (list of storage IDs, unset by default): when set,
+  `pve_list_storage` and the storage rows of `pve_list_cluster_resources` show only
+  the listed storages and `pve_list_storage_content` refuses any other (`target_not_allowed`, before any request).
+- `backup_tools` setting (file only, default `false`), the policy half of the
+  optional backup roles `MCPBackupStorage` (`Datastore.AllocateSpace` on listed
+  storages) and `MCPGuestBackup` (`VM.Backup` on guest paths). With it off, a
+  token holding either privilege is refused at start-up, as before. With it on, the
+  pair is accepted on its own paths only, `allowed_storages` is mandatory and
+  non-empty (the server refuses to start otherwise, no override), and a warning is
+  logged on every start: in Proxmox the pair also deletes backups, reads their
+  content, starts backups, restores over the guest and allocates disk images on the
+  storage. No dedicated backup tool is added yet, but with the roles granted the
+  existing `pve_list_storage_content` shows backup volumes (metadata only).
+  `PROXMOX_MCP_ALLOWED_STORAGES` is refused from the environment while the switch
+  is on. See `docs/PROXMOX_SETUP.md` section 13 and
+  `docs/CONFIGURATION.md`.
+
+### Fixed
+- Test harness: no `select()` in tests, a timeout with a traceback for a stuck
+  test, a guard against leaked file descriptors, and the account home is
+  isolated in tests.
+- Reworked documentation: CONTRIBUTING, SECURITY (private reporting through
+  GitHub), RELEASING (verify-a-release steps).
+
+### Documented
+- `pve_list_storage_content` lists no guest disks and no backups with the tier roles:
+  Proxmox shows a volume only to a caller with `VM.Config.Disk` (disks) or
+  `Datastore.AllocateSpace` and `VM.Backup` (backups), which SR-35 keeps out of the
+  roles. This is a Proxmox rule, not a fault (`docs/TOOLS.md`).
+
 ## 1.0.0 (2026-12-14)
 
 First release. Licence: Apache-2.0.

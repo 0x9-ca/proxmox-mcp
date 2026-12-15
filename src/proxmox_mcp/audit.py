@@ -572,6 +572,22 @@ def _audit_file_problem(st: os.stat_result) -> str | None:
     return None
 
 
+def _refusal_for(path: Path) -> str:
+    """The server's words for a path it could not open: what is there, as `check_audit_path`.
+
+    A symlink, a directory or nothing at all gives `_CANNOT_OPEN`; any other
+    existing file gives the reason `_audit_file_problem` finds, so a FIFO, a
+    socket or a file of another user is worded the same for ``doctor`` and the server.
+    """
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return _CANNOT_OPEN
+    if stat.S_ISLNK(st.st_mode) or stat.S_ISDIR(st.st_mode):
+        return _CANNOT_OPEN
+    return _audit_file_problem(st) or _CANNOT_OPEN
+
+
 def check_audit_path(path: Path) -> None:
     """Raise `ConfigError` if the server could not use *path* for its audit log.
 
@@ -603,8 +619,9 @@ def _open_audit_file(path: Path) -> int:
     try:
         fd = os.open(path, flags, 0o600)
     except OSError:
-        # Covers ELOOP (symlink), EACCES, ENOENT (missing parent), EISDIR.
-        raise ConfigError(_CANNOT_OPEN) from None
+        # Covers ELOOP (symlink), EACCES, ENOENT (missing parent), EISDIR, and ENXIO
+        # (a FIFO with no reader, a socket). What is there decides the words (T-230).
+        raise ConfigError(_refusal_for(path)) from None
     try:
         problem = _audit_file_problem(os.fstat(fd))
         if problem is not None:

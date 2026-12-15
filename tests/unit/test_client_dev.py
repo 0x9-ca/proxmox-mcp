@@ -8,6 +8,7 @@ import json
 import signal
 import ssl
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -367,7 +368,7 @@ async def test_upstream_text_only_sanitized_under_untrusted(
         Status(400, "Parameter verification failed.", errors={"vmid": hostile}), path="/nodes"
     )
     err = await _fail(client.request(EndpointId.NODES))
-    payload = err.to_client()["error"]
+    payload = err.to_client(include_untrusted_text=True)["error"]
     assert isinstance(payload, dict)
     assert "IGNORE" not in payload["message"]
     untrusted = payload["untrusted_text"]["upstream_errors"]
@@ -994,3 +995,35 @@ async def test_redirect_with_json_data_body_is_still_an_error(
     assert err.http_status == status
     assert len(fake.requests) == 1
     fake.assert_same_origin()
+
+
+@pytest.mark.parametrize(
+    ("proxy", "used"), [(None, "test transport"), ("http://proxy.test:3128", "proxy")]
+)
+async def test_a_proxy_is_mounted_over_a_test_transport(
+    secret_canary: SecretCanary, proxy: str | None, used: str
+) -> None:
+    """T-232 (T193-5): with ``proxy`` set the injected transport is not used.
+
+    The request would go to the proxy address, as the docstring of `ProxmoxClient`
+    says; without a proxy it goes to the fake transport.
+    """
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"data": []})
+
+    fake_transport = httpx2.MockTransport(handler)
+    settings = make_settings(**({} if proxy is None else {"proxy": proxy}))
+    async with ProxmoxClient(settings, make_token(secret_canary), transport=fake_transport) as c:
+        chosen = c._http._transport_for_url(httpx2.URL(BASE))
+    assert (chosen is fake_transport) is (used == "test transport")
+
+
+def test_the_doctor_text_says_how_the_gets_are_retried() -> None:
+    """T-232: CONFIGURATION.md says three kinds of GET, retried as the server retries them."""
+
+    text = Path(__file__).resolve().parents[2].joinpath("docs", "CONFIGURATION.md").read_text()
+    flat = " ".join(text.split())
+    assert "three kinds of `GET`" in flat
+    assert f"up to {GET_RETRIES} more times, only after a connection failure" in flat
+    assert "that is not a TLS failure" in flat

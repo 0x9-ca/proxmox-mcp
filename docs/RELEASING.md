@@ -155,19 +155,27 @@ Steps 1 and 2 need network access to PyPI and GitHub.
    ```
 
    The hash must equal the one on the file's page on PyPI (Download files, view
-   hashes). Add `--no-binary :all:` to get the sdist and check it the same way.
+   hashes). `pip download --no-binary :all:` does not work for the sdist (pip
+   tries to build it and fails). Download the `.tar.gz` from the PyPI "Download
+   files" page, or take its URL from
+   `https://pypi.org/pypi/proxmox-mcp-0x9/X.Y.Z/json` (`urls`), and check its
+   hash the same way. The GitHub release has no attached files; the PyPI files
+   are the release files.
 
 2. **Check the build attestation.** Each file is attested with GitHub build
-   provenance. With the [GitHub CLI](https://cli.github.com):
+   provenance. With the [GitHub CLI](https://cli.github.com), version 2.49 or
+   newer (older versions have no `gh attestation` command):
 
    ```sh
    gh attestation verify proxmox_mcp_0x9-X.Y.Z-py3-none-any.whl --repo 0x9-ca/proxmox-mcp
+   gh attestation verify proxmox_mcp_0x9-X.Y.Z.tar.gz --repo 0x9-ca/proxmox-mcp
    ```
 
    The result must say the file was built by the repository `0x9-ca/proxmox-mcp`
    with the workflow `.github/workflows/release.yml` on tag `vX.Y.Z`. The PyPI
    page also shows the PEP 740 attestation; it must name the same repository,
-   workflow and the `pypi` environment. If the repository, workflow or tag is
+   workflow and the `pypi` environment. The same record is at
+   `https://pypi.org/integrity/proxmox-mcp-0x9/X.Y.Z/<file name>/provenance`. If the repository, workflow or tag is
    different, do not install the file.
 
 3. **Check the name.** The PyPI project must be `proxmox-mcp-0x9`. The project
@@ -186,3 +194,22 @@ Steps 1 and 2 need network access to PyPI and GitHub.
 
 A release that fails step 2 must not be used. Report it through
 [private reporting](https://github.com/0x9-ca/proxmox-mcp/security/advisories/new).
+
+### Verification record: 1.0.0
+
+Checked by someone other than the author against the published 1.0.0 files.
+
+- Hashes: the wheel (`1cafc0f3...d676b`) and the sdist (`6bebb9ab...f46a9`) from
+  PyPI equal the hashes PyPI lists, and the full values are in the build
+  attestation.
+- Build attestation: the GitHub attestation records for both files name
+  `.github/workflows/release.yml` of `0x9-ca/proxmox-mcp` at `refs/tags/v1.0.0`
+  with the matching hashes. The PEP 740 record on PyPI names the repository,
+  `release.yml` and the `pypi` environment. The cryptographic check with
+  `gh attestation verify` was not run, because the GitHub CLI used (2.45) is too
+  old; run it with 2.49 or newer.
+- Reproducible build: `make repro` on the tag, with the commit time as
+  `SOURCE_DATE_EPOCH`, gives the same wheel and sdist hashes as the release.
+- SBOM: `make sbom` on the tag gives the same components as the `sbom` artifact
+  of the release run (the timestamp and serial number differ).
+- Name: the project is `proxmox-mcp-0x9`.

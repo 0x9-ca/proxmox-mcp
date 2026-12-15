@@ -190,8 +190,10 @@ def test_a_higher_tier_with_allowlists_and_a_ca_after_its_phrase(
         "allowed_nodes": ["pve1", "pve2"],
         "allowed_vmids": ["100-109", "200"],
         "allowed_pools": ["mcp-lab"],
-        "ca_bundle": str(ca),
+        "ca_bundle": str(keys / "lab.ca.pem"),  # a copy in the secret directory (S5)
     }
+    assert (keys / "lab.ca.pem").read_bytes() == ca.read_bytes()
+    assert (keys / "lab.ca.pem").stat().st_mode & 0o777 == 0o600
     assert set(config(keys)) <= set(tomlemit.CONFIG_KEYS)
     recorded = intent.read_intent(keys / "lab.intent")
     assert recorded is not None
@@ -337,7 +339,9 @@ def test_without_a_terminal_a_higher_tier_cannot_be_had(
     assert not keys.exists()
     leak_check.check()
     assert "needs a controlling terminal" in leak_check.stderr
-    assert ("the piped input was used up" in leak_check.stderr) is (source != "prompt")
+    # No terminal is found before the pipe is read, so the secret is not used up (R1).
+    assert "used up" not in leak_check.stderr
+    assert ("the piped input was not read" in leak_check.stderr) is (source != "prompt")
 
 
 def test_a_process_without_a_controlling_terminal_takes_no_phrase_from_stdin(
@@ -644,11 +648,11 @@ def test_no_option_weakens_the_server_or_overwrites(keys: Path, option: list[str
 @pytest.mark.parametrize(
     ("make", "message"),
     [
-        ({"ca": False}, "holds no CA certificate"),
-        ({"days": -1}, "no CA certificate in that file is valid now"),
+        ({"ca": False}, "only CA certificates"),
+        ({"days": -1}, "not valid now"),
         (
             {"starts": dt.datetime(2099, 1, 1, tzinfo=dt.UTC), "days": 40000},
-            "no CA certificate in that file is valid now",
+            "not valid now",
         ),
         (None, "not found"),
     ],
@@ -694,7 +698,8 @@ def test_non_interactive_writes_read_without_touching_the_terminal(
     assert unattended(keys, *options, data=secret) == ExitCode.OK
     assert config(keys)["tier"] == "read"
     assert config(keys)["allowed_vmids"] == ["100-1099"]
-    assert config(keys)["ca_bundle"] == str(ca)
+    assert config(keys)["ca_bundle"] == str(keys / "lab.ca.pem")
+    assert (keys / "lab.ca.pem").read_bytes() == ca.read_bytes()
     leak_check.check(files=open_files(tmp_path))
 
 
@@ -911,3 +916,43 @@ def test_a_failure_part_way_says_what_is_there(
     assert names(keys) == ["lab.intent", "token-lab.secret"]  # the secret went first
     leak_check.check()
     assert "Written: token-lab.secret, lab.intent. Not completed: lab.toml" in leak_check.stderr
+
+
+def test_a_stored_ca_with_other_content_stops_init_before_the_read(
+    keys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leak_check: LeakChecker
+) -> None:
+    """S5: init stores the CA like token import does, and never replaces a trust anchor."""
+    keys.mkdir(mode=0o700)
+    (keys / "lab.ca.pem").write_bytes(make_cert(tmp_path / "other.pem", "other").read_bytes())
+    (keys / "lab.ca.pem").chmod(0o600)
+    ca = make_cert(tmp_path / "ca.pem", "lab CA")
+    monkeypatch.setattr(token_import, "read_stdin", never)
+    assert unattended(keys, "--ca-bundle", str(ca)) == ExitCode.CONFIG
+    leak_check.check()
+    assert "never replaces a trust anchor" in leak_check.stderr
+    assert "was not read" in leak_check.stderr
+    assert sorted(p.name for p in keys.iterdir()) == ["lab.ca.pem"]
+
+
+@pytest.mark.parametrize("what", ["a key block", "a trusted block"])
+def test_init_refuses_a_ca_file_with_other_pem_blocks(
+    keys: Path, tmp_path: Path, leak_check: LeakChecker, what: str
+) -> None:
+    path = make_cert(tmp_path / "ca.pem", "lab CA")
+    text = path.read_text()
+    if what == "a key block":
+        text += "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+    else:
+        text = text.replace("CERTIFICATE", "TRUSTED CERTIFICATE")
+    path.write_text(text)
+    path.chmod(0o644)
+    assert unattended(keys, "--ca-bundle", str(path)) == ExitCode.USAGE
+    leak_check.check()
+    assert "only CERTIFICATE blocks" in leak_check.stderr
+    assert not keys.exists()
+
+
+def test_the_summary_says_the_ca_is_copied(person: Terminal, keys: Path, tmp_path: Path) -> None:
+    ca = make_cert(tmp_path / "ca.pem", "lab CA")
+    assert interactive(person, keys, script("yes", ca=str(ca))) == ExitCode.OK
+    assert f"CA:            a copy of the certificates in {ca}" in person.finish().decode()

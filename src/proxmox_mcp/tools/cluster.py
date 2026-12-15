@@ -413,6 +413,8 @@ async def list_cluster_resources(
             env.settings,
             node_of=lambda r: r.get("node"),
         )
+        if env.settings.allowed_storages is not None:  # SR-35: a listed storage or nothing
+            in_scope = [r for r in in_scope if env.settings.storage_allowed(r.get("storage"))]
         page = build_page(
             [_storage_row(r) for r in in_scope],
             StorageResource,

@@ -16,6 +16,14 @@
   on ``/``, ``/vms`` or on a pool outside the list is a
   `FindingKind.POOL_ACL_BROADER` warning (T-152 P-14).
 
+* optionally ``backup_tools`` and ``allowed_storages`` (SR-35 optional roles, SR-37): with
+  ``backup_tools`` false (the default) nothing below applies and the check is exactly the
+  one above. With it true, the backup privilege pair is accepted on its own paths only:
+  ``Datastore.AllocateSpace`` on ``/storage/<id>`` for an ID in ``allowed_storages``, and
+  ``VM.Backup`` on ``/pool/<pool>`` or ``/vms/<id>``. The same privileges anywhere else are
+  `FindingKind.OPTIONAL_PATH` (refuse), and a listed storage without the privilege, or no
+  ``VM.Backup`` at all, is a `FindingKind.OPTIONAL_MISSING` warning.
+
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
 `PrivilegeReport.log_lines` and calls `PrivilegeReport.enforce`, which raises
 `TokenRefused` when the server must not start.
@@ -33,6 +41,8 @@ known privilege no tier needs      refuse; warning with the override
 ``Sys.Audit`` on /, /vms, /pool    refuse; warning with the override (D-11, PC-1)
 ``SDN.Audit``, ``Mapping.Audit``   warning (D-11)
 ``Pool.Audit`` not on listed pool  refuse, always (``allowed_pools`` set)
+backup pair off its paths          refuse; warning with the override (``backup_tools``)
+backup pair missing                warning (``backup_tools``)
 ``VM.*`` on /, /vms, other pool    warning, only with ``allowed_pools`` set (P-14)
 tier privilege on another path     warning (e.g. ``Datastore.Audit`` on ``/nodes``)
 unknown privilege name             warning
@@ -61,6 +71,7 @@ from proxmox_mcp.endpoints import TierName
 from proxmox_mcp.errors import TokenRefused, UpstreamDataError
 
 __all__ = [
+    "BACKUP_PRIVILEGES",
     "CRITICAL_PRIVILEGES",
     "KNOWN_PRIVILEGES",
     "NEVER_PRIVILEGES",
@@ -95,6 +106,10 @@ TIER_PRIVILEGES: Final[Mapping[TierName, frozenset[str]]] = {
 
 OPTIONAL_PRIVILEGES: Final = frozenset({"Pool.Audit"})
 """Allowed at every tier without a finding (SR-35: needed only with ``allowed_pools``)."""
+BACKUP_PRIVILEGES: Final = frozenset({"Datastore.AllocateSpace", "VM.Backup"})
+"""The optional backup pair (SR-35, roles ``MCPBackupStorage`` and ``MCPGuestBackup``).
+
+Refused or not needed unless ``backup_tools`` is true; then accepted on its own paths only."""
 _UNNEEDED_AUDIT_PRIVILEGES: Final = frozenset({"SDN.Audit", "Mapping.Audit"})
 """Read-only and unneeded: a warning only (D-11)."""
 
@@ -177,6 +192,8 @@ class FindingKind(StrEnum):
     MISPLACED = "misplaced"
     POOL_ACL_BROADER = "pool_acl_broader"
     UNKNOWN_PRIVILEGE = "unknown_privilege"
+    OPTIONAL_PATH = "optional_path"
+    OPTIONAL_MISSING = "optional_missing"
 
 
 class Severity(StrEnum):
@@ -199,6 +216,8 @@ SEVERITY: Final[Mapping[FindingKind, Severity]] = {
     FindingKind.MISPLACED: Severity.WARN,
     FindingKind.POOL_ACL_BROADER: Severity.WARN,
     FindingKind.UNKNOWN_PRIVILEGE: Severity.WARN,
+    FindingKind.OPTIONAL_PATH: Severity.REFUSE,
+    FindingKind.OPTIONAL_MISSING: Severity.WARN,
 }
 """The one place that decides refuse vs warn (D-10, amended by D-11)."""
 
@@ -220,12 +239,22 @@ _DESCRIPTIONS: Final[Mapping[FindingKind, str]] = {
         " control: guest privileges on"
     ),
     FindingKind.UNKNOWN_PRIVILEGE: "unknown privilege name",
+    FindingKind.OPTIONAL_PATH: (
+        "backup privilege granted outside the paths backup_tools allows"
+        " (/storage/<id> for a listed storage, /pool/<pool> or /vms/<id> for guests)"
+    ),
+    FindingKind.OPTIONAL_MISSING: (
+        "backup_tools is on and the token lacks the privilege; the backup tools will list nothing"
+    ),
 }
 
 # Where each read-tier privilege belongs (SR-35 path-split roles).
 _GUEST_PATH_RE: Final = re.compile(r"/vms(?:/[0-9]{3,9})?|/pool/[A-Za-z0-9._/-]+", re.ASCII)
 _NODE_PATH_RE: Final = re.compile(r"/nodes/[A-Za-z0-9-]+", re.ASCII)
 _STORAGE_PATH_RE: Final = re.compile(r"/storage/[A-Za-z0-9._-]+", re.ASCII)
+_BACKUP_GUEST_PATH_RE: Final = re.compile(r"/vms/[0-9]{3,9}|/pool/[A-Za-z0-9._/-]+", re.ASCII)
+"""Where ``VM.Backup`` may sit: a guest or a pool, never ``/``, ``/vms`` or ``/pool``."""
+_STORAGE_ACL_PREFIX: Final = "/storage/"
 # PC-1 (T-032 Part D): "/" counts too. An ACL on "/" (usually propagated, e.g.
 # PVEAuditor) is inherited by every /vms/<id>, and /access/permissions lists only
 # "/", so the check would never see a /vms path. Classified always, whatever the
@@ -387,7 +416,24 @@ def _all_tiers() -> frozenset[str]:
     return _tier_set(_TIER_ORDER[-1])
 
 
-def _classify(priv: str, path: str, allowed: frozenset[str]) -> FindingKind | None:
+def _backup_path_ok(priv: str, path: str, storages: frozenset[str]) -> bool:
+    """SR-37, ``backup_tools`` on: is the backup privilege *priv* on an accepted path?"""
+    if priv == "VM.Backup":
+        return _BACKUP_GUEST_PATH_RE.fullmatch(path) is not None
+    return (
+        _STORAGE_PATH_RE.fullmatch(path) is not None
+        and path.removeprefix(_STORAGE_ACL_PREFIX) in storages
+    )
+
+
+def _classify(
+    priv: str,
+    path: str,
+    allowed: frozenset[str],
+    backup_storages: frozenset[str] | None = None,
+) -> FindingKind | None:
+    if backup_storages is not None and priv in BACKUP_PRIVILEGES:
+        return None if _backup_path_ok(priv, path, backup_storages) else FindingKind.OPTIONAL_PATH
     if priv in CRITICAL_PRIVILEGES or _in_family(priv, _CRITICAL_FAMILIES):
         return FindingKind.CRITICAL_PRIVILEGE
     if priv in NEVER_PRIVILEGES or _in_family(priv, _NEVER_FAMILIES):
@@ -444,6 +490,24 @@ def _pools_without_audit(
     return tuple(out)
 
 
+def _backup_missing(
+    parsed: Mapping[str, frozenset[str]], storages: frozenset[str]
+) -> list[Finding]:
+    """``backup_tools`` on: warn about a listed storage without ``Datastore.AllocateSpace``
+    and about a token with no ``VM.Backup`` on any path (the tools would list nothing)."""
+    out: list[Finding] = []
+    bare = tuple(
+        f"{_STORAGE_ACL_PREFIX}{s}"
+        for s in sorted(storages)
+        if "Datastore.AllocateSpace" not in parsed.get(f"{_STORAGE_ACL_PREFIX}{s}", frozenset())
+    )
+    if bare:
+        out.append(Finding(FindingKind.OPTIONAL_MISSING, "Datastore.AllocateSpace", bare))
+    if not any("VM.Backup" in privs for privs in parsed.values()):
+        out.append(Finding(FindingKind.OPTIONAL_MISSING, "VM.Backup"))
+    return out
+
+
 def check_privileges(
     permissions: object,
     *,
@@ -452,13 +516,22 @@ def check_privileges(
     allow_overprivileged_token: bool = False,
     pve_version: object = None,
     allowed_pools: Collection[str] | None = None,
+    backup_tools: bool = False,
+    allowed_storages: Collection[str] | None = None,
 ) -> PrivilegeReport:
     """Compare the token's effective permissions with SR-35 for *tier*.
 
     *permissions* is the ``data`` of ``GET /access/permissions``; a malformed
     value raises `UpstreamDataError`. The decision does not depend on
-    *pve_version*, which is only reported.
+    *pve_version*, which is only reported. *backup_tools* switches on the optional backup
+    pair (SR-35, SR-37) and needs a non-empty *allowed_storages*; without one the check
+    raises `ValueError` (the configuration refuses that combination earlier).
     """
+    backup_storages: frozenset[str] | None = None
+    if backup_tools:
+        backup_storages = frozenset(allowed_storages or ())
+        if not backup_storages:
+            raise ValueError("backup_tools needs allowed_storages")  # noqa: TRY003
     allowed = _tier_set(tier)
     findings: list[Finding] = []
     if not isinstance(token_id, str) or token_id.lower().startswith("root@pam"):
@@ -468,7 +541,7 @@ def check_privileges(
     grouped: dict[tuple[FindingKind, str], list[str]] = {}
     for path, privs in sorted(parsed.items()):
         for priv in sorted(privs):
-            kind = _classify(priv, path, allowed)
+            kind = _classify(priv, path, allowed, backup_storages)
             if kind is not None:
                 grouped.setdefault((kind, priv), []).append(path)
     order = list(FindingKind)
@@ -476,6 +549,8 @@ def check_privileges(
         grouped.items(), key=lambda i: (order.index(i[0][0]), i[0][1])
     ):
         findings.append(Finding(kind, priv, tuple(paths)))
+    if backup_storages is not None:
+        findings.extend(_backup_missing(parsed, backup_storages))
     if allowed_pools is not None:
         pools = frozenset(allowed_pools)
         blind = _pools_without_audit(flags, pools)

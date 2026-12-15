@@ -24,7 +24,7 @@ _NESTED_CONFTEST = (
     f"import sys\nsys.path.insert(0, {str(_CONFTEST.parents[1])!r})\n"
     "from tests.conftest import *  # noqa: F401,F403\n"
     "from tests.conftest import _canary_net, _egress_net, _block_network  # noqa: F401\n"
-    "from tests.conftest import _server_path_isolation  # noqa: F401\n"
+    "from tests.conftest import _server_path_isolation, _audit_files_closed  # noqa: F401\n"
     "from tests.conftest import pytest_configure, pytest_runtest_makereport  # noqa: F401\n"
 )
 
@@ -55,6 +55,28 @@ SERVER_PATH = """
 
     def test_b_runs_next():
         assert not server.server_path_entered()
+"""
+
+
+AUDIT_FDS = """
+    import os
+    from proxmox_mcp.audit import AuditLogger
+
+    PATHS = []
+
+    def _open_files():
+        return [os.readlink(f"/proc/self/fd/{n}") for n in os.listdir("/proc/self/fd")
+                if os.path.exists(f"/proc/self/fd/{n}")]
+
+    def test_a_opens_the_audit_file(tmp_path):
+        path = tmp_path / "audit.jsonl"
+        AuditLogger(tls_verify=True, path=path, to_stderr=False)
+        assert str(path) in _open_files()
+        PATHS.append(str(path))
+
+    def test_b_runs_next():
+        assert PATHS
+        assert PATHS[0] not in _open_files()
 """
 
 
@@ -89,6 +111,7 @@ PLANTS = {
     "canary_opt_out": _canary("secret_canary.secret", "@pytest.mark.allow_secret_output"),
     "canary_clean": _canary("'hello'"),
     "server_path": SERVER_PATH,
+    "audit_fds": AUDIT_FDS,
 }
 
 Outcomes = dict[str, list[tuple[str, str]]]
@@ -176,5 +199,13 @@ def test_the_server_path_mark_does_not_reach_the_next_test(planted: Outcomes) ->
     """Left set, `cli.emit` refuses and a later command test exits 70 (T-201)."""
     assert _results(planted, "server_path") == [
         "test_a_marks_the_process_as_a_server passed",
+        "test_b_runs_next passed",
+    ]
+
+
+def test_a_test_does_not_leave_the_audit_file_open_for_the_next(planted: Outcomes) -> None:
+    """An open audit file per test grew a worker past 1023 descriptors (T-233)."""
+    assert _results(planted, "audit_fds") == [
+        "test_a_opens_the_audit_file passed",
         "test_b_runs_next passed",
     ]

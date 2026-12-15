@@ -188,7 +188,7 @@ default). Know the limits:
 - Other MCP servers in the same client can influence the model. Do not combine
   this server with untrusted ones.
 
-## 9. Known limits in 1.0.0
+## 9. Known limits
 
 From the live run on PVE 9.2 ([TEST_REPORT.md](TEST_REPORT.md)); none weakens a
 security control. F-1, F-3 and F-4 are fixed.
@@ -199,7 +199,10 @@ security control. F-1, F-3 and F-4 are fixed.
   storage with `VM.Backup` on the guest (backups), and the tool roles must not
   hold them. ISOs, templates, snippets and import images are listed. Do not use
   the tool to confirm that disks or backups were removed, and do not add those
-  privileges to a token to make it show more.
+  privileges to a token to make it show more. The exception is the optional
+  `backup_tools` switch: with its roles granted the tool also shows backup
+  volumes (metadata only), and the token can do much more in Proxmox than the
+  tool offers (`PROXMOX_SETUP.md` section 13).
 - The status of a deleted guest gives `permission_denied`, not `not_found`
   (F-5; the token has no ACL on a path that no longer exists).
 

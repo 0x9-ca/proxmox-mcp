@@ -6,7 +6,7 @@ hypervisor is a bounded risk rather than an open door.
 
 ## Status
 
-Version 1.0.0. Licence: Apache-2.0. The **read**,
+Version 1.1.0. Licence: Apache-2.0. The **read**,
 **lifecycle** (start, shutdown, stop, reboot, suspend and resume of VMs, create snapshot, stop
 own task) and
 **destructive** (rollback, delete snapshot, delete guest, config update) tools
@@ -79,14 +79,14 @@ key.
 ### 1. Install
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
+git clone --branch v1.1.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
 cd proxmox-mcp
 uv sync --locked --no-dev
 . .venv/bin/activate
 proxmox-mcp --version
 ```
 
-It prints `proxmox-mcp 1.0.0`. Later steps need `proxmox-mcp` on your `PATH`, so
+It prints `proxmox-mcp 1.1.0`. Later steps need `proxmox-mcp` on your `PATH`, so
 activate the environment again in a new shell.
 
 ### 2. Prepare Proxmox: pool, user, roles (once)
@@ -128,8 +128,10 @@ The last line lists the names the node's certificate covers; use one of them as 
 host in `base_url`. This fits a node with its default cluster certificate. If you
 replaced it (ACME or your own CA), `pve-root-ca.pem` is not its issuer: use the CA
 that issued it ([setup guide, section 9](docs/PROXMOX_SETUP.md#9-tls-trust-the-cluster-ca)).
-Do this step first and carefully: if `init` refuses the CA after the pipe was
-started, the secret is lost and the token has to be removed and made again. It
+Do this step first and carefully. `init` checks the CA, the directory (its parents,
+owner and mode) and the files in the way before it reads the pipe, but `ssh` has
+already made the token on the node by then: if `init` refuses, the secret is lost
+and the token has to be removed and made again. The message says so. `init`
 refuses a CA file or `--dir` under `/tmp` or any other world-writable directory,
 so keep both in your home directory, as here.
 
@@ -145,6 +147,15 @@ ssh -T root@pve1.example.lan 'pveum user token add mcp@pve read --privsep 1 --ex
       --base-url https://pve1.example.lan:8006 \
       --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem" \
       --dir "$HOME/.config/proxmox-mcp"
+```
+
+If you already have the secret and only want the files, `token import` writes the
+same CA into the config, as a copy in the secret directory ([details](docs/CONFIGURATION.md#token-import)):
+
+```sh
+proxmox-mcp token import --name read --token-id 'mcp@pve!read' \
+  --base-url https://pve1.example.lan:8006 \
+  --ca-bundle "$HOME/.config/proxmox-mcp/pve-root-ca.pem"
 ```
 
 `--dir` is where the files go. Without it `init` uses `.config/proxmox-mcp` in the
@@ -295,7 +306,8 @@ by the privilege check.
 - **`pve_list_storage_content` shows no guest disks or backups:** by design.
   Proxmox lists them only to a caller with `VM.Config.Disk` (disks) or
   `Datastore.AllocateSpace` and `VM.Backup` (backups), which the tool roles do not
-  hold. ISOs, templates and snippets are listed. See
+  hold. ISOs, templates and snippets are listed. With the optional
+  `backup_tools` roles granted it also shows backup volumes (metadata only). See
   [docs/TOOLS.md](docs/TOOLS.md).
 - **Matching a failure to the log:** the error and the stderr log lines carry
   the same `correlation_id` as the audit record.

@@ -28,6 +28,9 @@ Server-path isolation (T-201), autouse: ``_server_path_isolation`` clears the ma
 ``server.startup`` leaves on the process (SR-34). While it is set, ``cli.emit`` refuses,
 so a command test run by the same worker after a server test would exit 70.
 
+Audit files (T-233), autouse: ``_audit_files_closed`` closes every `AuditLogger` a test made,
+so a test worker does not collect one descriptor per test (``select()`` fails from 1024 up).
+
 Safety net: an autouse fixture blocks outbound IP connections, so no test can
 reach a real Proxmox host by accident. Mark a test ``@pytest.mark.allow_network``
 to opt out (only the opt-in live suite, T-063, should need that).
@@ -39,6 +42,7 @@ import errno
 import fcntl
 import logging
 import os
+import pwd
 import socket
 import sys
 import threading
@@ -186,12 +190,59 @@ def _logging_isolation() -> Iterator[None]:
     logsetup._clear_registered_secrets()
 
 
+_REAL_GETPWUID = pwd.getpwuid
+REAL_HOME = _REAL_GETPWUID(os.geteuid()).pw_dir
+
+
+@pytest.fixture(autouse=True)
+def _home_isolation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The account's home, as the password database gives it, is a temporary directory.
+
+    ``init`` and ``token import`` take their default directory from it, so no test depends
+    on, or writes to, the real default configuration location. A test that needs another
+    home patches ``pwd.getpwuid`` itself, which wins over this.
+    """
+    home = tmp_path_factory.mktemp("home")
+
+    def getpwuid(uid: int) -> pwd.struct_passwd:
+        real = _REAL_GETPWUID(uid)
+        fields = list(real)
+        fields[5] = str(home)
+        return pwd.struct_passwd(fields)
+
+    monkeypatch.setattr(pwd, "getpwuid", getpwuid)
+
+
 @pytest.fixture(autouse=True)
 def _server_path_isolation() -> Iterator[None]:
     """A test starts, and leaves, the process not marked as a server (SR-34, SR-43)."""
     server_mod._SERVER_PATH.clear()
     yield
     server_mod._SERVER_PATH.clear()
+
+
+@pytest.fixture(autouse=True)
+def _audit_files_closed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Close every `AuditLogger` a test made, at its end (T-233).
+
+    A logger holds its file open until `close()`, and the tests (the `harness` fixture and
+    some forty direct uses) never called it: a test worker gained one descriptor per test
+    that built a server, hundreds by the end of a run, and `select()` refuses numbers from
+    1024 up. Set up first, so it is torn down last, after the fixtures that use a logger.
+    """
+    opened: list[AuditLogger] = []
+    original = AuditLogger.__init__
+
+    def tracking(self: AuditLogger, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(AuditLogger, "__init__", tracking)
+    yield
+    for audit in opened:
+        audit.close()
 
 
 _CANARY_KEY = pytest.StashKey[SecretCanary]()

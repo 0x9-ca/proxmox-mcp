@@ -47,7 +47,8 @@ supply a path or query string.
 | `storage` | Storage ID: starts with a letter, then letters, digits, `.`, `_`, `-`; ends with a letter or digit; at most 100 characters. |
 | `upid` | Proxmox task ID (`UPID:node:...`), at most 512 characters. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
 
-Integers are strict (no strings or floats). Values are validated before any
+Integers are strict (no strings or floats), and so are booleans: only JSON `true` and
+`false` are accepted (not `"yes"`, `"true"`, `1` or `"1"`). Values are validated before any
 request is made, so an invalid value never reaches Proxmox. An argument the
 tool does not declare is rejected, not ignored.
 
@@ -62,6 +63,14 @@ volumes), not to nodes or storages.
   before any request is sent.
 - An **optional** `node`/`vmid` argument outside the allowlist is also
   refused before any request.
+- **Task types tied to a guest.** For the VMID and pool lists, a task belongs to a
+  guest only if its type is `qm*`, `vz*`, `hastart`, `hastop`, `resize` or
+  `move_volume`. Every other type counts as node-level: it is hidden from task
+  lists and refused by ID (`target_not_allowed`). Hidden on purpose:
+  `vncproxy`, `vncshell`, `spiceproxy`, `spiceshell` (console and session
+  tasks); `pull_file`, `push_file` (their logs may carry file paths);
+  `hamigrate` (hidden on purpose); `harelocate`, `hashutdown` (HA tasks that
+  may span guests or the node); and any type not listed above.
 - **List** results are filtered by the allowlists first, then capped. The
   `total` and the items never reveal what the allowlist hides.
 - Every node name and VMID that Proxmox returns is re-validated in raw form
@@ -93,7 +102,9 @@ any other field. The affected fields are listed per tool below. Each tool
 section says "None" where it has no free-text field.
 
 **Errors.** Failures return `{"error": {...}}` with `isError: true`, a
-client-safe code and a correlation ID. Proxmox error text is never echoed.
+client-safe code and a correlation ID. Proxmox error text is not returned by
+default. With `include_untrusted_text = true` it appears, sanitized and capped,
+under `untrusted_text.upstream_errors` with the untrusted-data notice.
 
 ## Privileges required (SR-35)
 
@@ -460,7 +471,8 @@ Storages configured on one node, with usage.
 - **Free text:** `untrusted_text.comment`, only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; checked before the request.
-  Storage IDs are re-validated raw. There is no storage allowlist; use ACLs.
+  Storage IDs are re-validated raw. With `allowed_storages` set, only the listed
+  storages are shown; otherwise there is no storage allowlist, so use ACLs.
 
 ### `pve_list_storage_content`
 
@@ -495,13 +507,19 @@ Volumes in one storage.
   server sends the plain request and returns what Proxmox answers, so an empty
   list does not prove that a storage holds no disks or backups. Listing backups
   needs a privileged role and is a separate decision (see the product backlog).
+  **With the optional backup roles** (`backup_tools = true`, section 13 of
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md)) Proxmox does list backup volumes to the
+  token, and this tool returns them: metadata only (volume ID, owner VMID, size,
+  time; notes under `untrusted_text` with free text on), filtered by the existing
+  allowlists, with no strict volume-ID or owner check beyond them.
 - **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.
 - **Free text:** `untrusted_text.notes` (backup notes), only when
   `include_untrusted_text` is on.
 - **Allowlist:** `node` must be in `allowed_nodes`; a given `vmid` must be in
-  `allowed_vmids`; both are checked before the request. Under a VMID
+  `allowed_vmids`; with `allowed_storages` set, `storage` must be listed
+  (`target_not_allowed`); all are checked before the request. Under a VMID
   allowlist, volumes of other guests are dropped, as are guest-type volumes
   (`images`, `rootdir`, `backup`) with no VMID. Volumes that are not
   guest-owned (ISOs, templates, snippets) stay visible.
