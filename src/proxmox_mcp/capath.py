@@ -1,8 +1,8 @@
 """Whether another local user could change a CA file (T198-1, T-245).
 
-Kept outside `proxmox_mcp.cli` so the server's start-up (`proxmox_mcp.tls`) and
-``doctor`` and ``token import`` apply one rule without the server importing the
-command package. `proxmox_mcp.cli.files` re-exports `ca_exposure`.
+Kept apart from the operator commands so the server's start-up and those
+commands apply one rule without the server importing them. The commands'
+files module re-exports `ca_exposure`.
 """
 
 from __future__ import annotations
