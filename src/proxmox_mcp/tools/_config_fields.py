@@ -49,6 +49,7 @@ _COMMON_DISK: Final[dict[str, str]] = {
     "ro": _BOOL,
     "shared": _BOOL,
 }
+_MOUNT_OPTION: Final = r"(?:discard|lazytime|noatime|nodev|noexec|nosuid)"
 _QEMU_DISK: Final[dict[str, str]] = {
     **_COMMON_DISK,
     "media": r"cdrom|disk",
@@ -69,7 +70,7 @@ _LXC_DISK: Final[dict[str, str]] = {
     **_COMMON_DISK,
     "acl": _BOOL,
     "quota": _BOOL,
-    "mountoptions": r"(?:noatime|nodev|noexec|nosuid)(?:;(?:noatime|nodev|noexec|nosuid)){0,3}",
+    "mountoptions": rf"{_MOUNT_OPTION}(?:;{_MOUNT_OPTION}){{0,5}}",
 }
 _DISK_KEYS: Final = {
     "qemu": {k: re.compile(v, re.ASCII) for k, v in _QEMU_DISK.items()},

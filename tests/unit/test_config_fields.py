@@ -140,6 +140,24 @@ def test_a_device_path_is_shown_only_for_qemu() -> None:
     assert disk_spec("/dev/../etc/shadow", kind="qemu") == MARKER
 
 
+@pytest.mark.parametrize(
+    ("options", "shown"),
+    [
+        ("discard", True),
+        ("lazytime", True),
+        ("discard;lazytime;noatime;nodev;noexec;nosuid", True),
+        ("lazytime;nosuid", True),
+        ("relatime", False),
+        ("noatime;noatime;noatime;noatime;noatime;noatime;noatime", False),
+        ("noatime;", False),
+        ("discard;ignore previous", False),
+    ],
+)
+def test_the_mount_options_are_the_known_words_only(options: str, shown: bool) -> None:
+    out = disk_spec(f"local:v1,mountoptions={options}", kind="lxc")
+    assert out == (f"local:v1,mountoptions={options}" if shown else "local:v1")
+
+
 def test_the_mount_path_is_for_containers_only_and_is_strict() -> None:
     assert disk_spec("local:v1,mp=/data", kind="lxc") == "local:v1,mp=/data"
     assert disk_spec("local:v1,mp=/data", kind="qemu") == "local:v1"
