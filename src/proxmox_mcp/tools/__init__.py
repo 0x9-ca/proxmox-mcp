@@ -135,6 +135,7 @@ from typing import Final
 from proxmox_mcp.policy import REGISTRY as _POLICY_REGISTRY
 from proxmox_mcp.policy import ToolRegistry
 from proxmox_mcp.tools import (
+    clone,
     cluster,
     lxc_config,
     lxc_destroy,
@@ -166,6 +167,7 @@ TOOL_MODULES: Final = (
     "lxc_destroy",
     "qemu_config",
     "lxc_config",
+    "clone",
 )
 """The fixed v1 tool modules. Several are empty stubs until their task."""
 
@@ -187,4 +189,5 @@ _IMPORTED: Final = (
     lxc_destroy,
     qemu_config,
     lxc_config,
+    clone,
 )

@@ -44,6 +44,9 @@ __all__ = [
     "UPSTREAM_DETAIL_MAX",
     "UPSTREAM_DETAIL_TOTAL_MAX",
     "AuthError",
+    "CloneBusy",
+    "CloneStorageNotUsable",
+    "CloneUnverified",
     "ConfigError",
     "Declined",
     "ErrorCategory",
@@ -55,6 +58,7 @@ __all__ = [
     "ProxmoxMCPError",
     "RateLimited",
     "ResponseTooLarge",
+    "SourceRunning",
     "TLSError",
     "TargetNotAllowed",
     "TierNotEnabled",
@@ -104,6 +108,9 @@ class ErrorCategory(StrEnum):
 def new_correlation_id() -> str:
     """Return a fresh random correlation ID (a uuid4 string)."""
     return str(uuid.uuid4())
+
+
+_UPID_TEXT_RE: Final = re.compile(r"UPID:[A-Za-z0-9._:@!-]{1,250}")
 
 
 def _safe_ascii(text: str, limit: int) -> str:
@@ -352,6 +359,96 @@ class UnknownTool(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied namin
     code = "unknown_tool"
     default_message = "Unknown tool."
     security_event = True
+
+
+class CloneBusy(PolicyDenied):
+    """The source or the new-number row is locked, or the source is being cloned (T-257).
+
+    Ruling 4.2. No request was sent. One message for every cause.
+    """
+
+    code = "clone_busy"
+    default_message = "The guest is busy: a clone or another task holds it. Try again later."
+
+
+class SourceRunning(PolicyDenied):
+    """The source of a container clone is running; no request was sent (T-257, ruling 4.4)."""
+
+    code = "source_running"
+    default_message = "Stop the container first; a running container is not cloned."
+
+
+class CloneStorageNotUsable(PolicyDenied):
+    """The target storage cannot take the clone; no request was sent (T-257, ruling 4.5).
+
+    Not listed on the node, not active, wrong content type, no readable size, an unreadable
+    disk size in the source, or too little free space. One message for all of them.
+    """
+
+    code = "storage_not_usable"
+    default_message = (
+        "The storage cannot take this clone: it is not active, does not offer the content "
+        "type the guest needs, or has too little free space."
+    )
+
+
+CLONE_UNVERIFIED_REASONS: Final = (
+    "missing",
+    "wrong_node",
+    "wrong_pool",
+    "wrong_storage",
+    "locked",
+    "storage_exhausted",
+)
+"""The reasons of `CloneUnverified` (ruling 4.6)."""
+_CLONE_UNVERIFIED_TEXT: Final = (
+    "The task finished, but the new guest could not be verified. Check the new guest in the "
+    "Proxmox web interface before using it. The server removed nothing."
+)
+_CLONE_EXHAUSTED_TEXT: Final = (
+    "The task reported success but the storage is full. Treat the new guest as broken and "
+    "remove it in the Proxmox web interface (protection may need to be cleared first)."
+)
+
+
+class CloneUnverified(ProxmoxMCPError):  # noqa: N818 - parallels PolicyDenied naming
+    """The clone task finished but the read-back of the new guest failed (T-257, ruling 4.6).
+
+    Carries ``reason`` (one of `CLONE_UNVERIFIED_REASONS`), the validated ``new_vmid`` and
+    the UPID. The text is fixed; nothing from Proxmox is in it. The change was made, so the
+    generic "outcome unknown" text must not replace it: `mark_outcome_unknown` keeps the
+    fixed text and only sets the flag.
+    """
+
+    category = ErrorCategory.UPSTREAM_ERROR
+    code = "clone_unverified"
+    default_message = _CLONE_UNVERIFIED_TEXT
+
+    def __init__(
+        self,
+        reason: str = "missing",
+        *,
+        new_vmid: int = 0,
+        upid: str = "",
+        correlation_id: str | None = None,
+    ) -> None:
+        if reason not in CLONE_UNVERIFIED_REASONS:
+            reason = "missing"
+        self.reason = reason
+        self.new_vmid = int(new_vmid)
+        self.upid = upid if _UPID_TEXT_RE.fullmatch(upid) else ""
+        message = _CLONE_EXHAUSTED_TEXT if reason == "storage_exhausted" else None
+        super().__init__(message, correlation_id=correlation_id)
+
+    def mark_outcome_unknown(self) -> None:
+        """Keep the fixed text: the outcome is known, and the text says what to do."""
+        self._outcome_unknown = False
+
+    def _extra_client_fields(self, *, include_untrusted_text: bool) -> dict[str, object]:
+        fields: dict[str, object] = {"reason": self.reason, "new_vmid": self.new_vmid}
+        if self.upid:
+            fields["upid"] = self.upid
+        return fields
 
 
 class RateLimited(ProxmoxMCPError):  # noqa: N818 - name fixed by T-010

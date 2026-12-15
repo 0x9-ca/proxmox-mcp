@@ -126,6 +126,46 @@ class GuestSnapshot:
             raise UpstreamDataError()
         return _entry(rows[0])
 
+    def is_locked(self, vmid: int) -> bool:
+        """True unless the guest's one row shows no lock (T-258: a backup holds one).
+
+        Fails closed: any ``lock`` value but an absent, null or empty one counts as a lock,
+        whatever its type. No row, or more than one, is `UpstreamDataError`. Pool and node
+        decisions are not made here (`require`).
+        """
+        rows = self._rows.get(int(vmid), ())
+        if len(rows) != 1:
+            raise UpstreamDataError()
+        lock = rows[0].get("lock")
+        return not (lock is None or lock == "")
+
+    def row(self, vmid: int) -> Mapping[object, object]:
+        """The one row of *vmid*; no row, or more than one, is `UpstreamDataError` (T-257).
+
+        The caller has already decided scope (`require`); this is for reading the row's own
+        fields (``type``, ``status``, ``template``, ``maxdisk``).
+        """
+        rows = self._rows.get(int(vmid), ())
+        if len(rows) != 1:
+            raise UpstreamDataError()
+        return rows[0]
+
+    def has_row(self, vmid: int) -> bool:
+        """True if the token sees any row for *vmid* (T-257: is the new number free?).
+
+        No pool, node or allowlist decision; the answer says only that a row exists. A guest
+        the token cannot see has no row, which Proxmox's own atomic refusal then covers.
+        """
+        return bool(self._rows.get(int(vmid), ()))
+
+    def holds_lock(self, vmid: int) -> bool:
+        """True if any row of *vmid* shows a lock (T-257: the new-number row, if there is one).
+
+        Unlike `is_locked`, no row is no lock and several rows are read together, so the
+        new-number check never raises for a number that has rows.
+        """
+        return any(r.get("lock") not in (None, "") for r in self._rows.get(int(vmid), ()))
+
     def scoped(self, vmid: int, settings: Settings) -> GuestEntry | None:
         """The entry of guest *vmid* if a row of it is in an allowed pool, else ``None``.
 

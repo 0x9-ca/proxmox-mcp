@@ -95,9 +95,17 @@ _CONSEQUENCES: Final = MappingProxyType(
         "pve_delete_snapshot": "The snapshot is permanently deleted.",
         "pve_update_vm_config": "The configuration of the virtual machine is changed.",
         "pve_update_container_config": "The configuration of the container is changed.",
+        "pve_clone_vm": (
+            "A full copy of the virtual machine is made as a new VM and uses storage space. "
+            "It keeps the source's protection, start-at-boot and network settings."
+        ),
+        "pve_clone_container": (
+            "A full copy of the container is made as a new container and uses storage space. "
+            "It keeps the source's host name and addresses."
+        ),
     }
 )
-_IDENTIFIERS: Final = ("node", "vmid", "guest_type", "snapname")
+_IDENTIFIERS: Final = ("node", "vmid", "new_vmid", "guest_type", "snapname", "storage", "pool")
 _IDENTIFIER_RE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}", re.ASCII)
 
 _UNAVAILABLE: Final = "Confirmation could not be requested."
@@ -133,6 +141,10 @@ def confirmation_prompt(request: MutationRequest) -> str:
         if not _IDENTIFIER_RE.fullmatch(text):
             raise Declined(_UNAVAILABLE)
         lines.append(f"{name}: {text}")
+    for name, value in request.facts.items():  # fixed words the server composed (T-257)
+        if not _IDENTIFIER_RE.fullmatch(name) or not _IDENTIFIER_RE.fullmatch(value):
+            raise Declined(_UNAVAILABLE)
+        lines.append(f"{name}: {value}")
     if tool in CONFIG_UPDATE_TOOLS:
         lines.append(f"changes: {_changes(request)}")
     lines.append(consequence)

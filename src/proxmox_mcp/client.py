@@ -757,6 +757,12 @@ def _is_tls_failure(exc: BaseException) -> bool:
     return False
 
 
+SDN_USE_DENIED_TEXT: Final = (
+    "Proxmox denied permission: a guest with a network device can be cloned only if the "
+    "token holds SDN.Use on its bridge. See the setup guide, clone network role."
+)
+
+
 def _map_status(
     response: httpx2.Response, body: bytes, correlation_id: str | None
 ) -> ProxmoxMCPError:
@@ -764,6 +770,13 @@ def _map_status(
     if status == 401:
         return AuthError(http_status=401, correlation_id=correlation_id)
     if status == 403:
+        reason = response.reason_phrase
+        if isinstance(reason, str) and "SDN.Use" in reason:
+            # Fixed text and no Proxmox wording: cloning a guest with a network device needs
+            # SDN.Use on its bridge (T-257, ruling 1). The permission names no secret.
+            return PermissionDenied(
+                SDN_USE_DENIED_TEXT, http_status=403, correlation_id=correlation_id
+            )
         return PermissionDenied(
             "Proxmox denied permission for this operation (check the token's privileges).",
             http_status=403,
