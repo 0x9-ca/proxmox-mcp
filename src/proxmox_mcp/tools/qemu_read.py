@@ -327,10 +327,10 @@ class VmConfig(UntrustedRecord):
     bios: Label32Str | None = None
     machine: Label128Str | None = None
     arch: Label32Str | None = None
-    boot: Label128Str | None = None
+    boot: ShortStr | None = None  # 256: valid boot orders and CPU strings run over 128
     bootdisk: Label32Str | None = None
     startup: Label128Str | None = None
-    cpu: Label128Str | None = None
+    cpu: ShortStr | None = None  # 256, as above
     cores: Count | None = None
     sockets: Count | None = None
     vcpus: Count | None = None

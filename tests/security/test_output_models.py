@@ -385,7 +385,9 @@ LABEL_CAPS: dict[tuple[str, str], int] = {
     ("VmStatus", "running_qemu"): 64,
     **{("VmConfig", f): 32 for f in ("arch", "bios", "bootdisk", "ostype", "scsihw", "cpulimit")},
     **{("ContainerConfig", f): 32 for f in ("arch", "ostype", "cpulimit")},
-    **{("VmConfig", f): 128 for f in ("agent", "boot", "cpu", "machine", "vga", "startup")},
+    **{("VmConfig", f): 128 for f in ("agent", "machine", "vga", "startup")},
+    # Valid boot and cpu strings run over 128 (lab, Sprint 6; Security ruling): cap 256.
+    **{("VmConfig", f): 256 for f in ("boot", "cpu")},
     ("ContainerConfig", "startup"): 128,
     ("ContainerConfig", "features"): 128,
     ("TaskSummary", "user"): 128,
