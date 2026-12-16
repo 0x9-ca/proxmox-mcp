@@ -23,8 +23,11 @@ from proxmox_mcp.cli.tomlemit import render_toml
 fuzz = settings(deadline=None)
 
 # A secret as an operator might hold one: printable, at least the minimum length, with dashes.
+# No star: the mask is made of stars, so the mask next to drawn context can spell a drawn secret
+# by chance and the "secret not in output" search would fail with no leak (T-277 b, the T-266
+# pattern). A secret with stars is covered by the fixed test below, compared whole.
 SECRET_CHARS = st.characters(
-    categories=["L", "N", "P", "S"], exclude_characters="\"'\\", max_codepoint=0x2FF
+    categories=["L", "N", "P", "S"], exclude_characters="\"'\\*", max_codepoint=0x2FF
 )
 SECRET = st.lists(st.text(SECRET_CHARS, min_size=1, max_size=24), min_size=1, max_size=4).map(
     "-".join
@@ -65,6 +68,15 @@ def test_a_registered_secret_never_survives_redaction(
     # the other casing of the same secret is caught as well
     shouted = logsetup.redact_text(f"{before}{secret.upper()}{after}").lower()
     assert secret.lower() not in shouted
+
+
+def test_a_registered_secret_that_holds_stars_is_masked_and_the_text_compared_whole() -> None:
+    """Fixed values only, nothing drawn and nothing searched: the output must equal the text
+    written here, so a leak changes it wherever it sits and the mask cannot pass for a leak."""
+    secret = "********"  # noqa: S105  (eight stars, the shape of the mask itself)
+    logsetup.register_redaction_literal(secret)
+    assert logsetup.redact_text(f"*****{secret}") == "*****" + logsetup.REDACTED
+    assert logsetup.redact_text(f"a {secret} b") == f"a {logsetup.REDACTED} b"
 
 
 @fuzz
