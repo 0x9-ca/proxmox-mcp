@@ -7,13 +7,19 @@ the nodes are not kept here.
 
 * A taken number (visible or hidden, VM or container, just created, template, inside or outside
   the datacenter next-id range): status 400, reason ``Parameter verification failed.``, body
-  ``{"data": null, "errors": {"vmid": <text>}}``. Only the text differs by version
-  (``TAKEN_TEXT``). Either kind of guest gives the same answer.
+  ``{"message": "Parameter verification failed.\n", "data": null, "errors": {"vmid": <text>}}``
+  (key order varies between calls). The same sentence travels twice, in the status line
+  (``TAKEN_REASON``) and in the body ``message`` (``TAKEN_MESSAGE``, with its newline). Only the
+  ``vmid`` text differs by version (``TAKEN_TEXT``). Either kind of guest gives the same answer.
 * A free number: status 200, ``data`` is the SAME number as a JSON string (never an integer).
-* A number outside the schema (99, 1000000000, ``abc``): the same status, reason and key as a
-  taken number; only the text differs (``OUT_OF_RANGE_TEXT``, ``NOT_A_NUMBER_TEXT``).
+* A number outside the schema (99, 1000000000, ``abc``): the same status, reason, ``message`` and
+  key as a taken number; only the text differs (``OUT_OF_RANGE_TEXT``, ``NOT_A_NUMBER_TEXT``).
 * No privilege is needed beyond a valid token (a token with no ACL gets the normal answer), so
   the read says nothing about what the token may see.
+* Both versions were measured on a direct connection and through a loopback hop that copies the
+  status line verbatim. A hop that writes its own status text (or has none, as over HTTP/2) was
+  NOT measured; the product therefore reads the status code and the ``vmid`` key of ``errors``,
+  which such a hop keeps, and not the reason phrase.
 * Wrong secret, no credentials, a removed token: 401 with an empty body. A stopped web service:
   connection refused (no status).
 * Without ``vmid`` Proxmox picks the lowest free number (as a string) and changes nothing.
@@ -30,6 +36,8 @@ from typing import Final
 TAKEN_STATUS: Final = 400
 TAKEN_REASON: Final = "Parameter verification failed."
 TAKEN_KEY: Final = "vmid"
+TAKEN_MESSAGE: Final = TAKEN_REASON + "\n"
+"""The body ``message`` of a taken or out-of-schema answer: the reason sentence and a newline."""
 
 TAKEN_TEXT: Final = {
     "8.4": "VM {n} already exists",

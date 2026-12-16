@@ -1215,7 +1215,13 @@ storage under a new VMID you give, starts one task and returns the task ID.
      the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
      other answer that is not the number. A failed read (any other error status, a timeout, no
      permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
-     no privilege beyond a valid token, so it also answers for guests the token cannot see.
+     no privilege beyond a valid token, so it also answers for guests the token cannot see. A
+     taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's
+     status text, so a proxy or gateway in front of the API that rewrites or drops that text does
+     not change the answer. Checked live on PVE 8.4 and 9.3 (single node each): on a direct
+     connection and through a hop that copies the status line unchanged. A hop that rewrites the
+     status text was not tested against a real one, only against recorded answers with the text
+     changed.
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).

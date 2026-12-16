@@ -6,9 +6,10 @@ number held by a hidden guest of either kind is refused before anything changes.
 fails closed: only a clean "free" lets the request go out.
 
 Every answer the fake gives is built from ``tests/fixtures/nextid_live.py``, the live answers of
-PVE 8.4 and PVE 9.3 (T-267.1): a taken number is a 400 with the reason ``Parameter verification
-failed.`` and an ``errors.vmid`` text that differs by version; a free number is the number as a
-JSON string. Each test names the mutation it kills. "Zero POSTs" means nothing that changes
+PVE 8.4 and PVE 9.3 (T-267.1): a taken number is a 400 with an ``errors.vmid`` text that differs
+by version (and the reason sentence in the status line and in the body ``message``, which the
+product does not read: a hop may rewrite the status text); a free number is the number as a JSON
+string. Each test names the mutation it kills. "Zero POSTs" means nothing that changes
 anything was sent.
 """
 
@@ -190,9 +191,9 @@ async def test_the_audit_line_and_chain_of_the_refusal_have_no_proxmox_text(
 
 # ---------------------------------------------------------------- not cleanly free is not free
 
-# What a taken number looks like (status, reason and the one `vmid` error) is the live answer; see
-# `nextid_live`. Every row below is an answer that is not a clean "free", with the code that must
-# come back and, for a failed read, the reason it is not a go-ahead.
+# What a taken number looks like (status, reason, `message` and the one `vmid` error) is the live
+# answer; see `nextid_live`. Every row below is an answer that is not a clean "free", with the
+# code that must come back and, for a failed read, the reason it is not a go-ahead.
 REASON = nextid_live.TAKEN_REASON
 REFUSALS = [
     pytest.param(
@@ -208,16 +209,11 @@ REFUSALS = [
     pytest.param(Status(400, REASON, errors={"vmid": "", "other": "x"}), id="400-extra-key"),
 ]
 FAILED_READS = [
-    # A 4xx that is not the live "taken" shape is a failed read: the reason, the key and the
-    # status are each part of the test.
+    # A 4xx that is not the live "taken" shape is a failed read: the key and the status are each
+    # part of the test. The reason phrase is not (a hop may rewrite it; see the test for it).
     pytest.param(Status(400, "boom"), "upstream_error", id="400-no-errors"),
     pytest.param(Status(400, REASON), "upstream_error", id="400-reason-only"),
     pytest.param(Status(400, REASON, errors={"newid": "x"}), "upstream_error", id="400-other-key"),
-    pytest.param(
-        Status(400, "boom", errors={"vmid": f"VM {FREE} already exists"}),
-        "upstream_error",
-        id="400-other-reason",
-    ),
     pytest.param(
         Status(422, REASON, errors={"vmid": f"VM {FREE} already exists"}),
         "upstream_error",
@@ -275,6 +271,87 @@ async def test_a_refusal_is_the_text_of_not_available_and_sends_no_post(
     assert posts(fake_pve) == []
 
 
+def live_taken(version: str, reason: str | None) -> Status:
+    """The live taken answer of *version* with the status line written by *reason* (a hop that
+    writes its own status text changes only that). The body is the verbatim live body, with its
+    ``message`` key."""
+    return Status(
+        nextid_live.TAKEN_STATUS,
+        reason,
+        errors={nextid_live.TAKEN_KEY: nextid_live.TAKEN_TEXT[version].format(n=HELD_CT)},
+        extra={"message": nextid_live.TAKEN_MESSAGE},
+    )
+
+
+# The status line as a hop in front of the API may leave it: as measured, the canonical text for
+# the code (a gateway that writes its own), none at all (HTTP/2 upstream, or an empty phrase),
+# and the live sentence without its full stop.
+STATUS_LINES = [
+    pytest.param(nextid_live.TAKEN_REASON, id="live"),
+    pytest.param("Bad Request", id="canonical"),
+    pytest.param("", id="empty"),
+    pytest.param(None, id="default-phrase"),
+    pytest.param(nextid_live.TAKEN_REASON.rstrip("."), id="no-full-stop"),
+    pytest.param("Parameter verification failed. ", id="trailing-space"),
+]
+
+
+@BOTH
+@pytest.mark.parametrize("version", nextid_live.VERSIONS)
+@pytest.mark.parametrize("reason", STATUS_LINES)
+async def test_the_refusal_of_a_taken_number_does_not_depend_on_the_status_line(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    version: str,
+    reason: str | None,
+) -> None:
+    """A number held by a guest the token cannot see gets the one fixed refusal whatever the
+    status text of the answer (a TLS-terminating hop may rewrite or drop it; the status code and
+    the body survive): same code, same bytes as the live answer, no Proxmox word and no
+    `untrusted_text` even with the operator's opt-in, and no POST. Mutants: the reason phrase
+    required in the taken test (the answer becomes `upstream_error` and, with the opt-in, carries
+    the upstream sentence about the number); the `vmid` key or the status test dropped."""
+    monkeypatch.setattr(nextid_live, "SERVED_VERSION", version)
+    hold(fake_pve, "lxc", HELD_CT)
+    h = on(harness, fake_pve, include_untrusted_text=True)
+    reference = await clone(h, tool, new_vmid=HELD_CT)
+    fake_pve.inject(live_taken(version, reason), method="GET", path=NEXTID)
+    result = await clone(h, tool, new_vmid=HELD_CT)
+    assert h.error_code(result) == "target_not_allowed"
+    error = result.structured_content["error"]
+    assert error["message"] == TAKEN_TEXT
+    assert set(error) == {"category", "code", "message", "correlation_id"}
+    dump = json.dumps(result.structured_content)
+    assert "untrusted_text" not in dump
+    assert not any(word in dump for word in (*PROXMOX_WORDS, "in use", "guest ID", "Bad Request"))
+    wanted = {**reference.structured_content["error"], "correlation_id": ""}
+    assert {**error, "correlation_id": ""} == wanted
+    assert posts(fake_pve) == []
+
+
+@BOTH
+@pytest.mark.parametrize("reason", ["Bad Request", ""])
+async def test_a_changed_status_line_does_not_make_a_wrong_status_taken(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, reason: str
+) -> None:
+    """The status code and the `vmid` key stay part of the test whatever the status line says.
+    Mutant: the taken test reduced to the body alone."""
+    errors = {"vmid": "VM 150 already exists"}
+    extra = {"message": nextid_live.TAKEN_MESSAGE}
+    for fault in (
+        Status(422, reason, errors=errors, extra=extra),
+        Status(500, reason, errors=errors, extra=extra),
+        Status(400, reason, errors={"newid": "x"}, extra=extra),
+        Status(400, reason, extra=extra),
+    ):
+        fake_pve.inject(fault, method="GET", path=NEXTID, times=1)
+        h = on(harness, fake_pve)
+        assert h.error_code(await clone(h, tool, new_vmid=FREE)) == "upstream_error"
+    assert posts(fake_pve) == []
+
+
 @BOTH
 @pytest.mark.parametrize(("fault", "code"), FAILED_READS)
 async def test_a_failed_read_is_never_a_go_ahead(
@@ -282,7 +359,7 @@ async def test_a_failed_read_is_never_a_go_ahead(
 ) -> None:
     """Mutants: any error treated as free (the clone goes out); a 5xx mapped to "not available"
     (a failed read is an upstream error, so the caller may try again); the status test loosened
-    to any 4xx; the reason test or the `vmid` key test dropped; the old 500 form (phrase and
+    to any 4xx; the `vmid` key test dropped; the old 500 form (phrase and
     number) read as taken."""
     fake_pve.inject(fault, method="GET", path=NEXTID)
     h = on(harness, fake_pve)

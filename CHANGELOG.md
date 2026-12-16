@@ -38,8 +38,12 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   Proxmox words; any other answer is refused the same way, and a failed read is its own error and
   sends no clone. The read needs no privilege beyond a valid token. The case recorded in 1.2.0
   Known limits (a VM clone onto a number held by a container outside the token's pools: a failed
-  task after the disk copy) is closed. Checked against the live answers of PVE 8.4 and 9.3
-  (recorded as test fixtures).
+  task after the disk copy) is closed. A taken number is recognised by the status code 400 and an
+  error on `vmid`, not by Proxmox's status text, so a proxy or gateway that rewrites that text does
+  not change the refusal. Checked against the live answers of PVE 8.4 and 9.3 (recorded as test
+  fixtures; single node each, on a direct connection and through a hop that copies the status
+  line). A hop that rewrites the status text was tested only with recorded answers whose text was
+  changed, not with a real one.
 - **A task ID you send is limited to 256 characters (T-256.3).** One of 257 to 512 characters
   (the format allows 512) is refused as `invalid_input` before any request, instead of reaching
   Proxmox and failing as `upstream_invalid_data` (`pve_stop_task` refused it later). The limit is
