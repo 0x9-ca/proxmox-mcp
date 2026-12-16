@@ -286,6 +286,35 @@ def test_a_refused_grant_on_one_guest_path_keeps_the_zone_line() -> None:
     assert any(line.endswith("WARNING: " + ZONE_TEXT) for line in report.log_lines())
 
 
+def test_a_refused_finding_of_another_kind_on_a_wide_path_keeps_the_zone_line() -> None:
+    """T-268: only a refused SDN.Use grant on a wide path covers the zones. A refused Sys.Console
+    on / is another refusal and does not. Mutant: any refused finding on a wide path hides the
+    zone line (the kind condition removed)."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    perms["/"] = {"Sys.Console": 1}
+    report = check(perms)
+    assert report.refuse
+    assert [(f.kind, f.privilege) for f in report.refused_findings] == [
+        (FindingKind.CRITICAL_PRIVILEGE, "Sys.Console")
+    ]
+    assert any(line.endswith("WARNING: " + ZONE_TEXT) for line in report.log_lines())
+
+
+def test_a_refused_grant_on_a_path_below_a_wide_one_keeps_the_zone_line() -> None:
+    """T-268: /sdn/vnets starts with /sdn but is not /sdn; it does not cover every zone.
+    Mutant: the wide paths matched by prefix, so this path hides the zone line."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    perms["/sdn/vnets"] = {"SDN.Use": 1}
+    report = check(perms)
+    assert report.refuse
+    assert [(f.kind, f.privilege) for f in report.refused_findings] == [
+        (FindingKind.CLONE_NETWORK_PATH, "SDN.Use")
+    ]
+    assert any(line.endswith("WARNING: " + ZONE_TEXT) for line in report.log_lines())
+
+
 def test_the_zone_line_still_appears_without_a_path_finding() -> None:
     """T-268: the filter only drops a duplicate. Mutant: the filter applied always."""
     perms = without(BRIDGE)
