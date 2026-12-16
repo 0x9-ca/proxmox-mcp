@@ -114,6 +114,17 @@ def _param_error(name: str, message: str) -> httpx2.Response:
     return pve_response(status=400, reason="Parameter verification failed.", errors={name: message})
 
 
+def _nextid_refusal(text: str) -> httpx2.Response:
+    """The live answer of ``GET /cluster/nextid`` for a number that is taken or not valid: status
+    line, body ``message`` and the ``vmid`` error (``tests/fixtures/nextid_live.py``)."""
+    return pve_response(
+        status=nextid_live.TAKEN_STATUS,
+        reason=nextid_live.TAKEN_REASON,
+        errors={nextid_live.TAKEN_KEY: text},
+        extra={"message": nextid_live.TAKEN_MESSAGE},
+    )
+
+
 def _error(status: int, reason: str) -> httpx2.Response:
     return pve_response(status=status, reason=reason)
 
@@ -228,10 +239,15 @@ class Status:
     reason: str | None = None
     errors: Mapping[str, str] | None = None
     headers: Mapping[str, str] | None = None
+    extra: Mapping[str, Any] | None = None
 
     async def respond(self, request: httpx2.Request) -> httpx2.Response | None:
         return pve_response(
-            status=self.status, reason=self.reason, errors=self.errors, headers=self.headers
+            status=self.status,
+            reason=self.reason,
+            errors=self.errors,
+            headers=self.headers,
+            extra=self.extra,
         )
 
 
@@ -1378,19 +1394,13 @@ class FakePVE:
                 return pve_response(str(free))
             if not raw.isascii() or not raw.isdigit():
                 text = nextid_live.NOT_A_NUMBER_TEXT.format(raw=raw)
-                return _param_error("vmid", text)
+                return _nextid_refusal(text)
             vmid = int(raw)
             if not 100 <= vmid <= 999999999:
-                return _param_error("vmid", nextid_live.OUT_OF_RANGE_TEXT)
+                return _nextid_refusal(nextid_live.OUT_OF_RANGE_TEXT)
             if vmid in s.guests:
-                return pve_response(
-                    status=nextid_live.TAKEN_STATUS,
-                    reason=nextid_live.TAKEN_REASON,
-                    errors={
-                        nextid_live.TAKEN_KEY: nextid_live.TAKEN_TEXT[
-                            nextid_live.SERVED_VERSION
-                        ].format(n=vmid)
-                    },
+                return _nextid_refusal(
+                    nextid_live.TAKEN_TEXT[nextid_live.SERVED_VERSION].format(n=vmid)
                 )
             return pve_response(str(vmid))
 

@@ -341,28 +341,26 @@ def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
 
 # ---------------------------------------------------------------- the free-number read (T-267)
 
-# The live answer for a number that is not free (PVE 8.4 and 9.3, T-267.1): status 400, the
-# reason phrase below and one `vmid` error whose text differs by version. The text is not read.
+# The live answer for a number that is not free (PVE 8.4 and 9.3, T-267.1): status 400 and one
+# `vmid` error whose text differs by version. The same answer also has the reason phrase
+# ``Parameter verification failed.`` and a body ``message`` with that sentence; neither is read,
+# because a hop in front of the API may rewrite the status text (it was measured on a direct
+# connection and through a hop that copies it, not through one that rewrites it). The status
+# code and the `errors` key survive such a hop. The error texts are not read either.
 _NEXTID_TAKEN_STATUS: Final = 400
-_NEXTID_TAKEN_REASON: Final = "Parameter verification failed."
 _NEXTID_TAKEN_KEY: Final = "vmid"
 
 
 def _says_taken(exc: UpstreamError) -> bool:
     """True only for the answer Proxmox gives for a number that is not free (not a failed read).
 
-    The live shape and nothing near it: status 400, the reason ``Parameter verification
-    failed.`` and a ``vmid`` error. A number outside the schema gets the same shape and is just
-    as unusable. Any other status (another 4xx, a 5xx, 595, none), another reason or another
-    key is a failed read and keeps its own error; a 500 that names the number is not a taken
-    answer (Proxmox does not give one here). The error texts are never read.
+    Status 400 and a ``vmid`` error, whatever the status text says. The read sends the one
+    validated ``vmid`` and nothing else, so a 400 that blames ``vmid`` can only mean the number
+    is not usable: taken, or (as live) outside the schema, which is just as unusable. Any other
+    status (another 4xx, a 5xx, 595, none) or another key is a failed read and keeps its own
+    error; a 500 that names the number is not a taken answer (Proxmox does not give one here).
     """
-    errors = exc.upstream_errors
-    return (
-        exc.http_status == _NEXTID_TAKEN_STATUS
-        and errors.get(REASON_KEY) == _NEXTID_TAKEN_REASON
-        and _NEXTID_TAKEN_KEY in errors
-    )
+    return exc.http_status == _NEXTID_TAKEN_STATUS and _NEXTID_TAKEN_KEY in exc.upstream_errors
 
 
 def _is_the_number(data: object, new_vmid: int) -> bool:
