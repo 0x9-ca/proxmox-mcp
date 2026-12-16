@@ -572,6 +572,46 @@ def test_the_bound_falls_at_every_place_of_an_item_and_no_part_is_shown() -> Non
     assert _tags(_reach("keep", item, len(item))) == ["keep", item]
 
 
+SIXTEEN_LONGEST = [f"{i:02d}" + "w" * 30 for i in range(16)]
+"""Sixteen tags of the longest length shown whole (32 characters each)."""
+AT_THE_BOUND = SIXTEEN_LONGEST[0] + ";" * 18 + ";".join(SIXTEEN_LONGEST[1:])
+"""Exactly 544 characters: 16 * 32 tag characters and 32 separators, the last tag ending at the
+last character read."""
+
+# (id, tag string, its length, the whole list shown).
+TAG_BOUND_CASES: list[tuple[str, str, int, list[str]]] = [
+    ("at-the-bound", AT_THE_BOUND, 544, SIXTEEN_LONGEST),
+    ("one-over-after-a-whole-tag", AT_THE_BOUND + ";", 545, [*SIXTEEN_LONGEST[:15], MARKER]),
+    ("one-over-inside-a-tag", AT_THE_BOUND + "w", 545, [*SIXTEEN_LONGEST[:15], MARKER]),
+    ("one-over-few-tags", "keep" + ";" * 536 + "last" + ";", 545, ["keep", MARKER]),
+    ("at-the-bound-few-tags", "keep" + ";" * 536 + "last", 544, ["keep", "last"]),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "length", "expected"),
+    [case[1:] for case in TAG_BOUND_CASES],
+    ids=[case[0] for case in TAG_BOUND_CASES],
+)
+def test_the_tag_work_bound_is_exactly_544_characters(
+    value: str, length: int, expected: list[str]
+) -> None:
+    """T-273 (c): the code reads exactly (32 + 2) * 16 = 544 characters of a tag string. A string
+    of 544 whose last tag ends at its last character is shown whole; one character more, a
+    separator or a tag character, cuts it: the tag that reaches the bound is left out and the
+    list ends in the marker item.
+
+    Only the exact bound gives these lists. A bound of 543 or less (the count fourfold smaller,
+    a sign or a tag cap left out of the product, ``>=`` in place of ``>``, the slice one short)
+    cuts or shortens the 544-character strings. A bound of 545 or more (``cap + 3``, a
+    seventeenth tag, the bound plus one) leaves the 545-character strings uncut. The slice one
+    longer while the cut test stays exact reads the separator after ``last`` and keeps it."""
+    assert len(value) == length
+    assert _off_the_rule(value, expected) == []
+    for flow in TAG_FLOWS:
+        assert _tags_through(flow, value) == expected, flow
+
+
 # ------------------------------------------------------------------ D-A: marker only (condition 8)
 
 
