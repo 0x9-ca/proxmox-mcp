@@ -517,8 +517,8 @@ async def _read_back(
 
 _COMMON: Final = (
     "Start a full clone (never linked) of one {what} to new_vmid on the same node, onto one "
-    "listed storage. new_vmid must be free and allowed; pool is required when pools are "
-    "restricted. The copy keeps start-at-boot, tags, protection, description and network "
+    "listed storage. new_vmid must be free and allowed; pool is required with a pool "
+    "list, else refused. The copy keeps start-at-boot, tags, protection, description and network "
     "settings of the source. A protected source gives a protected copy that this server's "
     "delete tools and config tool cannot change; remove protection in the Proxmox web "
     "interface first. {specific}A guest with a network device can be cloned only if the token "
