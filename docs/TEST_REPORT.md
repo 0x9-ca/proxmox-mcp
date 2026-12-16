@@ -680,8 +680,9 @@ The text of "Verify a release" in `docs/RELEASING.md` was run as written against
   accepted any workflow of the repository) is closed.
 
 Not done: an independent cryptographic check of the PEP 740 signatures (the record contents were read,
-not verified); steps 4 and 5 (rebuild, SBOM); a run with the `gh` 2.49 that the text names as the oldest
-version, so it is not known whether that version has the two pinning options.
+not verified); steps 4 and 5 (rebuild, SBOM). The command was run only with `gh` 2.107. The minimum
+version the text names (2.68, the first with `--source-ref`; `--signer-workflow` is there from 2.51 and
+`gh attestation` from 2.49) was read from the CLI's public source at the release tags, not tried.
 
 ## Sprint 6 lab window (2026-12-15 to 2026-12-16)
 

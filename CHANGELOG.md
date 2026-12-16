@@ -71,13 +71,15 @@ start-up warning when a clone limit comes from the environment, and a stricter r
 ### Changed
 - The documentation now states what the length cap counts: the cleaned text, with the marker
   inside the cap. The 1.3.0 wording is correct but did not say it.
+- The documented way to verify a download (`docs/RELEASING.md`, "Verify a release") now checks
+  the workflow and the tag, not only the repository, and needs `gh` 2.68 or newer.
 - `doctor` and start-up: when a token holds `SDN.Use` on `/`, `/sdn` or `/sdn/zones` and
   `clone_tools` refuses it, the separate warning about `SDN.Use` on a whole zone is no longer
-  printed, whether or not the grant propagates, because such a grant covers every zone and
-  Proxmox reports it on those paths. The refusal and its text are unchanged. With
-  `allow_overprivileged_token`, where the refusal is only a warning, the zone warning is printed
-  as before. A separate grant on a whole zone next to a wide grant that does not propagate
-  therefore shows its warning only once the wide grant is removed. (The 1.2.0 notes say
+  printed. A grant there that propagates covers every zone, so the extra warning only repeated
+  the refusal; the warning is dropped next to such a refusal in every case, so with a wide grant
+  that does not propagate, a separate zone grant shows its warning once the wide one is removed.
+  The refusal and its text are unchanged. With `allow_overprivileged_token`, where the refusal
+  is only a warning, the zone warning is printed as before. (The 1.2.0 notes say
   `doctor` may print both lines for the same grant; that is no longer so.)
 
 ### Fixed

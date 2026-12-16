@@ -237,8 +237,9 @@ Steps 1 and 2 need network access to PyPI and GitHub.
    are the release files.
 
 2. **Check the build attestation.** Each file is attested with GitHub build
-   provenance. With the [GitHub CLI](https://cli.github.com), version 2.49 or
-   newer (older versions have no `gh attestation` command):
+   provenance. With the [GitHub CLI](https://cli.github.com), version 2.68 or
+   newer (the first with `--source-ref`; older versions lack it, and those before 2.49 have
+   no `gh attestation` command):
 
    ```sh
    gh attestation verify proxmox_mcp_0x9-X.Y.Z-py3-none-any.whl --repo 0x9-ca/proxmox-mcp \
@@ -251,9 +252,8 @@ Steps 1 and 2 need network access to PyPI and GitHub.
 
    `--repo` alone accepts any workflow of the repository; the two other options make the
    command check the workflow `.github/workflows/release.yml` and the tag `vX.Y.Z`. They
-   were tried with `gh` 2.107. Version 2.49 is the first with the `gh attestation` command;
-   whether it also has these two options was not checked, so run `gh attestation verify
-   --help` and make sure your version lists both. Without a terminal (in a script, for
+   were run with `gh` 2.107; `--signer-workflow` exists from 2.51 and `--source-ref` from 2.68,
+   which is why 2.68 is the minimum. Without a terminal (in a script, for
    example) the command prints nothing on success: the exit status is what counts (0 means
    verified; 1 means not verified, with a line on standard error that says which check
    failed). To see what was verified, add `--format json`: it prints a list, and in each
