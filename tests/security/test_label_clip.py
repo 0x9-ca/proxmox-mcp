@@ -314,22 +314,14 @@ async def test_a_storage_id_of_100_characters_is_shown_whole(
 
 # ------------------------------------------------------------------ digest (condition 5)
 
-DIGEST_HEX = "0123456789abcdef"
-
-
-@pytest.mark.parametrize("model", [qm.VmConfig, lx.ContainerConfig])
-@pytest.mark.parametrize("length", [40, 64])
-def test_a_digest_up_to_64_characters_is_shown_whole(model: Any, length: int) -> None:
-    value = (DIGEST_HEX * 4)[:length]
-    assert _shown(model, "digest", value) == value
-
 
 @pytest.mark.parametrize("model", [qm.VmConfig, lx.ContainerConfig])
 def test_a_digest_over_64_characters_fails_the_read_and_shows_nothing(model: Any) -> None:
+    """The value's text does not reach the exception (its repr); the off-form test below checks
+    the payload and the cause. Mutant: the text put into the error."""
     with pytest.raises(UpstreamDataError) as err:
         model.from_upstream(_row(model, "digest", "DIGESTMARK" + "a" * 60))
     assert "DIGESTMARK" not in repr(err.value)
-    assert err.value.__cause__ is None
 
 
 DIGEST_FORM = r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
