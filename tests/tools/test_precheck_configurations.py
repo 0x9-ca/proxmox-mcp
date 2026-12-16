@@ -8,9 +8,12 @@ argument, ``wait``, a token without sight of the node's tasks) passed every test
 file. Each case below runs the refusal and the go-ahead in one of those set-ups; the go-ahead
 shows the set-up itself is usable, so the refusal is the check's.
 
-Mutants killed: the free-number read skipped under ``allowed_pools``; skipped when ``pool`` is
-given; skipped when ``name`` is given; skipped for a token that cannot see the node's tasks; the
-guest snapshot of the backup not renewed under a guest ID list; not renewed with ``wait``.
+Mutants killed: the free-number read skipped under ``allowed_pools``; skipped with both lists
+set; skipped under a node list; skipped when ``pool`` is given; skipped when ``name`` is given;
+skipped for a token that cannot see the node's tasks; the same, each, with the read's failure or
+a wrong answer treated as free (fail-open) in one set-up only; the refusal of a held number given
+another code or text in one set-up only; the guest snapshot of the backup not renewed under a
+guest ID list; not renewed with ``wait``.
 """
 
 from __future__ import annotations
@@ -21,9 +24,10 @@ from typing import Any
 
 import pytest
 from tests.fakes.harness import HarnessFactory
-from tests.fakes.pve import FakePVE, Guest
+from tests.fakes.pve import FakePVE, Guest, Json, Status, Timeout
 from tests.tools import test_backup_create as backup
 from tests.tools.test_clone import CT, NODE, TAKEN_TEXT, VM, clone, hide, on, posts
+from tests.tools.test_clone_result import APPROVE, ask, confirmer
 
 NEXTID = "/cluster/nextid"
 SOURCE = {VM: 101, CT: 200}
@@ -62,7 +66,13 @@ FLOWS = [
         arguments={"pool": "dev"},
         prepare=_source_in_pool,
     ),
-    Flow("pool-argument-under-a-guest-list", arguments={"pool": "dev"}),
+    Flow(
+        "both-lists",
+        settings={"allowed_pools": ["dev"]},
+        arguments={"pool": "dev"},
+        prepare=_source_in_pool,
+    ),
+    Flow("node-list", settings={"allowed_nodes": [NODE]}),
     Flow("name-argument", arguments={"name": "copy-1"}, tools=(VM,)),
     Flow("wait", arguments={"wait": True}),
     Flow("token-without-sight-of-node-tasks", prepare=_blind),
@@ -93,6 +103,52 @@ async def test_a_number_held_by_a_hidden_guest_is_refused_before_any_post_in_eve
 
 
 @pytest.mark.parametrize(("flow", "tool"), CASES)
+@pytest.mark.parametrize(
+    ("fault", "code"),
+    [
+        (Status(500, "boom"), "upstream_error"),
+        (Status(502, "bad gateway"), "upstream_error"),
+        (Timeout(), "upstream_timeout"),
+        (Json("999"), "target_not_allowed"),
+        (Json(None), "target_not_allowed"),
+    ],
+    ids=["500", "502", "timeout", "another-number", "nothing"],
+)
+async def test_a_read_that_fails_or_is_not_the_number_sends_no_clone_in_every_flow(
+    harness: HarnessFactory, fake_pve: FakePVE, flow: Flow, tool: str, fault: Any, code: str
+) -> None:
+    """Mutants: in one set-up only, a failed read, a timeout or an answer that is not the number
+    is taken as free (the clone goes out)."""
+    flow.prepare(fake_pve, tool)
+    fake_pve.inject(fault, method="GET", path=NEXTID)
+    h = on(harness, fake_pve, **flow.settings)
+    result = await clone(h, tool, new_vmid=FREE[tool], **flow.arguments)
+    assert h.error_code(result) == code
+    assert posts(fake_pve) == []
+
+
+@pytest.mark.parametrize(("flow", "tool"), CASES)
+async def test_every_refusal_of_a_new_number_is_one_answer_in_every_flow(
+    harness: HarnessFactory, fake_pve: FakePVE, flow: Flow, tool: str
+) -> None:
+    """Held by a hidden guest, held by a visible guest, outside the lists, and the source's own
+    number give one code and one text in each set-up. Mutant: in one set-up only, the refusal at
+    the read has a code or text of its own."""
+    flow.prepare(fake_pve, tool)
+    _hold_hidden(fake_pve, tool)
+    fake_pve.state.guests[170] = Guest(170, NODE, "lxc", "stopped", {"hostname": "seen"})
+    h = on(harness, fake_pve, **flow.settings)
+    answers = set()
+    # Under a pool list alone no number range bounds the new number: 900 is not outside anything.
+    outside = [] if "allowed_vmids" in flow.settings else [900]
+    for number in (HELD, 170, SOURCE[tool], *outside):
+        result = await clone(h, tool, new_vmid=number, **flow.arguments)
+        answers.add((h.error_code(result), result.structured_content["error"]["message"]))
+    assert answers == {("target_not_allowed", TAKEN_TEXT)}
+    assert posts(fake_pve) == []
+
+
+@pytest.mark.parametrize(("flow", "tool"), CASES)
 async def test_a_free_number_goes_ahead_after_one_read_in_every_flow(
     harness: HarnessFactory, fake_pve: FakePVE, flow: Flow, tool: str
 ) -> None:
@@ -102,6 +158,28 @@ async def test_a_free_number_goes_ahead_after_one_read_in_every_flow(
     out = h.ok(await clone(h, tool, new_vmid=FREE[tool], **flow.arguments))
     assert out["task"]["new_vmid"] == FREE[tool]
     assert [r.params for r in fake_pve.calls("GET", NEXTID)] == [{"vmid": str(FREE[tool])}]
+    assert len(posts(fake_pve)) == 1
+
+
+@pytest.mark.parametrize("tool", [VM, CT])
+async def test_the_read_runs_after_a_question_that_a_person_answered(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """The confirmation mode that puts a question (not the client's own): the question is put
+    for a held number too, and the read still refuses it after the answer, with no POST.
+
+    This pins the order (question, read, the one request). No mutant of the read alone differs
+    by confirmation mode: the read is in the handler, which the mode does not reach."""
+    _hold_hidden(fake_pve, tool)
+    h = confirmer(on(harness, fake_pve))
+    result, asked = await ask(h, tool, APPROVE, new_vmid=HELD)
+    assert h.error_code(result) == "target_not_allowed"
+    assert result.structured_content["error"]["message"] == TAKEN_TEXT
+    assert len(asked) == 1
+    assert posts(fake_pve) == []
+    assert [r.params for r in fake_pve.calls("GET", NEXTID)] == [{"vmid": str(HELD)}]
+    result, asked = await ask(h, tool, APPROVE, new_vmid=FREE[tool])
+    h.ok(result)
     assert len(posts(fake_pve)) == 1
 
 

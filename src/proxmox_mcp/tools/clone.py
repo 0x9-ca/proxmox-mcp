@@ -132,8 +132,9 @@ def _precheck(settings: Settings, args: Mapping[str, object]) -> None:
 
     The switch is on, a storage list and a guest list exist and the storage is on the list,
     the new number is not the source, and with ``allowed_pools`` the pool is given and
-    listed. Not `_precheck_storage`: ``storage_allowed`` is true for every storage when no
-    list is set, which must never be the answer here.
+    listed; without ``allowed_pools`` no pool is given. Not `_precheck_storage`:
+    ``storage_allowed`` is true for every storage when no list is set, which must never be the
+    answer here.
     """
     if (
         not settings.clone_tools
@@ -146,6 +147,11 @@ def _precheck(settings: Settings, args: Mapping[str, object]) -> None:
     if not isinstance(vmid, int) or not isinstance(new, int) or vmid == new:
         raise TargetNotAllowed()
     if settings.allowed_pools is not None and not settings.pool_allowed(args.get("pool")):
+        raise TargetNotAllowed()
+    if settings.allowed_pools is None and args.get("pool") is not None:
+        # No pool list: `pool` is checked against nothing, and a value that Proxmox refuses
+        # would make the clone request fail for a free number but not for a held one (the
+        # read refuses that first). The refusal is the one text of every unusable number.
         raise TargetNotAllowed()
 
 
