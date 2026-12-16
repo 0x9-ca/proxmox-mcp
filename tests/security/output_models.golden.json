@@ -4,7 +4,7 @@
     "pve_clone_container": {
       "$defs": {
         "CloneHandle": {
-          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe ruling's flat result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``,\n``storage``, ``upid``) lives in this record because a top-level output model may hold\nonly records, counts, flags and fixed words (`output.ToolOutput`). Every value is a\nvalidated argument; ``new_vmid`` is never read from Proxmox (ruling 4.1).",
+          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,\n``upid``) is kept in this one record, because the top level of a tool's output holds only\nrecords, counts, flags and fixed words. Every value is a validated argument of the call;\n``new_vmid`` is never read from Proxmox.",
           "properties": {
             "guest_type": {
               "enum": [
@@ -152,7 +152,7 @@
     "pve_clone_vm": {
       "$defs": {
         "CloneHandle": {
-          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe ruling's flat result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``,\n``storage``, ``upid``) lives in this record because a top-level output model may hold\nonly records, counts, flags and fixed words (`output.ToolOutput`). Every value is a\nvalidated argument; ``new_vmid`` is never read from Proxmox (ruling 4.1).",
+          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,\n``upid``) is kept in this one record, because the top level of a tool's output holds only\nrecords, counts, flags and fixed words. Every value is a validated argument of the call;\n``new_vmid`` is never read from Proxmox.",
           "properties": {
             "guest_type": {
               "enum": [
@@ -2067,7 +2067,7 @@
     "pve_get_container_metrics": {
       "$defs": {
         "MetricPoint": {
-          "description": "One rrddata point: numbers only, no text field (T-152 R-2).",
+          "description": "One point of the metrics series from Proxmox: numbers only, no text field.",
           "properties": {
             "cpu": {
               "anyOf": [
@@ -4307,7 +4307,7 @@
     "pve_get_vm_metrics": {
       "$defs": {
         "MetricPoint": {
-          "description": "One rrddata point: numbers only, no text field (T-152 R-2).",
+          "description": "One point of the metrics series from Proxmox: numbers only, no text field.",
           "properties": {
             "cpu": {
               "anyOf": [
