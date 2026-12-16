@@ -657,6 +657,33 @@ built tools.
 
 Published `proxmox-mcp-0x9` 1.0.0, 1.1.0 and 1.2.0 (wheel and sdist, six files): PyPI hashes match the downloads, and `gh attestation verify --repo 0x9-ca/proxmox-mcp` (GitHub CLI 2.107, user-local) passes for all six, naming `release.yml` at the matching `vX.Y.Z` tag; the PEP 740 records on PyPI name the same repository, workflow and `pypi` environment with subject digests equal to the files. No failures. Not done: an independent cryptographic check of the PEP 740 signatures (only the record contents and digests were compared).
 
+## Release verification run on 1.3.0 (T-280, 2026-12-16)
+
+The text of "Verify a release" in `docs/RELEASING.md` was run as written against the published
+`proxmox-mcp-0x9` 1.3.0, in a new empty folder, with GitHub CLI 2.107 (user-local).
+- Step 1: `pip download proxmox-mcp-0x9==1.3.0 --no-deps -d .` gave the wheel; the sdist was taken
+  from the URL in the package index JSON (`urls`). `sha256sum` gave
+  `f3bc4584a004cac907ab386ccbe4c5615a7fa4e87150eb158d0a0d64b76d3163` (wheel) and
+  `bd4f6182084b54405e9f540d2f2d6e5a741e1556cb2b41f0d664e9364434d1c2` (sdist); both equal the
+  hashes the index JSON lists.
+- Step 2: `gh attestation verify <file> --repo 0x9-ca/proxmox-mcp --signer-workflow
+  0x9-ca/proxmox-mcp/.github/workflows/release.yml --source-ref refs/tags/v1.3.0` exited 0 for
+  both files and printed nothing (no terminal). With `--format json` the certificate names the
+  repository `https://github.com/0x9-ca/proxmox-mcp`, the ref `refs/tags/v1.3.0` and the signer
+  `.github/workflows/release.yml@refs/tags/v1.3.0`.
+- Negative run: the same command for the wheel with `--source-ref refs/tags/v1.2.0` exited 1 with
+  `expected SourceRepositoryRef to be refs/tags/v1.2.0, got refs/tags/v1.3.0`.
+- The PEP 740 record of the wheel (`/integrity/.../provenance`) names the repository, the workflow
+  `release.yml` and the `pypi` environment.
+- Step 3: the project name is `proxmox-mcp-0x9`.
+- The documented command pins the workflow and the tag, so the earlier gap (a command that
+  accepted any workflow of the repository) is closed.
+
+Not done: an independent cryptographic check of the PEP 740 signatures (the record contents were read,
+not verified); steps 4 and 5 (rebuild, SBOM). The command was run only with `gh` 2.107. The minimum
+version the text names (2.68, the first with `--source-ref`; `--signer-workflow` is there from 2.51 and
+`gh attestation` from 2.49) was read from the CLI's public source at the release tags, not tried.
+
 ## Sprint 6 lab window (2026-12-15 to 2026-12-16)
 
 One window on two fresh disposable single nodes, **PVE 8.4.21** and **PVE 9.3.1**, built from the stock

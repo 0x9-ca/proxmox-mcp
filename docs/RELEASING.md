@@ -57,11 +57,12 @@ Do not push the tag until every line is true. Tags are not reused.
       line and the owner the same day; the person who cuts the release reads the rulings
       for the release once more before tagging.
 
-### Open items for the next release
+### Open items for 1.3.0 (all done)
 
 Lines added under the rule above, each with its source. A line is removed only in the
 commit that makes it true; a line that is true is ticked and keeps its owner and source.
-Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; see
+These items belong to 1.3.0, which is published; every one is ticked. Status as of
+2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; see
 [the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6).
 
 - [x] The repository owner's decision on what the clone tools tell about a number held by
@@ -112,11 +113,17 @@ Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; se
 - [x] Backlog rows exist for every open ticket item of the gate record (ids grepped
       first; `docs/PRODUCT_BACKLOG.md`, T-273 to T-280). Owner: Product Owner. Source: the
       same record, item 7.
-- [ ] `make check`, `make repro` and `make build` are re-run on the exact commit to be
+- [x] `make check`, `make repro` and `make build` are re-run on the exact commit to be
       tagged, with every return code read. This cannot be true inside the commit it describes:
       it is checked on the merge commit on `main` before the tag, and ticked in the first
       commit after the tag. Owner: Integrator; Quality and Security Manager reads the lines.
-      Source: the same record, item 8.
+      Source: the same record, item 8. Done: commit `286feea`, 2026-12-16, every return code 0,
+      16018 passed and 66 skipped.
+
+### Open items for the next release
+
+None yet. Add a line under the rule above when a ruling marks something "before the tag";
+each line has an owner and a source.
 
 ## Cutting a release
 
@@ -190,7 +197,9 @@ Within a day of the tag:
    <https://pypi.org/project/proxmox-mcp-0x9/> shows `X.Y.Z` with the attestation
    marked as verified.
 2. In a clean directory, install the release and run it:
-   `uvx --from proxmox-mcp-0x9==X.Y.Z proxmox-mcp --version` prints `X.Y.Z`.
+   `uvx --from proxmox-mcp-0x9==X.Y.Z proxmox-mcp --version` prints `X.Y.Z`. The package
+   index can lag a few minutes behind the upload; if the version is not found, wait and
+   try again before you suspect the release.
 3. Run "Verify a release" below against the downloaded files.
 4. The GitHub release exists, its text is the changelog section, and the links work.
 5. If anything is wrong, say so in the release text and fix it in a new patch
@@ -228,16 +237,30 @@ Steps 1 and 2 need network access to PyPI and GitHub.
    are the release files.
 
 2. **Check the build attestation.** Each file is attested with GitHub build
-   provenance. With the [GitHub CLI](https://cli.github.com), version 2.49 or
-   newer (older versions have no `gh attestation` command):
+   provenance. With the [GitHub CLI](https://cli.github.com), version 2.68 or
+   newer (the first with `--source-ref`; older versions lack it, and those before 2.49 have
+   no `gh attestation` command):
 
    ```sh
-   gh attestation verify proxmox_mcp_0x9-X.Y.Z-py3-none-any.whl --repo 0x9-ca/proxmox-mcp
-   gh attestation verify proxmox_mcp_0x9-X.Y.Z.tar.gz --repo 0x9-ca/proxmox-mcp
+   gh attestation verify proxmox_mcp_0x9-X.Y.Z-py3-none-any.whl --repo 0x9-ca/proxmox-mcp \
+     --signer-workflow 0x9-ca/proxmox-mcp/.github/workflows/release.yml \
+     --source-ref refs/tags/vX.Y.Z
+   gh attestation verify proxmox_mcp_0x9-X.Y.Z.tar.gz --repo 0x9-ca/proxmox-mcp \
+     --signer-workflow 0x9-ca/proxmox-mcp/.github/workflows/release.yml \
+     --source-ref refs/tags/vX.Y.Z
    ```
 
-   The result must say the file was built by the repository `0x9-ca/proxmox-mcp`
-   with the workflow `.github/workflows/release.yml` on tag `vX.Y.Z`. The PyPI
+   `--repo` alone accepts any workflow of the repository; the two other options make the
+   command check the workflow `.github/workflows/release.yml` and the tag `vX.Y.Z`. They
+   were run with `gh` 2.107; `--signer-workflow` exists from 2.51 and `--source-ref` from 2.68,
+   which is why 2.68 is the minimum. Without a terminal (in a script, for
+   example) the command prints nothing on success: the exit status is what counts (0 means
+   verified; 1 means not verified, with a line on standard error that says which check
+   failed). To see what was verified, add `--format json`: it prints a list, and in each
+   entry `verificationResult.signature.certificate` holds `sourceRepositoryURI`,
+   `sourceRepositoryRef` and `buildSignerURI`, which name the repository, the tag and the
+   workflow.
+   Run the command once with a wrong tag; it must fail. The PyPI
    page also shows the PEP 740 attestation; it must name the same repository,
    workflow and the `pypi` environment. The same record is at
    `https://pypi.org/integrity/proxmox-mcp-0x9/X.Y.Z/<file name>/provenance`. If the repository, workflow or tag is
