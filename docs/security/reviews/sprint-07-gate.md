@@ -44,6 +44,8 @@ key (40 or 64 hex digits, either case, matched whole on the raw value).
 | `s7-wording` | S7O-3 | `b103e1e` | Signed | The clone result text is the reader's wording. The same wrong claim was in the task status record and is corrected: each of the 16 tools that start a task binds the returned task ID to the call's node and guest, and all 16 take a guest number. The two status tools check the client's task ID against the node. Batch M5. |
 | `s7-docs` | T-279 | `aa1b54e`, then `e5981e6` | Signed at `e5981e6` | No product code. Each clause on what the cap is measured on matches the sanitizer, and nothing SR-23 promised before is weaker: a shown label is still never longer than its cap. The order of the two masking steps is pinned by an existing test. Info: the shorter `docs/TOOLS.md` sentence no longer says that masking counts toward the cap; goes to the docs close-out. Batch M5. |
 | `s7-corpus` | T-277 | `dca58ec` | Read by QA (test only) | To be filled in when QA hands back. |
+| `s7-docs2` | T-284 (SR-23 clause) | `dc474ba` | Security Engineer's own commit | The docs writer found that the task-list `id` comparison skips rows that are left out whole for a task ID or node name over its cap. Checked in the code: it also skips a task whose numeric ID is no valid VMID, which is never listed. SR-23 and `docs/TOOLS.md` now name all three kinds of row in the same words. A gap in the documentation only: a row the list never shows cannot change what a later call can reach. |
+| `s7-docs2` | T-284 (closing-read wording) | `3780e3e` | Security Engineer's own commit | The four Info findings of the closing read, section 8. Text and comments only: the syntax tree of `privcheck.py` without docstrings is identical before and after. |
 
 Each read covered the whole branch against `a7c404b`. For every branch that changes a refusal or an
 output, the reader ran mutants of their own beyond the developer's list. Survivors were judged one by
@@ -78,6 +80,7 @@ Gates of the merged batches by the integrator, `make check` on `sprint-7`, each 
 | `50d9cbc` | 16137 |
 | `6c6c83e` | 16209 |
 | `0d6bfcb` | 16393 |
+| `37115b1` | 16671 |
 
 ## 5. Tickets raised
 
@@ -99,9 +102,33 @@ Gates of the merged batches by the integrator, `make check` on `sprint-7`, each 
 - The two PVE 9.x path names of one new denylist class. The Senior Manager confirmed them against the
   public API description; the repository holds no copy of it.
 
-## 8. Still to come
+## 8. Closing read
 
-This record is not final. Still to come: batch M5 (`s7-small-tests`, `s7-wording` with
-`s7-wording-golden`, `s7-docs`) and its gate; `s7-corpus` (QA read); T-280, which closes HD-16 and
-AC-03 (both open until then); the docs close-out, T-284; the independent closing read; and then the
-verdict of this record.
+The independent closing read (ruling R16) covered the whole diff `a7c404b..37115b1`. The reader
+compared 200 tool calls and 160 clone flows on both trees. Every difference was intended, and none
+of the clone flows sent a clone request it should not have. No High, Medium or Low finding. Four
+Info findings, all wording, fixed by the Security Engineer in `3780e3e` on `s7-docs2`:
+
+| # | Where | Finding | What became of it |
+|---|---|---|---|
+| 1 | `docs/security/ATTACK_SURFACE.md`, the Sprint 6 loose ends | Items 2 to 5 were still listed as open. | Each item was checked in the code, then marked with a dated status below the Sprint 6 text, which is left unchanged. 2 and 3: closed by T-274 (the registry comment, and the required key with its load check). 4: closed in Sprint 6 under S6L-8 and QT-S6-04, by the T-266 rule; the fix was already in `a7c404b`. 5: closed by T-275.2 (the unreachable check is gone). |
+| 2 | `docs/security/ATTACK_SURFACE.md`, section 4.3 | The free-number control named only the handler and a test. | It now names the registry's required key and its load check as well. |
+| 3 | `src/proxmox_mcp/privcheck.py`, two comments and the module docstring | They said a wide `SDN.Use` grant covers every zone. That is true only when the grant propagates; the edge was accepted under R25. | Reworded: such a grant covers every zone only when it propagates, and the zone line is dropped next to a refused one either way. No change of behaviour. |
+| 4 | `docs/PROXMOX_SETUP.md`, clone section | The same claim as 3. | Reworded the same way, with one sentence on when the zone warning appears. |
+
+## 9. Release classification (ruling R26)
+
+T-275.1 changes the error for a malformed answer from the free-number read: before it was
+`target_not_allowed`, now it is `upstream_invalid_data`. The audit outcome moves from the denied kind
+to the error kind. No clone request is sent, before or after. The set of error codes and the
+meaning of each code are unchanged: the malformed answer had been wrongly classified and is now
+classified correctly. Ruling R26: this goes in a minor release, with its own line under
+"Security-relevant", and is not a major change. The Security Engineer agrees, and asks that the
+line also name the change of audit outcome, since an operator may alert on denied outcomes.
+
+## 10. Still to come
+
+This record is not final. Batch M5 is merged and gated (`37115b1`), and the closing read is in
+(section 8). Still to come: the merge of `s7-docs2` with the rest of the docs close-out (T-284);
+the QA result for `s7-corpus`; T-280, which closes HD-16 and AC-03 (both open until then); the
+changelog; and then the verdict of this record.
