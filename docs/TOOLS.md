@@ -1242,10 +1242,11 @@ storage under a new VMID you give, starts one task and returns the task ID.
      no privilege beyond a valid token, so it also answers for guests the token cannot see. A
      taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's
      status text, so a proxy or gateway in front of the API that rewrites or drops that text does
-     not change the answer. Checked live on PVE 8.4 and 9.3 (single node each): on a direct
-     connection and through a hop that copies the status line unchanged. A hop that rewrites the
-     status text was not tested against a real one, only against recorded answers with the text
-     changed.
+     not change the answer. The answers of PVE 8.4 and 9.3 (single node each, direct connection) were recorded, and the
+     rule was written from them. An earlier form of the check was run live on both; the final
+     rule was run only in the test suite against answers rebuilt from the recorded values (see
+     Known limits in the change notes). A hop that rewrites the status text was not tested
+     against a real one, only against recorded answers with the text changed.
      What this read lets a holder of the clone switch learn is one bit per number: whether it is in
      use. A call needs the destructive tier, a confirmed question, a place in the rate budget, and
      leaves one audit record. A `pool` that is checked against nothing would have given a second
