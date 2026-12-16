@@ -180,8 +180,9 @@ so the row is removed before counting and is in neither; (2) the `pool` column o
 cap, and the row stays; (3) in a task list the `id` of each row that passed the allowlists is compared with the `id`
 inside its task ID before the list is cut and before any row is left out, so a task list row
 `id` over 128 characters cannot match and the whole call fails with `upstream_invalid_data`
-(no row is left out for it; a row an allowlist hides, and a row left out whole for an over-long
-task ID or node name, is not compared); and
+(no row is left out for it; not compared: a row an allowlist hides, a task whose numeric ID is
+no valid VMID, which is never listed, and a row left out whole for a task ID or node name over
+its cap); and
 (4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
 (see below). The server writes one log line per call with the number of rows left out and no
 value. In a single-object result (a status, a configuration, one task) the call fails with the
