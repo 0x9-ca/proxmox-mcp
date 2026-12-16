@@ -138,13 +138,25 @@ _ANY_METHOD_PATTERNS: Final = (
     r"/(?:report|journal|syslog)(?:/|$)",
     r"/(?:unlink|cloudinit|prunebackups)(?:/|$)",
     # E-3: cluster settings that hold secrets or control the host
-    r"^/cluster/(?:notifications|config|mapping|metrics|ha|replication|jobs|options)(?:/|$)",
+    r"^/cluster/(?:notifications|config|mapping|metrics|ha|replication|jobs|options|log)(?:/|$)",
+    # T-274: host settings (any single node segment; the guest `config` paths sit deeper and
+    # are not matched), guest D-Bus state, and node-level replication (its cluster twin is above)
+    r"^/nodes/[^/]+/config(?:/|$)",
+    r"/dbus-vmstate(?:/|$)",
+    r"/replication(?:/|$)",
+    # T-274: PVE 9.x fetches the host makes from a remote image registry (same class as the
+    # URL downloads above)
+    r"/(?:query-oci-repo-tags|oci-registry-pull)(?:/|$)",
 )
 
 # E-3: forbidden only for writes (the GET on the same path is a normal read).
 _WRITE_PATTERNS: Final = (
-    r"^/nodes/\{node\}/status$",  # POST reboots / shuts down the node
-    r"^/nodes/\{node\}/(?:qemu|lxc)$",  # POST creates a guest
+    # T-274: any single node segment (placeholder or literal name), and the guest-type
+    # placeholder as well as both literal kinds.
+    r"^/nodes/[^/]+/(?:status|qemu|lxc|\{type\})$",  # POST reboots the node / creates a guest
+    # T-274: volumes under storage content (allocate, copy, change attributes, delete) are
+    # created and destroyed only by the offered tools; the content list read stays registered.
+    r"/storage/[^/]+/content(?:/|$)",
     r"^/nodes$",
     r"^/storage(?:/|$)",
     r"^/pools?(?:/|$)",
@@ -366,6 +378,8 @@ class Endpoint:
     bounds: Mapping[str, tuple[int, int]] = field(
         default_factory=lambda: MappingProxyType({}), hash=False
     )
+    required: frozenset[str] = field(default_factory=frozenset)
+    """Keys a caller must always give (never sent bare); a subset of `params`, never pinned."""
     mutating: bool = field(init=False)
 
     def __post_init__(self) -> None:
@@ -379,6 +393,16 @@ class Endpoint:
             raise ValueError("read tier iff GET")  # noqa: TRY003
         if not isinstance(self.params, frozenset):
             raise TypeError("params must be a frozenset")  # noqa: TRY003
+        if not isinstance(self.required, frozenset):
+            raise TypeError("required must be a frozenset")  # noqa: TRY003
+        if (
+            not self.required <= self.params
+            or self.required & set(self.pinned)
+            or _DELETE_KEY in self.required
+        ):
+            # An unallowed key can never be given; a pinned key is always sent by the server;
+            # `delete` is an instruction to remove keys, never a value to demand.
+            raise ValueError("required keys must be allowed, not pinned, not delete")  # noqa: TRY003
         pinned = dict(self.pinned)
         bounds = dict(self.bounds)
         if not set(pinned) <= self.params or not set(bounds) <= self.params:
@@ -439,6 +463,8 @@ class Endpoint:
         """
         raw = dict(params or {})
         self.check_params(raw)
+        for key in sorted(self.required - set(raw)):
+            raise _bad(key, "is required")
         out: dict[str, ParamValue] = {}
         for key, value in raw.items():
             if key in self.pinned:
@@ -556,10 +582,17 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
         ),
         # T-267: is this number free, cluster wide, for a guest of any kind? Used only by the
         # clone tools, always with `vmid` (without it Proxmox chooses a number itself, which
-        # could be one outside the allowlist). The privilege is a placeholder until the live
-        # table (T-267.1) records it.
+        # could be one outside the allowlist), so `vmid` is a required key and the registry
+        # refuses the bare form (T-274). The privilege is a valid token and nothing more: the
+        # live table records the same answer for five identities, including a token with no ACL
+        # (docs/TEST_REPORT.md, Sprint 6 live run, "Block A: `GET /cluster/nextid` with `vmid`").
         EndpointId.CLUSTER_NEXTID: _E(
-            _G, "/cluster/nextid", "read", "(authenticated)", _keys("vmid")
+            _G,
+            "/cluster/nextid",
+            "read",
+            "(authenticated)",
+            _keys("vmid"),
+            required=_keys("vmid"),
         ),
         EndpointId.QEMU_LIST: _E(_G, "/nodes/{node}/qemu", "read", "VM.Audit"),
         EndpointId.QEMU_STATUS: _E(
@@ -780,6 +813,9 @@ _NEVER_PARAMS: Final = frozenset(
 )  # fmt: skip
 
 
+_FREE_NUMBER_TEMPLATE: Final = "/cluster/nextid"
+
+
 def _check_registry() -> None:
     """Fail the import if the registry breaks SR-05/SR-09/SR-19 invariants."""
     if set(REGISTRY) != set(EndpointId):
@@ -788,6 +824,9 @@ def _check_registry() -> None:
     for spec in REGISTRY.values():
         if forbidden_matches(spec.template, spec.method):
             raise RuntimeError("forbidden endpoint in registry")  # noqa: TRY003
+        if spec.template == _FREE_NUMBER_TEMPLATE and spec.required != {"vmid"}:
+            # Keyed on the template, so a second entry on the same path cannot escape it.
+            raise RuntimeError("free-number read must require vmid")  # noqa: TRY003
         if spec.template == _ACCESS_PERMISSIONS and spec.method is not Method.GET:
             raise RuntimeError("/access/permissions is GET only")  # noqa: TRY003
         if spec.params & _NEVER_PARAMS:

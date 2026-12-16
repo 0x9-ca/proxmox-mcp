@@ -27,9 +27,11 @@ lockcheck:
 depsdoc:
 	$(RUN) python scripts/check_deps_documented.py
 
-# Every reference in docs/security/TRACEABILITY.md exists (T-130, T-142).
+# Every reference in docs/security/TRACEABILITY.md exists (T-130, T-142), and every
+# "SR-NN item N" pointer in the tree has its numbered item (T-283, RA-38).
 traceability:
 	$(RUN) python scripts/check_traceability.py
+	$(RUN) python scripts/check_sr_items.py
 
 # Static grep gates: SR-03, SR-05, SR-20 (D-05), SR-26, SR-34, D-03.
 grep-gates:

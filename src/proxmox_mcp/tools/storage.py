@@ -116,12 +116,17 @@ async def list_storage(env: ToolEnv, node: NodeName) -> StorageList:
         EndpointId.STORAGE_LIST, correlation_id=env.correlation_id, node=node
     )
     records = upstream_records(data)
-    for record in records:
-        revalidate_upstream(StorageId, record.get("storage"))  # raw, before any reuse (SR-06)
     if env.settings.allowed_storages is not None:  # SR-35: a listed storage or nothing
         records = [r for r in records if env.settings.storage_allowed(r.get("storage"))]
+    # Only rows in scope are checked, all of them, before the cap. A hidden row is never looked
+    # at. The check raises and never drops a row: that is why `dropped` below is always 0 (R6).
+    for record in records:
+        revalidate_upstream(StorageId, record.get("storage"))  # raw, before any reuse (SR-06)
     rows = [_with_text(r, "comment") for r in records]
     page = build_page(rows, StorageRecord, env.settings)
+    # `page.dropped` is constant 0 here, on purpose: build_page leaves a row out only for an
+    # over-cap node or VMID key, none is passed here, and the raising check above means no
+    # storage ID is ever left out. Kept as an output field (removing it is a major change, R6).
     return StorageList(
         storages=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
     )
@@ -423,6 +428,9 @@ async def list_backups(
     )
     _log.debug("backup rows dropped: %d", len(records) - len(rows))
     page = build_page(rows, BackupRecord, env.settings)
+    # `page.dropped` is constant 0 here too: no node or VMID key is passed to build_page, and
+    # `_backup_rows` removes unusable rows before the page (uncounted). Kept as an output field
+    # (removing it is a major change, R6).
     return BackupList(
         backups=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
     )

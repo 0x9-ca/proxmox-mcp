@@ -173,7 +173,12 @@ class TaskStatusText(UntrustedText):
 
 
 class TaskStatusRecord(UntrustedRecord):
-    """``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments."""
+    """``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.
+
+    They come from the task ID the call was given, checked to belong to the call's node, or, in a
+    tool that started the task, the task ID Proxmox returned, checked to belong to the call's node
+    and guest.
+    """
 
     upid: UpidStr
     node: NodeIdStr

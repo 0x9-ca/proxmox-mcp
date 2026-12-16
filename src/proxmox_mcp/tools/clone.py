@@ -97,10 +97,11 @@ GuestKind = Literal["qemu", "lxc"]
 class CloneHandle(TaskHandle):
     """The task a clone call started, with the validated guests, pool and storage it is for.
 
-    The ruling's flat result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``,
-    ``storage``, ``upid``) lives in this record because a top-level output model may hold
-    only records, counts, flags and fixed words (`output.ToolOutput`). Every value is a
-    validated argument; ``new_vmid`` is never read from Proxmox (ruling 4.1).
+    The result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,
+    ``upid``) is kept in this one record, because the top level of a tool's output holds only
+    records, counts, flags and fixed words. Every value except ``upid`` is a validated argument
+    of the call; ``upid`` is the task ID Proxmox returned, checked to belong to the call's node
+    and source guest. ``new_vmid`` is never read from Proxmox.
     """
 
     source_vmid: Annotated[int, Field(ge=100, le=999_999_999)]
@@ -372,7 +373,8 @@ def _says_taken(exc: UpstreamError) -> bool:
 def _is_the_number(data: object, new_vmid: int) -> bool:
     """True only for the number itself as its plain decimal text, the live answer on 8.4 and 9.3.
 
-    An integer is not the known answer, so it is not free (a refused clone is the safe side).
+    An integer is not the known answer either: the caller (`_number_is_free`) refuses anything
+    else as invalid upstream data, so the clone fails closed (availability, not safety, is lost).
     """
     return type(data) is str and data == str(int(new_vmid))
 
@@ -381,10 +383,12 @@ async def _number_is_free(env: ToolEnv, new_vmid: int) -> None:
     """Refuse unless Proxmox says, for this one number, that no guest of any kind holds it.
 
     One read, ``vmid`` always set (without it Proxmox picks a number itself): a clean answer is
-    the number back as text; the taken shape, or a 200 that is anything else, is
-    `NewNumberTaken` (the one text for every unusable number, no Proxmox words); a failed read
-    (any other status, timeout, 401, 403, 404) is the error of that read. There is no retry and
-    no other path to the clone.
+    the number back as text; the taken shape is `NewNumberTaken` (the one text for every unusable
+    number, no Proxmox words); a success answer that is anything else, an integer included, is
+    `UpstreamDataError` (the class text, nothing of the answer kept); a failed read (any other
+    status, timeout, 401, 403, 404) is the error of that read. The client itself retries a GET
+    on a connect error (not a TLS one) at most `GET_RETRIES` times, inside the one read; there is
+    no retry of the read here and no other path to the clone.
     """
     try:
         data = await api_client(env).request(
@@ -397,7 +401,7 @@ async def _number_is_free(env: ToolEnv, new_vmid: int) -> None:
             raise NewNumberTaken(correlation_id=env.correlation_id) from None
         raise
     if not _is_the_number(data, int(new_vmid)):
-        raise NewNumberTaken(correlation_id=env.correlation_id)
+        raise UpstreamDataError(correlation_id=env.correlation_id)
 
 
 # ---------------------------------------------------------------- running clone (ruling 4.2)
@@ -517,9 +521,9 @@ async def _read_back(
 
 _COMMON: Final = (
     "Start a full clone (never linked) of one {what} to new_vmid on the same node, onto one "
-    "listed storage. new_vmid must be free and allowed; pool is required when pools are "
-    "restricted. The copy keeps start-at-boot, tags, protection, description and network "
-    "settings of the source. A protected source gives a protected copy that this server's "
+    "listed storage. new_vmid must be free and allowed; pool: required with a pool "
+    "list, refused without. The copy keeps start-at-boot, tags, protection, description and "
+    "network settings of the source. A protected source gives a protected copy that this server's "
     "delete tools and config tool cannot change; remove protection in the Proxmox web "
     "interface first. {specific}A guest with a network device can be cloned only if the token "
     "holds SDN.Use on its bridge; Proxmox refuses the clone before anything is created "

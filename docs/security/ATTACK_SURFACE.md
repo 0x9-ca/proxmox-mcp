@@ -176,7 +176,7 @@ can also come from `PROXMOX_MCP_<KEY>`, and **the environment wins over the file
 | Target and identity | `base_url`, `token_id`, `token_secret_file` | yes | Where the token is sent and which token |
 | Secret | `PROXMOX_MCP_TOKEN_SECRET` (variable only) | n/a | Alternative to the secret file; exactly one source is accepted |
 | Agency | `tier`, `confirm_destructive`, `mutations_per_minute`, `mutations_per_session` | yes | How much the model may do and whether a human is asked |
-| Scope | `allowed_nodes`, `allowed_vmids`, `allowed_pools`, `allowed_storages` | yes (storages refused from the environment while a switch is on) | What the model may see and touch |
+| Scope | `allowed_nodes`, `allowed_vmids`, `allowed_pools`, `allowed_storages` | yes (storages refused from the environment while a switch is on; with `clone_tools`, the three clone limits are warned about when set there) | What the model may see and touch |
 | Optional tools | `backup_tools`, `clone_tools`, `backup_max_per_guest` | **file only** | Adds tools and privileges |
 | Transport | `ca_bundle`, `proxy`, `tls_insecure_skip_verify`, `i_understand_tls_risk` | **file only** | Trust anchors and the path of the token |
 | Exposure | `include_untrusted_text`, `allow_overprivileged_token` | yes | Free text to the model; start despite an over-privileged token |
@@ -296,7 +296,7 @@ Residual:
 |---|---|---|
 | Clone over, or onto the number of, a guest outside scope | New ID checked against the guest list; a visible holder refused before the question; the free-number read just before the request; Proxmox's own refusal mapped as a second control | `tools/clone.py`, `policy.py` |
 | Proxmox words or the holder's kind leak in the refusal | One fixed code and text for every unusable number | `errors.py`, `tools/clone.py` |
-| Proxmox chooses the number | The read is never sent without the caller's number (handler and test) | `tools/clone.py` |
+| Proxmox chooses the number | The read is never sent without the caller's number: the registry requires the key and refuses the entry at load without it (T-274), and the handler and a test guard it | `tools/clone.py`, `endpoints.py` |
 | Clone into a pool or storage outside scope | Pool required and listed under a pool list; storage listed; privilege paths checked at startup | `tools/clone.py`, `privcheck.py` |
 
 Residual:
@@ -495,6 +495,15 @@ Loose ends found while mapping (none blocks this map; each needs an owner):
    chance trains people to re-run it.
 5. One unreachable length check remains after the task ID cap.
 6. AS-11 and AS-12.
+
+Status on 2026-12-16 (Sprint 7, Security Engineer; checked in the code at `dc474ba`):
+
+- 2: closed by T-274. The registry comment now records the live answer for the privilege.
+- 3: closed by T-274. The registry entry requires the number, and the registry refuses at load
+  an entry for that path that does not.
+- 4: closed in Sprint 6 (S6L-8, QT-S6-04, under the T-266 rule). The test takes the correlation ID
+  out before it searches; the fix was already in `a7c404b`.
+- 5: closed by T-275.2. The unreachable check is gone.
 
 ## 7. Highest-risk surfaces (names only)
 

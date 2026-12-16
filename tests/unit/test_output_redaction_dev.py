@@ -96,6 +96,9 @@ def test_property_output_never_contains_literal(
     inner = SECRET[:cut] + "".join(zw) + SECRET[cut:]
     for multiline in (False, True):
         out = sanitize_text(prefix + inner + suffix, max_len=400, multiline=multiline)
+        # RA-35: SECRET is a fixed 36-character value with dashes; prefix and suffix are drawn
+        # text of at most 40 characters and the output holds no random id, so no draw can spell
+        # the secret by chance. The zero-width pieces are the only way it can be put together.
         assert SECRET.lower() not in out.lower()
 
 

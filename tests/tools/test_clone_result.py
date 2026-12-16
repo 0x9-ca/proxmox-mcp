@@ -735,6 +735,25 @@ def test_the_description_has_every_sentence_of_the_ruling(tool: str) -> None:
     assert len(spec.description) <= 1024
 
 
+POOL_CLAUSE = "pool: required with a pool list, refused without."
+# The container text is the longest description of the surface; the gate is 1024 characters.
+DESCRIPTION_LENGTH = {VM: 958, CT: 1023}
+
+
+@BOTH
+def test_the_description_says_pool_is_refused_without_a_pool_list(tool: str) -> None:
+    """T-281. Mutants: the clause removed or put back to the old "when pools are restricted"
+    wording (no mention of the refusal); a clause appended instead of reworded (the length
+    pins below)."""
+    spec = REGISTRY.get(tool)
+    assert spec is not None
+    assert spec.description.count(POOL_CLAUSE) == 1
+    assert "refused" in POOL_CLAUSE
+    assert "when pools are restricted" not in spec.description
+    assert len(spec.description) == DESCRIPTION_LENGTH[tool]
+    assert len(spec.description) <= 1024
+
+
 def test_a_vm_description_does_not_say_what_only_a_container_does() -> None:
     spec = REGISTRY.get(VM)
     assert spec is not None

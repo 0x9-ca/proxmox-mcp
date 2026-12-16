@@ -124,10 +124,14 @@ range 1-10000) after allowlist filtering. List results carry:
   an over-cap identifier.
 
 Individual strings are sanitized (control, bidi and other invisible
-characters removed, NFKC-normalized) and clipped, with the marker
+characters removed, NFKC-normalized, registered secrets masked) and clipped, with the marker
 `…[truncated]` where text was cut. A cut label ends in the marker and is at most its cap
-long; its row is kept. A value over its cap is cut to exactly the cap, unless
-the raw value was longer than four times the cap plus 64 characters: that is cut before
+long; its row is kept. The cap is measured on the cleaned text, and the marker counts
+toward it. A value
+whose cleaned text is longer than its cap is cut to exactly the cap. A value that is long only
+before cleaning is shown whole and unmarked, and a value that grows when normalized can be
+cut although the raw value was under its cap. The exception is a raw value longer than four
+times the cap plus 64 characters: that is cut before
 invisible characters are removed, so what remains can be shorter than the cap and is
 still marked. Proxmox accepts longer values than these caps,
 so a long name, tag or user ID is shown cut. Two structured config strings can be valid
@@ -141,7 +145,8 @@ the `boot` and `cpu` config strings 256; other names (cluster name, storage name
 short text 256 (the `status` of a
 node, a storage or a task, `level`, storage `type` and `content`, task `type`, versions);
 free text 2048. A config `digest` and the identifiers below are never clipped: a `digest`
-over 64 characters fails the read. The NIC `name` and `bridge` are not cut either: a value
+that is not 40 or 64 hex digits (either case, as sent; the form the update tools accept)
+fails the read. The NIC `name` and `bridge` are not cut either: a value
 over 64 characters, or outside the pattern, is left out
 (see [Disk lines and network fields](#disk-lines-and-network-fields-t-263)).
 
@@ -151,11 +156,15 @@ tags of at most 32 characters are shown. A longer tag is cut and marked. If anyt
 left out (a tag outside that class, more than 16 tags, or text cut before it was read), the
 list holds at most 15 tags and ends with one extra item, `…[truncated]`. That item is not a
 valid tag, so a list read back and written with `tags` is refused instead of silently
-dropping the tags that were not shown. A list that ends in that item is incomplete: do not
-build a new `tags` value from it with the item removed, because `tags` replaces all tags and
-the ones that were not shown would be deleted. The write side accepts more than the read
-side shows (up to 32 tags), so a guest can hold tags that a read does not list. This
-reduces room for text; it does not stop instructions that fit inside the allowed length.
+dropping the tags that were not shown. Only the first 544 characters of the tag string are
+read; when it is longer, the tag that reaches that point is left out even if it ends there,
+so a tag shown is a whole tag, never the start of a longer one, except that a tag over 32
+characters is shown cut and ends in `…[truncated]` itself. A list that ends in
+`…[truncated]` is incomplete: do not build a new `tags` value from it with the item removed,
+because `tags` replaces all tags and the ones that were not shown would be deleted. The
+write side accepts more than the read side shows (up to 32 tags), so a guest can hold tags
+that a read does not list. This reduces room for text; it does not stop instructions that
+fit inside the allowed length.
 
 **Identifiers are never clipped.** A field that names an object and may be used in
 a later call is shown whole or not at all. The fields and their caps are: `node` 63
@@ -168,14 +177,17 @@ row outside the allowlists adds to neither. Four cases differ, as built:
 (1) in `pve_list_backups` a volume ID over 200 characters cannot be a standard backup name,
 so the row is removed before counting and is in neither; (2) the `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its
-cap, and the row stays; (3) in a task list the `id` of a row is compared with the `id` inside
-its task ID before any row is left out, so a task list row `id` over 128 characters cannot
-match and the whole call fails with `upstream_invalid_data` (no row is left out for it); and
+cap, and the row stays; (3) in a task list the `id` of each row that passed the allowlists is compared with the `id`
+inside its task ID before the list is cut and before any row is left out, so a task list row
+`id` over 128 characters cannot match and the whole call fails with `upstream_invalid_data`
+(no row is left out for it; not compared: a row an allowlist hides, a task whose numeric ID is
+no valid VMID, which is never listed, and a row left out whole for a task ID or node name over
+its cap); and
 (4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
 (see below). The server writes one log line per call with the number of rows left out and no
 value. In a single-object result (a status, a configuration, one task) the call fails with the
 `upstream_invalid_data` error, except in case 4. Another defect in a row, such as an identifier
-of normal length that is invalid, still fails the whole call.
+of normal length that is invalid, in a row that passed the allowlists, still fails the whole call.
 
 **Task ID (UPID) limit.** A task ID is shown only up to 256 characters, although the
 format allows 512. A longer one is left out of a task list, and a task ID you send that
@@ -1236,8 +1248,10 @@ storage under a new VMID you give, starts one task and returns the task ID.
   6. the free-number read, the last request before the clone: `GET /cluster/nextid` with `vmid` set
      to the new number (never without it). Only an answer that is the number itself, as text, lets
      the clone go out. The answer for a taken number (of any kind, and whether or not you can see
-     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
-     other answer that is not the number. A failed read (any other error status, a timeout, no
+     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words. Any success
+     answer that is not exactly the number as text (an integer, another number, `null`, an object)
+     gives `upstream_invalid_data` with the fixed text of that code, nothing of the answer, and
+     no clone request. A failed read (any other error status, a timeout, no
      permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
      no privilege beyond a valid token, so it also answers for guests the token cannot see. A
      taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's
@@ -1259,8 +1273,12 @@ storage under a new VMID you give, starts one task and returns the task ID.
      another lab window). Two facts bound it less than they may
      seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
      `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
-     can be set from the environment, which replaces the file's value (only `allowed_storages`
-     is refused there while a switch is on).
+     can be set from the environment, which takes precedence over the file's value (only `allowed_storages`
+     is refused there while a switch is on). The server warns instead: with `clone_tools` on, each
+     of the three that came from the environment gets one start-up warning line naming the
+     setting and saying that the environment variable takes precedence over any value in the file,
+     never printing a value; the line appears whatever the value is, a stricter one included.
+     `doctor` prints the same lines. No warning when the value comes from the file.
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).

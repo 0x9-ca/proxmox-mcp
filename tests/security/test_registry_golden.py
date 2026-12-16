@@ -177,6 +177,12 @@ _CLONE_PINS = {"full": 1}
 _BACKUP_CREATE = ("backup_create", "/nodes/{node}/vzdump", "POST", "lifecycle")
 _BACKUP_CREATE_PARAMS = {"vmid", "storage", "mode", "remove", "compress"}
 _BACKUP_CREATE_PINS = {"mode": "snapshot", "remove": 0, "compress": "zstd"}
+# T-274: the free-number read. The exemption names the entry, the exact template, the method and
+# the tier; its one parameter is the number and it is required, so the bare read (Proxmox then
+# picks a number itself, perhaps one outside the allowlist) cannot be registered, and a regenerated
+# golden cannot drop the rule. Any other template holding "nextid" (a near name) is refused.
+_FREE_NUMBER = ("cluster_nextid", "/cluster/nextid", "GET", "read")
+_FREE_NUMBER_KEYS = {"vmid"}
 # The exact parameters of the seven M6 entries (T-152 section 5.1); a new key needs a review.
 _M6_PARAMS = {
     "qemu_suspend": {"todisk"},
@@ -281,6 +287,17 @@ def test_golden_file_invariants() -> None:
         )
         if "delete" in params and tier != "destructive":
             problems.append(f"{name}: 'delete' param only on destructive config endpoints")
+        # T-274: keys a caller must always give. Written out here, independently of endpoints.py.
+        if "required" not in e:
+            problems.append(f"{name}: no 'required' field (T-274)")
+        must_give = set(e.get("required", []))
+        if not must_give <= params or must_give & set(pinned) or "delete" in must_give:
+            problems.append(f"{name}: required keys must be allowed, not pinned, not delete")
+        is_free_number = (name, template, method, tier) == _FREE_NUMBER
+        if (name == _FREE_NUMBER[0] or "nextid" in template) and not (
+            is_free_number and params == must_give == _FREE_NUMBER_KEYS
+        ):
+            problems.append(f"{name}: the free-number read is one GET entry with vmid required")
     assert not problems, "\n".join(problems)
 
 
