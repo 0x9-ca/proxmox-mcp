@@ -8,6 +8,11 @@ moved, and no existing field changes type. One output field is new (`dropped`), 
 change under docs/VERSIONING.md. An existing config file works unchanged.
 
 ### Security-relevant
+- **Clone tools: `pool` is refused without a pool list.** `pve_clone_vm` and `pve_clone_container`
+  accepted a `pool` argument with a guest list and no `allowed_pools`, and sent it on unchecked.
+  It is now refused before any request with `target_not_allowed` (the text of every unusable
+  number). With `allowed_pools` set nothing changes: `pool` is still required and must be listed.
+  A call that named a pool under a guest list alone must drop the argument or set `allowed_pools`.
 - **Output scoping, clip half (T-256.2).** Free-form labels are now cut to a smaller cap and end
   in the marker `…[truncated]`; the row is always kept. Caps: guest name and container host name
   64 characters (was 128); the guest `status`, `lock`, `qmpstatus` and similar fixed-vocabulary

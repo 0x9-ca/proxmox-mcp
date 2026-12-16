@@ -1196,7 +1196,7 @@ storage under a new VMID you give, starts one task and returns the task ID.
 
 - **Parameters:** `node`, `vmid` (the source), `new_vmid` (the new guest; one integer, 100 to
   999999999), `storage` (an ID in `allowed_storages`), `confirm`; optional `pool` (required when
-  `allowed_pools` is set, and then it must be listed), `name` (VM only, the new guest's name),
+  `allowed_pools` is set, and then it must be listed; refused when `allowed_pools` is not set), `name` (VM only, the new guest's name),
   `wait`, `timeout_s` as above. Nothing else is accepted: no `full`, `snapname`, `target`,
   `bwlimit`, `format`, `description` and no container host name; a list or a second guest cannot be
   sent. The Proxmox key is `newid`; the server sends it from the validated `new_vmid`.
@@ -1244,6 +1244,15 @@ storage under a new VMID you give, starts one task and returns the task ID.
      connection and through a hop that copies the status line unchanged. A hop that rewrites the
      status text was not tested against a real one, only against recorded answers with the text
      changed.
+     What this read lets a holder of the clone switch learn is one bit per number: whether it is in
+     use. A call needs the destructive tier, a confirmed question, a place in the rate budget, and
+     leaves one audit record. A `pool` that is checked against nothing would have given a second
+     way to ask, so it is refused before any request when `allowed_pools` is not set. The
+     remainder is a documented limit (SR-35 item 3). Two facts bound it less than they may
+     seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
+     `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
+     can be set from the environment, which replaces the file's value (only `allowed_storages`
+     is refused there while a switch is on).
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).
