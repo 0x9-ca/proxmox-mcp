@@ -131,14 +131,13 @@ the raw value was longer than four times the cap plus 64 characters: that is cut
 invisible characters are removed, so what remains can be shorter than the cap and is
 still marked. Proxmox accepts longer values than these caps,
 so a long name, tag or user ID is shown cut. Two structured config strings can be valid
-and over their cap: a `boot` order of 20 devices is 135 characters, and a `cpu` line with
-eight flags that the PVE 8.4 and 9.3 lab nodes accepted was 151; both are shown cut at
-128. Caps for labels: guest name
+and over 128 characters: a `boot` order of 20 devices is 135, and a `cpu` line with eight
+flags that the PVE 8.4 and 9.3 lab nodes accepted was 151; their cap is 256. Caps for labels: guest name
 and container host name 64 characters (also `running_machine` and `running_qemu`); the
 guest `status`, `lock`, `qmpstatus`, `arch`, `bios`, `bootdisk`, `ostype`, `scsihw`,
 `cpulimit`, and the storage content `content`, `format` and backup `time` 32; structured
-config strings (`agent`, `boot`, `cpu`, `machine`, `vga`, `startup`, `features`) and the
-task `user` 128; other names (cluster name, storage name, config `slot`) 128; other
+config strings (`agent`, `machine`, `vga`, `startup`, `features`) and the task `user` 128;
+the `boot` and `cpu` config strings 256; other names (cluster name, storage name, config `slot`) 128; other
 short text 256 (the `status` of a
 node, a storage or a task, `level`, storage `type` and `content`, task `type`, versions);
 free text 2048. A config `digest` and the identifiers below are never clipped: a `digest`

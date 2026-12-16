@@ -69,8 +69,8 @@ LABELS: list[tuple[Any, str, int]] = [
     (lx.ContainerConfig, "ostype", 32),
     (lx.ContainerConfig, "cpulimit", 32),
     (qm.VmConfig, "agent", 128),
-    (qm.VmConfig, "boot", 128),
-    (qm.VmConfig, "cpu", 128),
+    (qm.VmConfig, "boot", 256),
+    (qm.VmConfig, "cpu", 256),
     (qm.VmConfig, "machine", 128),
     (qm.VmConfig, "vga", 128),
     (qm.VmConfig, "startup", 128),
@@ -125,6 +125,21 @@ def test_a_label_one_over_its_cap_is_cut_to_the_cap_and_marked(
     shown = _shown(model, prop, "x" * (cap + 1))
     assert len(shown) == cap
     assert shown == "x" * (cap - len(MARKER)) + MARKER
+
+
+def test_boot_and_cpu_have_a_cap_of_256_and_the_other_config_strings_stay_at_128() -> None:
+    """Security ruling of Sprint 6: valid boot and cpu strings run over 128, so those two
+    fields are capped at 256. The caps are literals here, not read from the constants."""
+    props = qm.VmConfig.model_json_schema()["properties"]
+    for name in ("boot", "cpu"):
+        assert _max_length(props[name]) == 256, name
+    for name in ("agent", "machine", "vga", "startup"):
+        assert _max_length(props[name]) == 128, name
+
+
+def _max_length(prop: dict[str, Any]) -> int:
+    options = prop.get("anyOf", [prop])
+    return int(next(o["maxLength"] for o in options if "maxLength" in o))
 
 
 @pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
