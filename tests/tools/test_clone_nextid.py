@@ -15,8 +15,11 @@ anything was sent.
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
+import ssl
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +34,7 @@ from tests.fakes.pve import (
     RawBody,
     Redirect,
     Status,
+    Stream,
     Timeout,
     forbidden,
     oversized,
@@ -450,52 +454,98 @@ async def test_a_failed_read_does_not_leave_a_second_chance_in_the_same_call(
 # ---------------------------------------------------------------- a read with no error status
 
 JSON = "application/json"
+
+
+class LostWhileRead:
+    """The chunks of an answer whose connection is lost after the first one.
+
+    A new iterator on every read, so the two tools (and a second read, if a mutant makes one)
+    each get the same broken body.
+    """
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b'{"data": "1'
+        raise httpx2.ReadError("reset")
+
+
+def refused_certificate() -> httpx2.ConnectError:
+    """What the transport raises when the certificate of the server is not the trusted one."""
+    exc = httpx2.ConnectError("handshake failed")
+    exc.__cause__ = ssl.SSLCertVerificationError(1, "certificate verify failed")
+    return exc
+
+
 # A read can fail with a 2xx or a 3xx on the wire, or with no answer at all. None of these has
 # the status of a refusal, so a check that reads only 4xx and 5xx as failures lets them through.
-# The codes are written out: each is the error of the read itself, never "free".
+# The codes are written out: each is the error of the read itself, never "free". The third
+# column is the status the error carries (None: it has none). It tells the rows apart: two
+# answers with the same code can leave the client by different refusals, and a row has to
+# reach the one it is named for.
 UNREADABLE = [
-    pytest.param(RawBody("<html>150</html>"), "upstream_error", id="200-html"),
-    pytest.param(RawBody('"150"', content_type=JSON), "upstream_error", id="200-bare-string"),
-    pytest.param(RawBody('{"data": "150"', content_type=JSON), "upstream_error", id="200-cut"),
+    pytest.param(RawBody("<html>150</html>"), "upstream_error", 200, id="200-html"),
+    pytest.param(RawBody('"150"', content_type=JSON), "upstream_error", 200, id="200-bare-string"),
+    pytest.param(RawBody('{"data": "150"', content_type=JSON), "upstream_error", 200, id="200-cut"),
     pytest.param(
-        RawBody('{"other": "150"}', content_type=JSON), "upstream_error", id="200-no-data"
+        RawBody('{"other": "150"}', content_type=JSON), "upstream_error", 200, id="200-no-data"
     ),
     pytest.param(
         RawBody('{"data": "150", "data": "150"}', content_type=JSON),
         "upstream_invalid_data",
+        200,
         id="200-repeated-key",
     ),
     pytest.param(
         RawBody('{"data": ' + "[" * 200 + "]" * 200 + "}", content_type=JSON),
         "upstream_invalid_data",
+        200,
         id="200-too-deep",
     ),
+    # The clean answer, compressed for real: the client refuses the coding itself (status 200).
+    pytest.param(
+        RawBody(
+            gzip.compress(b'{"data": "150"}'),
+            content_type=JSON,
+            headers={"Content-Encoding": "gzip"},
+        ),
+        "upstream_error",
+        200,
+        id="200-compressed",
+    ),
+    # The header alone, on a body that is not compressed: the transport cannot decode it and the
+    # read fails before the client sees a status. Not the same refusal as the row above.
     pytest.param(
         RawBody('{"data": "150"}', content_type=JSON, headers={"Content-Encoding": "gzip"}),
         "upstream_error",
-        id="200-compressed",
+        None,
+        id="200-coding-header-only",
     ),
-    pytest.param(RawBody(b"", content_type=JSON, status=204), "upstream_error", id="204-empty"),
-    pytest.param(Redirect(), "upstream_error", id="302"),
-    pytest.param(oversized(), "response_too_large", id="200-oversized"),
-    pytest.param(Raise(httpx2.ConnectError("refused")), "upstream_error", id="no-connection"),
-    pytest.param(Raise(httpx2.ReadError("reset")), "upstream_error", id="connection-lost"),
+    pytest.param(
+        RawBody(b"", content_type=JSON, status=204), "upstream_error", 204, id="204-empty"
+    ),
+    pytest.param(Redirect(), "upstream_error", 302, id="302"),
+    pytest.param(oversized(), "response_too_large", 200, id="200-oversized"),
+    pytest.param(Stream(LostWhileRead()), "upstream_error", None, id="200-lost-while-read"),
+    pytest.param(Raise(httpx2.ConnectError("refused")), "upstream_error", None, id="no-connection"),
+    pytest.param(Raise(httpx2.ReadError("reset")), "upstream_error", None, id="connection-lost"),
+    pytest.param(Raise(refused_certificate()), "tls_error", None, id="certificate-refused"),
 ]
 
 
 @BOTH
-@pytest.mark.parametrize(("fault", "code"), UNREADABLE)
+@pytest.mark.parametrize(("fault", "code", "status"), UNREADABLE)
 async def test_a_read_that_fails_without_an_error_status_is_never_a_go_ahead(
-    harness: HarnessFactory, fake_pve: FakePVE, tool: str, fault: Any, code: str
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, fault: Any, code: str, status: int | None
 ) -> None:
     """Mutants: a body the client refuses treated as free (the number is in the body, the
     clone goes out); a read with no HTTP status treated as free; every status under 400 treated
-    as free; an oversized answer treated as free. The 4xx and 5xx rows above do not reach
-    these: each of them has an error status."""
+    as free; an oversized answer treated as free; one refusal of the client alone treated as
+    free (a compressed answer, an answer lost while it is read, a certificate that is not
+    trusted). The 4xx and 5xx rows above do not reach these: each of them has an error status."""
     fake_pve.inject(fault, method="GET", path=NEXTID)
     h = on(harness, fake_pve)
     result = await clone(h, tool, new_vmid=FREE)
     assert h.error_code(result) == code
+    assert result.structured_content["error"].get("http_status") == status
     assert posts(fake_pve) == []
 
 
