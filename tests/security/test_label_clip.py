@@ -139,7 +139,7 @@ def test_boot_and_cpu_have_a_cap_of_256_and_the_other_config_strings_stay_at_128
 
 def _max_length(prop: dict[str, Any]) -> int:
     options = prop.get("anyOf", [prop])
-    return next(o["maxLength"] for o in options if "maxLength" in o)
+    return int(next(o["maxLength"] for o in options if "maxLength" in o))
 
 
 @pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
