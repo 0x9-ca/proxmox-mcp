@@ -64,7 +64,8 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
   ``Datastore.AllocateSpace`` on the listed storages and, optionally, ``SDN.Use`` on bridge
   paths at start-up (T-257, SR-35, SR-37). Needs ``allowed_storages`` and ``allowed_vmids``
   or ``allowed_pools``. File only; warned. ``allowed_vmids``, ``allowed_pools`` and
-  ``confirm_destructive`` may still come from the environment, which replaces the file's value;
+  ``confirm_destructive`` may still come from the environment, which takes precedence over the
+  file's value;
   while the switch is on, each one that did gets one more warning line (the setting and the
   variable, never the value; `doctor` prints it too). Only the file can set the switch itself.
 * ``backup_max_per_guest`` (int, 5): 1-50, file only. ``pve_create_backup`` (T-258) refuses
@@ -148,7 +149,7 @@ ENV_PREFIX: Final = "PROXMOX_MCP_"
 CONFIG_ENV_VAR: Final = "PROXMOX_MCP_CONFIG"
 """Env var naming the optional TOML config file."""
 _RESERVED_ENV: Final = frozenset({CONFIG_ENV_VAR, SECRET_ENV_VAR})
-# The clone limits whose environment value replaces the file's: warned about, not refused (T-282.1).
+# Clone limits whose environment value takes precedence over the file's: warned, not refused.
 _CLONE_ENV_LIMITS: Final = ("allowed_pools", "allowed_vmids", "confirm_destructive")
 
 _FILE_ONLY_KEYS: Final = frozenset(
@@ -490,7 +491,7 @@ class Settings(BaseModel):
     )
 
     # Which of the clone limits came from the environment (T-282.1). A private attribute, not a
-    # field: it is in no dump, schema or repr, and `__eq__` and `__hash__` below ignore it.
+    # field: it is in no dump, schema or repr.
     _clone_limits_from_env: tuple[str, ...] = PrivateAttr(default=())
 
     base_url: Annotated[str, BeforeValidator(_check_base_url)]
@@ -676,15 +677,6 @@ class Settings(BaseModel):
             *storages,
         )
 
-    def __eq__(self, other: object) -> bool:
-        """Equal when the settings are equal; where a value came from does not count."""
-        if not isinstance(other, Settings):
-            return NotImplemented
-        return type(self) is type(other) and self.__dict__ == other.__dict__
-
-    def __hash__(self) -> int:
-        return hash((type(self), *self.__dict__.values()))
-
     def security_warnings(self) -> tuple[str, ...]:
         """Server-authored warnings, one per weakening setting (SR-27, D-08).
 
@@ -741,10 +733,10 @@ class Settings(BaseModel):
         if self.clone_tools:
             for key in self._clone_limits_from_env:
                 warnings.append(
-                    f"{key} comes from the environment variable {ENV_PREFIX}{key.upper()}, and "
-                    f"while clone_tools is true it replaces the {key} in the config file, so "
-                    f"the file may not show the limit in force. Unset the variable and set "
-                    f"{key} in the config file."
+                    f"{key} comes from the environment variable {ENV_PREFIX}{key.upper()}, "
+                    f"which takes precedence over any {key} in the config file, so the file "
+                    f"may not show the limit in force. Unset the variable and set {key} in "
+                    f"the config file."
                 )
         if self.allow_overprivileged_token:
             warnings.append(

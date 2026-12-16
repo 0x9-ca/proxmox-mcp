@@ -124,9 +124,9 @@ ENV_VALUES = {
 
 def _env_line(key: str) -> str:
     return (
-        f"{key} comes from the environment variable PROXMOX_MCP_{key.upper()}, and while "
-        f"clone_tools is true it replaces the {key} in the config file, so the file may not "
-        f"show the limit in force. Unset the variable and set {key} in the config file."
+        f"{key} comes from the environment variable PROXMOX_MCP_{key.upper()}, which takes "
+        f"precedence over any {key} in the config file, so the file may not show the limit in "
+        f"force. Unset the variable and set {key} in the config file."
     )
 
 
@@ -193,12 +193,31 @@ def test_where_a_value_came_from_is_not_part_of_the_settings(tmp_path: Path) -> 
     """
     via_env = load_settings(_file(tmp_path, ON), environ={"PROXMOX_MCP_ALLOWED_VMIDS": "100-199"})
     via_file = load_settings(_file(tmp_path, ON), environ={})
-    assert via_env == via_file
-    assert hash(via_env) == hash(via_file)
     assert via_env.model_dump() == via_file.model_dump()
     assert repr(via_env) == repr(via_file)
     assert via_env.model_dump_json() == via_file.model_dump_json()
     assert set(Settings.model_json_schema()["properties"]) == set(Settings.model_fields)
     assert "environ" not in repr(via_env).lower()
-    # the file's own run has nothing to warn about, so the two differ only in warnings
+    # they warn differently, so the two set-ups are not the same configuration
     assert via_env.security_warnings() != via_file.security_warnings()
+    assert via_env != via_file
+
+
+def test_a_limit_the_file_does_not_set_still_warns(tmp_path: Path) -> None:
+    """The line must be true when the file has no such key (S7C-2). Mutant: warn only when the
+    file also sets it."""
+    s = load_settings(_file(tmp_path, ON), environ={"PROXMOX_MCP_ALLOWED_POOLS": "zzpool"})
+    assert _from_env_lines(s) == [_env_line("allowed_pools")]
+    assert "allowed_pools" not in ON
+
+
+def test_a_stricter_value_from_the_environment_warns_too(tmp_path: Path) -> None:
+    """The warning does not depend on the value. Mutant: no line when the value is narrower."""
+    text = ON.replace('["100-199"]', '["100-199", "300-399"]')
+    s = load_settings(_file(tmp_path, text), environ={"PROXMOX_MCP_ALLOWED_VMIDS": "150"})
+    assert _from_env_lines(s) == [_env_line("allowed_vmids")]
+    c = load_settings(
+        _file(tmp_path, ON + 'confirm_destructive = "client"\n'),
+        environ={"PROXMOX_MCP_CONFIRM_DESTRUCTIVE": "require"},
+    )
+    assert _from_env_lines(c) == [_env_line("confirm_destructive")]
