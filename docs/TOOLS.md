@@ -151,9 +151,11 @@ tags of at most 32 characters are shown. A longer tag is cut and marked. If anyt
 left out (a tag outside that class, more than 16 tags, or text cut before it was read), the
 list holds at most 15 tags and ends with one extra item, `…[truncated]`. That item is not a
 valid tag, so a list read back and written with `tags` is refused instead of silently
-dropping the tags that were not shown. A list that ends in that item is incomplete: do not
-build a new `tags` value from it with the item removed, because `tags` replaces all tags and
-the ones that were not shown would be deleted. The write side accepts more than the read
+dropping the tags that were not shown. Only the first 544 characters of the tag string are
+read; when it is longer, the tag that reaches that point is left out even if it ends there,
+so a tag shown is always a whole tag, never the start of a longer one. A list that ends in
+`…[truncated]` is incomplete: do not build a new `tags` value from it with the item removed,
+because `tags` replaces all tags and the ones that were not shown would be deleted. The write side accepts more than the read
 side shows (up to 32 tags), so a guest can hold tags that a read does not list. This
 reduces room for text; it does not stop instructions that fit inside the allowed length.
 

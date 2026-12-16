@@ -24,6 +24,7 @@ from tests.tools.conftest import HarnessFactory
 from proxmox_mcp import task_tracker as tt
 from proxmox_mcp.endpoints import EndpointId, endpoint
 from proxmox_mcp.errors import UpstreamDataError
+from proxmox_mcp.output import FieldKind, project
 from proxmox_mcp.tools import cluster as cl
 from proxmox_mcp.tools import lxc_read as lx
 from proxmox_mcp.tools import qemu_read as qm
@@ -454,6 +455,121 @@ def test_the_tag_cut_cannot_leave_half_a_registered_secret() -> None:
     low = shown[0].lower()
     assert "0123abcd" not in low
     assert "4567" not in low
+
+
+# ------------------------------------------------------------------ tags: every cut case (T-273)
+
+TAG_WORK = 544
+"""Raw characters of a tag string the code reads: (32 + 2) * 16, a literal, not read from src."""
+TAG_SECRET = "0123abcd-4567-89ef-fedc-ba9876543210"  # noqa: S105 - a fixed test value, no secret
+MASK = "***"
+"""What a registered secret is replaced with (the log redactor's mask)."""
+
+
+def _reach(kept: str, item: str, inside: int, tail: str = "") -> str:
+    """*kept*, a run of separators, then *item*, placed so that the first *inside* characters
+    of *item* are the last ones the code reads; *tail* follows the item."""
+    gap = TAG_WORK - len(kept) - inside
+    assert gap >= 1
+    return kept + ";" * gap + item + tail
+
+
+def _items(value: str) -> list[str]:
+    """The whole items of a tag string, split by the test itself (three separators, literal)."""
+    return [item for item in value.replace(",", ";").replace(" ", ";").split(";") if item]
+
+
+def _off_the_rule(value: str, shown: list[str]) -> list[str]:
+    """The shown tags that break the rule: each shown tag is a whole item of the original
+    string, or carries the cut marker after the start of one, or is a whole item with the
+    registered secret masked; the marker item comes only last."""
+    items = _items(value)
+    body = shown[:-1] if shown[-1:] == [MARKER] else shown
+    bad = []
+    for tag in body:
+        whole = tag in items
+        cut = tag.endswith(MARKER) and any(i.startswith(tag[: -len(MARKER)]) for i in items)
+        masked = MASK in tag and tag in [i.replace(TAG_SECRET, MASK) for i in items]
+        if not (whole or cut or masked) or tag == MARKER:
+            bad.append(tag)
+    return bad
+
+
+# (id, tag string, the whole list shown). Kept short: every row names one way a list is cut.
+TAG_CUT_CASES: list[tuple[str, str, list[str]]] = [
+    ("nothing-cut", "prod;web,db  x", ["prod", "web", "db", "x"]),
+    ("sixteen-whole", ";".join(f"t{i}" for i in range(16)), [f"t{i}" for i in range(16)]),
+    ("over-count", ";".join(f"t{i}" for i in range(17)), [*(f"t{i}" for i in range(15)), MARKER]),
+    ("item-off-the-class", "first;a/b;second", ["first", "second", MARKER]),
+    ("item-over-the-cap", "a" * 33 + ";b", ["a" * 20 + MARKER, "b"]),
+    ("item-past-the-pre-cut", "b" * 300 + ";c", ["b" * 20 + MARKER, "c"]),
+    ("secret-item-masked", f"ok;{TAG_SECRET};more", ["ok", MASK, "more"]),
+    # The bound falls inside an item: the part read is not shown as if it were a whole tag.
+    ("bound-inside-an-item", _reach("keep", "web-front-end", 4), ["keep", MARKER]),
+    ("bound-after-one-character", _reach("keep", "web-front-end", 1), ["keep", MARKER]),
+    ("bound-before-the-last-character", _reach("keep", "webx", 3), ["keep", MARKER]),
+    # The bound falls at the end of an item: the code cannot see that the item ends there.
+    ("bound-at-an-item-end", _reach("keep", "prod", 4, ";more"), ["keep", MARKER]),
+    ("bound-in-a-separator-run", "keep" + ";" * 545 + "late", ["keep", MARKER]),
+    ("bound-inside-an-item-over-the-cap", _reach("keep", "z" * 40, 35), ["keep", MARKER]),
+    ("bound-inside-an-item-off-the-class", _reach("keep", "a/b-long", 4), ["keep", MARKER]),
+    ("bound-inside-a-secret", _reach("keep", TAG_SECRET, 10), ["keep", MARKER]),
+    ("bound-inside-the-only-item", "a" * 1000, [MARKER]),
+    (
+        "bound-and-count",
+        ";".join(f"{i:02d}" + "q" * 30 for i in range(17)),
+        [*(f"{i:02d}" + "q" * 30 for i in range(15)), MARKER],
+    ),
+]
+
+
+def _tags_through(flow: str, value: str) -> list[str]:
+    """The tags shown for *value* by the projection, a list row or a single read."""
+    if flow == "project":
+        shown = project({"tags": value}, {"tags": FieldKind.TAGS}).get("tags", [])
+        assert isinstance(shown, list)
+        return [str(tag) for tag in shown]
+    model: Any = {"list-row": qm.VmSummary, "single-read": qm.VmConfig}[flow]
+    return list(model.model_validate(_row(model, "tags", value)).tags)
+
+
+TAG_FLOWS = ["project", "list-row", "single-read"]
+
+
+@pytest.mark.parametrize("flow", TAG_FLOWS)
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [case[1:] for case in TAG_CUT_CASES],
+    ids=[case[0] for case in TAG_CUT_CASES],
+)
+def test_every_cut_case_shows_whole_items_or_marks_the_cut(
+    flow: str, value: str, expected: list[str]
+) -> None:
+    """T-273 (a): in every way a tag list is cut, each tag shown is a whole item of the original
+    string, or an item over the cap that carries the marker itself, and a list with anything
+    left out ends in the marker item. The whole returned list is compared, in the projection
+    and in both model reads (a list row and a single read).
+
+    Mutants: the last item of a string cut by the work bound kept (its first characters shown
+    as if they were a whole tag); that item left out also when the string is not cut; the item
+    that ends exactly at the bound kept."""
+    from proxmox_mcp import logsetup
+
+    logsetup.register_redaction_literal(TAG_SECRET)
+    assert _off_the_rule(value, expected) == []  # the table itself obeys the rule
+    assert _tags_through(flow, value) == expected
+
+
+def test_the_bound_falls_at_every_place_of_an_item_and_no_part_is_shown() -> None:
+    """The rows above put the bound after one, four and all but one character of an item; this
+    puts it after every character of a 32-character item, and once just before it. The value
+    that ends at the bound is not cut: its last item is whole and shown.
+    Mutant: the last item dropped only when the bound falls past its first character."""
+    item = "abcdefghijklmnopqrstuvwxyz012345"
+    for inside in range(len(item) + 1):
+        value = _reach("keep", item, inside, ";tail")
+        assert _tags(value) == ["keep", MARKER], inside
+    assert _tags(_reach("keep", item, len(item))) == ["keep", item]
 
 
 # ------------------------------------------------------------------ D-A: marker only (condition 8)

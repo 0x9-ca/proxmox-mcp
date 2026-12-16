@@ -418,6 +418,7 @@ _DEFAULT_CAPS: Final = {
 }
 _FIELD_NAME_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", re.ASCII)
 _INT_STR_RE: Final = re.compile(r"-?[0-9]{1,18}", re.ASCII)
+_TAG_SEPARATORS: Final = ";, "
 _TAG_SPLIT_RE: Final = re.compile(r"[;, ]+")
 _TAG_CLASS_RE: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", re.ASCII)
 """What Proxmox accepts as a tag (any case, ASCII only). Applied to the raw item."""
@@ -443,19 +444,24 @@ def _shape_tags(value: str, cap: int) -> tuple[list[str], bool]:
     out (an item off the class, a tag over the count, input cut by the work bound) the list
     holds at most ``TAGS_MAX - 1`` tags and ends with one marker item. The marker is not a
     valid tag, so a list read back and written with ``tags`` is refused, not truncated.
+
+    Only the first ``(cap + 2) * TAGS_MAX`` characters are read. When the string is longer,
+    the item that reaches that point is left out, whether or not it ends there: the rest of it
+    was not read. So every tag shown is a whole item of the string (T-273), and no shown tag
+    can be the start of a secret that the cut split.
     """
     work = (cap + 2) * TAGS_MAX
     work_cut = len(value) > work
-    raw_tags = [t for t in _TAG_SPLIT_RE.split(value[:work]) if t]
-    valid = [(i, t) for i, t in enumerate(raw_tags) if _TAG_CLASS_RE.fullmatch(t)]
+    head = value[:work]
+    if work_cut:
+        head = head[: max(head.rfind(sep) for sep in _TAG_SEPARATORS) + 1]
+    raw_tags = [t for t in _TAG_SPLIT_RE.split(head) if t]
+    valid = [t for t in raw_tags if _TAG_CLASS_RE.fullmatch(t)]
     marked = work_cut or len(valid) != len(raw_tags) or len(valid) > TAGS_MAX
     tags: list[str] = []
     truncated = marked
-    for index, raw in valid[: TAGS_MAX - 1 if marked else TAGS_MAX]:
-        # The last tag of a cut string may be the start of a secret.
-        tag, t_trunc = sanitize_text_ex(
-            raw, max_len=cap, cut=work_cut and index == len(raw_tags) - 1
-        )
+    for raw in valid[: TAGS_MAX - 1 if marked else TAGS_MAX]:
+        tag, t_trunc = sanitize_text_ex(raw, max_len=cap)
         truncated = truncated or t_trunc
         if tag:
             tags.append(tag)
