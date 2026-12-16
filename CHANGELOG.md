@@ -32,7 +32,8 @@ start-up warning when a clone limit comes from the environment, and a stricter r
 - **List reads no longer fail on rows you cannot see.** `pve_list_tasks` and `pve_list_storage`
   check the identifiers of a row only after the allowlists have decided it is in scope, so a
   malformed row that your allowlists hide no longer fails the whole call. A malformed row in
-  scope still fails it, and rows past the item cap are still checked.
+  scope still fails it (a row with an identifier over its cap is still left out and counted in
+  `dropped`), and rows past the item cap are still checked.
 - **A free-number answer that is not the number is now `upstream_invalid_data`.** The clone
   tools read `GET /cluster/nextid` with the new number before cloning. Any success answer that is
   not exactly the number as text (an integer, another number, `null`, an object) now gives
