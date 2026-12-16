@@ -558,3 +558,61 @@ def test_a_symlink_and_a_directory_keep_the_generic_words(tmp_path: Path) -> Non
     for name in ("dir", "link"):
         predicted, real = _words(tmp_path / name)
         assert predicted == real == "Audit log file could not be opened safely."
+
+
+@pytest.mark.allow_other_origin
+@pytest.mark.parametrize("switch", [True, False])
+def test_the_clone_limit_warnings_from_the_environment_are_the_same_in_doctor_and_the_server(
+    switch: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    server_fake: FakePVE,
+    secret_canary: SecretCanary,
+) -> None:
+    """T-282.1: the lines for a limit taken from the environment are word for word the server's.
+
+    Mutants: ``doctor`` builds its D-10 list apart from ``security_warnings``; the server
+    prints the lines without the prefix test below; the lines appear with the switch off.
+    """
+    for key in [k for k in os.environ if k.startswith("PROXMOX_MCP_")]:
+        monkeypatch.delenv(key)
+    path = tmp_path / "c.toml"
+    path.write_text(
+        'base_url = "https://pve.test"\ntoken_id = "mcp@pve!qa"\ntier = "destructive"\n'
+        'allowed_storages = ["vmdisks"]\nallowed_vmids = [100]\n'
+        + ("clone_tools = true\n" if switch else "")
+    )
+    path.chmod(0o600)
+    environment = {
+        SECRET_VAR: secret_canary.secret,
+        "PROXMOX_MCP_ALLOWED_VMIDS": "100-199",
+        "PROXMOX_MCP_ALLOWED_POOLS": "mcp-lab",
+        "PROXMOX_MCP_CONFIRM_DESTRUCTIVE": "require",
+    }
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    with fast_build():
+        capfd.readouterr()
+        main(["doctor", "--json", "--config", str(path)])
+        report, _ = capfd.readouterr()
+        monkeypatch.setattr(server_mod, "_SERVER_PATH", threading.Event())
+        main(["--config", str(path)])
+        _, log = capfd.readouterr()
+    checks = json.loads(report)["checks"]
+    from_doctor = [
+        c["message"]
+        for c in checks
+        if c["id"] == "D-10" and c["severity"] == "warn" and "environment variable" in c["message"]
+    ]
+    prefix = "proxmox-mcp: SECURITY WARNING: "
+    from_server = [
+        line[len(prefix) :]
+        for line in log.splitlines()
+        if line.startswith(prefix) and "environment variable" in line
+    ]
+    assert from_doctor == from_server
+    assert len(from_server) == (3 if switch else 0)
+    for line in from_server:
+        assert "mcp-lab" not in line
+        assert "100-199" not in line
