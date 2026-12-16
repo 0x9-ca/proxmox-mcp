@@ -32,6 +32,7 @@ from proxmox_mcp.output import (
     UNTRUSTED_KEY,
     BackupVolidStr,
     FreeTextStr,
+    Label32Str,
     NameStr,
     PveBool,
     ShortStr,
@@ -127,8 +128,8 @@ async def list_storage(env: ToolEnv, node: NodeName) -> StorageList:
 
 class StorageContentRecord(UntrustedRecord):
     volid: VolidStr
-    content: ShortStr | None = None
-    format: ShortStr | None = None
+    content: Label32Str | None = None
+    format: Label32Str | None = None
     size: Count | None = None
     used: Count | None = None
     vmid: Count | None = None
@@ -252,7 +253,7 @@ class BackupRecord(UntrustedRecord):
     storage: NameStr
     vmid: Annotated[int, Field(ge=100, le=999_999_999)]
     guest_type: Literal["qemu", "lxc"]
-    time: ShortStr
+    time: Label32Str
     """The time in the file name: the node's local time, no zone."""
     format: Literal[
         "vma", "vma.gz", "vma.lzo", "vma.zst", "vma.bz2",

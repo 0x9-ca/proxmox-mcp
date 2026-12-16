@@ -235,7 +235,7 @@ async def test_config_hostile_strings_in_every_text_field(
                 "GET",
                 CFG,
                 {
-                    "name": v, "tags": v, "digest": v, "lock": v, "agent": v, "ostype": v,
+                    "name": v, "tags": v, "digest": "a" * 40, "lock": v, "agent": v, "ostype": v,
                     "bios": v, "machine": v, "arch": v, "boot": v, "bootdisk": v,
                     "startup": v, "cpu": v, "cpulimit": v, "scsihw": v, "vga": v,
                     "scsi0": v, "virtio1": f"local:x,{v}",

@@ -37,6 +37,7 @@ from proxmox_mcp.output import (
     NODE_ID_MAX,
     UPID_MAX,
     FreeTextStr,
+    Label128Str,
     NodeIdStr,
     ShortStr,
     TaskIdStr,
@@ -111,7 +112,7 @@ class TaskSummary(UntrustedRecord):
     endtime: Count | None = None
     type: ShortStr | None = None
     id: TaskIdStr | None = None
-    user: ShortStr | None = None
+    user: Label128Str | None = None
     status: ShortStr | None = None
     untrusted_text: TaskSummaryText | None = None
 

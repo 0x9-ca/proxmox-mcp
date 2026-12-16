@@ -55,6 +55,7 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError, UpstreamTimeout, to_client_error
 from proxmox_mcp.output import (
     UPID_MAX,
+    Label128Str,
     NodeIdStr,
     ShortStr,
     TaskIdStr,
@@ -181,7 +182,7 @@ class TaskStatusRecord(UntrustedRecord):
     starttime: Annotated[int, Field(ge=0)] | None = None
     type: ShortStr | None = None
     id: TaskIdStr | None = None
-    user: ShortStr | None = None
+    user: Label128Str | None = None
     status: Literal["running", "stopped"]
     exitstatus: ShortStr | None = None
     untrusted_text: TaskStatusText | None = None

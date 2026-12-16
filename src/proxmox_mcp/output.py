@@ -24,11 +24,13 @@ Tools declare an explicit pydantic output model (SR-25) by subclassing
 `ToolOutput` (the top-level result, which always carries the fixed
 ``_notice`` field) and `UntrustedRecord` (one Proxmox object; unknown fields
 are dropped, which *is* the allowlist). Field types `NameStr`, `ShortStr`,
-`FreeTextStr`, `TagList`, `PveBool` sanitize and cap values as they are
-validated. Build records from Proxmox data with `UntrustedRecord.from_upstream`,
-which turns a malformed response into `UpstreamDataError` rather than a
-client-input error. Free text belongs in an ``untrusted_text`` sub-model and is
-filled only when the operator enabled ``include_untrusted_text`` (SR-24).
+`Label32Str`, `Label64Str`, `Label128Str`, `FreeTextStr`, `TagList`, `PveBool`
+sanitize and cap values as they are validated; identifier types (`NodeIdStr` and
+the like) are refused over their cap, never cut. Build records from Proxmox data
+with `UntrustedRecord.from_upstream`, which turns a malformed response into
+`UpstreamDataError` rather than a client-input error. Free text belongs in an
+``untrusted_text`` sub-model and is filled only when the operator enabled
+``include_untrusted_text`` (SR-24).
 
 The stripping rules are deliberately stricter than SR-23's minimum list: the
 whole Unicode ``Cf`` (format) category is removed rather than the enumerated
@@ -63,7 +65,11 @@ from pydantic_core import PydanticCustomError
 
 __all__ = [
     "BACKUP_VOLID_MAX",
+    "DIGEST_MAX",
     "FREE_TEXT_MAX",
+    "LABEL_FORMAT_MAX",
+    "LABEL_LONG_MAX",
+    "LABEL_SHORT_MAX",
     "LIST_ITEMS_DEFAULT",
     "LIST_ITEMS_HARD_MAX",
     "NAME_MAX",
@@ -73,6 +79,7 @@ __all__ = [
     "SHORT_TEXT_MAX",
     "SNAPSHOT_ID_MAX",
     "TAGS_MAX",
+    "TAG_ITEM_MAX",
     "TASK_ID_MAX",
     "TRUNCATION_MARKER",
     "UNTRUSTED_NOTICE",
@@ -80,9 +87,13 @@ __all__ = [
     "VOLID_MAX",
     "BackupVolidStr",
     "CappedList",
+    "DigestStr",
     "FieldKind",
     "FieldRule",
     "FreeTextStr",
+    "Label32Str",
+    "Label64Str",
+    "Label128Str",
     "NameStr",
     "NodeIdStr",
     "PoolIdStr",
@@ -118,8 +129,18 @@ SHORT_TEXT_MAX: Final = 256
 """Cap for other short string fields (SR-23)."""
 FREE_TEXT_MAX: Final = 2048
 """Cap for free-text fields such as descriptions (SR-23)."""
-TAGS_MAX: Final = 64
-"""Maximum number of tags returned for one object."""
+TAGS_MAX: Final = 16
+"""Maximum number of tags returned for one object, a trailing marker item included."""
+TAG_ITEM_MAX: Final = 32
+"""Longest tag shown whole; a longer one is cut and marked."""
+LABEL_SHORT_MAX: Final = 32
+"""Cap for short state and token labels (status, lock, enum-like config values)."""
+LABEL_LONG_MAX: Final = 64
+"""Cap for guest names, host names, bridge and NIC names, machine-type strings."""
+LABEL_FORMAT_MAX: Final = 128
+"""Cap for structured ``key=value`` config strings and the task ``user`` field."""
+DIGEST_MAX: Final = 64
+"""Longest config digest shown: the limit of a digest the server accepts (a hex string)."""
 NODE_ID_MAX: Final = 63
 """Longest node name: a DNS label, the limit `NodeName` already enforces on every input path."""
 SNAPSHOT_ID_MAX: Final = 40
@@ -393,11 +414,13 @@ _DEFAULT_CAPS: Final = {
     FieldKind.NAME: NAME_MAX,
     FieldKind.SHORT_TEXT: SHORT_TEXT_MAX,
     FieldKind.FREE_TEXT: FREE_TEXT_MAX,
-    FieldKind.TAGS: NAME_MAX,
+    FieldKind.TAGS: TAG_ITEM_MAX,
 }
 _FIELD_NAME_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", re.ASCII)
 _INT_STR_RE: Final = re.compile(r"-?[0-9]{1,18}", re.ASCII)
 _TAG_SPLIT_RE: Final = re.compile(r"[;, ]+")
+_TAG_CLASS_RE: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", re.ASCII)
+"""What Proxmox accepts as a tag (any case, ASCII only). Applied to the raw item."""
 
 
 def _rule(spec: FieldKind | FieldRule) -> FieldRule:
@@ -410,6 +433,35 @@ def _check_spec(fields: Mapping[str, FieldKind | FieldRule]) -> None:
             raise ValueError(f"invalid projected field name {name!r}")  # noqa: TRY003
         if is_sensitive_key(name):
             raise ValueError(f"refusing to project sensitive field {name!r}")  # noqa: TRY003
+
+
+def _shape_tags(value: str, cap: int) -> tuple[list[str], bool]:
+    """A Proxmox tag string as a list of at most `TAGS_MAX` items (SR-23, T-256).
+
+    Only a raw item of the tag class is shown (the filter runs before sanitizing and NFKC, so
+    a look-alike is not a tag). An item over *cap* is cut and marked. When anything is left
+    out (an item off the class, a tag over the count, input cut by the work bound) the list
+    holds at most ``TAGS_MAX - 1`` tags and ends with one marker item. The marker is not a
+    valid tag, so a list read back and written with ``tags`` is refused, not truncated.
+    """
+    work = (cap + 2) * TAGS_MAX
+    work_cut = len(value) > work
+    raw_tags = [t for t in _TAG_SPLIT_RE.split(value[:work]) if t]
+    valid = [(i, t) for i, t in enumerate(raw_tags) if _TAG_CLASS_RE.fullmatch(t)]
+    marked = work_cut or len(valid) != len(raw_tags) or len(valid) > TAGS_MAX
+    tags: list[str] = []
+    truncated = marked
+    for index, raw in valid[: TAGS_MAX - 1 if marked else TAGS_MAX]:
+        # The last tag of a cut string may be the start of a secret.
+        tag, t_trunc = sanitize_text_ex(
+            raw, max_len=cap, cut=work_cut and index == len(raw_tags) - 1
+        )
+        truncated = truncated or t_trunc
+        if tag:
+            tags.append(tag)
+    if marked:
+        tags.append(TRUNCATION_MARKER)
+    return tags, truncated
 
 
 def _shape_value(value: object, rule: FieldRule) -> tuple[object, bool] | None:
@@ -441,19 +493,7 @@ def _shape_value(value: object, rule: FieldRule) -> tuple[object, bool] | None:
     if kind is FieldKind.TAGS:
         if not isinstance(value, str):
             return None
-        tags_cut = len(value) > cap * TAGS_MAX
-        raw_tags = [t for t in _TAG_SPLIT_RE.split(value[: cap * TAGS_MAX]) if t]
-        tags: list[str] = []
-        truncated = len(raw_tags) > TAGS_MAX
-        for index, raw in enumerate(raw_tags[:TAGS_MAX]):
-            # The last tag of a cut string may be the start of a secret.
-            tag, t_trunc = sanitize_text_ex(
-                raw, max_len=cap, cut=tags_cut and index == len(raw_tags) - 1
-            )
-            truncated = truncated or t_trunc
-            if tag:
-                tags.append(tag)
-        return tags, truncated
+        return _shape_tags(value, cap)
     if not isinstance(value, str):
         # Proxmox sometimes returns numbers where a string is expected
         # (e.g. a numeric VM name); render plain ints, drop anything else.
@@ -620,7 +660,15 @@ def _identifier_validator(max_len: int) -> BeforeValidator:
     return BeforeValidator(lambda v: _model_identifier(v, max_len=max_len))
 
 
+def _label_validator(max_len: int) -> BeforeValidator:
+    """A label is presentation: cut to *max_len* with the marker, the row is always kept."""
+    return BeforeValidator(lambda v: _model_str(v, max_len=max_len))
+
+
 _NAME_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=NAME_MAX))
+_LABEL_SHORT_V: Final = _label_validator(LABEL_SHORT_MAX)
+_LABEL_LONG_V: Final = _label_validator(LABEL_LONG_MAX)
+_LABEL_FORMAT_V: Final = _label_validator(LABEL_FORMAT_MAX)
 _SHORT_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=SHORT_TEXT_MAX))
 _FREE_V: Final = BeforeValidator(lambda v: _model_str(v, max_len=FREE_TEXT_MAX, multiline=True))
 _TAGS_V: Final = BeforeValidator(_model_tags)
@@ -631,6 +679,7 @@ _TASK_ID_V: Final = _identifier_validator(TASK_ID_MAX)
 _UPID_V: Final = _identifier_validator(UPID_MAX)
 _VOLID_V: Final = _identifier_validator(VOLID_MAX)
 _BACKUP_VOLID_V: Final = _identifier_validator(BACKUP_VOLID_MAX)
+_DIGEST_V: Final = _identifier_validator(DIGEST_MAX)
 _BOOL_V: Final = BeforeValidator(_model_bool)
 _RATIO_V: Final = BeforeValidator(_model_ratio)
 
@@ -643,7 +692,13 @@ ShortStr = Annotated[str, _SHORT_V, Field(max_length=SHORT_TEXT_MAX)]
 """Sanitized short string from Proxmox, capped at `SHORT_TEXT_MAX`."""
 FreeTextStr = Annotated[str, _FREE_V, Field(max_length=FREE_TEXT_MAX)]
 """Sanitized multi-line free text, capped at `FREE_TEXT_MAX`. Only inside ``untrusted_text``."""
-_TagItem = Annotated[str, Field(max_length=NAME_MAX)]
+Label32Str = Annotated[str, _LABEL_SHORT_V, Field(max_length=LABEL_SHORT_MAX)]
+"""Short state or token label, cut with the marker at `LABEL_SHORT_MAX` (the row is kept)."""
+Label64Str = Annotated[str, _LABEL_LONG_V, Field(max_length=LABEL_LONG_MAX)]
+"""Guest name, host name or similar label, cut with the marker at `LABEL_LONG_MAX`."""
+Label128Str = Annotated[str, _LABEL_FORMAT_V, Field(max_length=LABEL_FORMAT_MAX)]
+"""Structured config string or task user, cut with the marker at `LABEL_FORMAT_MAX`."""
+_TagItem = Annotated[str, Field(max_length=TAG_ITEM_MAX)]
 TagList = Annotated[list[_TagItem], _TAGS_V, Field(max_length=TAGS_MAX)]
 """Proxmox ``tags`` string as a sanitized, capped list."""
 # Identifier types: a value that is used to name an object (to the operator, or as an argument
@@ -663,6 +718,8 @@ VolidStr = Annotated[str, _VOLID_V, Field(max_length=VOLID_MAX)]
 """Volume ID of a stored object, refused over `VOLID_MAX`."""
 BackupVolidStr = Annotated[str, _BACKUP_VOLID_V, Field(max_length=BACKUP_VOLID_MAX)]
 """Backup volume ID, refused over `BACKUP_VOLID_MAX`."""
+DigestStr = Annotated[str, _DIGEST_V, Field(max_length=DIGEST_MAX)]
+"""Config digest, refused over `DIGEST_MAX`: a cut digest would be a plausible wrong one."""
 PveBool = Annotated[bool, _BOOL_V]
 """Proxmox boolean (``0``/``1``/``true``/``false``)."""
 PveRatio = Annotated[float, Field(ge=0), _RATIO_V]
@@ -673,8 +730,10 @@ PveRatio = Annotated[float, Field(ge=0), _RATIO_V]
 
 _IDENTIFIER_VALIDATORS: Final = (
     _NODE_ID_V, _SNAPSHOT_ID_V, _POOL_ID_V, _TASK_ID_V, _UPID_V, _VOLID_V, _BACKUP_VOLID_V,
+    _DIGEST_V,
 )  # fmt: skip
-_STR_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V, *_IDENTIFIER_VALIDATORS)
+_LABEL_VALIDATORS: Final = (_LABEL_SHORT_V, _LABEL_LONG_V, _LABEL_FORMAT_V)
+_STR_VALIDATORS: Final = (_NAME_V, _SHORT_V, _FREE_V, *_LABEL_VALIDATORS, *_IDENTIFIER_VALIDATORS)
 _PLAIN_SCALARS: Final = (bool, int, float)
 
 
@@ -726,8 +785,8 @@ def _require_validators(
         raise TypeError(f"{where}: conflicting or misplaced sanitizing validators")  # noqa: TRY003
     if required and not found:
         raise TypeError(  # noqa: TRY003
-            f"{where}: plain str is not allowed; use NameStr, ShortStr, FreeTextStr or an "
-            "identifier type"
+            f"{where}: plain str is not allowed; use NameStr, ShortStr, a Label type, "
+            "FreeTextStr or an identifier type"
         )
     return found[0] if found else None
 

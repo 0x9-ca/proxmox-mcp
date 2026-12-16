@@ -18,6 +18,9 @@ The invariant tests below check the golden against rules written out in this fil
 independently of ``src/``, so a bad model cannot be approved by regenerating.
 Each checker has a self-test on synthetic schemas, so it is known to be able to fail.
 
+Every string property of every output model is classified (T-256.2b): label, identifier,
+pattern-bound, kept, or free text; each with its exact cap as a literal in this file.
+
 The caps are enforced by ``BeforeValidator`` callables, which ``model_json_schema()``
 cannot express, so each sanitizing type also declares ``Field(max_length=...)`` to make
 the cap visible in the snapshot (T65-10, SR-23/SR-25).
@@ -29,7 +32,7 @@ import difflib
 import json
 import os
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -324,6 +327,11 @@ IDENTIFIER_CAPS: dict[tuple[str, str], int] = {
     ("TaskLogTask", "upid"): 256,
     ("StorageContentRecord", "volid"): 256,
     ("BackupRecord", "volid"): 200,
+    ("VmConfig", "digest"): 64,
+    ("ContainerConfig", "digest"): 64,
+    ("CloneHandle", "pool"): 64,
+    ("CloneHandle", "upid"): 256,
+    ("BackupHandle", "upid"): 256,
 }
 NODE_PROPERTY_CAP = 63
 
@@ -354,6 +362,177 @@ def _identifier_properties_seen() -> set[tuple[str, str]]:
         for mname, model in _models(schema).items():
             seen.update((mname, p) for p in model.get("properties", {}))
     return seen
+
+
+# T-256.2b: every string property of an output model is in exactly one class below, with its
+# exact cap. Literals, not imported from src/. A new field without a row, a cap that moved, or a
+# row without a property fails `test_every_string_property_is_classified`.
+# Labels are cut to the cap with the marker and the row is kept (design note 3.1).
+LABEL_CAPS: dict[tuple[str, str], int] = {
+    **{(m, "name"): 64 for m in (
+        "VmSummary", "VmStatus", "VmConfig", "VmResource", "ContainerSummary", "ContainerStatus",
+    )},
+    ("ContainerConfig", "hostname"): 64,
+    **{(m, "status"): 32 for m in (
+        "VmSummary", "VmStatus", "VmResource", "ContainerSummary", "ContainerStatus",
+    )},
+    **{(m, "lock"): 32 for m in (
+        "VmSummary", "VmStatus", "VmConfig", "ContainerSummary", "ContainerStatus",
+        "ContainerConfig",
+    )},
+    ("VmStatus", "qmpstatus"): 32,
+    ("VmStatus", "running_machine"): 64,
+    ("VmStatus", "running_qemu"): 64,
+    **{("VmConfig", f): 32 for f in ("arch", "bios", "bootdisk", "ostype", "scsihw", "cpulimit")},
+    **{("ContainerConfig", f): 32 for f in ("arch", "ostype", "cpulimit")},
+    **{("VmConfig", f): 128 for f in ("agent", "boot", "cpu", "machine", "vga", "startup")},
+    ("ContainerConfig", "startup"): 128,
+    ("ContainerConfig", "features"): 128,
+    ("TaskSummary", "user"): 128,
+    ("TaskStatusRecord", "user"): 128,
+    ("StorageContentRecord", "content"): 32,
+    ("StorageContentRecord", "format"): 32,
+    ("BackupRecord", "time"): 32,
+}  # fmt: skip
+# Tags: (maximum items, longest item).
+LABEL_LIST_CAPS: dict[tuple[str, str], tuple[int, int]] = {
+    (m, "tags"): (16, 32)
+    for m in (
+        "VmSummary", "VmStatus", "VmConfig", "VmResource", "ContainerSummary", "ContainerStatus",
+        "ContainerConfig",
+    )
+}  # fmt: skip
+# Rebuilt or left out whole by the config parser, never cut (T-263); the cap is only the ceiling.
+PATTERN_BOUND_CAPS: dict[tuple[str, str], int] = {
+    ("NicRecord", "name"): 64,
+    ("NicRecord", "bridge"): 64,
+    **{
+        ("NicRecord", f): 256
+        for f in ("tag", "model", "rate", "mtu", "type", "ip", "gw", "ip6", "gw6")
+    },
+    ("DiskRecord", "spec"): 256,
+    **{("IpConfigRecord", f): 256 for f in ("ip", "gw", "ip6", "gw6")},
+}  # fmt: skip
+# Unchanged by the clip: admin-controlled, server-generated, or keys (design note 3.3).
+KEPT_CAPS: dict[tuple[str, str], int] = {
+    **{(m, "storage"): 128 for m in (
+        "BackupHandle", "BackupRecord", "CloneHandle", "StorageRecord", "StorageResource",
+    )},
+    ("ClusterInfo", "name"): 128,
+    ("ClusterNode", "name"): 128,
+    ("ClusterNode", "ip"): 256,
+    **{(m, "level"): 256 for m in ("ClusterNode", "NodeResource", "NodeSummary")},
+    **{(m, "status"): 256 for m in (
+        "NodeResource", "NodeSummary", "StorageResource", "TaskSummary",
+    )},
+    ("CpuInfo", "mhz"): 256,
+    ("CpuInfo", "model"): 256,
+    ("NodeStatusRecord", "kversion"): 256,
+    ("NodeStatusRecord", "pveversion"): 256,
+    ("ServerInfo", "pve_version"): 256,
+    ("ServerInfo", "version"): 256,
+    ("StorageRecord", "content"): 256,
+    ("StorageRecord", "type"): 256,
+    ("StorageResource", "content"): 256,
+    ("StorageResource", "plugintype"): 256,
+    ("TaskSummary", "type"): 256,
+    ("TaskStatusRecord", "type"): 256,
+    ("TaskStatusRecord", "exitstatus"): 256,
+    ("PendingDelete", "settings"): 128,
+    **{(m, "slot"): 128 for m in ("DiskRecord", "IpConfigRecord", "NicRecord")},
+}  # fmt: skip
+# Free text lives only inside an `untrusted_text` model (SR-24).
+FREE_TEXT_CAPS: dict[tuple[str, str], int] = {
+    ("BackupText", "notes"): 2048,
+    ("ContainerText", "description"): 2048,
+    ("SnapshotText", "description"): 2048,
+    ("StorageText", "comment"): 2048,
+    ("TaskLogText", "text"): 2048,
+    ("VmText", "description"): 2048,
+    ("TaskStatusText", "exitstatus"): 256,
+    ("TaskSummaryText", "status"): 256,
+}
+_CAP_CLASSES: dict[str, dict[tuple[str, str], int]] = {
+    "label": LABEL_CAPS,
+    "pattern-bound": PATTERN_BOUND_CAPS,
+    "kept": KEPT_CAPS,
+    "free text": FREE_TEXT_CAPS,
+}
+
+
+def _free_strings(node: Any) -> list[dict[str, Any]]:
+    """String nodes that are neither a const nor an enum."""
+    return [
+        n
+        for n in _nodes(node)
+        if n.get("type") == "string" and "const" not in n and "enum" not in n
+    ]
+
+
+def check_property_classes(tool: str, schema: dict[str, Any]) -> list[str]:
+    """Every free string property is in one class with its exact cap; lists of tags are exact."""
+    problems = []
+    for mname, model in _models(schema).items():
+        for prop, node in model.get("properties", {}).items():
+            strings = _free_strings(node)
+            if not strings:
+                continue
+            where = f"{tool}: {mname}.{prop}"
+            caps = sorted({n.get("maxLength") for n in strings}, key=str)
+            key = (mname, prop)
+            if prop == "node" or key in IDENTIFIER_CAPS:
+                continue  # ceilings: check_identifier_caps
+            if key in LABEL_LIST_CAPS:
+                items = [n for n in _nodes(node) if n.get("type") == "array"]
+                counts = sorted({n.get("maxItems") for n in items}, key=str)
+                if counts != [LABEL_LIST_CAPS[key][0]] or caps != [LABEL_LIST_CAPS[key][1]]:
+                    problems.append(
+                        f"{where}: list caps {counts}/{caps}, not {LABEL_LIST_CAPS[key]}"
+                    )
+                continue
+            owners = [c for c, table in _CAP_CLASSES.items() if key in table]
+            if not owners:
+                problems.append(f"{where}: string property in no class (caps {caps})")
+            elif len(owners) > 1:
+                problems.append(f"{where}: in more than one class {owners}")
+            else:
+                expected = _CAP_CLASSES[owners[0]][key]
+                if caps != [expected]:
+                    problems.append(f"{where}: {owners[0]} cap {caps}, not {expected}")
+    return problems
+
+
+def _properties_with_strings(schemas: Iterable[dict[str, Any]]) -> set[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    for schema in schemas:
+        for mname, model in _models(schema).items():
+            seen.update(
+                (mname, p) for p, n in model.get("properties", {}).items() if _free_strings(n)
+            )
+    return seen
+
+
+def check_class_tables_are_not_stale(schemas: Iterable[dict[str, Any]]) -> list[str]:
+    seen = _properties_with_strings(schemas)
+    tables: list[Mapping[tuple[str, str], object]] = [
+        LABEL_LIST_CAPS,
+        IDENTIFIER_CAPS,
+        *_CAP_CLASSES.values(),
+    ]
+    return [f"table entry without a property: {k}" for t in tables for k in t if k not in seen]
+
+
+def test_every_string_property_is_classified() -> None:
+    """T-256.2b: no output string is outside the label, identifier, pattern, kept or free-text
+    tables, and every table cap is exactly the schema cap."""
+    schemas = _current()["tools"]
+    problems = [p for tool, schema in schemas.items() for p in check_property_classes(tool, schema)]
+    assert not problems, "\n".join(sorted(set(problems))[:30])
+
+
+def test_no_class_table_entry_is_stale() -> None:
+    problems = check_class_tables_are_not_stale(_current()["tools"].values())
+    assert not problems, "\n".join(problems)
 
 
 def _run(checker: Callable[[str, dict[str, Any]], list[str]]) -> list[str]:
@@ -537,3 +716,56 @@ def test_identifier_checker_finds_the_cap_inside_an_optional_wrapper() -> None:
         "anyOf": [{"type": "string", "maxLength": 200}, {"type": "null"}]
     }
     assert check_identifier_caps("t", schema)
+
+
+# ------------------------------------------------------------ class checker self-tests
+def _class_schema(**props: dict[str, Any]) -> dict[str, Any]:
+    return {"$defs": {"VmSummary": {"properties": props, "type": "object"}}, "properties": {}}
+
+
+def _str(cap: int | None) -> dict[str, Any]:
+    return {"type": "string"} if cap is None else {"type": "string", "maxLength": cap}
+
+
+def test_class_checker_accepts_the_tabled_caps() -> None:
+    schema = _class_schema(
+        name=_str(64),
+        tags={"type": "array", "maxItems": 16, "items": _str(32)},
+        status={"anyOf": [_str(32), {"type": "null"}]},
+        node=_str(63),
+        mode={"enum": ["a", "b"], "type": "string"},
+    )
+    assert check_property_classes("t", schema) == []
+
+
+@pytest.mark.parametrize(
+    ("props", "needle"),
+    [
+        ({"brand_new": _str(64)}, "in no class"),
+        ({"name": _str(128)}, "label cap"),
+        ({"name": _str(32)}, "label cap"),
+        ({"tags": {"type": "array", "maxItems": 64, "items": _str(32)}}, "list caps"),
+        ({"tags": {"type": "array", "maxItems": 16, "items": _str(128)}}, "list caps"),
+        ({"name": _str(None)}, "label cap"),
+    ],
+    ids=["unlisted", "wider", "narrower", "tag-count", "tag-length", "no-cap"],
+)
+def test_class_checker_rejects_a_bad_property(props: dict[str, Any], needle: str) -> None:
+    problems = check_property_classes("t", _class_schema(**props))
+    assert problems
+    assert any(needle in p for p in problems), problems
+
+
+def test_class_checker_rejects_a_property_in_two_classes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(KEPT_CAPS, ("VmSummary", "name"), 64)
+    assert any(
+        "more than one class" in p
+        for p in check_property_classes("t", _class_schema(name=_str(64)))
+    )
+
+
+def test_stale_table_entries_are_found() -> None:
+    schema = _class_schema(name=_str(64))
+    stale = check_class_tables_are_not_stale([schema])
+    assert stale
+    assert not any("('VmSummary', 'name')" in p for p in stale)

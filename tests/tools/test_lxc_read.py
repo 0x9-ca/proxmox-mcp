@@ -230,7 +230,7 @@ async def test_config_hostile_strings_in_every_text_field(
                 "GET",
                 CFG,
                 {
-                    "hostname": v, "tags": v, "digest": v, "lock": v, "ostype": v, "arch": v,
+                    "hostname": v, "tags": v, "digest": "a" * 40, "lock": v, "ostype": v, "arch": v,
                     "features": v, "startup": v, "cpulimit": v,
                     "rootfs": v, "mp0": f"local:x,{v}",
                     "net0": f"name={v},hwaddr=AA:BB:CC:DD:EE:FF,bridge={v},ip={v},gw={v},"

@@ -25,7 +25,11 @@ from proxmox_mcp.config import Tier
 from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    DigestStr,
     FreeTextStr,
+    Label32Str,
+    Label64Str,
+    Label128Str,
     NameStr,
     NodeIdStr,
     PveBool,
@@ -75,11 +79,11 @@ Ratio = PveRatio
 class ContainerSummary(UntrustedRecord):
     vmid: int
     node: NodeIdStr | None = None
-    name: NameStr | None = None
-    status: ShortStr | None = None
+    name: Label64Str | None = None
+    status: Label32Str | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
-    lock: ShortStr | None = None
+    lock: Label32Str | None = None
     cpu: Ratio | None = None
     cpus: Count | None = None
     mem: Count | None = None
@@ -137,11 +141,11 @@ async def list_containers(env: ToolEnv, node: NodeName | None = None) -> Contain
 class ContainerStatus(UntrustedRecord):
     vmid: int
     node: NodeIdStr
-    name: NameStr | None = None
-    status: ShortStr | None = None
+    name: Label64Str | None = None
+    status: Label32Str | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
-    lock: ShortStr | None = None
+    lock: Label32Str | None = None
     cpu: Ratio | None = None
     cpus: Count | None = None
     mem: Count | None = None
@@ -202,8 +206,8 @@ class NicRecord(UntrustedRecord):
     """A container network device; the MAC address (``hwaddr``) is never returned."""
 
     slot: NameStr
-    name: ShortStr | None = None
-    bridge: ShortStr | None = None
+    name: Label64Str | None = None
+    bridge: Label64Str | None = None
     ip: ShortStr | None = None
     gw: ShortStr | None = None
     ip6: ShortStr | None = None
@@ -223,20 +227,20 @@ class ContainerText(UntrustedText):
 class ContainerConfig(UntrustedRecord):
     vmid: int
     node: NodeIdStr
-    hostname: NameStr | None = None
+    hostname: Label64Str | None = None
     tags: TagList = Field(default_factory=list)
-    digest: ShortStr | None = None
-    lock: ShortStr | None = None
+    digest: DigestStr | None = None
+    lock: Label32Str | None = None
     onboot: PveBool | None = None
     protection: PveBool | None = None
     template: PveBool | None = None
     unprivileged: PveBool | None = None
-    ostype: ShortStr | None = None
-    arch: ShortStr | None = None
-    features: ShortStr | None = None
-    startup: ShortStr | None = None
+    ostype: Label32Str | None = None
+    arch: Label32Str | None = None
+    features: Label128Str | None = None
+    startup: Label128Str | None = None
     cores: Count | None = None
-    cpulimit: ShortStr | None = None
+    cpulimit: Label32Str | None = None
     cpuunits: Count | None = None
     memory: Count | None = None
     swap: Count | None = None

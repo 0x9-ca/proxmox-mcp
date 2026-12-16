@@ -26,6 +26,8 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import PermissionDenied
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    Label32Str,
+    Label64Str,
     NameStr,
     NodeIdStr,
     PoolIdStr,
@@ -274,8 +276,8 @@ class VmResource(UntrustedRecord):
     guest_type: Literal["qemu", "lxc"]
     vmid: int
     node: NodeIdStr
-    name: NameStr | None = None
-    status: ShortStr | None = None
+    name: Label64Str | None = None
+    status: Label32Str | None = None
     pool: PoolIdStr | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
