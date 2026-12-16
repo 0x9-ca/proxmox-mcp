@@ -737,7 +737,12 @@ the run. Results were the same on both versions.
   privilege) and a token removed after the server started (the first read of the call fails first).
 - The second guest check of `pve_create_backup` (T-258.1), the label caps, the tag filter and
   `dropped` were not exercised through the product on a live node in this window.
-- Security's written ruling on the block A table was not on record when this section was written.
+- Security ruled on this window on 2026-12-16 (the ruling is in the team's sprint records, not in
+  this repository): the block A table is accepted as the live evidence for the free-number read,
+  with the limits above as conditions; `boot` and `cpu` are to rise to 256 before the tag, or the
+  docs are to say that valid values are shown cut; what the clone tools tell about a number held
+  by a guest outside the scope is open until the repository owner decides. The ruling asks for one
+  more short window for the rows not run; none has been started.
 
 **Teardown.** Both nodes and every lab resource were removed at the end of the window; a sweep of
 every enabled region found nothing left running.

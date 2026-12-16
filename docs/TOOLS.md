@@ -1237,7 +1237,9 @@ storage under a new VMID you give, starts one task and returns the task ID.
      the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
      other answer that is not the number. A failed read (any other error status, a timeout, no
      permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
-     no privilege beyond a valid token, so it also answers for guests the token cannot see.
+     no privilege beyond a valid token, so it also answers for guests the token cannot see:
+     whoever may call a clone tool can learn that a number is in use, and nothing else about
+     the guest that holds it.
      The taken answer is recognised by the form PVE 8.4 and 9.3 gave on a direct connection to
      a single node; the error text is not read. A refusal the server does not recognise counts
      as a failed read, and the clone is not sent.
