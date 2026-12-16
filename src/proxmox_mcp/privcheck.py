@@ -35,8 +35,10 @@
   (`FindingKind.CLONE_NETWORK_ZONE`); on any other path it is refused
   (`FindingKind.CLONE_NETWORK_PATH`); with no ``SDN.Use`` at all there is one info line
   (`FindingKind.CLONE_NETWORK_MISSING`). The three texts are fixed and name no path or ID.
-  A refused ``SDN.Use`` grant on ``/``, ``/sdn`` or ``/sdn/zones`` covers every zone, so the
-  zone warning is dropped (T-268); with ``allow_overprivileged_token`` both lines stay.
+  A refused ``SDN.Use`` grant on ``/``, ``/sdn`` or ``/sdn/zones`` drops the zone warning (T-268):
+  when it propagates it covers every zone. The propagate flag is not looked at, so a separate
+  zone grant next to a wide grant that does not propagate is shown once the wide grant is gone;
+  the start-up is refused either way. With ``allow_overprivileged_token`` both lines stay.
   With ``clone_tools`` false every one of these is refused as before.
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
@@ -336,7 +338,8 @@ _SDN_BRIDGE_RE: Final = re.compile(
 )
 """A bridge or a vnet below a zone (and what is below that): where ``SDN.Use`` is accepted."""
 _WIDE_SDN_PATHS: Final = frozenset({"/", "/sdn", "/sdn/zones"})
-"""A grant on one of these covers every zone, so a refused one already names the zone grant."""
+"""A grant on one of these covers every zone when it propagates. A refused one drops the zone
+warning whatever its propagate flag says (T-268; the start-up is refused either way)."""
 _STORAGE_ACL_PREFIX: Final = "/storage/"
 # PC-1 (T-032 Part D): "/" counts too. An ACL on "/" (usually propagated, e.g.
 # PVEAuditor) is inherited by every /vms/<id>, and /access/permissions lists only
@@ -712,7 +715,8 @@ def check_privileges(
         f.kind is FindingKind.CLONE_NETWORK_PATH and _WIDE_SDN_PATHS.intersection(f.paths)
         for f in findings
     ):
-        # T-268: a refused grant on /, /sdn or /sdn/zones covers every zone; its line names it.
+        # T-268: a refused grant on /, /sdn or /sdn/zones, propagated or not, drops the zone line;
+        # when it propagates it covers every zone. The refusal itself stays.
         findings = [f for f in findings if f.kind is not FindingKind.CLONE_NETWORK_ZONE]
     if allowed_pools is not None:
         pools = frozenset(allowed_pools)

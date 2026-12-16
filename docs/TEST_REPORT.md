@@ -723,6 +723,8 @@ the run. Results were the same on both versions.
 - The free-number answer replaced by a loopback proxy: 500 gives `upstream_error`, 403
   `permission_denied`, a timeout `upstream_timeout`, and a 200 whose value is not the number (an
   integer was sent) or is `null` the fixed `target_not_allowed` text. No clone request followed in any of them.
+  (Later change: how the free-number answer is read and judged changed in Sprint 7; the text above
+  describes the run as it was and is not rewritten. See the 1.3.0 and later change notes.)
 - The request log of the run: every free-number request line carried `vmid=`.
 
 **What this window does not show.**

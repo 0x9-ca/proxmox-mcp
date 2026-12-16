@@ -296,7 +296,7 @@ Residual:
 |---|---|---|
 | Clone over, or onto the number of, a guest outside scope | New ID checked against the guest list; a visible holder refused before the question; the free-number read just before the request; Proxmox's own refusal mapped as a second control | `tools/clone.py`, `policy.py` |
 | Proxmox words or the holder's kind leak in the refusal | One fixed code and text for every unusable number | `errors.py`, `tools/clone.py` |
-| Proxmox chooses the number | The read is never sent without the caller's number (handler and test) | `tools/clone.py` |
+| Proxmox chooses the number | The read is never sent without the caller's number: the registry requires the key and refuses the entry at load without it (T-274), and the handler and a test guard it | `tools/clone.py`, `endpoints.py` |
 | Clone into a pool or storage outside scope | Pool required and listed under a pool list; storage listed; privilege paths checked at startup | `tools/clone.py`, `privcheck.py` |
 
 Residual:
@@ -495,6 +495,15 @@ Loose ends found while mapping (none blocks this map; each needs an owner):
    chance trains people to re-run it.
 5. One unreachable length check remains after the task ID cap.
 6. AS-11 and AS-12.
+
+Status on 2026-12-16 (Sprint 7, Security Engineer; checked in the code at `dc474ba`):
+
+- 2: closed by T-274. The registry comment now records the live answer for the privilege.
+- 3: closed by T-274. The registry entry requires the number, and the registry refuses at load
+  an entry for that path that does not.
+- 4: closed in Sprint 6 (S6L-8, QT-S6-04, under the T-266 rule). The test takes the correlation ID
+  out before it searches; the fix was already in `a7c404b`.
+- 5: closed by T-275.2. The unreachable check is gone.
 
 ## 7. Highest-risk surfaces (names only)
 
