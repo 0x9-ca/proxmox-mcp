@@ -61,7 +61,8 @@ Do not push the tag until every line is true. Tags are not reused.
 
 Lines added under the rule above, each with its source. A line is removed only in the
 commit that makes it true; a line that is true is ticked and keeps its owner and source.
-Status as of 2026-12-16 (Sprint 6 close).
+Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; see
+[the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6).
 
 - [x] The repository owner's decision on what the clone tools tell about a number held by
       a guest outside the scope is on record (2026-12-16: close the main set-up, document the
@@ -69,7 +70,7 @@ Status as of 2026-12-16 (Sprint 6 close).
       is not set), and the threat model (T-CLONE-1), SR-41 item 3 and
       [TOOLS.md](TOOLS.md), clone check 6, state the remainder. Owner: Senior Manager
       (decision); Developer (the check); Docs (the text). Source: Security ruling of
-      2026-12-16 on the Sprint 6 lab window, section 4. Security re-verifies the check.
+      2026-12-16 on the Sprint 6 lab window, section 4. Security re-verified the check (the gate record, section 6).
 - [x] `boot` and `cpu` output caps: the cap of 256 is applied (code, the golden lines
       read by Security, [TOOLS.md](TOOLS.md), `CHANGELOG.md`, SR-23). Merged on
       `sprint-6` from `s6-close-caps`. Owner: Developer (the change);
@@ -78,9 +79,10 @@ Status as of 2026-12-16 (Sprint 6 close).
       live in its final form, and the release notes say so under "Known limits" (no further
       lab window: the repository owner declined one on 2026-12-16). Owner: Quality and
       Security Manager. Source: the Sprint 6 docs review ([TEST_REPORT.md](TEST_REPORT.md)).
-- [ ] The two test holes in the free-number read and the tag filter (QT-S6-01, QT-S6-03)
-      are closed on the tip: the tests-only commits are read by a second reader and merged,
-      and the gate is re-run. Owner: QA Lead (reads); Integrator (merges). Source:
+- [x] The two test holes in the free-number read and the tag filter (QT-S6-01, QT-S6-03)
+      are closed on the tip: the tests-only commits were read by a second reader and merged,
+      the mutants that survived before are killed on the tip, and the gate is green on it.
+      Owner: QA Lead (reads); Integrator (merges). Source:
       [the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6, item 3.
 - [x] The rule sentence on identifier fields (SR-23, [TOOLS.md](TOOLS.md)) lists every
       exception (four cases), the threat model states what the clone tools reveal about hidden
@@ -90,8 +92,25 @@ Status as of 2026-12-16 (Sprint 6 close).
       still says 1.2.0; the change notes are headed "Unreleased"). The repository owner has
       ruled that the next release is a minor one (1.3.0); [VERSIONING.md](VERSIONING.md) now
       names the rule for lowering an output cap, filtering shown values and adding an output
-      field. Open: the number and date, and the tag. Owner: Senior Manager. Source: the same
-      record, item 6.
+      field. Open: the number and date, and the tag (none is cut now). Owner: Senior Manager.
+      Source: the same record, item 6.
+- [ ] Three documentation corrections: [TOOLS.md](TOOLS.md), clone check 6, says a call needs
+      "a confirmed question", but with `confirm_destructive = client` no person is asked, and
+      the owner's acceptance rests on that bound; SR-41 item 2 cites "SR-35, item 7" where
+      SR-41 item 7 is meant; and one line under "Known limits" in the change notes says that the
+      order of Proxmox's own refusals when a clone names a number in use, and the free-number
+      read behind a real intermediary, were not measured (no lab window, by the owner's
+      decision of 2026-12-16). Owner: Docs. Source: the gate record, section 6, "What is left".
+- [ ] Backlog corrections: rows for the model-facing description of the two clone tools (it
+      does not say that `pool` is refused without a pool list; Sprint 7, Security regenerates
+      the golden) and for closing in code the settings that can be given through the
+      environment while `clone_tools` is on; `T-279` still lists a finding that is done. Owner:
+      Product Owner. Source: the same record, section 6, item 3.
+- [ ] The settings that can be given through the environment while `clone_tools` is on are
+      stated, not closed in code; the Security Lead and the Senior Manager confirm once that the
+      owner's decision of 2026-12-16 ("document the rest") covers them, with the code closure a
+      ticket. If either does not, this line becomes a change before the tag. Owner: Senior
+      Manager, Security Lead. Source: the same record, item 4.
 - [x] Backlog rows exist for every open ticket item of the gate record (ids grepped
       first; `docs/PRODUCT_BACKLOG.md`, T-273 to T-280). Owner: Product Owner. Source: the
       same record, item 7.
