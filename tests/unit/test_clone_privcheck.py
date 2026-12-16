@@ -247,6 +247,42 @@ def test_sdn_use_is_refused_on_the_root_the_sdn_root_the_zones_root_and_other_pa
     assert any(line.endswith("REFUSED: " + REFUSED_TEXT) for line in report.log_lines())
 
 
+def test_a_refused_path_hides_the_zone_line_it_duplicates() -> None:
+    """T-268: the zone warning is the same grant the refused path line already names.
+    Mutants: the filter removed (the zone line stays); the filter applied always (see below)."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    perms["/"] = {"SDN.Use": 1}
+    report = check(perms)
+    lines = report.log_lines()
+    assert report.refuse
+    assert [f.describe() for f in report.refused_findings] == [REFUSED_TEXT]
+    assert not any(ZONE_TEXT in line for line in lines)
+    assert sum(REFUSED_TEXT in line for line in lines) == 1
+
+
+def test_the_zone_line_still_appears_without_a_path_finding() -> None:
+    """T-268: the filter only drops a duplicate. Mutant: the filter applied always."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    report = check(perms)
+    assert not report.refuse
+    assert any(line.endswith("WARNING: " + ZONE_TEXT) for line in report.log_lines())
+
+
+def test_with_the_override_the_refused_path_is_a_warning_so_both_lines_stay() -> None:
+    """T-268: with allow_overprivileged_token the path finding refuses nothing, so the zone
+    warning is not a duplicate of a refusal and stays. Mutant: the filter ignores the switch."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    perms["/"] = {"SDN.Use": 1}
+    report = check(perms, override=True)
+    lines = report.log_lines()
+    assert not report.refuse
+    assert any(line.endswith("WARNING: " + ZONE_TEXT) for line in lines)
+    assert any(REFUSED_TEXT in line and "allowed by" in line for line in lines)
+
+
 def test_a_path_that_climbs_is_a_malformed_answer() -> None:
     """Mutant: a `..` path classified instead of refused (the parser's own rule)."""
     perms = without(BRIDGE)
@@ -373,6 +409,23 @@ async def test_sdn_use_on_the_root_stops_the_start_up(
         await _start(fake_pve, _env(tmp_path, secret_canary, "clone_tools = true\n"), err)
     assert ei.value.exit_code is ExitCode.TOKEN_REFUSED
     assert REFUSED_TEXT in err.getvalue()
+
+
+async def test_a_refused_path_still_stops_the_start_up_when_a_zone_is_also_granted(
+    fake_pve: FakePVE, secret_canary: SecretCanary, tmp_path: Path
+) -> None:
+    """T-268: the duplicate zone line goes, the refusal does not (mutant: the refusal lost)."""
+    fake_pve.state.permissions = {
+        **{k: dict(v) for k, v in BASE.items()},
+        "/": {"SDN.Use": 1},
+        "/sdn/zones/z1": {"SDN.Use": 1},
+    }
+    err = io.StringIO()
+    with pytest.raises(StartupError) as ei:
+        await _start(fake_pve, _env(tmp_path, secret_canary, "clone_tools = true\n"), err)
+    assert ei.value.exit_code is ExitCode.TOKEN_REFUSED
+    assert REFUSED_TEXT in err.getvalue()
+    assert ZONE_TEXT not in err.getvalue()
 
 
 async def test_the_start_up_shows_the_info_line_and_starts(

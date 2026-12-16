@@ -35,6 +35,7 @@
   (`FindingKind.CLONE_NETWORK_ZONE`); on any other path it is refused
   (`FindingKind.CLONE_NETWORK_PATH`); with no ``SDN.Use`` at all there is one info line
   (`FindingKind.CLONE_NETWORK_MISSING`). The three texts are fixed and name no path or ID.
+  When a refused path finding exists the zone warning is dropped: it names the same grant.
   With ``clone_tools`` false every one of these is refused as before.
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
@@ -704,6 +705,11 @@ def check_privileges(
         findings.extend(
             _clone_missing(parsed, clone_storages, backup_on=backup_storages is not None)
         )
+    if not allow_overprivileged_token and any(
+        f.kind is FindingKind.CLONE_NETWORK_PATH for f in findings
+    ):
+        # T-268: the refused path line already names this grant; a zone line would repeat it.
+        findings = [f for f in findings if f.kind is not FindingKind.CLONE_NETWORK_ZONE]
     if allowed_pools is not None:
         pools = frozenset(allowed_pools)
         blind = _pools_without_audit(flags, pools)
