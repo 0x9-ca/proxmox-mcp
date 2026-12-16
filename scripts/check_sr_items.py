@@ -12,6 +12,10 @@ Shapes read, found by looking at the tree before the pattern was written:
   markdown quotes and code comments (``> ``, ``# ``, ``// ``, indentation);
 * the reverse shape ``item 7 of SR-41`` and ``item 7 in SR-41``.
 
+Not read (none occurs in the tree today): ranges such as ``SR-41 items 3-5``, bracketed or bold
+pointers, a possessive (``SR-41's item 7``), ``items 3 and 99 of SR-41`` (the reverse shape
+takes one number) and a blank line between the section and the item.
+
 Not read, on purpose: ``SR-41 verify (e)``, ``SR-41, ruling 4.2 item 3`` and
 ``SR-35, T-113 item 5`` (the item belongs to another record, not to the section).
 

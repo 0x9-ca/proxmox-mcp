@@ -124,7 +124,7 @@ range 1-10000) after allowlist filtering. List results carry:
   an over-cap identifier.
 
 Individual strings are sanitized (control, bidi and other invisible
-characters removed, NFKC-normalized) and clipped, with the marker
+characters removed, NFKC-normalized, registered secrets masked) and clipped, with the marker
 `…[truncated]` where text was cut. A cut label ends in the marker and is at most its cap
 long; its row is kept. The cap is measured on the cleaned text, and the marker counts
 toward it. A value
@@ -180,7 +180,8 @@ so the row is removed before counting and is in neither; (2) the `pool` column o
 cap, and the row stays; (3) in a task list the `id` of each row that passed the allowlists is compared with the `id`
 inside its task ID before the list is cut and before any row is left out, so a task list row
 `id` over 128 characters cannot match and the whole call fails with `upstream_invalid_data`
-(no row is left out for it; a row an allowlist hides is not compared); and
+(no row is left out for it; a row an allowlist hides, and a row left out whole for an over-long
+task ID or node name, is not compared); and
 (4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
 (see below). The server writes one log line per call with the number of rows left out and no
 value. In a single-object result (a status, a configuration, one task) the call fails with the
