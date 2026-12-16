@@ -77,6 +77,23 @@ commit that makes it true. None of them is done as of 2026-12-16.
       a live PVE 8.4 and 9.x node, or the release notes say under "Known limits" that it
       has not. Owner: Quality and Security Manager; a lab window needs the repository
       owner's approval. Source: the Sprint 6 docs review ([TEST_REPORT.md](TEST_REPORT.md)).
+- [ ] The two test holes in the free-number read and the tag filter (QT-S6-01, QT-S6-03)
+      are closed on the tip: the tests-only commits are read by a second reader and merged,
+      and the gate is re-run. Owner: QA Lead (reads); Integrator (merges). Source:
+      [the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6, item 3.
+- [ ] The rule sentence on identifier fields (SR-23, [TOOLS.md](TOOLS.md)) lists every
+      exception, the threat model states what the clone tools reveal about hidden guests,
+      and the one sentence of the tools reference on the live check of the free-number read
+      matches the change notes. Owner: Docs. Source: the same record, items 1, 4 and 5.
+- [ ] The repository owner has ruled on how lowering an output cap and filtering shown
+      values count under [VERSIONING.md](VERSIONING.md); the version and date are set in
+      `pyproject.toml` and `CHANGELOG.md` (the project file still says 1.2.0). Owner:
+      Senior Manager. Source: the same record, item 6.
+- [ ] Backlog rows exist for every open ticket item of the gate record (ids grepped first).
+      Owner: Product Owner. Source: the same record, item 7.
+- [ ] `make check`, `make repro` and `make build` are re-run on the exact commit to be
+      tagged, with every return code read. Owner: Integrator; Quality and Security Manager
+      reads the lines. Source: the same record, item 8.
 
 ## Cutting a release
 
