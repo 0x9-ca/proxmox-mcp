@@ -274,7 +274,7 @@ def test_truncated_fields_reported() -> None:
 def test_tags_are_split_capped_and_sanitized() -> None:
     tags = ";".join(f"t{i}" for i in range(200))
     out = o.project({"tags": tags}, VM_FIELDS)
-    assert len(out["tags"]) == o.TAGS_MAX  # type: ignore[arg-type]
+    assert len(out["tags"]) == 16  # type: ignore[arg-type]  # a literal, not o.TAGS_MAX
     assert out["tags"][-1] == "…[truncated]"  # type: ignore[index]
     assert "_truncated_fields" in out
     # A tag with a hidden character is not a tag: it is left out and the list is marked.

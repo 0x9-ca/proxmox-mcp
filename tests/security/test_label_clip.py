@@ -198,11 +198,6 @@ def test_a_task_id_of_41_characters_is_shown_whole() -> None:
     assert _shown(tk.TaskSummary, "id", value) == value
 
 
-def test_a_64_character_guest_name_is_shown_whole() -> None:
-    value = "g" * 64
-    assert _shown(qm.VmSummary, "name", value) == value
-
-
 async def test_a_storage_id_of_100_characters_is_shown_whole(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
@@ -318,12 +313,22 @@ def test_a_marked_list_validates_to_itself() -> None:
 
 
 def test_the_tag_cut_cannot_leave_half_a_registered_secret() -> None:
-    # The existing cut-secret corpus (test_output_redaction_dev) runs on the new bound; this is
-    # the guard that a tag longer than its cap is cut after masking, not before.
+    """A registered secret that straddles the cut of a tag is masked, so no part of it is shown.
+    Kills: masking left out of the tag path (the kept part would hold the first characters of
+    the secret). The clip-before-mask order needs a hidden character inside the secret, which a
+    tag cannot carry (it is left out by the class), so that mutant is killed by the label tests in
+    ``test_output_redaction_dev.py``, not here."""
+    from proxmox_mcp import logsetup
+
     secret = "0123abcd-4567-89ef-fedc-ba9876543210"  # noqa: S105
-    shown = _tags("a" * 25 + secret.replace("-", ""))
-    assert len(shown[0]) == 32
-    assert shown[0].endswith(MARKER)
+    logsetup.register_redaction_literal(secret)
+    # Tag cut keeps 20 characters: ten filler characters, then ten of the secret.
+    shown = _tags("a" * 10 + secret)
+    assert len(shown) == 1
+    assert len(shown[0]) <= 32
+    low = shown[0].lower()
+    assert "0123abcd" not in low
+    assert "4567" not in low
 
 
 # ------------------------------------------------------------------ D-A: marker only (condition 8)

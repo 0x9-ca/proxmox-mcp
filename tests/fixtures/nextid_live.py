@@ -11,7 +11,7 @@ the nodes are not kept here.
   (``TAKEN_TEXT``). Either kind of guest gives the same answer.
 * A free number: status 200, ``data`` is the SAME number as a JSON string (never an integer).
 * A number outside the schema (99, 1000000000, ``abc``): the same status, reason and key as a
-  taken number; only the text differs (``OUT_OF_SCHEMA_TEXT``).
+  taken number; only the text differs (``OUT_OF_RANGE_TEXT``, ``NOT_A_NUMBER_TEXT``).
 * No privilege is needed beyond a valid token (a token with no ACL gets the normal answer), so
   the read says nothing about what the token may see.
 * Wrong secret, no credentials, a removed token: 401 with an empty body. A stopped web service:
@@ -45,7 +45,3 @@ SERVED_VERSION: Final = "8.4"
 
 OUT_OF_RANGE_TEXT: Final = "invalid format - value does not look like a valid VM ID\n"
 NOT_A_NUMBER_TEXT: Final = "type check ('integer') failed - got '{raw}'"
-
-# What the read with no ``vmid`` gives (Proxmox picks the lowest free number). Only used to prove
-# that the server never sends the read without ``vmid``.
-UNPINNED_ANSWER: Final = "9990"

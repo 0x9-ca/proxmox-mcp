@@ -410,8 +410,8 @@ async def test_a_guest_that_vanishes_during_the_reads_is_not_backed_up_without_p
 async def test_an_unchanged_guest_is_still_backed_up_after_the_renewed_check(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
-    """The renewed read is a read, not a refusal: one more resources read, one POST, on both
-    flows."""
+    """The renewed read is a read, not a refusal: an unchanged guest still gets exactly one POST,
+    on both flows."""
     pooled(fake_pve)
     for extra in ({}, {"allowed_pools": ["prod"]}):
         fake_pve.reset_requests()

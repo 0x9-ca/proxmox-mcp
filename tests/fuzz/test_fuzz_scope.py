@@ -354,9 +354,8 @@ _ENDING = st.sampled_from([b"", b"\n", b"\r\n", b"\r", b"\n\n", b" ", b"\x00", b
 # that looks for it inside a message would fail by chance (T-266). The messages and the
 # repr are therefore compared whole against the text written here: any leak changes them,
 # wherever it is placed, and no drawn value is ever searched for.
-_REFUSED_SHAPE = (
-    f"input rejected: a token secret is {SECRET_MIN_LEN}-{SECRET_MAX_LEN} printable "
-    "ASCII characters without spaces"
+_REFUSED_SHAPE = (  # the limits are written out, not read from src: widening them must show here
+    "input rejected: a token secret is 8-512 printable ASCII characters without spaces"
 )
 _REFUSED_FORM = (
     "input rejected: not the 36-character form of a Proxmox token secret "
@@ -389,9 +388,7 @@ def test_the_stored_secret_is_the_input_less_one_line_end_or_nothing(
     if not accepted:
         with pytest.raises(RefusedError) as refused:
             secret_from_input(given_buffer, allow_nonstandard=nonstandard)
-        in_range = SECRET_MIN_LEN <= len(value) <= SECRET_MAX_LEN
-        shape_ok = in_range and all(0x21 <= b <= 0x7E for b in value)
-        assert str(refused.value) == (_REFUSED_FORM if shape_ok else _REFUSED_SHAPE)
+        assert str(refused.value) == (_REFUSED_FORM if _is_secret(value) else _REFUSED_SHAPE)
         return
     with secret_from_input(given_buffer, allow_nonstandard=nonstandard) as secret:
         assert bytes(secret.view()) == value

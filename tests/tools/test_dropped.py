@@ -239,8 +239,7 @@ async def test_dropped_is_present_and_zero_when_no_row_is_left_out(
     harness: HarnessFactory, fake_pve: FakePVE, lt: ListTool
 ) -> None:
     out = await _run(harness, fake_pve, lt, _data(lt, 3))
-    assert out["dropped"] == 0
-    assert "dropped" in out
+    assert out["dropped"] == 0  # a KeyError here is the failure when the property is missing
     assert len(out[lt.out_key]) >= 3
     _check_invariants(out, lt)
 
@@ -467,7 +466,6 @@ async def test_an_over_cap_row_that_is_in_scope_counts_under_an_allowlist(
     row: Callable[[], dict[str, Any]],
 ) -> None:
     lt = BY_TOOL[tool]
-    good = [lt.good(0)]
     if tool == "pve_list_storage_content":
         good = [{"volid": "local:100/vm-100-disk-0.raw", "content": "images", "vmid": 100}]
     else:
