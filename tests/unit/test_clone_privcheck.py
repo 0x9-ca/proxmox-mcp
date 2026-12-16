@@ -261,6 +261,31 @@ def test_a_refused_path_hides_the_zone_line_it_duplicates() -> None:
     assert sum(REFUSED_TEXT in line for line in lines) == 1
 
 
+@pytest.mark.parametrize("wide", ["/", "/sdn", "/sdn/zones"])
+def test_a_refused_grant_that_covers_every_zone_hides_the_zone_line(wide: str) -> None:
+    """T-268: a refused grant on /, /sdn or /sdn/zones covers every zone, so the zone line
+    goes. Mutants: the path condition removed; this path missing from _WIDE_SDN_PATHS."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    perms[wide] = {"SDN.Use": 1}
+    report = check(perms)
+    assert report.refuse
+    assert [f.describe() for f in report.refused_findings] == [REFUSED_TEXT]
+    assert not any(ZONE_TEXT in line for line in report.log_lines())
+
+
+def test_a_refused_grant_on_one_guest_path_keeps_the_zone_line() -> None:
+    """T-268: a refusal on /vms/100 does not cover every zone, so the zone warning stays.
+    Mutant: the path condition removed (any refused path hides the zone line)."""
+    perms = without(BRIDGE)
+    perms["/sdn/zones/z1"] = {"SDN.Use": 1}
+    perms["/vms/100"] = {"SDN.Use": 1}
+    report = check(perms)
+    assert report.refuse
+    assert [f.describe() for f in report.refused_findings] == [REFUSED_TEXT]
+    assert any(line.endswith("WARNING: " + ZONE_TEXT) for line in report.log_lines())
+
+
 def test_the_zone_line_still_appears_without_a_path_finding() -> None:
     """T-268: the filter only drops a duplicate. Mutant: the filter applied always."""
     perms = without(BRIDGE)
