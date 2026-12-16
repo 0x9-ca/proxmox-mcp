@@ -252,6 +252,30 @@ def test_an_item_off_the_class_is_left_out_and_the_list_ends_with_the_marker(bad
     assert _tags(f"first;{bad};second") == ["first", "second", MARKER]
 
 
+TAG_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.+-"
+"""The whole class, written out: letters, digits and four signs. Nothing is read from src."""
+TAG_FIRST_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+TAG_SEPARATORS = ";, "
+
+
+@pytest.mark.parametrize("code", range(128), ids=lambda c: f"U+{c:04X}")
+def test_every_ascii_character_is_in_the_class_or_takes_its_item_out(code: int) -> None:
+    """The examples above name eleven characters; this is every ASCII character, inside an item
+    and at its start. Mutant: one more character let into the class (an equals sign, a colon, an
+    at sign, a quote: whatever a later change finds harmless)."""
+    char = chr(code)
+    if char in TAG_SEPARATORS:
+        assert _tags(f"first;a{char}b;second") == ["first", "a", "b", "second"]
+        return
+    inside = f"a{char}b"
+    kept = ["first", inside, "second"]
+    left_out = ["first", "second", MARKER]
+    assert _tags(f"first;{inside};second") == (kept if char in TAG_CHARACTERS else left_out)
+    leading = f"{char}ab"
+    kept = ["first", leading, "second"]
+    assert _tags(f"first;{leading};second") == (kept if char in TAG_FIRST_CHARACTERS else left_out)
+
+
 def test_an_item_off_the_class_is_judged_before_normalizing() -> None:
     """A full-width look-alike would become a valid tag under NFKC; it must not."""
     assert _tags("\uff41\uff42") == [MARKER]
