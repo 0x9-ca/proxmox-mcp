@@ -735,9 +735,9 @@ def test_the_description_has_every_sentence_of_the_ruling(tool: str) -> None:
     assert len(spec.description) <= 1024
 
 
-POOL_CLAUSE = "pool is required with a pool list, else refused."
+POOL_CLAUSE = "pool: required with a pool list, refused without."
 # The container text is the longest description of the surface; the gate is 1024 characters.
-DESCRIPTION_LENGTH = {VM: 957, CT: 1022}
+DESCRIPTION_LENGTH = {VM: 958, CT: 1023}
 
 
 @BOTH
