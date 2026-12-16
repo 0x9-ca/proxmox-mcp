@@ -97,10 +97,10 @@ GuestKind = Literal["qemu", "lxc"]
 class CloneHandle(TaskHandle):
     """The task a clone call started, with the validated guests, pool and storage it is for.
 
-    The ruling's flat result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``,
-    ``storage``, ``upid``) lives in this record because a top-level output model may hold
-    only records, counts, flags and fixed words (`output.ToolOutput`). Every value is a
-    validated argument; ``new_vmid`` is never read from Proxmox (ruling 4.1).
+    The result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,
+    ``upid``) is kept in this one record, because the top level of a tool's output holds only
+    records, counts, flags and fixed words. Every value is a validated argument of the call;
+    ``new_vmid`` is never read from Proxmox.
     """
 
     source_vmid: Annotated[int, Field(ge=100, le=999_999_999)]

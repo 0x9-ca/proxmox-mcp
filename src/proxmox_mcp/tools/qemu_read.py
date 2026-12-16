@@ -461,7 +461,7 @@ _SERIES: Final = (
 
 
 class MetricPoint(UntrustedRecord):
-    """One rrddata point: numbers only, no text field (T-152 R-2)."""
+    """One point of the metrics series from Proxmox: numbers only, no text field."""
 
     time: Count
     cpu: Ratio | None = None
