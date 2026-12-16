@@ -1188,10 +1188,12 @@ storage under a new VMID you give, starts one task and returns the task ID.
      `avail` is below that plus 5 percent of the storage's total, or if any disk size cannot be
      read. A thin or sparse storage may be refused although it would fit.
   6. the free-number read, the last request before the clone: `GET /cluster/nextid` with `vmid` set
-     to the new number (never without it). Only an answer that is the number itself lets the clone
-     go out. A refusal (a taken number, of any kind and whether or not you can see the guest) gives
-     `target_not_allowed` with the fixed text and no Proxmox words; a failed read (a server error,
-     a timeout, no permission) is `upstream_error` (or its own code) and the clone is not sent.
+     to the new number (never without it). Only an answer that is the number itself, as text, lets
+     the clone go out. The answer for a taken number (of any kind, and whether or not you can see
+     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
+     other answer that is not the number. A failed read (any other error status, a timeout, no
+     permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
+     no privilege beyond a valid token, so it also answers for guests the token cannot see.
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).

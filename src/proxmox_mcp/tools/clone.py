@@ -341,40 +341,35 @@ def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
 
 # ---------------------------------------------------------------- the free-number read (T-267)
 
-# PLACEHOLDER until the live table (T-267.1) records how Proxmox says "taken": a refusal with
-# any 4xx status is taken, and so is a 500 whose reason or `vmid` error holds the phrase and
-# the caller's own number. Every other failure is a failed read and never a go-ahead.
-_NEXTID_TAKEN_PHRASE: Final = "already exists"
+# The live answer for a number that is not free (PVE 8.4 and 9.3, T-267.1): status 400, the
+# reason phrase below and one `vmid` error whose text differs by version. The text is not read.
+_NEXTID_TAKEN_STATUS: Final = 400
+_NEXTID_TAKEN_REASON: Final = "Parameter verification failed."
+_NEXTID_TAKEN_KEY: Final = "vmid"
 
 
-def _says_taken(exc: UpstreamError, new_vmid: int) -> bool:
-    """True for Proxmox's refusal of a number that is not free (a refusal, not a failed read).
+def _says_taken(exc: UpstreamError) -> bool:
+    """True only for the answer Proxmox gives for a number that is not free (not a failed read).
 
-    Any 4xx status other than the ones the client maps on its own (401, 403 and 404 are other
-    errors, and stay so): the server asked about one number, in range, and was refused. A 500
-    counts only if the sanitized reason phrase, or the one ``vmid`` error, holds the literal
-    lowercase phrase ``already exists`` and the caller's own number as a whole number (digits
-    not next to other digits). Never the body text, never another key. 5xx otherwise, 595 and
-    anything without a status are failed reads.
+    The live shape and nothing near it: status 400, the reason ``Parameter verification
+    failed.`` and a ``vmid`` error. A number outside the schema gets the same shape and is just
+    as unusable. Any other status (another 4xx, a 5xx, 595, none), another reason or another
+    key is a failed read and keeps its own error; a 500 that names the number is not a taken
+    answer (Proxmox does not give one here). The error texts are never read.
     """
-    status = exc.http_status
-    if status is None:
-        return False
-    if 400 <= status < 500:
-        return True
-    if status != 500:
-        return False
     errors = exc.upstream_errors
-    return any(
-        _NEXTID_TAKEN_PHRASE in text and _holds_number(text, new_vmid)
-        for text in (errors.get(REASON_KEY, ""), errors.get("vmid", ""))
+    return (
+        exc.http_status == _NEXTID_TAKEN_STATUS
+        and errors.get(REASON_KEY) == _NEXTID_TAKEN_REASON
+        and _NEXTID_TAKEN_KEY in errors
     )
 
 
 def _is_the_number(data: object, new_vmid: int) -> bool:
-    """True only for the number itself, as an integer or as its plain decimal text."""
-    if type(data) is int:
-        return data == new_vmid
+    """True only for the number itself as its plain decimal text, the live answer on 8.4 and 9.3.
+
+    An integer is not the known answer, so it is not free (a refused clone is the safe side).
+    """
     return type(data) is str and data == str(int(new_vmid))
 
 
@@ -382,9 +377,10 @@ async def _number_is_free(env: ToolEnv, new_vmid: int) -> None:
     """Refuse unless Proxmox says, for this one number, that no guest of any kind holds it.
 
     One read, ``vmid`` always set (without it Proxmox picks a number itself): a clean answer is
-    the number back; a refusal, or an answer that is anything else, is `NewNumberTaken` (the
-    one text for every unusable number, no Proxmox words); a failed read (5xx, 595, timeout,
-    401, 403, 404) is the error of that read. There is no retry and no other path to the clone.
+    the number back as text; the taken shape, or a 200 that is anything else, is
+    `NewNumberTaken` (the one text for every unusable number, no Proxmox words); a failed read
+    (any other status, timeout, 401, 403, 404) is the error of that read. There is no retry and
+    no other path to the clone.
     """
     try:
         data = await api_client(env).request(
@@ -393,7 +389,7 @@ async def _number_is_free(env: ToolEnv, new_vmid: int) -> None:
             correlation_id=env.correlation_id,
         )
     except UpstreamError as exc:
-        if _says_taken(exc, int(new_vmid)):
+        if _says_taken(exc):
             raise NewNumberTaken(correlation_id=env.correlation_id) from None
         raise
     if not _is_the_number(data, int(new_vmid)):
