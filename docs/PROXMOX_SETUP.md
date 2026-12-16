@@ -944,10 +944,12 @@ What the start-up check does with `clone_tools = true`:
   guest can then use every bridge in that zone. Grant it on the bridge path instead." On `/`, `/sdn`,
   `/sdn/zones` or any other path it is refused ("SDN.Use on this path is not accepted with
   clone_tools. Grant it on a bridge path.").
-  A grant on `/`, `/sdn` or `/sdn/zones` propagates to every zone below it, and Proxmox reports it on
-  those paths too. `doctor` prints the refusal alone for such a grant (the server refuses to start
-  unless `allow_overprivileged_token` is set; `doctor` exits 8). The zone warning line appears with
-  it only when `allow_overprivileged_token` is set, where the refusal is a warning.
+  A grant on `/`, `/sdn` or `/sdn/zones` that propagates covers every zone below it, and Proxmox
+  reports it on those paths too. `doctor` prints the refusal alone for a grant on one of these
+  paths, propagated or not (the server refuses to start unless `allow_overprivileged_token` is set;
+  `doctor` exits 8). The zone warning line appears with it only when `allow_overprivileged_token` is
+  set, where the refusal is a warning. A separate grant on a whole zone next to a wide grant that
+  does not propagate therefore shows its warning only once the wide grant is removed.
 - With no `SDN.Use` held there is one info line and the server starts.
 - `clone_tools = true` without a non-empty `allowed_storages`, or without `allowed_vmids` or
   `allowed_pools`, stops the server at configuration load, with no override.
