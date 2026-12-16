@@ -109,8 +109,14 @@ range 1-10000) after allowlist filtering. List results carry:
 
 - `total`: the number of items that passed the allowlists, before the cap. It also counts
   rows left out for an over-cap identifier (see below);
-- `truncated`: `true` if the cap removed items. When `truncated` is `false`, a `total` above
-  the number of rows listed means rows were left out.
+- `truncated`: `true` if the cap removed items;
+- `dropped`: the number of rows left out whole for an over-cap identifier, among the rows
+  that passed the allowlists (0 when none; present on every call of the list tools). With
+  `truncated` false, rows listed plus `dropped` equal `total`. With `truncated` true the list
+  stopped at the cap, so `dropped` counts only the rows examined. Rows an allowlist hides
+  are in neither `total` nor `dropped`. Rows that are not that kind of object (a backup
+  list row without a standard vzdump file name; a guest volume without a guest ID under a
+  VMID or pool list) are removed before counting and are in neither `total` nor `dropped`.
 
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
@@ -140,9 +146,8 @@ characters, snapshot `name` and `parent` 40, `pool` 64, task `id` 128, task ID
 (`upid`) 256, the volume ID (`volid`) in `pve_list_storage_content` 256 and in
 `pve_list_backups` 200. A value over its cap is never shortened. In a list,
 the row that holds it is left out whole and the call still succeeds. The row still
-counts in `total`, which counts the rows that passed the allowlists: with `truncated`
-`false`, a `total` above the rows listed means rows were left out. A row outside the
-allowlists adds nothing. The server writes one log line per call with the number of rows
+counts in `total`, which counts the rows that passed the allowlists, and in `dropped`. A
+row outside the allowlists adds to neither. The server writes one log line per call with the number of rows
 left out and no value. In a single-object result (a status, a configuration, one task)
 the call fails with the `upstream_invalid_data` error. The `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its

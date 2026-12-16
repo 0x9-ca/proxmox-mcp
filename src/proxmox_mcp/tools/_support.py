@@ -142,8 +142,7 @@ class RecordPage[R: UntrustedRecord]:
     items: list[R]
     total: int
     """Items that passed the allowlists, before the cap, including the rows left out for an
-    over-cap identifier: with ``truncated`` false, a ``total`` above the rows listed means
-    rows were left out."""
+    over-cap identifier (those are also in ``dropped``)."""
     truncated: bool
     dropped: int = 0
     """Rows left out whole because an identifier was over its cap (never edited, T-256)."""

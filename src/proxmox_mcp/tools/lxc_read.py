@@ -97,6 +97,8 @@ class ContainerList(ToolOutput):
     containers: Annotated[list[ContainerSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 @REGISTRY.tool(
@@ -132,7 +134,9 @@ async def list_containers(env: ToolEnv, node: NodeName | None = None) -> Contain
         vmid_key="vmid",
         guests=await pool_snapshot(env),
     )
-    return ContainerList(containers=page.items, total=page.total, truncated=page.truncated)
+    return ContainerList(
+        containers=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
+    )
 
 
 # ---------------------------------------------------------------- status

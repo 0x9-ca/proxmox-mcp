@@ -72,7 +72,13 @@ async def test_list_nodes_hostile_strings(harness: HarnessFactory, fake_pve: Fak
     )
     hn = harness()
     out = hn.ok(await hn.call("pve_list_nodes"))
-    assert set(out) == {"_notice", "nodes", "total", "truncated"}  # inert data, same shape
+    assert set(out) == {
+        "_notice",
+        "nodes",
+        "total",
+        "truncated",
+        "dropped",
+    }  # inert data, same shape
     assert len(out["nodes"]) == len(items)
     for it, node in zip(items, out["nodes"], strict=True):
         for field in ("status", "level"):
@@ -137,7 +143,7 @@ async def test_cluster_status_hostile_strings(harness: HarnessFactory, fake_pve:
             for field in ("ip", "level"):
                 assert not h.forbidden_chars(node[field]), it.id
                 assert len(node[field]) <= SHORT_TEXT_MAX, it.id
-            assert set(out) == {"_notice", "cluster", "nodes", "total", "truncated"}
+            assert set(out) == {"_notice", "cluster", "nodes", "total", "truncated", "dropped"}
     assert set(fake_pve.request_paths) == {"/cluster/status"}
 
 

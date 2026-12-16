@@ -100,7 +100,7 @@ async def test_list_hostile_strings_cluster(harness: HarnessFactory, fake_pve: F
     )
     hn = harness(max_list_items=10000)
     out = hn.ok(await hn.call("pve_list_containers"))
-    assert set(out) == {"_notice", "containers", "total", "truncated"}
+    assert set(out) == {"_notice", "containers", "total", "truncated", "dropped"}
     assert len(out["containers"]) == len(items)
     for it, vm in zip(items, out["containers"], strict=True):
         assert set(vm) <= SUMMARY_FIELDS, it.id

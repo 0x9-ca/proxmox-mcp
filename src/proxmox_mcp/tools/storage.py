@@ -94,6 +94,8 @@ class StorageList(ToolOutput):
     storages: Annotated[list[StorageRecord], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 @REGISTRY.tool(
@@ -120,7 +122,9 @@ async def list_storage(env: ToolEnv, node: NodeName) -> StorageList:
         records = [r for r in records if env.settings.storage_allowed(r.get("storage"))]
     rows = [_with_text(r, "comment") for r in records]
     page = build_page(rows, StorageRecord, env.settings)
-    return StorageList(storages=page.items, total=page.total, truncated=page.truncated)
+    return StorageList(
+        storages=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
+    )
 
 
 # ---------------------------------------------------------------- pve_list_storage_content
@@ -141,6 +145,8 @@ class StorageContentList(ToolOutput):
     volumes: Annotated[list[StorageContentRecord], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 def _precheck_storage(settings: Settings, args: Mapping[str, object]) -> None:
@@ -199,7 +205,10 @@ async def list_storage_content(
         rows.append(dict(record))
     page = build_page(rows, StorageContentRecord, env.settings)
     return StorageContentList(
-        volumes=page.items, total=capped["total"], truncated=capped["truncated"]
+        volumes=page.items,
+        total=capped["total"],
+        truncated=capped["truncated"],
+        dropped=page.dropped,
     )
 
 
@@ -269,6 +278,8 @@ class BackupList(ToolOutput):
     backups: Annotated[list[BackupRecord], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 def _precheck_backups(settings: Settings, args: Mapping[str, object]) -> None:
@@ -412,7 +423,9 @@ async def list_backups(
     )
     _log.debug("backup rows dropped: %d", len(records) - len(rows))
     page = build_page(rows, BackupRecord, env.settings)
-    return BackupList(backups=page.items, total=page.total, truncated=page.truncated)
+    return BackupList(
+        backups=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
+    )
 
 
 # ---------------------------------------------------------------- helpers
