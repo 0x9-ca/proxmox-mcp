@@ -1,6 +1,6 @@
 # Attack surface
 
-Status: Sprint 6 development branch, after 1.2.0. Recorded 2026-12-16 by the Security Lead.
+Status: release 1.3.0. Recorded 2026-12-16 by the Security Lead.
 This is a map, not a verdict. It complements [THREAT_MODEL.md](THREAT_MODEL.md) (actors
 T1 to T7, boundaries TB1 to TB6) and [SECURITY_REQUIREMENTS.md](SECURITY_REQUIREMENTS.md)
 (SR-01 to SR-51). Where this map and those two disagree, treat it as a finding.
