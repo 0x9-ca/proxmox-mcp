@@ -179,6 +179,62 @@ def test_a_label_cut_before_cleaning_is_marked_even_if_it_ends_up_short(
     assert len(shown) < cap  # marked, shorter than its cap, never longer
 
 
+# ----------------------------------------- what the cap is measured on (the clauses of the docs)
+
+
+@pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
+def test_the_cap_is_measured_after_cleaning_so_text_that_grows_is_cut(
+    model: Any, prop: str, cap: int
+) -> None:
+    """Clause: the cap applies to the cleaned text, not the raw value. NFKC turns one ellipsis
+    character into three dots, so a raw value of cap // 2 + 1 characters under the cap is over
+    it once cleaned and is cut to exactly the cap. Kills: the clip measured on the raw length."""
+    raw = "\u2026" * (cap // 2 + 1)
+    assert len(raw) < cap
+    shown = _shown(model, prop, raw)
+    assert len(shown) == cap
+    assert shown == "." * (cap - len(MARKER)) + MARKER
+
+
+@pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
+def test_a_raw_value_over_the_cap_that_cleans_to_under_it_is_whole_and_unmarked(
+    model: Any, prop: str, cap: int
+) -> None:
+    """Clause: a value that is long only before cleaning is shown whole and unmarked. Kills: a
+    marker added because the raw value was over the cap."""
+    raw = "ab" + ZERO_WIDTH * cap
+    assert len(raw) > cap
+    assert _shown(model, prop, raw) == "ab"
+
+
+@pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
+def test_the_cap_is_measured_after_registered_secrets_are_masked(
+    model: Any, prop: str, cap: int
+) -> None:
+    """Clause: the cleaned text, with registered secrets masked, is what the cap counts. A
+    secret of 36 characters becomes three, so a raw value over the cap can end under it and is
+    then shown whole. Kills: both masking steps moved after the clip (the value would be cut first).
+    Moving only the second step is not caught here: the first step masks a whole literal
+    before the clip."""
+    from proxmox_mcp import logsetup
+
+    logsetup.register_redaction_literal(TAG_SECRET)
+    raw = "a" * (cap - 10) + TAG_SECRET
+    assert len(raw) > cap
+    assert _shown(model, prop, raw) == "a" * (cap - 10) + MASK
+
+
+@pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
+def test_a_raw_value_past_the_work_bound_whose_cleaned_text_fills_the_cap_is_cut_to_the_cap(
+    model: Any, prop: str, cap: int
+) -> None:
+    """Clause: the exception for a raw value past four times the cap plus 64 gives a shorter
+    result only when the cleaned part is short; if it fills the cap the cut is exactly the cap."""
+    shown = _shown(model, prop, "x" * (cap * 4 + 65))
+    assert len(shown) == cap
+    assert shown == "x" * (cap - len(MARKER)) + MARKER
+
+
 # ------------------------------------------------------------------ the row is kept (condition 1)
 
 LONG_NAME = "n" * 100
@@ -887,7 +943,7 @@ def test_the_new_types_are_accepted_and_a_plain_or_unapproved_string_is_refused(
 
 
 def test_a_cut_label_is_at_most_its_cap_long_and_can_be_shorter() -> None:
-    """The clip decision is made on the raw length and invisible characters go after it, so a
+    """A raw value past four times the cap plus 64 is cut before invisible characters go, so a
     cut label is never longer than its cap but may be much shorter. The documents say so."""
     over = "ab" + "​" * 400
     shown = _shown(qm.VmSummary, "name", over)

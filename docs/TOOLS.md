@@ -126,8 +126,12 @@ range 1-10000) after allowlist filtering. List results carry:
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
 `…[truncated]` where text was cut. A cut label ends in the marker and is at most its cap
-long; its row is kept. A value over its cap is cut to exactly the cap, unless
-the raw value was longer than four times the cap plus 64 characters: that is cut before
+long; its row is kept. The cap is measured on the cleaned text (invisible characters
+removed, NFKC-normalized, registered secrets masked), and the marker counts toward it. A value
+whose cleaned text is longer than its cap is cut to exactly the cap. A value that is long only
+before cleaning is shown whole and unmarked, and a value that grows when normalized can be
+cut although the raw value was under its cap. The exception is a raw value longer than four
+times the cap plus 64 characters: that is cut before
 invisible characters are removed, so what remains can be shorter than the cap and is
 still marked. Proxmox accepts longer values than these caps,
 so a long name, tag or user ID is shown cut. Two structured config strings can be valid
