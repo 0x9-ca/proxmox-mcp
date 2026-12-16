@@ -341,6 +341,28 @@ By the Security Lead's close-out verification and read again by me. Not in the 5
 | SCV-2 | Low | Docs: tools reference, clone check 6 | The paragraph says a call needs "a confirmed question"; with `confirm_destructive = client` no person is asked. The owner's acceptance rests on that bound. | Open, before the tag. Docs; one sentence (section 6, item 2). |
 | SCV-3 | Low | Tools: model-facing description of the clone tools | The description does not say that a pool argument is refused without a pool list. The text is in a surface golden. | Open, ticket. Developer with Security (regenerates the golden), Sprint 7; Product Owner adds the row. |
 
+### Addition, 2026-12-16 (Sprint 7, Security Engineer)
+
+Added after the record was closed. The rows above are not changed; this note says what became of
+two of them.
+
+- **AC-04: settled.** The repository owner decided on 2026-12-16 (decision D8): the three settings
+  that can still come from the environment while the clone switch is on (`allowed_vmids`,
+  `allowed_pools`, `confirm_destructive`) stay accepted there, the server warns about each one at
+  start-up, and refusing them waits for a major release. The Sprint 7 rulings record that this
+  answer settles the confirmation of section 6, item 4 directly (the Security Lead was not started
+  this sprint, by the owner's direction). T-282.1 carries the warning: `s7-config` at `e7eb7bc`,
+  read and signed by the Security Engineer. One start-up line per setting that came from the
+  environment, naming the setting and the variable and never the value. `doctor` prints the same
+  lines. The same branch adds the rule to SR-37 and a line to `docs/security/TRACEABILITY.md`. The refusal
+  (T-282.2) is not scheduled. AC-04 needs no further confirmation before a tag.
+- **AC-03: still open, narrowed.** The release check this row waited for has been run:
+  `docs/TEST_REPORT.md`, "Release provenance check (T-255, 2026-12-15)", records the hashes and
+  `gh attestation verify` passing for all six published files of 1.0.0, 1.1.0 and 1.2.0. What is
+  left is the finding itself: the documented verify command pins the repository only, less than the
+  text around it claims. T-280 (Sprint 7) changes the command. HD-16 is not changed by this note;
+  it closes with T-280.
+
 ## 8. Private detail
 
 Local to Security, not in the repository: the Security Lead's review and attack-surface detail, the
