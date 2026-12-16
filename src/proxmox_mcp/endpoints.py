@@ -366,6 +366,8 @@ class Endpoint:
     bounds: Mapping[str, tuple[int, int]] = field(
         default_factory=lambda: MappingProxyType({}), hash=False
     )
+    required: frozenset[str] = field(default_factory=frozenset)
+    """Keys a caller must always give (never sent bare); a subset of `params`, never pinned."""
     mutating: bool = field(init=False)
 
     def __post_init__(self) -> None:
@@ -379,6 +381,16 @@ class Endpoint:
             raise ValueError("read tier iff GET")  # noqa: TRY003
         if not isinstance(self.params, frozenset):
             raise TypeError("params must be a frozenset")  # noqa: TRY003
+        if not isinstance(self.required, frozenset):
+            raise TypeError("required must be a frozenset")  # noqa: TRY003
+        if (
+            not self.required <= self.params
+            or self.required & set(self.pinned)
+            or _DELETE_KEY in self.required
+        ):
+            # An unallowed key can never be given; a pinned key is always sent by the server;
+            # `delete` is an instruction to remove keys, never a value to demand.
+            raise ValueError("required keys must be allowed, not pinned, not delete")  # noqa: TRY003
         pinned = dict(self.pinned)
         bounds = dict(self.bounds)
         if not set(pinned) <= self.params or not set(bounds) <= self.params:
@@ -439,6 +451,8 @@ class Endpoint:
         """
         raw = dict(params or {})
         self.check_params(raw)
+        for key in sorted(self.required - set(raw)):
+            raise _bad(key, "is required")
         out: dict[str, ParamValue] = {}
         for key, value in raw.items():
             if key in self.pinned:
@@ -556,10 +570,17 @@ REGISTRY: Final[Mapping[EndpointId, Endpoint]] = MappingProxyType(
         ),
         # T-267: is this number free, cluster wide, for a guest of any kind? Used only by the
         # clone tools, always with `vmid` (without it Proxmox chooses a number itself, which
-        # could be one outside the allowlist). The privilege is a placeholder until the live
-        # table (T-267.1) records it.
+        # could be one outside the allowlist), so `vmid` is a required key and the registry
+        # refuses the bare form (T-274). The privilege is a valid token and nothing more: the
+        # live table records the same answer for five identities, including a token with no ACL
+        # (docs/TEST_REPORT.md, Sprint 6 live run, "Block A: `GET /cluster/nextid` with `vmid`").
         EndpointId.CLUSTER_NEXTID: _E(
-            _G, "/cluster/nextid", "read", "(authenticated)", _keys("vmid")
+            _G,
+            "/cluster/nextid",
+            "read",
+            "(authenticated)",
+            _keys("vmid"),
+            required=_keys("vmid"),
         ),
         EndpointId.QEMU_LIST: _E(_G, "/nodes/{node}/qemu", "read", "VM.Audit"),
         EndpointId.QEMU_STATUS: _E(
@@ -780,6 +801,9 @@ _NEVER_PARAMS: Final = frozenset(
 )  # fmt: skip
 
 
+_FREE_NUMBER_TEMPLATE: Final = "/cluster/nextid"
+
+
 def _check_registry() -> None:
     """Fail the import if the registry breaks SR-05/SR-09/SR-19 invariants."""
     if set(REGISTRY) != set(EndpointId):
@@ -788,6 +812,9 @@ def _check_registry() -> None:
     for spec in REGISTRY.values():
         if forbidden_matches(spec.template, spec.method):
             raise RuntimeError("forbidden endpoint in registry")  # noqa: TRY003
+        if spec.template == _FREE_NUMBER_TEMPLATE and spec.required != {"vmid"}:
+            # Keyed on the template, so a second entry on the same path cannot escape it.
+            raise RuntimeError("free-number read must require vmid")  # noqa: TRY003
         if spec.template == _ACCESS_PERMISSIONS and spec.method is not Method.GET:
             raise RuntimeError("/access/permissions is GET only")  # noqa: TRY003
         if spec.params & _NEVER_PARAMS:
