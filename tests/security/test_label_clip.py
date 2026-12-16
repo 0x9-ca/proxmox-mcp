@@ -276,6 +276,64 @@ def test_every_ascii_character_is_in_the_class_or_takes_its_item_out(code: int) 
     assert _tags(f"first;{leading};second") == (kept if char in TAG_FIRST_CHARACTERS else left_out)
 
 
+@pytest.mark.parametrize("code", range(128), ids=lambda c: f"U+{c:04X}")
+def test_every_ascii_character_is_judged_the_same_at_every_place_in_an_item(code: int) -> None:
+    """The walk above looks at the first two places of a three-character item. This one puts
+    the character at each of the 32 places of an item as long as the cap, the last included.
+    Mutant: a character let in at the end only (an optional sign after the class, or an end
+    anchor that lets a final newline through), or only from the third place on."""
+    char = chr(code)
+    for place in range(32):
+        before, after = "a" * place, "b" * (31 - place)
+        if char in TAG_SEPARATORS:
+            pieces = [piece for piece in (before, after) if piece]
+            assert _tags(f"first;{before}{char}{after};second") == ["first", *pieces, "second"]
+            continue
+        item = f"{before}{char}{after}"
+        allowed = TAG_FIRST_CHARACTERS if place == 0 else TAG_CHARACTERS
+        expected = ["first", item, "second"] if char in allowed else ["first", "second", MARKER]
+        assert _tags(f"first;{item};second") == expected, f"place {place}"
+
+
+def test_a_character_past_the_cap_of_a_long_item_is_judged_too() -> None:
+    """An item over 32 characters is cut in place when all of it is in the class. One character
+    off the class takes the item out even when it sits past the cap, where a cut would hide it.
+    Mutant: the class applied to the part that is shown and not to the whole item."""
+    for code in range(128):
+        char = chr(code)
+        if char in TAG_SEPARATORS:
+            continue
+        for item in ("a" * 32 + char, "a" * 32 + char + "b" * 7, "a" * 39 + char):
+            cut = ["first", "a" * 20 + MARKER, "second"]
+            expected = cut if char in TAG_CHARACTERS else ["first", "second", MARKER]
+            assert _tags(f"first;{item};second") == expected, f"U+{code:04X}, {len(item)} long"
+
+
+def _off_ascii_probe(char: str) -> str:
+    """Three items with *char* inside, at the start and at the end."""
+    return f"a{char}b;{char}ab;ab{char}"
+
+
+def test_no_character_outside_ascii_is_in_the_class_or_is_a_separator() -> None:
+    """Every code point from U+0080 to U+10FFFF, inside an item, at its start and at its end:
+    each such item is left out and none is split. The examples above name five such characters.
+    Mutants: a letter or a digit of another script let in (a class written with a shorthand, or
+    matched without regard to case, with no ASCII flag: a look-alike then reads as a plain
+    letter after normalizing), one more character let into the class, a no-break space taken
+    as a separator.
+
+    Forty characters share one tag string. The valid last item shows that the whole string was
+    read; a string that fails is walked again one character at a time to name the character."""
+    offenders: list[str] = []
+    for start in range(0x80, 0x110000, 40):
+        chars = [chr(c) for c in range(start, min(start + 40, 0x110000))]
+        value = ";".join(_off_ascii_probe(c) for c in chars) + ";end"
+        if _tags(value) != ["end", MARKER]:
+            alone = [c for c in chars if _tags(_off_ascii_probe(c)) != [MARKER]]
+            offenders += [f"U+{ord(c):04X}" for c in alone] or [f"string from U+{start:04X}"]
+    assert offenders == []
+
+
 def test_an_item_off_the_class_is_judged_before_normalizing() -> None:
     """A full-width look-alike would become a valid tag under NFKC; it must not."""
     assert _tags("\uff41\uff42") == [MARKER]
