@@ -3936,7 +3936,7 @@
             "boot": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -3975,7 +3975,7 @@
             "cpu": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -4792,7 +4792,7 @@
             "boot": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
@@ -4831,7 +4831,7 @@
             "cpu": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 256,
                   "type": "string"
                 },
                 {
