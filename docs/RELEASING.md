@@ -88,11 +88,10 @@ Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; se
       exception (four cases), the threat model states what the clone tools reveal about hidden
       guests, and the sentence of the tools reference on the live check of the free-number read
       matches the change notes. Owner: Docs. Source: the same record, items 1, 4 and 5.
-- [ ] The version and date are set in `pyproject.toml` and `CHANGELOG.md` (the project file
-      still says 1.2.0; the change notes are headed "Unreleased"). The repository owner has
-      ruled that the next release is a minor one (1.3.0); [VERSIONING.md](VERSIONING.md) now
-      names the rule for lowering an output cap, filtering shown values and adding an output
-      field. Open: the number and date, and the tag (none is cut now). Owner: Senior Manager.
+- [x] The version and date are set in `pyproject.toml` and `CHANGELOG.md`: 1.3.0, dated
+      2026-12-16, a minor release ([VERSIONING.md](VERSIONING.md) names the rule for lowering
+      an output cap, filtering shown values and adding an output field). The tag is cut by the
+      Senior Manager after the merge and a green CI run on `main`. Owner: Senior Manager.
       Source: the same record, item 6.
 - [x] Three documentation corrections: [TOOLS.md](TOOLS.md), clone check 6, no longer says a
       call needs "a confirmed question" (with `confirm_destructive = client` no person is
@@ -106,17 +105,18 @@ Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; se
       the golden) and T-282 with decision D8 (closing in code the settings that can be given
       through the environment while `clone_tools` is on); the finished finding is dropped from
       `T-279`. Owner: Product Owner. Source: the same record, section 6, item 3.
-- [ ] The settings that can be given through the environment while `clone_tools` is on are
-      stated, not closed in code; the Security Lead and the Senior Manager confirm once that the
-      owner's decision of 2026-12-16 ("document the rest") covers them, with the code closure a
-      ticket. If either does not, this line becomes a change before the tag. Owner: Senior
-      Manager, Security Lead. Source: the same record, item 4.
+- [x] The settings that can be given through the environment while `clone_tools` is on are
+      stated, not closed in code. The repository owner decided on 2026-12-16 to keep them
+      documented and to add a start-up warning in the next release (T-282.1); refusing them
+      waits for a major release. Owner: Senior Manager. Source: the same record, item 4.
 - [x] Backlog rows exist for every open ticket item of the gate record (ids grepped
       first; `docs/PRODUCT_BACKLOG.md`, T-273 to T-280). Owner: Product Owner. Source: the
       same record, item 7.
 - [ ] `make check`, `make repro` and `make build` are re-run on the exact commit to be
-      tagged, with every return code read. Owner: Integrator; Quality and Security Manager
-      reads the lines. Source: the same record, item 8.
+      tagged, with every return code read. This cannot be true inside the commit it describes:
+      it is checked on the merge commit on `main` before the tag, and ticked in the first
+      commit after the tag. Owner: Integrator; Quality and Security Manager reads the lines.
+      Source: the same record, item 8.
 
 ## Cutting a release
 

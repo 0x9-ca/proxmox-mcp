@@ -1,8 +1,8 @@
 """The open-items list of RELEASING.md marks what is closed and keeps what is not (S6L-I3).
 
-Items closed by the Sprint 6 close and the final Security pass are ticked. Three stay open on
-purpose: the version number and date, the confirmation of the environment-settings item, and
-the final gate on the commit to tag.
+Items closed by the Sprint 6 close, the final Security pass and the release decisions of
+2026-12-16 are ticked. One stays open on purpose: the final gate, which cannot be true inside
+the commit it describes and is checked on the merge commit before the tag.
 """
 
 from __future__ import annotations
@@ -33,13 +33,18 @@ def test_every_item_has_an_owner_and_a_source() -> None:
         assert "Source" in item, item[:60]
 
 
-def test_only_the_three_expected_items_are_open() -> None:
+def test_only_the_final_gate_item_is_open() -> None:
     open_items = [i for i in _items() if i.startswith("- [ ]")]
-    assert len(open_items) == 3
-    joined = " ".join(open_items)
-    assert "The version and date" in joined
-    assert "environment" in joined
-    assert "`make repro`" in joined
+    assert len(open_items) == 1
+    assert "`make repro`" in open_items[0]
+    assert "merge commit" in open_items[0]
+    assert "before the tag" in open_items[0]
+
+
+def test_version_and_environment_items_are_ticked() -> None:
+    ticked = [i for i in _items() if i.startswith("- [x]")]
+    assert any("The version and date" in i and "1.3.0" in i for i in ticked)
+    assert any("through the environment" in i and "start-up warning" in i for i in ticked)
 
 
 def test_the_closed_test_holes_are_ticked() -> None:

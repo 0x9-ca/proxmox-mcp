@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-16)
 
-Changes on the development branch since 1.2.0. The release number and date are not set. All of
-them are tightening or additive: no tool, argument, config key or privilege is added, removed or
+A minor release: tighter output limits and a few extra checks, with one new output field. All of
+the changes since 1.2.0 are tightening or additive: no tool, argument, config key or privilege is added, removed or
 moved, and no existing field changes type. One output field is new (`dropped`), which is a minor
 change under docs/VERSIONING.md. An existing config file works unchanged.
 
