@@ -7,6 +7,7 @@
       "params": [],
       "pinned": {},
       "privilege": "(authenticated; own permissions)",
+      "required": [],
       "template": "/access/permissions",
       "tier": "read"
     },
@@ -27,6 +28,7 @@
         "remove": 0
       },
       "privilege": "VM.Backup + Datastore.AllocateSpace",
+      "required": [],
       "template": "/nodes/{node}/vzdump",
       "tier": "lifecycle"
     },
@@ -39,6 +41,9 @@
       ],
       "pinned": {},
       "privilege": "(authenticated)",
+      "required": [
+        "vmid"
+      ],
       "template": "/cluster/nextid",
       "tier": "read"
     },
@@ -51,6 +56,7 @@
       ],
       "pinned": {},
       "privilege": "(ACL-filtered)",
+      "required": [],
       "template": "/cluster/resources",
       "tier": "read"
     },
@@ -61,6 +67,7 @@
       "params": [],
       "pinned": {},
       "privilege": "Sys.Audit",
+      "required": [],
       "template": "/cluster/status",
       "tier": "read"
     },
@@ -78,6 +85,7 @@
         "full": 1
       },
       "privilege": "VM.Clone + VM.Allocate + Datastore.AllocateSpace (+ SDN.Use for a network device)",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/clone",
       "tier": "destructive"
     },
@@ -88,6 +96,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/config",
       "tier": "read"
     },
@@ -107,6 +116,7 @@
       ],
       "pinned": {},
       "privilege": "VM.Config.CPU, VM.Config.Memory, VM.Config.Options",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/config",
       "tier": "destructive"
     },
@@ -123,6 +133,7 @@
         "purge": 0
       },
       "privilege": "VM.Allocate",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}",
       "tier": "destructive"
     },
@@ -133,6 +144,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/lxc",
       "tier": "read"
     },
@@ -143,6 +155,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/pending",
       "tier": "read"
     },
@@ -157,6 +170,7 @@
         "timeout": 180
       },
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/status/reboot",
       "tier": "lifecycle"
     },
@@ -170,6 +184,7 @@
       ],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/rrddata",
       "tier": "read"
     },
@@ -186,6 +201,7 @@
         "timeout": 180
       },
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/status/shutdown",
       "tier": "lifecycle"
     },
@@ -196,6 +212,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/status/start",
       "tier": "lifecycle"
     },
@@ -206,6 +223,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/status/current",
       "tier": "read"
     },
@@ -216,6 +234,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/lxc/{vmid}/status/stop",
       "tier": "lifecycle"
     },
@@ -226,6 +245,7 @@
       "params": [],
       "pinned": {},
       "privilege": "Sys.Audit",
+      "required": [],
       "template": "/nodes/{node}/status",
       "tier": "read"
     },
@@ -236,6 +256,7 @@
       "params": [],
       "pinned": {},
       "privilege": "(authenticated; ACL-filtered)",
+      "required": [],
       "template": "/nodes",
       "tier": "read"
     },
@@ -254,6 +275,7 @@
         "full": 1
       },
       "privilege": "VM.Clone + VM.Allocate + Datastore.AllocateSpace (+ SDN.Use for a network device)",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/clone",
       "tier": "destructive"
     },
@@ -264,6 +286,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/config",
       "tier": "read"
     },
@@ -285,6 +308,7 @@
       ],
       "pinned": {},
       "privilege": "VM.Config.CPU, VM.Config.Memory, VM.Config.Options",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/config",
       "tier": "destructive"
     },
@@ -301,6 +325,7 @@
         "purge": 0
       },
       "privilege": "VM.Allocate",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}",
       "tier": "destructive"
     },
@@ -311,6 +336,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/qemu",
       "tier": "read"
     },
@@ -321,6 +347,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/pending",
       "tier": "read"
     },
@@ -335,6 +362,7 @@
         "timeout": 180
       },
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/reboot",
       "tier": "lifecycle"
     },
@@ -345,6 +373,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/resume",
       "tier": "lifecycle"
     },
@@ -358,6 +387,7 @@
       ],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/rrddata",
       "tier": "read"
     },
@@ -374,6 +404,7 @@
         "timeout": 180
       },
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/shutdown",
       "tier": "lifecycle"
     },
@@ -384,6 +415,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/start",
       "tier": "lifecycle"
     },
@@ -394,6 +426,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/current",
       "tier": "read"
     },
@@ -404,6 +437,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/stop",
       "tier": "lifecycle"
     },
@@ -418,6 +452,7 @@
         "todisk": 0
       },
       "privilege": "VM.PowerMgmt",
+      "required": [],
       "template": "/nodes/{node}/qemu/{vmid}/status/suspend",
       "tier": "lifecycle"
     },
@@ -431,6 +466,7 @@
       ],
       "pinned": {},
       "privilege": "VM.Snapshot",
+      "required": [],
       "template": "/nodes/{node}/{type}/{vmid}/snapshot",
       "tier": "lifecycle"
     },
@@ -441,6 +477,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Snapshot",
+      "required": [],
       "template": "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}",
       "tier": "destructive"
     },
@@ -451,6 +488,7 @@
       "params": [],
       "pinned": {},
       "privilege": "VM.Audit",
+      "required": [],
       "template": "/nodes/{node}/{type}/{vmid}/snapshot",
       "tier": "read"
     },
@@ -465,6 +503,7 @@
         "start": 0
       },
       "privilege": "VM.Snapshot.Rollback",
+      "required": [],
       "template": "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}/rollback",
       "tier": "destructive"
     },
@@ -478,6 +517,7 @@
       ],
       "pinned": {},
       "privilege": "Datastore.Audit",
+      "required": [],
       "template": "/nodes/{node}/storage/{storage}/content",
       "tier": "read"
     },
@@ -488,6 +528,7 @@
       "params": [],
       "pinned": {},
       "privilege": "Datastore.Audit",
+      "required": [],
       "template": "/nodes/{node}/storage",
       "tier": "read"
     },
@@ -504,6 +545,7 @@
       ],
       "pinned": {},
       "privilege": "(own tasks; Sys.Audit for all)",
+      "required": [],
       "template": "/nodes/{node}/tasks",
       "tier": "read"
     },
@@ -522,6 +564,7 @@
       ],
       "pinned": {},
       "privilege": "(own tasks; Sys.Audit for all)",
+      "required": [],
       "template": "/nodes/{node}/tasks/{upid}/log",
       "tier": "read"
     },
@@ -532,6 +575,7 @@
       "params": [],
       "pinned": {},
       "privilege": "(own tasks; Sys.Audit for all)",
+      "required": [],
       "template": "/nodes/{node}/tasks/{upid}/status",
       "tier": "read"
     },
@@ -542,6 +586,7 @@
       "params": [],
       "pinned": {},
       "privilege": "(own tasks; Sys.Modify for others, never granted)",
+      "required": [],
       "template": "/nodes/{node}/tasks/{upid}",
       "tier": "lifecycle"
     },
@@ -552,6 +597,7 @@
       "params": [],
       "pinned": {},
       "privilege": "(authenticated)",
+      "required": [],
       "template": "/version",
       "tier": "read"
     }

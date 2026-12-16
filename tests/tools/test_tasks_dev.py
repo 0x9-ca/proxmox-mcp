@@ -582,16 +582,23 @@ async def test_list_tasks_row_id_must_match_upid(
     row_id: object,
     upid_id: str,
 ) -> None:
-    """Visibility comes from the UPID; a row whose id disagrees with it fails the call."""
+    """Visibility comes from the UPID; a row in scope whose id disagrees with it fails the call.
+
+    A row whose UPID an allowlist hides is never compared (T-275.2): the call then succeeds
+    and lists only the rows in scope."""
     good = make_upid("pve1", "qmstart", "100")
     bad = make_upid("pve1", "qmstart", upid_id)
     fake_pve.set_json(
         "GET", "/nodes/pve1/tasks", [_row(good), _row(bad, id=row_id), _row(good, id="100")]
     )
     h = harness(allowed_vmids=allow) if allow else harness()
-    assert h.error_code(await h.call("pve_list_tasks", {"node": "pve1"})) == (
-        "upstream_invalid_data"
-    )
+    result = await h.call("pve_list_tasks", {"node": "pve1"})
+    if allow is not None and upid_id != "100":  # the bad row is outside the allowlist
+        out = h.ok(result)
+        assert {t["upid"] for t in out["tasks"]} == {good}
+        assert out["total"] == 2
+    else:
+        assert h.error_code(result) == "upstream_invalid_data"
 
 
 async def test_list_tasks_row_without_id_matches_node_level_upid(

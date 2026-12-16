@@ -740,6 +740,9 @@ def test_config_confirmation_never_echoes_free_text(config: dict[str, object]) -
             assert f"{key}={value}" in changes
         elif isinstance(value, str):
             assert f"{key} (cleared)" in changes if value == "" else key in changes
+            # RA-35: SECRET is a fixed 14-character marker and the message holds no random id,
+            # so no drawn value can spell it by chance; only the strategy's own `just` can,
+            # and that one must not be shown.
             assert SECRET not in message  # the text itself is never put in the question
 
 
@@ -758,6 +761,10 @@ def _assert_config_error_is_safe(err: ConfigError, planted: tuple[str, ...]) -> 
     assert forbidden_chars(text, multiline=False) == []
     assert len(text) < 600
     for secret in planted:
+        # RA-35: `planted` holds the fixed nine-character marker PLANTED. A drawn key name is 20
+        # characters of a 38-letter alphabet at most and a drawn value shows only as itself, so
+        # no draw can spell the marker by chance (about 38**-9 a position); the error text is
+        # made of fixed words and these key names.
         assert secret not in text  # an error names the key and rule, never the value
 
 

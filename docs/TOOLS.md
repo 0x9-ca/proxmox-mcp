@@ -173,14 +173,15 @@ row outside the allowlists adds to neither. Four cases differ, as built:
 (1) in `pve_list_backups` a volume ID over 200 characters cannot be a standard backup name,
 so the row is removed before counting and is in neither; (2) the `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its
-cap, and the row stays; (3) in a task list the `id` of a row is compared with the `id` inside
-its task ID before any row is left out, so a task list row `id` over 128 characters cannot
-match and the whole call fails with `upstream_invalid_data` (no row is left out for it); and
+cap, and the row stays; (3) in a task list the `id` of each row that passed the allowlists is compared with the `id`
+inside its task ID before the list is cut and before any row is left out, so a task list row
+`id` over 128 characters cannot match and the whole call fails with `upstream_invalid_data`
+(no row is left out for it; a row an allowlist hides is not compared); and
 (4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
 (see below). The server writes one log line per call with the number of rows left out and no
 value. In a single-object result (a status, a configuration, one task) the call fails with the
 `upstream_invalid_data` error, except in case 4. Another defect in a row, such as an identifier
-of normal length that is invalid, still fails the whole call.
+of normal length that is invalid, in a row that passed the allowlists, still fails the whole call.
 
 **Task ID (UPID) limit.** A task ID is shown only up to 256 characters, although the
 format allows 512. A longer one is left out of a task list, and a task ID you send that
@@ -1241,8 +1242,10 @@ storage under a new VMID you give, starts one task and returns the task ID.
   6. the free-number read, the last request before the clone: `GET /cluster/nextid` with `vmid` set
      to the new number (never without it). Only an answer that is the number itself, as text, lets
      the clone go out. The answer for a taken number (of any kind, and whether or not you can see
-     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
-     other answer that is not the number. A failed read (any other error status, a timeout, no
+     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words. Any success
+     answer that is not exactly the number as text (an integer, another number, `null`, an object)
+     gives `upstream_invalid_data` with the fixed text of that code, nothing of the answer, and
+     no clone request. A failed read (any other error status, a timeout, no
      permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
      no privilege beyond a valid token, so it also answers for guests the token cannot see. A
      taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's

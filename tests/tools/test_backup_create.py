@@ -1353,3 +1353,45 @@ async def test_a_task_without_one_guest_is_refused_before_the_type_is_looked_at(
     result = await h.call("pve_stop_task", {"node": NODE, "upid": own_upid(task_type, "")})
     assert result.is_error
     assert fake_pve.calls("DELETE") == []
+
+
+# ------------------------------------------- the renewed check, common set-up and `wait` (T-277 c)
+# The common set-up is a guest ID list (`allowed_vmids`) and no pool list. Policy loads the
+# guest snapshot before the handler there too, so only the handler's own renewal makes the check
+# before the request a fresh one. Each test below uses the list and `wait=True`, so it fails for
+# both mutants: "renew only without a guest ID list" and "renew only without `wait`".
+WAIT_ARGS: dict[str, Any] = {**ARGS, "wait": True}
+
+
+async def test_a_guest_locked_during_the_reads_is_not_backed_up_with_an_id_list_and_wait(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Mutants: renewal skipped when `allowed_vmids` is set; renewal skipped when `wait` is set."""
+    h = on(harness, fake_pve, allowed_vmids=[100, 101])
+    change_during_reads(fake_pve, lambda: fake_pve.guest(100).config.update(lock="backup"))
+    assert h.error_code(await h.call(TOOL, WAIT_ARGS)) == "backup_busy"
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_moved_off_the_node_in_the_reads_is_not_backed_up_with_an_id_list_and_wait(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Same two mutants, the node half of the target check."""
+    h = on(harness, fake_pve, allowed_vmids=[100, 101])
+    change_during_reads(fake_pve, lambda: setattr(fake_pve.guest(100), "node", "pve2"))
+    assert h.error_code(await h.call(TOOL, WAIT_ARGS)) == "target_not_allowed"
+    assert posts(fake_pve) == []
+
+
+async def test_a_guest_that_vanishes_during_the_reads_is_not_backed_up_with_an_id_list_and_wait(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    """Same two mutants, the guest gone."""
+    h = on(harness, fake_pve, allowed_vmids=[100, 101])
+
+    def vanish() -> None:
+        del fake_pve.state.guests[100]
+
+    change_during_reads(fake_pve, vanish)
+    assert h.error_code(await h.call(TOOL, WAIT_ARGS)) == "target_not_allowed"
+    assert posts(fake_pve) == []
