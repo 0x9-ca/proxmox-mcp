@@ -9,13 +9,18 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
 
 ### Security-relevant
 - **Output scoping, clip half (T-256.2).** Free-form labels are now cut to a smaller cap and end
-  in the marker `…[truncated]`; the row is always kept. Caps: guest name, container host name,
-  NIC name and bridge 64 characters (was 128); `status`, `lock`, `qmpstatus` and similar
-  fixed-vocabulary config tokens, storage content `content` and `format`, and backup `time` 32;
-  structured config strings and the task `user` 128; other short text 256 (unchanged). A config
-  `digest` is an identifier: it is shown whole up to 64 characters, and a longer one fails the
-  read. A label shown cut is exactly its cap long; the cut value is not usable as an identifier.
-  There is no per-record flag for cut fields: the marker is the only sign.
+  in the marker `…[truncated]`; the row is always kept. Caps: guest name and container host name
+  64 characters (was 128); the guest `status`, `lock`, `qmpstatus` and similar fixed-vocabulary
+  config tokens, storage content `content` and `format`, and backup `time` 32 (was 256);
+  structured config strings and the task `user` 128 (was 256); other names 128 and other short
+  text 256 (both unchanged). A config `digest` is an identifier: it is shown whole up to 64
+  characters, and a longer one fails the read. A label shown cut ends in the marker and is never
+  longer than its cap (a value just over the cap is cut to exactly the cap); the cut value is not
+  usable as an identifier. There is no per-record flag for cut fields: the marker is the only
+  sign. The NIC `name` and `bridge` are not cut: as in 1.2.0 a value over 64 characters or
+  outside the pattern is left out; only their limit in the output schema changed (256 to 64).
+  A valid `boot` or `cpu` string can be longer than 128 characters (a boot order of 20 devices
+  is 135; a `cpu` line of 151 was accepted on the lab nodes) and is then shown cut.
 - **Tags are filtered to the Proxmox class.** A tag is shown only if it is made of ASCII
   letters, digits, `_`, `.`, `+` and `-` and does not start with `.`, `+` or `-`; at most 16 tags
   of at most 32 characters. If anything was left out (a tag outside the class, more than 16, or
@@ -25,7 +30,9 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   does not stop instruction text inside the allowed length.
 - **Rows left out are now counted: `dropped` (T-256.1).** The ten list tools return an integer
   `dropped`: the rows left out whole for an over-cap identifier among the rows that passed the
-  allowlists (0 when none). With `truncated` false, rows listed plus `dropped` equal `total`.
+  allowlists (0 when none; always 0 today for `pve_list_storage` and `pve_list_backups`, where no
+  listed row can hold such an identifier). With `truncated` false, rows listed plus `dropped`
+  equal `total`.
   Rows an allowlist hides are in neither `total` nor `dropped`, so the count says nothing about
   guests outside the token's scope. Rows removed before counting because they are not that kind
   of object (a backup row without a standard vzdump file name, a guest volume without a guest ID
@@ -38,8 +45,11 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   Proxmox words; any other answer is refused the same way, and a failed read is its own error and
   sends no clone. The read needs no privilege beyond a valid token. The case recorded in 1.2.0
   Known limits (a VM clone onto a number held by a container outside the token's pools: a failed
-  task after the disk copy) is closed. Checked against the live answers of PVE 8.4 and 9.3
-  (recorded as test fixtures).
+  task after the disk copy) is closed. The answers of PVE 8.4 and 9.3 were recorded on live
+  single nodes, on a direct connection, and are test fixtures. A build of the check was run on
+  both nodes before the rule that tells a taken number from a failed read took its final form;
+  the final rule has been run only in the test suite, against answers rebuilt from the recorded
+  values (docs/TEST_REPORT.md).
 - **A task ID you send is limited to 256 characters (T-256.3).** One of 257 to 512 characters
   (the format allows 512) is refused as `invalid_input` before any request, instead of reaching
   Proxmox and failing as `upstream_invalid_data` (`pve_stop_task` refused it later). The limit is
@@ -62,9 +72,17 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
     to one GET with one key.
   - `tests/fixtures/tier_tools.json` and `tests/fixtures/pool_treatment.json`: unchanged.
 
+### Upgrade steps
+- None. Clients that read `tags` back should expect the final `…[truncated]` item when a list
+  was cut, and must not write a `tags` value built from such a list with the item removed: `tags`
+  replaces all tags, so the ones that were not shown would be deleted. Clients that sent a task
+  ID of 257 to 512 characters now get `invalid_input`.
+
 ### Changed
-- A guest name or container host name over 64 characters, and other labels over the caps above,
-  are now shown cut with the marker (before: up to 128). Proxmox accepts longer values.
+- A guest name or container host name over 64 characters is now shown cut with the marker
+  (before: up to 128), and so are the other labels over the caps above (before: up to 256).
+  Proxmox accepts longer values.
+- At most 16 tags are shown (before: 64), each of at most 32 characters (before: 128).
 - A tag outside the Proxmox class is no longer shown (before: any text up to the cap).
 - `docs/TOOLS.md`, SR-23 and the traceability table describe the above.
 
@@ -75,11 +93,30 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
 - The scope fuzz test compares whole messages instead of searching for random values (T-266);
   the release attestation and PEP 740 records of 1.0.0, 1.1.0 and 1.2.0 were checked
   (docs/TEST_REPORT.md, T-255); the release checklist gains a line for items a Security ruling
-  marks "before the tag" (T-269).
+  marks "before the tag" (T-269); the lab window of this sprint is in docs/TEST_REPORT.md.
 
-### Upgrade steps
-- None. Clients that read `tags` back should expect the final `…[truncated]` item when a list
-  was cut; clients that sent a task ID of 257 to 512 characters now get `invalid_input`.
+### Tested on
+- The free-number read before a clone: the answers were recorded on single nodes of PVE 8.4.21
+  and PVE 9.3.1 on 2026-12-15, on a direct connection. An earlier build of the check was run
+  through the product on both nodes; the final rule has been run only in the test suite, against
+  answers rebuilt from the recorded values (docs/TEST_REPORT.md, Sprint 6 lab window).
+- The label caps were compared with what the same two nodes accept (the same section, block 0).
+  The label caps, the tag filter, `dropped`, the task ID limit and the second guest check of
+  `pve_create_backup` were not run through the product on a live node; the test suite covers them.
+- Clusters, HA-managed guests and Proxmox Backup Server storage remain untested with the built
+  tools.
+
+### Known limits
+- The Known limits of 1.2.0 still apply, except its last two lines (the clone onto a number held
+  by a hidden container, and the missing clip half), which this section closes.
+- A valid `boot` or `cpu` config string longer than 128 characters is shown cut with the marker.
+- The server shows at most 16 tags of 32 characters and accepts up to 32 tags of 64 characters
+  on write, so it can write tags that a later read does not list.
+- The rule that recognises a taken clone number was written from the answers PVE 8.4 and 9.3
+  gave on a direct connection to a single node, and it has not been run on a live node in its
+  final form. A refusal it does not recognise fails closed: no clone is sent.
+- Not measured on a live node: how long `qmpstatus`, `running_machine` and `running_qemu` can be
+  (caps 32, 64 and 64).
 
 ## 1.2.0 (2026-12-15)
 
