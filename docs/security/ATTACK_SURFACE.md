@@ -310,9 +310,10 @@ Residual:
   unit of the mutation budget per number, an audit record per try, and a free number
   produces a real clone. That the read also answers for hidden guests is stated in
   docs/TOOLS.md. An earlier form (Proxmox's own refusal of the clone request) was ruled
-  Low and accepted on 2026-12-15. Owner: Security Lead. **No dated ruling found for the
-  Sprint 6 form; by the team's scale, disclosure about hidden guests is Medium. Needs a
-  ruling before the tag.** Detail in the private review file.
+  Low and accepted on 2026-12-15. Owner: Security Lead. The Sprint 6 form is Medium by the
+  team's scale (disclosure about hidden guests): the main set-up is closed by an argument
+  check and the rest is accepted by the repository owner on 2026-12-16 (T-CLONE-1 in
+  the threat model). Detail in the private review file.
 - **AS-7** If the token cannot see node-level tasks, the check for a clone already running
   is skipped with a warning in the result, and the clone proceeds. Owner: Security Lead.
   No dated acceptance found; recorded 2026-12-16.
@@ -484,7 +485,7 @@ config keys, privileges, the tier and pool fixtures **[R: golden tests pass]**.
 
 Loose ends found while mapping (none blocks this map; each needs an owner):
 
-1. No dated Security ruling for the Sprint 6 form of AS-6.
+1. AS-6 (Sprint 6 form): decided on 2026-12-16, see AS-6.
 2. A comment in the registry still calls the privilege of the free-number read a
    placeholder; the live answer is recorded elsewhere.
 3. The registry entry for the free-number read does not itself require the number; its

@@ -710,9 +710,8 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
    (`target_not_allowed`), so the answer does not reveal what exists outside the scope.
    One exception, for the two clone tools only (T-257, T-267): a caller of these tools
    can learn that a new number it may ask for is in use, also when the guest that holds
-   it is outside the scope. It learns nothing else about that guest. Security ruled on
-   2026-12-16 that the acceptance of this is the user's decision; until it is made it is
-   an open item on the release checklist (docs/RELEASING.md).
+   it is outside the scope. It learns nothing else about that guest. The caller-chosen `pool` set-up is closed by an argument check; the rest is
+   accepted by the repository owner on 2026-12-16 (docs/security/THREAT_MODEL.md, T-CLONE-1).
    Messages, logs and audit records never contain a guest's pool or the configured
    pool names; `pve_server_status` and the start-up summary show only the number of
    pools. The exceptions are on the start-up stderr only: the refusal of item 7, and the

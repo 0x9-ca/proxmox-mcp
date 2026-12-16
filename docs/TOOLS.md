@@ -1251,7 +1251,8 @@ storage under a new VMID you give, starts one task and returns the task ID.
      use. A call needs the destructive tier, a confirmed question, a place in the rate budget, and
      leaves one audit record. A `pool` that is checked against nothing would have given a second
      way to ask, so it is refused before any request when `allowed_pools` is not set. The
-     remainder is a documented limit (SR-35 item 3). Two facts bound it less than they may
+     remainder is a documented limit (SR-41 item 3, threat model T-CLONE-1), accepted by the
+     repository owner on 2026-12-16. Two facts bound it less than they may
      seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
      `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
      can be set from the environment, which replaces the file's value (only `allowed_storages`
