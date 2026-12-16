@@ -289,7 +289,7 @@ secret and token header values are masked, in tool output and in error text.
 
 Sanitized text is for display only. It is never re-validated or reused as an identifier: re-validate the raw value (SR-06).
 - Rationale: T-PI-1, T-PI-3 (hidden/ASCII-smuggled instructions, terminal injection).
-- Verify: unit tests per character class; fixture VM with name `"web‮exe.​foo\x1b[31m"` + 10 KB description → output contains none of those code points and respects caps; a label over its cap is shown at most its cap long and ending in the marker, and its row is kept.
+- Verify: unit tests per character class; fixture VM with name `"web‮exe.​foo\x1b[31m"` + 10 KB description → output contains none of those code points and respects caps; a label whose cleaned text is over its cap is shown at most its cap long and ending in the marker, and its row is kept.
 
 ### SR-24 Free-text fields are opt-in
 Fields commonly attacker-controlled free text — VM/CT `description`/notes,
