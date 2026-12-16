@@ -1236,8 +1236,10 @@ storage under a new VMID you give, starts one task and returns the task ID.
   6. the free-number read, the last request before the clone: `GET /cluster/nextid` with `vmid` set
      to the new number (never without it). Only an answer that is the number itself, as text, lets
      the clone go out. The answer for a taken number (of any kind, and whether or not you can see
-     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
-     other answer that is not the number. A failed read (any other error status, a timeout, no
+     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words. Any success
+     answer that is not exactly the number as text (an integer, another number, `null`, an object)
+     gives `upstream_invalid_data` with the fixed text of that code, nothing of the answer, and
+     no clone request. A failed read (any other error status, a timeout, no
      permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
      no privilege beyond a valid token, so it also answers for guests the token cannot see. A
      taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's

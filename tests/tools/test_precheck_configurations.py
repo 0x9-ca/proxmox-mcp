@@ -109,8 +109,8 @@ async def test_a_number_held_by_a_hidden_guest_is_refused_before_any_post_in_eve
         (Status(500, "boom"), "upstream_error"),
         (Status(502, "bad gateway"), "upstream_error"),
         (Timeout(), "upstream_timeout"),
-        (Json("999"), "target_not_allowed"),
-        (Json(None), "target_not_allowed"),
+        (Json("999"), "upstream_invalid_data"),
+        (Json(None), "upstream_invalid_data"),
     ],
     ids=["500", "502", "timeout", "another-number", "nothing"],
 )
@@ -118,7 +118,8 @@ async def test_a_read_that_fails_or_is_not_the_number_sends_no_clone_in_every_fl
     harness: HarnessFactory, fake_pve: FakePVE, flow: Flow, tool: str, fault: Any, code: str
 ) -> None:
     """Mutants: in one set-up only, a failed read, a timeout or an answer that is not the number
-    is taken as free (the clone goes out)."""
+    is taken as free (the clone goes out). An answer that is not the number is the upstream-data
+    error in every set-up (T-275.1); a taken number is `target_not_allowed` (the test below)."""
     flow.prepare(fake_pve, tool)
     fake_pve.inject(fault, method="GET", path=NEXTID)
     h = on(harness, fake_pve, **flow.settings)

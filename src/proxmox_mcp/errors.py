@@ -346,12 +346,14 @@ class TargetNotAllowed(PolicyDenied):
 
 
 class NewNumberTaken(TargetNotAllowed):
-    """A clone's new number is held by a guest the token cannot see (live check, BUG 2).
+    """A clone's new number is not free (T-267): the free-number read says it is taken.
 
-    The pre-check reads the guest list, which hides a guest outside the token's pools, so the
-    request goes out and Proxmox refuses it at once (HTTP 500: the number exists). Nothing was
+    The read answers for guests the token cannot see (the guest list hides them), so it is
+    raised before any clone request goes out; it is also raised on the late path where Proxmox
+    refuses the clone request itself and names the number (`_refused_as_taken`). Nothing was
     changed, so the answer is the one for every other unusable number: same code, same fixed
-    text, no VMID, no Proxmox words, no ``untrusted_text``. `mark_outcome_unknown` does nothing,
+    text, no VMID, no Proxmox words, no ``untrusted_text``. A success answer that is not the
+    number is not this error: it is `UpstreamDataError`. `mark_outcome_unknown` does nothing,
     so the generic "outcome unknown" text never replaces it (as for `CloneUnverified`).
     """
 

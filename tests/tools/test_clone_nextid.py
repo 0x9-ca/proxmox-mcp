@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import re
 import ssl
 from collections.abc import Iterator
@@ -323,7 +324,8 @@ FAILED_READS = [
 ]
 NOT_CLEAN = [
     None, "", " 150", "150 ", "150\n", "0150", "1500", "15", 151, 149, 0, -150, 150.0, 150.5, 150,
-    True, False, [150], ["150"], {"vmid": 150}, "1e2", "0x96", "\u0661\u0665\u0660", "one",
+    True, False, [150], ["150"], {"vmid": 150}, "+150", "-150", "1e2", "0x96",
+    "\u0661\u0665\u0660", "one",
 ]  # fmt: skip
 
 
@@ -441,18 +443,105 @@ async def test_a_failed_read_is_never_a_go_ahead(
     assert posts(fake_pve) == []
 
 
+UPSTREAM_INVALID = "Proxmox returned data that failed validation."
+
+
 @BOTH
+@pytest.mark.parametrize("untrusted", [False, True], ids=["plain", "untrusted-text"])
 @pytest.mark.parametrize("data", NOT_CLEAN, ids=repr)
-async def test_an_answer_that_is_not_exactly_the_number_is_not_free(
-    harness: HarnessFactory, fake_pve: FakePVE, tool: str, data: Any
+async def test_an_answer_that_is_not_exactly_the_number_is_an_upstream_data_error(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tmp_path: Path,
+    tool: str,
+    data: Any,
+    untrusted: bool,
 ) -> None:
-    """Mutants: any 200 treated as free; the value compared loosely (`==` on a float or a
-    boolean, a prefix, a stripped or zero-padded text, a list); the integer accepted (the live
-    answer is the number as a string on both versions, so an integer is not the known answer)."""
+    """T-275.1 (R7, R19). A success answer that is not exactly the number as its plain decimal
+    text, an integer included, is the upstream-data error (the class default text, no status, no
+    outcome flag, no Proxmox text even with the opt-in), one read and no request that changes
+    anything. Before this change it was `target_not_allowed` with the allowlist text.
+    Mutants: any 200 treated as free; the integer accepted; the value compared loosely (float,
+    boolean, prefix, padded or signed text, a list); the branch mapped back to
+    `target_not_allowed`; the type check turned into a comparison after conversion.
+    Audit: the record is the error kind, not the denied kind (see the audit test below)."""
     fake_pve.inject(Json(data), method="GET", path=NEXTID)
+    h = on(harness, fake_pve, include_untrusted_text=untrusted)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == "upstream_invalid_data"
+    error = result.structured_content["error"]
+    assert error["message"] == UPSTREAM_INVALID
+    assert error["category"] == "upstream_error"
+    assert set(error) == {"category", "code", "message", "correlation_id"}
+    assert posts(fake_pve) == []
+    assert len(reads(fake_pve)) == 1
+
+
+@BOTH
+async def test_a_number_that_is_taken_keeps_the_allowlist_refusal(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str
+) -> None:
+    """T-275.1. The taken shape (400 and an error on `vmid`) is still `target_not_allowed` with
+    the fixed text, next to the new error for a success answer. Mutant: every refusal of the read
+    mapped to the upstream-data error."""
+    fake_pve.inject(live_taken("8.4", None), method="GET", path=NEXTID)
     h = on(harness, fake_pve)
     result = await clone(h, tool, new_vmid=FREE)
     assert h.error_code(result) == "target_not_allowed"
+    assert message(h, result) == TAKEN_TEXT
+    assert posts(fake_pve) == []
+
+
+@BOTH
+@pytest.mark.parametrize("untrusted", [False, True], ids=["plain", "untrusted-text"])
+async def test_a_wrong_answer_is_one_warning_and_holds_no_upstream_value(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    caplog: pytest.LogCaptureFixture,
+    tool: str,
+    untrusted: bool,
+) -> None:
+    """T-275.1. The policy layer writes the one warning line for this error class; the handler
+    adds none. Mutants: a second log call in the handler; the upstream value in the record or
+    the answer. The value is a marker text with a letter outside hex and a space, so neither the
+    random correlation id nor a log field can hold it by chance."""
+    marker = "upstream value q-z marker"
+    fake_pve.inject(Json({"x": marker}), method="GET", path=NEXTID)
+    h = on(harness, fake_pve, include_untrusted_text=untrusted)
+    with caplog.at_level(logging.DEBUG):
+        result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == "upstream_invalid_data"
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    (record,) = warnings
+    assert record.name == "proxmox_mcp.policy"
+    assert record.getMessage() == "tool call refused or failed"
+    assert getattr(record, "error_code", None) == "upstream_invalid_data"
+    assert getattr(record, "security_event", None) is True
+    assert marker not in caplog.text
+    assert marker not in json.dumps(result.structured_content)
+    assert marker not in "".join(repr(v) for v in vars(record).values())
+
+
+@BOTH
+@pytest.mark.parametrize("untrusted", [False, True], ids=["plain", "untrusted-text"])
+async def test_the_audit_outcome_of_a_wrong_answer_is_error_and_of_a_taken_one_denied(
+    harness: HarnessFactory, fake_pve: FakePVE, tmp_path: Path, tool: str, untrusted: bool
+) -> None:
+    """T-275.1. A malformed success answer is not a decision about the caller, so it is recorded
+    as the error kind (before: the denied kind, as a policy refusal); a taken number stays the
+    denied kind. No Proxmox word in either record. Mutant: the new error recorded as denied (the
+    error mapped back to a policy class)."""
+    fake_pve.inject(Json(151), method="GET", path=NEXTID, times=1)
+    fake_pve.inject(live_taken("9.3", "Bad Request"), method="GET", path=NEXTID, times=1)
+    h = on(harness, fake_pve, include_untrusted_text=untrusted)
+    await clone(h, tool, new_vmid=FREE)
+    wrong = audit(tmp_path)[-1]
+    await clone(h, tool, new_vmid=FREE)
+    taken = audit(tmp_path)[-1]
+    assert (wrong["error_code"], wrong["outcome"]) == ("upstream_invalid_data", "error")
+    assert (taken["error_code"], taken["outcome"]) == ("target_not_allowed", "denied")
+    assert not any(word in json.dumps([wrong, taken]) for word in PROXMOX_WORDS)
     assert posts(fake_pve) == []
 
 
@@ -662,8 +751,8 @@ CALL_ID = "0badc0de-0000-4000-8000-00000badc0de"
         pytest.param(
             Status(400, REASON, errors={"vmid": "taken"}), "target_not_allowed", id="taken"
         ),
-        pytest.param(Json(None), "target_not_allowed", id="not-the-number"),
-        pytest.param(Json(FREE), "target_not_allowed", id="the-number-as-an-integer"),
+        pytest.param(Json(None), "upstream_invalid_data", id="not-the-number"),
+        pytest.param(Json(FREE), "upstream_invalid_data", id="the-number-as-an-integer"),
         pytest.param(Status(500, "boom"), "upstream_error", id="failed-read"),
     ],
 )
