@@ -67,6 +67,17 @@ def on(harness: HarnessFactory, fake: FakePVE, **extra: Any) -> ToolHarness:
     return harness(**settings)
 
 
+def on_pool(harness: HarnessFactory, fake: FakePVE, **extra: Any) -> ToolHarness:
+    """`on`, with the pool list `dev` as well as the guest list, and both sources in `dev`.
+
+    A `pool` argument is accepted only with a pool list (it is refused without one); a test of
+    what a pool argument does runs here.
+    """
+    for source in (101, 200):
+        fake.guest(source).pool = "dev"
+    return on(harness, fake, allowed_pools=["dev"], **extra)
+
+
 def storage_row(name: str = STORE, **over: Any) -> dict[str, Any]:
     row: dict[str, Any] = {
         "storage": name,
@@ -197,7 +208,7 @@ async def test_the_vm_request_is_exactly_the_five_keys(
     """Mutants: a key added (`target`, `snapname`, `bwlimit`, `format`, `description`); the
     pin dropped; the pool or name left out when given."""
     fake_pve.state.permissions.setdefault("/pool", {})["Pool.Audit"] = 1
-    h = on(harness, fake_pve)
+    h = on_pool(harness, fake_pve)
     out = h.ok(await clone(h, VM, pool="dev", name="web-copy"))
     (post,) = posts(fake_pve)
     assert (post.method, post.path, post.query) == ("POST", CLONE_PATH[VM], [])
@@ -216,7 +227,7 @@ async def test_the_container_request_has_no_name_and_no_hostname(
 ) -> None:
     """Mutants: a hostname key; the VM's `name` sent for a container."""
     fake_pve.state.permissions.setdefault("/pool", {})["Pool.Audit"] = 1
-    h = on(harness, fake_pve)
+    h = on_pool(harness, fake_pve)
     h.ok(await clone(h, CT, pool="dev"))
     (post,) = posts(fake_pve)
     assert post.path == CLONE_PATH[CT]
@@ -1596,7 +1607,7 @@ async def test_the_audit_record_has_both_guests_the_pool_the_storage_and_the_upi
 ) -> None:
     """Mutants: `new_vmid`, `pool` or `storage` left out of the audited arguments; no UPID."""
     fake_pve.state.permissions.setdefault("/pool", {})["Pool.Audit"] = 1
-    h = on(harness, fake_pve)
+    h = on_pool(harness, fake_pve)
     out = h.ok(await clone(h, tool, pool="dev"))
     outcome = audit(tmp_path)[-1]
     a = BASE[tool]
