@@ -94,18 +94,18 @@ Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; se
       names the rule for lowering an output cap, filtering shown values and adding an output
       field. Open: the number and date, and the tag (none is cut now). Owner: Senior Manager.
       Source: the same record, item 6.
-- [ ] Three documentation corrections: [TOOLS.md](TOOLS.md), clone check 6, says a call needs
-      "a confirmed question", but with `confirm_destructive = client` no person is asked, and
-      the owner's acceptance rests on that bound; SR-41 item 2 cites "SR-35, item 7" where
-      SR-41 item 7 is meant; and one line under "Known limits" in the change notes says that the
-      order of Proxmox's own refusals when a clone names a number in use, and the free-number
-      read behind a real intermediary, were not measured (no lab window, by the owner's
-      decision of 2026-12-16). Owner: Docs. Source: the gate record, section 6, "What is left".
-- [ ] Backlog corrections: rows for the model-facing description of the two clone tools (it
+- [x] Three documentation corrections: [TOOLS.md](TOOLS.md), clone check 6, no longer says a
+      call needs "a confirmed question" (with `confirm_destructive = client` no person is
+      asked); SR-41 item 2 points to SR-41 item 7; and one line under "Known limits" in the
+      change notes says that the order of Proxmox's own refusals when a clone names a number in
+      use, and the free-number read behind a real intermediary, were not measured (no lab
+      window, by the owner's decision of 2026-12-16). Owner: Docs. Source: the gate record,
+      section 6, "What is left".
+- [x] Backlog corrections: rows T-281 (the model-facing description of the two clone tools; it
       does not say that `pool` is refused without a pool list; Sprint 7, Security regenerates
-      the golden) and for closing in code the settings that can be given through the
-      environment while `clone_tools` is on; `T-279` still lists a finding that is done. Owner:
-      Product Owner. Source: the same record, section 6, item 3.
+      the golden) and T-282 with decision D8 (closing in code the settings that can be given
+      through the environment while `clone_tools` is on); the finished finding is dropped from
+      `T-279`. Owner: Product Owner. Source: the same record, section 6, item 3.
 - [ ] The settings that can be given through the environment while `clone_tools` is on are
       stated, not closed in code; the Security Lead and the Senior Manager confirm once that the
       owner's decision of 2026-12-16 ("document the rest") covers them, with the code closure a

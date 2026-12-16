@@ -1,9 +1,8 @@
 """The open-items list of RELEASING.md marks what is closed and keeps what is not (S6L-I3).
 
-Items closed by the Sprint 6 close and the final Security pass are ticked. Five stay open on
-purpose: the version number and date, the three documentation corrections, the backlog
-corrections, the confirmation of the environment-settings item, and the final gate on the
-commit to tag.
+Items closed by the Sprint 6 close and the final Security pass are ticked. Three stay open on
+purpose: the version number and date, the confirmation of the environment-settings item, and
+the final gate on the commit to tag.
 """
 
 from __future__ import annotations
@@ -34,13 +33,11 @@ def test_every_item_has_an_owner_and_a_source() -> None:
         assert "Source" in item, item[:60]
 
 
-def test_only_the_five_expected_items_are_open() -> None:
+def test_only_the_three_expected_items_are_open() -> None:
     open_items = [i for i in _items() if i.startswith("- [ ]")]
-    assert len(open_items) == 5
+    assert len(open_items) == 3
     joined = " ".join(open_items)
     assert "The version and date" in joined
-    assert "documentation corrections" in joined
-    assert "Backlog corrections" in joined
     assert "environment" in joined
     assert "`make repro`" in joined
 

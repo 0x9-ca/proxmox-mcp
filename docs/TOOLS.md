@@ -1248,11 +1248,15 @@ storage under a new VMID you give, starts one task and returns the task ID.
      Known limits in the change notes). A hop that rewrites the status text was not tested
      against a real one, only against recorded answers with the text changed.
      What this read lets a holder of the clone switch learn is one bit per number: whether it is in
-     use. A call needs the destructive tier, a confirmed question, a place in the rate budget, and
-     leaves one audit record. A `pool` that is checked against nothing would have given a second
+     use. A call needs the destructive tier, a place in the rate budget, and a question that a
+     person answers when the client can ask one (with `confirm_destructive = client` and a
+     client that cannot ask, no person is asked and the call runs), and leaves one audit record. A `pool` that is checked against nothing would have given a second
      way to ask, so it is refused before any request when `allowed_pools` is not set. The
      remainder is a documented limit (SR-41 item 3, threat model T-CLONE-1), accepted by the
-     repository owner on 2026-12-16. Two facts bound it less than they may
+     repository owner on 2026-12-16 (close the main set-up with an argument check, document the
+     rest). Not measured on a real node: the order in which Proxmox's own clone refusals apply when
+     the number is in use, and the free-number read behind a real intermediary (the owner declined
+     another lab window). Two facts bound it less than they may
      seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
      `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
      can be set from the environment, which replaces the file's value (only `allowed_storages`
