@@ -4,7 +4,7 @@
     "pve_clone_container": {
       "$defs": {
         "CloneHandle": {
-          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,\n``upid``) is kept in this one record, because the top level of a tool's output holds only\nrecords, counts, flags and fixed words. Every value is a validated argument of the call;\n``new_vmid`` is never read from Proxmox.",
+          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,\n``upid``) is kept in this one record, because the top level of a tool's output holds only\nrecords, counts, flags and fixed words. Every value except ``upid`` is a validated argument\nof the call; ``upid`` is the task ID Proxmox returned, checked to belong to the call's node\nand source guest. ``new_vmid`` is never read from Proxmox.",
           "properties": {
             "guest_type": {
               "enum": [
@@ -152,7 +152,7 @@
     "pve_clone_vm": {
       "$defs": {
         "CloneHandle": {
-          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,\n``upid``) is kept in this one record, because the top level of a tool's output holds only\nrecords, counts, flags and fixed words. Every value is a validated argument of the call;\n``new_vmid`` is never read from Proxmox.",
+          "description": "The task a clone call started, with the validated guests, pool and storage it is for.\n\nThe result (``node``, ``source_vmid``, ``new_vmid``, ``guest_type``, ``pool``, ``storage``,\n``upid``) is kept in this one record, because the top level of a tool's output holds only\nrecords, counts, flags and fixed words. Every value except ``upid`` is a validated argument\nof the call; ``upid`` is the task ID Proxmox returned, checked to belong to the call's node\nand source guest. ``new_vmid`` is never read from Proxmox.",
           "properties": {
             "guest_type": {
               "enum": [
@@ -334,7 +334,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -569,7 +569,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -784,7 +784,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -999,7 +999,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -1214,7 +1214,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -3520,7 +3520,7 @@
     "pve_get_task_status": {
       "$defs": {
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -7476,7 +7476,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -7691,7 +7691,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -7906,7 +7906,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -8121,7 +8121,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -8526,7 +8526,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -8741,7 +8741,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -8956,7 +8956,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -9171,7 +9171,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -9386,7 +9386,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -9650,7 +9650,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -9865,7 +9865,7 @@
           "type": "object"
         },
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
@@ -10177,7 +10177,7 @@
     "pve_wait_for_task": {
       "$defs": {
         "TaskStatusRecord": {
-          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` come from the validated arguments.",
+          "description": "``GET .../tasks/{upid}/status``; ``upid`` and ``node`` are never read from this answer.\n\nThey come from the task ID the call was given, checked to belong to the call's node, or, in a\ntool that started the task, the task ID Proxmox returned, checked to belong to the call's node\nand guest.",
           "properties": {
             "exitstatus": {
               "anyOf": [
