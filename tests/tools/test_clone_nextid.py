@@ -19,9 +19,22 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from tests.fakes.harness import HarnessFactory
-from tests.fakes.pve import FakePVE, Guest, Json, Status, Timeout, forbidden, unauthorized
+from tests.fakes.pve import (
+    FakePVE,
+    Guest,
+    Json,
+    Raise,
+    RawBody,
+    Redirect,
+    Status,
+    Timeout,
+    forbidden,
+    oversized,
+    unauthorized,
+)
 from tests.fixtures import nextid_live
 from tests.tools.test_clone import (
     BOTH,
@@ -354,6 +367,95 @@ async def test_a_failed_read_does_not_leave_a_second_chance_in_the_same_call(
     h = on(harness, fake_pve)
     assert h.error_code(await clone(h, tool, new_vmid=FREE)) == "upstream_error"
     assert len(reads(fake_pve)) == 1
+    assert posts(fake_pve) == []
+
+
+# ---------------------------------------------------------------- a read with no error status
+
+JSON = "application/json"
+# A read can fail with a 2xx or a 3xx on the wire, or with no answer at all. None of these has
+# the status of a refusal, so a check that reads only 4xx and 5xx as failures lets them through.
+# The codes are written out: each is the error of the read itself, never "free".
+UNREADABLE = [
+    pytest.param(RawBody("<html>150</html>"), "upstream_error", id="200-html"),
+    pytest.param(RawBody('"150"', content_type=JSON), "upstream_error", id="200-bare-string"),
+    pytest.param(RawBody('{"data": "150"', content_type=JSON), "upstream_error", id="200-cut"),
+    pytest.param(
+        RawBody('{"other": "150"}', content_type=JSON), "upstream_error", id="200-no-data"
+    ),
+    pytest.param(
+        RawBody('{"data": "150", "data": "150"}', content_type=JSON),
+        "upstream_invalid_data",
+        id="200-repeated-key",
+    ),
+    pytest.param(
+        RawBody('{"data": ' + "[" * 200 + "]" * 200 + "}", content_type=JSON),
+        "upstream_invalid_data",
+        id="200-too-deep",
+    ),
+    pytest.param(
+        RawBody('{"data": "150"}', content_type=JSON, headers={"Content-Encoding": "gzip"}),
+        "upstream_error",
+        id="200-compressed",
+    ),
+    pytest.param(RawBody(b"", content_type=JSON, status=204), "upstream_error", id="204-empty"),
+    pytest.param(Redirect(), "upstream_error", id="302"),
+    pytest.param(oversized(), "response_too_large", id="200-oversized"),
+    pytest.param(Raise(httpx2.ConnectError("refused")), "upstream_error", id="no-connection"),
+    pytest.param(Raise(httpx2.ReadError("reset")), "upstream_error", id="connection-lost"),
+]
+
+
+@BOTH
+@pytest.mark.parametrize(("fault", "code"), UNREADABLE)
+async def test_a_read_that_fails_without_an_error_status_is_never_a_go_ahead(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, fault: Any, code: str
+) -> None:
+    """Mutants: a body the client refuses treated as free (the number is in the body, the
+    clone goes out); a read with no HTTP status treated as free; every status under 400 treated
+    as free; an oversized answer treated as free. The 4xx and 5xx rows above do not reach
+    these: each of them has an error status."""
+    fake_pve.inject(fault, method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == code
+    assert posts(fake_pve) == []
+
+
+CALL_ID = "0badc0de-0000-4000-8000-00000badc0de"
+
+
+@BOTH
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        pytest.param(
+            Status(400, REASON, errors={"vmid": "taken"}), "target_not_allowed", id="taken"
+        ),
+        pytest.param(Json(None), "target_not_allowed", id="not-the-number"),
+        pytest.param(Json(FREE), "target_not_allowed", id="the-number-as-an-integer"),
+        pytest.param(Status(500, "boom"), "upstream_error", id="failed-read"),
+    ],
+)
+async def test_every_answer_of_the_check_carries_the_id_of_the_call(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    answer: Any,
+    code: str,
+) -> None:
+    """The id shown to the client is the one in the audit line of the same call, so a refusal
+    can be found in the log. Mutant: a refusal raised without the call's id (it then gets a
+    fresh random one that is in no log line). The id is fixed here, so nothing is random."""
+    monkeypatch.setattr(policy, "new_correlation_id", lambda: CALL_ID)
+    fake_pve.inject(answer, method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == code
+    assert result.structured_content["error"]["correlation_id"] == CALL_ID
+    assert audit(tmp_path)[-1]["correlation_id"] == CALL_ID
     assert posts(fake_pve) == []
 
 
