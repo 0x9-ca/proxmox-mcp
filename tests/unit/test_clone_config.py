@@ -187,9 +187,10 @@ def test_a_limit_from_the_environment_does_not_warn_with_the_switch_off(
 
 
 def test_where_a_value_came_from_is_not_part_of_the_settings(tmp_path: Path) -> None:
-    """The origin never reaches a dump, a repr, the schema or an equality check.
+    """The origin never reaches a dump, a JSON dump, a repr or the schema.
 
-    Mutants: the origin kept as a field; the origin included in ``==`` or ``hash``.
+    Mutant: the origin kept as a field (it would show in the dumps and the schema). The two
+    set-ups warn differently, so they are not equal; equality is pydantic's own, not ours.
     """
     via_env = load_settings(_file(tmp_path, ON), environ={"PROXMOX_MCP_ALLOWED_VMIDS": "100-199"})
     via_file = load_settings(_file(tmp_path, ON), environ={})
