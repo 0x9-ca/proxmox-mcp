@@ -22,6 +22,7 @@ from tests.fakes.waiting import readable
 
 from proxmox_mcp.cli import intake
 from proxmox_mcp.cli.ask import check_terminal
+from proxmox_mcp.cli.refusal import RefusedError
 from proxmox_mcp.server import ExitCode
 
 PASSWORD = b"hunter2-not-a-real-password"
@@ -196,3 +197,12 @@ def test_a_probe_that_sets_modes_with_a_flush_is_caught(monkeypatch: pytest.Monk
     finally:
         os.close(master)
         os.close(slave)
+
+
+def test_a_path_that_opens_but_is_not_a_terminal_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``/dev/null`` opens read-write but has no terminal modes: the probe refuses (T-254)."""
+    monkeypatch.setattr(intake, "TTY_PATH", "/dev/null")
+    with pytest.raises(RefusedError, match="needs a controlling terminal"):
+        check_terminal()

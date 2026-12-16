@@ -35,6 +35,8 @@
   (`FindingKind.CLONE_NETWORK_ZONE`); on any other path it is refused
   (`FindingKind.CLONE_NETWORK_PATH`); with no ``SDN.Use`` at all there is one info line
   (`FindingKind.CLONE_NETWORK_MISSING`). The three texts are fixed and name no path or ID.
+  A refused ``SDN.Use`` grant on ``/``, ``/sdn`` or ``/sdn/zones`` covers every zone, so the
+  zone warning is dropped (T-268); with ``allow_overprivileged_token`` both lines stay.
   With ``clone_tools`` false every one of these is refused as before.
 
 It returns a `PrivilegeReport`. ``server.py`` (T-019) logs
@@ -333,6 +335,8 @@ _SDN_BRIDGE_RE: Final = re.compile(
     rf"/sdn/zones/{_SDN_SEGMENT}(?:/{_SDN_SEGMENT}){{1,3}}", re.ASCII
 )
 """A bridge or a vnet below a zone (and what is below that): where ``SDN.Use`` is accepted."""
+_WIDE_SDN_PATHS: Final = frozenset({"/", "/sdn", "/sdn/zones"})
+"""A grant on one of these covers every zone, so a refused one already names the zone grant."""
 _STORAGE_ACL_PREFIX: Final = "/storage/"
 # PC-1 (T-032 Part D): "/" counts too. An ACL on "/" (usually propagated, e.g.
 # PVEAuditor) is inherited by every /vms/<id>, and /access/permissions lists only
@@ -704,6 +708,12 @@ def check_privileges(
         findings.extend(
             _clone_missing(parsed, clone_storages, backup_on=backup_storages is not None)
         )
+    if not allow_overprivileged_token and any(
+        f.kind is FindingKind.CLONE_NETWORK_PATH and _WIDE_SDN_PATHS.intersection(f.paths)
+        for f in findings
+    ):
+        # T-268: a refused grant on /, /sdn or /sdn/zones covers every zone; its line names it.
+        findings = [f for f in findings if f.kind is not FindingKind.CLONE_NETWORK_ZONE]
     if allowed_pools is not None:
         pools = frozenset(allowed_pools)
         blind = _pools_without_audit(flags, pools)

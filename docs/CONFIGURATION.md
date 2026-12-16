@@ -773,7 +773,9 @@ Outcomes:
   `backup_tools = true`, a listed storage without `Datastore.AllocateSpace`, or
   a token with no `VM.Backup`, also warns. With `clone_tools = true`, a token with no
   `VM.Clone`, a listed storage without `Datastore.AllocateSpace` and `SDN.Use` on a whole zone
-  also warn, and a token with no `SDN.Use` gets one info line.
+  also warn (not when a refused `SDN.Use` grant on `/`, `/sdn` or `/sdn/zones` is printed; the zone
+  line then appears only with `allow_overprivileged_token`), and a token with no `SDN.Use` gets one
+  info line.
 - **Always refused, no override:** a `root@pam` token, a malformed
   permissions response, and, with `allowed_pools` set, a token that lacks
   `Pool.Audit` on any listed pool.
