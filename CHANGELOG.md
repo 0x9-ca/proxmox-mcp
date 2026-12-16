@@ -12,16 +12,18 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   in the marker `…[truncated]`; the row is always kept. Caps: guest name and container host name
   64 characters (was 128); the guest `status`, `lock`, `qmpstatus` and similar fixed-vocabulary
   config tokens, storage content `content` and `format`, and backup `time` 32 (was 256);
-  structured config strings and the task `user` 128 (was 256); other names 128 and other short
-  text 256 (both unchanged). A config `digest` is an identifier: it is shown whole up to 64
-  characters, and a longer one fails the read. A label shown cut ends in the marker and is at most its
+  the structured config strings `agent`, `machine`, `vga`, `startup` and `features` and the task
+  `user` 128 (was 256); the `boot` and `cpu` config strings 256 (unchanged, because valid values
+  of these two run over 128); other names 128 and other short text 256 (both unchanged).
+  A config `digest` is an identifier: it is shown whole up to
+  64 characters, and a longer one fails the read. A label shown cut ends in the marker and is at most its
   cap long (exactly the cap, except for a raw value longer than four times the cap
   plus 64 characters, where the part left after cleaning can be shorter); the cut value is not
   usable as an identifier. There is no per-record flag for cut fields: the marker is the only
   sign. The NIC `name` and `bridge` are not cut: as in 1.2.0 a value over 64 characters or
   outside the pattern is left out; only their limit in the output schema changed (256 to 64).
-  A valid `boot` or `cpu` string can be longer than 128 characters (a boot order of 20 devices
-  is 135; a `cpu` line of 151 was accepted on the lab nodes) and is then shown cut.
+  A boot order of 20 devices is 135 characters and a `cpu` line of 151 was accepted on the lab
+  nodes, so those two fields keep the cap of 256.
 - **Tags are filtered to the Proxmox class.** A tag is shown only if it is made of ASCII
   letters, digits, `_`, `.`, `+` and `-` and does not start with `.`, `+` or `-`; at most 16 tags
   of at most 32 characters. If anything was left out (a tag outside the class, more than 16, or
@@ -111,7 +113,6 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
 ### Known limits
 - The Known limits of 1.2.0 still apply, except its last two lines (the clone onto a number held
   by a hidden container, and the missing clip half), which this section closes.
-- A valid `boot` or `cpu` config string longer than 128 characters is shown cut with the marker.
 - The server shows at most 16 tags of 32 characters and accepts up to 32 tags of 64 characters
   on write, so it can write tags that a later read does not list.
 - The rule that recognises a taken clone number was written from the answers PVE 8.4 and 9.3
