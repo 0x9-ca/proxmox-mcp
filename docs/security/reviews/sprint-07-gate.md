@@ -46,7 +46,8 @@ key (40 or 64 hex digits, either case, matched whole on the raw value).
 | `s7-corpus` | T-277 | `dca58ec` | Go, read by QA (test only) | QA found two test gaps: no tool-level hostile test for the pending reads, and a request count that missed a repeated GET. Both were closed in `aa1e045`, merged with M5. |
 | `s7-docs2` | T-284 (SR-23 clause) | `dc474ba` | Security Engineer's own commit | The docs writer found that the task-list `id` comparison skips rows that are left out whole for a task ID or node name over its cap. Checked in the code: it also skips a task whose numeric ID is no valid VMID, which is never listed. SR-23 and `docs/TOOLS.md` now name all three kinds of row in the same words. A gap in the documentation only: a row the list never shows cannot change what a later call can reach. |
 | `s7-docs2` | T-284 (closing-read wording) | `3780e3e` | Security Engineer's own commit | The four Info findings of the closing read, section 8. Text and comments only: the syntax tree of `privcheck.py` without docstrings is identical before and after. |
-| `s7-docs3` | T-280, T-284 (changelog) | `836173e`, `73f3689`, then `4d2b92d` | Signed at `4d2b92d` | T-280: the documented verify command now pins the signing workflow and the tag, and `docs/TEST_REPORT.md` records it run as written on the published 1.3.0 files, with a wrong tag refused. That closes AC-03 and HD-16 (section 6). The changelog's "Security-relevant" list was read line by line against what was signed. Every signed change that a user can notice is in it, with nothing too strong, nothing about an unfixed item and no recipe. One line said a wide `SDN.Use` grant covers every zone whether or not it propagates; corrected in `4d2b92d`. Info, left to the writer: the list-read line says a malformed row in scope still fails the call. A row with an identifier over its cap is left out and counted in `dropped` instead, as since 1.3.0. |
+| `s7-docs3` | T-280, T-284 (changelog) | `836173e`, `73f3689`, `4d2b92d`, then `ab0345c` | Signed at `ab0345c` | T-280: the documented verify command now pins the signing workflow and the tag, and `docs/TEST_REPORT.md` records it run as written on the published 1.3.0 files, with a wrong tag refused. That closes AC-03 and HD-16 (section 6). The changelog's "Security-relevant" list was read line by line against what was signed. Every signed change that a user can notice is in it, with nothing too strong, nothing about an unfixed item and no recipe. One line said a wide `SDN.Use` grant covers every zone whether or not it propagates; corrected in `4d2b92d`. Info: the list-read line said a malformed row in scope still fails the call, but a row with an identifier over its cap is left out and counted in `dropped`, as since 1.3.0. The parenthesis was added in `ab0345c`. |
+| `s7-tests2` | QA audit follow-up (tests only) | `5349255` | Signed | Removes one digest test and trims another; both repeated newer tests in the same file. The in-form test still covers 40 and 64 digits for both models, and the off-form test still checks that no cause is chained and compares the whole payload. QA's three mutants of the form check die before and after (29, 9 and 27 failures). |
 
 Each read covered the whole branch against `a7c404b`. For every branch that changes a refusal or an
 output, the reader ran mutants of their own beyond the developer's list. Survivors were judged one by
@@ -146,12 +147,15 @@ line also name the change of audit outcome, since an operator may alert on denie
   sends one is known.
 - AS-11 and AS-12 in `docs/security/ATTACK_SURFACE.md` were carried from Sprint 6 and were not
   part of this sprint.
-- QA's audit of the tests is still running; its result is not in this record.
+- T-287 (backlog): three failures in QA's own timed run, in `tests/unit/test_cli_signals_dev.py`,
+  outside this sprint's diff. They come from a run started with SIGHUP ignored, and the Senior
+  Manager reproduced them.
 
 ## 11. Verdict
 
-**PASS for Sprint 7**, for the security side of the changes merged on `sprint-7` up to `403eccc` and the
-docs on `s7-docs3` at `4d2b92d`.
+**PASS for Sprint 7**, for the security side of the changes merged on `sprint-7` up to `403eccc`,
+with the signed tips `s7-docs3` at `ab0345c` and `s7-tests2` at `5349255`. The last step is batch
+M7, which merges those tips and this record; its gate line is carried by the pull request.
 
 It rests on these:
 - every code story was read in full against `a7c404b` before its merge, with the reader's own
@@ -161,7 +165,11 @@ It rests on these:
 - the independent closing read of `a7c404b..37115b1` found nothing above Info, and its four Info
   findings were fixed;
 - every merged batch passed the integrator's full gate (section 4);
-- AC-03 and HD-16 are closed by a recorded run on the published 1.3.0 files.
+- AC-03 and HD-16 are closed by a recorded run on the published 1.3.0 files;
+- QA's audit of the tests on `37115b1` against `a7c404b` found no test that cannot fail. Five
+  denylist patterns, each removed in turn, were caught only by the new class table. Two older
+  digest tests that repeated newer ones were removed or trimmed in `s7-tests2`, and the same
+  mutants die before and after.
 
 What nobody measured:
 - No lab run of the Sprint 7 changes against a live Proxmox node is recorded. The digest form, the
@@ -170,4 +178,3 @@ What nobody measured:
 - There was one security reader during the build. The closing read is the only second view of
   the code.
 - The output-masking gap of T-285 is not measured beyond the reader's own probes.
-- The result of QA's test audit (above).
