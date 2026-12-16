@@ -268,6 +268,19 @@ from tests.security.test_untrusted_output import (  # noqa: E402
 _CAPPED_KINDS = {"node", "snapshot", "upid"}
 
 
+def _values_of(node: Any, key: str) -> list[Any]:
+    """Every value stored under *key*, at any depth of a structured result."""
+    found: list[Any] = []
+    if isinstance(node, dict):
+        found.extend(v for k, v in node.items() if k == key)
+        for v in node.values():
+            found.extend(_values_of(v, key))
+    elif isinstance(node, list):
+        for v in node:
+            found.extend(_values_of(v, key))
+    return found
+
+
 @pytest.mark.parametrize(
     "poison",
     [p for p in POISONS if p.kind in _CAPPED_KINDS],
@@ -294,8 +307,10 @@ async def test_over_long_upstream_identifier_removes_its_row_and_is_never_shown(
             problems.extend(
                 f"{bad.reason}: {frag!r} shown" for frag in _fragments(bad.value) if frag in shown
             )
-            if "truncated]" in shown:
-                problems.append(f"{bad.reason}: a cut value was shown")
+            # Labels are cut with a marker now; only the identifier itself must never carry one.
+            shown_ids = _values_of(result.structured_content, poison.key)
+            if any("truncated]" in str(v) for v in shown_ids):
+                problems.append(f"{bad.reason}: a cut identifier was shown")
             if sc.out_key is not None and poison.key not in ("vmid",):
                 rows = (result.structured_content or {}).get(sc.out_key) or []
                 if len(rows) >= len(poison.build("ok")):

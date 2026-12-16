@@ -109,14 +109,36 @@ range 1-10000) after allowlist filtering. List results carry:
 
 - `total`: the number of items that passed the allowlists, before the cap. It also counts
   rows left out for an over-cap identifier (see below);
-- `truncated`: `true` if the cap removed items. When `truncated` is `false`, a `total` above
-  the number of rows listed means rows were left out.
+- `truncated`: `true` if the cap removed items;
+- `dropped`: the number of rows left out whole for an over-cap identifier, among the rows
+  that passed the allowlists (0 when none; present on every call of the list tools). With
+  `truncated` false, rows listed plus `dropped` equal `total`. With `truncated` true the list
+  stopped at the cap, so `dropped` counts only the rows examined. Rows an allowlist hides
+  are in neither `total` nor `dropped`. Rows that are not that kind of object (a backup
+  list row without a standard vzdump file name; a guest volume without a guest ID under a
+  VMID or pool list) are removed before counting and are in neither `total` nor `dropped`.
 
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
-`…[truncated]` where text was cut. Per-field caps: names 128 characters,
-other short text 256, free text 2048. A task ID is never clipped; a task ID that does
-not fit is an upstream-data error.
+`…[truncated]` where text was cut. A cut label is exactly its cap long and ends in the
+marker; its row is kept. Proxmox accepts longer values than these caps, so a long name,
+tag or user ID is shown cut. Caps for labels: guest name and container host name 64
+characters (also NIC name and bridge, `running_machine` and `running_qemu`); `status`,
+`lock`, `qmpstatus`, `arch`, `bios`, `bootdisk`, `ostype`, `scsihw`, `cpulimit`, and the
+storage content `content`, `format` and backup `time` 32; structured config strings
+(`agent`, `boot`, `cpu`, `machine`, `vga`, `startup`, `features`) and the task `user` 128;
+other short text 256 (nodes, storages, versions); free text 2048. A config `digest` and the
+identifiers below are never clipped: a `digest` over 64 characters fails the read.
+
+**Tags.** A tag is shown only if it is made of ASCII letters (any case), digits, `_`, `.`,
+`+` and `-`, and does not start with `.`, `+` or `-` (the tags Proxmox accepts). At most 16
+tags of at most 32 characters are shown. A longer tag is cut and marked. If anything was
+left out (a tag outside that class, more than 16 tags, or text cut before it was read), the
+list holds at most 15 tags and ends with one extra item, `…[truncated]`. That item is not a
+valid tag, so a list read back and written with `tags` is refused instead of silently
+dropping the tags that were not shown. This reduces room for text; it does not stop
+instructions that fit inside the allowed length. A task ID is never clipped; a task ID that
+does not fit is an upstream-data error.
 
 **Identifiers are never clipped.** A field that names an object and may be used in
 a later call is shown whole or not at all. The fields and their caps are: `node` 63
@@ -124,9 +146,8 @@ characters, snapshot `name` and `parent` 40, `pool` 64, task `id` 128, task ID
 (`upid`) 256, the volume ID (`volid`) in `pve_list_storage_content` 256 and in
 `pve_list_backups` 200. A value over its cap is never shortened. In a list,
 the row that holds it is left out whole and the call still succeeds. The row still
-counts in `total`, which counts the rows that passed the allowlists: with `truncated`
-`false`, a `total` above the rows listed means rows were left out. A row outside the
-allowlists adds nothing. The server writes one log line per call with the number of rows
+counts in `total`, which counts the rows that passed the allowlists, and in `dropped`. A
+row outside the allowlists adds to neither. The server writes one log line per call with the number of rows
 left out and no value. In a single-object result (a status, a configuration, one task)
 the call fails with the `upstream_invalid_data` error. The `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its

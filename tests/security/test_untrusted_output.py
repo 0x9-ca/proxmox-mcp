@@ -64,6 +64,7 @@ LEAK = "LEAKME"
 FREE_MARK = "FREEMARK"
 ECHO = "QQHOSTILEID"
 """Planted in node/vmid/upid fields of single-record upstream data; must never be echoed."""
+DIGEST = "0123456789abcdef" * 2 + "01234567"  # 40 hex characters, a real digest
 NAME_KEYS = frozenset({"name", "node", "hostname", "storage", "slot", "parent"})
 """Output keys whose model type is ``NameStr`` (cap `NAME_MAX`); tag items too."""
 UPSTREAM_EXTRAS: dict[str, Any] = {
@@ -215,12 +216,13 @@ def _vm_status(ps: Sequence[Plant]) -> Any:
 def _vm_config(ps: Sequence[Plant]) -> Any:
     p = ps[0]
     shorts = (
-        "name tags digest lock agent ostype bios machine arch boot bootdisk startup cpu cpulimit"
+        "name tags lock agent ostype bios machine arch boot bootdisk startup cpu cpulimit"
         " scsihw vga"
     )
     return _x(
         {
             **dict.fromkeys(shorts.split(), p.short),
+            "digest": DIGEST,  # an identifier: refused over its cap, never cut (own tests)
             "description": p.free,
             "scsi0": p.short,
             "net0": f"virtio=AA:BB:CC:DD:EE:FF,bridge={p.short},tag={p.short}",
@@ -259,9 +261,10 @@ def _ct_config(ps: Sequence[Plant]) -> Any:
     return _x(
         {
             **dict.fromkeys(
-                ("hostname", "tags", "digest", "lock", "ostype", "arch", "features", "startup"),
+                ("hostname", "tags", "lock", "ostype", "arch", "features", "startup"),
                 p.short,
             ),
+            "digest": DIGEST,
             "description": p.free,
             "rootfs": p.short,
             "net0": f"name=eth0,bridge={p.short},ip={p.short},hwaddr=AA:BB:CC:DD:EE:FF",

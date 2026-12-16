@@ -37,6 +37,7 @@ from proxmox_mcp.output import (
     NODE_ID_MAX,
     UPID_MAX,
     FreeTextStr,
+    Label128Str,
     NodeIdStr,
     ShortStr,
     TaskIdStr,
@@ -111,7 +112,7 @@ class TaskSummary(UntrustedRecord):
     endtime: Count | None = None
     type: ShortStr | None = None
     id: TaskIdStr | None = None
-    user: ShortStr | None = None
+    user: Label128Str | None = None
     status: ShortStr | None = None
     untrusted_text: TaskSummaryText | None = None
 
@@ -120,6 +121,8 @@ class TaskList(ToolOutput):
     tasks: Annotated[list[TaskSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 def _task_vmid(record: Mapping[str, object]) -> object:
@@ -251,7 +254,12 @@ async def list_tasks(
             }
         )
     page = build_page(rows, TaskSummary, env.settings, left_out_before=left_out)
-    return TaskList(tasks=page.items, total=capped["total"], truncated=capped["truncated"])
+    return TaskList(
+        tasks=page.items,
+        total=capped["total"],
+        truncated=capped["truncated"],
+        dropped=page.dropped,
+    )
 
 
 # ---------------------------------------------------------------- pve_get_task_status

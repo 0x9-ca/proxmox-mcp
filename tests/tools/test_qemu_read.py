@@ -100,7 +100,7 @@ async def test_list_hostile_strings_cluster(harness: HarnessFactory, fake_pve: F
     )
     hn = harness(max_list_items=10000)
     out = hn.ok(await hn.call("pve_list_vms"))
-    assert set(out) == {"_notice", "vms", "total", "truncated"}
+    assert set(out) == {"_notice", "vms", "total", "truncated", "dropped"}
     assert len(out["vms"]) == len(items)
     for it, vm in zip(items, out["vms"], strict=True):
         assert set(vm) <= SUMMARY_FIELDS, it.id
@@ -235,7 +235,7 @@ async def test_config_hostile_strings_in_every_text_field(
                 "GET",
                 CFG,
                 {
-                    "name": v, "tags": v, "digest": v, "lock": v, "agent": v, "ostype": v,
+                    "name": v, "tags": v, "digest": "a" * 40, "lock": v, "agent": v, "ostype": v,
                     "bios": v, "machine": v, "arch": v, "boot": v, "bootdisk": v,
                     "startup": v, "cpu": v, "cpulimit": v, "scsihw": v, "vga": v,
                     "scsi0": v, "virtio1": f"local:x,{v}",
