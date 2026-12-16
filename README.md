@@ -6,7 +6,7 @@ hypervisor is a bounded risk rather than an open door.
 
 ## Status
 
-Version 1.2.0. Licence: Apache-2.0. The **read**,
+Version 1.3.0. Licence: Apache-2.0. The **read**,
 **lifecycle** (start, shutdown, stop, reboot, suspend and resume of VMs, create snapshot, stop
 own task) and
 **destructive** (rollback, delete snapshot, delete guest, config update) tools
@@ -83,14 +83,14 @@ key.
 ### 1. Install
 
 ```sh
-git clone --branch v1.2.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
+git clone --branch v1.3.0 --depth 1 https://github.com/0x9-ca/proxmox-mcp.git
 cd proxmox-mcp
 uv sync --locked --no-dev
 . .venv/bin/activate
 proxmox-mcp --version
 ```
 
-It prints `proxmox-mcp 1.2.0`. Later steps need `proxmox-mcp` on your `PATH`, so
+It prints `proxmox-mcp 1.3.0`. Later steps need `proxmox-mcp` on your `PATH`, so
 activate the environment again in a new shell.
 
 ### 2. Prepare Proxmox: pool, user, roles (once)
