@@ -699,7 +699,7 @@ allow, is a start-up error. The value is fixed at start-up (SR-14).
 2. **Source and freshness.** The pool of a guest is the `pool` field of its row in
    `GET /cluster/resources?type=vm`, read during the tool call. `/pools` is not used.
    Proxmox puts `pool` in a row only for a token with `Pool.Audit` on `/pool/<pool>`
-   (M6, T-162), so the token needs it on every listed pool (SR-35, item 7). Nothing that outlives the tool call is kept: no cache, TTL
+   (M6, T-162), so the token needs it on every listed pool (SR-41, item 7). Nothing that outlives the tool call is kept: no cache, TTL
    or memo of a guest, a pool or a VMID-to-pool map, on any object. A per-call
    snapshot may serve every check and filter of that one call.
 3. **Fail closed.** If membership cannot be shown, the call is refused and no request
