@@ -141,7 +141,8 @@ the `boot` and `cpu` config strings 256; other names (cluster name, storage name
 short text 256 (the `status` of a
 node, a storage or a task, `level`, storage `type` and `content`, task `type`, versions);
 free text 2048. A config `digest` and the identifiers below are never clipped: a `digest`
-over 64 characters fails the read. The NIC `name` and `bridge` are not cut either: a value
+that is not 40 or 64 hex digits (either case, as sent; the form the update tools accept)
+fails the read. The NIC `name` and `bridge` are not cut either: a value
 over 64 characters, or outside the pattern, is left out
 (see [Disk lines and network fields](#disk-lines-and-network-fields-t-263)).
 

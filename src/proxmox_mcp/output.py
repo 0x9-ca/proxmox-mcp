@@ -65,6 +65,7 @@ from pydantic_core import PydanticCustomError
 
 __all__ = [
     "BACKUP_VOLID_MAX",
+    "DIGEST_FORM",
     "DIGEST_MAX",
     "FREE_TEXT_MAX",
     "LABEL_FORMAT_MAX",
@@ -645,25 +646,41 @@ def _model_ratio(value: object) -> object:
 
 
 _IDENTIFIER_TOO_LONG: Final = "identifier_too_long"
+_IDENTIFIER_OFF_FORM: Final = "identifier_off_form"
+_IDENTIFIER_REFUSALS: Final = frozenset({_IDENTIFIER_TOO_LONG, _IDENTIFIER_OFF_FORM})
+"""Error types that leave a list row out instead of failing the list."""
+
+DIGEST_FORM: Final = r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}"
+"""A config digest: 40 or 64 hex digits, either case. The registry's input rule for ``digest``
+accepts the same language, so a digest shown can be sent back and none it accepts is refused."""
+_DIGEST_FORM_RE: Final = re.compile(DIGEST_FORM, re.ASCII)
 
 
-def _model_identifier(value: object, *, max_len: int) -> str:
+def _model_identifier(value: object, *, max_len: int, form: re.Pattern[str] | None = None) -> str:
     """Sanitize an identifier-valued string; a value over *max_len* is refused, never cut.
 
     A cut identifier is a different, plausible identifier. The refusal carries no input.
+    With *form*, the raw value must be a string that the form matches whole, before any
+    cleaning (cleaning turns some non-ASCII digits and letters into ASCII ones), and what is
+    shown after cleaning must still be in the form (a masked secret is not); else it is refused.
     """
-    if isinstance(value, int) and not isinstance(value, bool):
+    if form is not None:
+        if not isinstance(value, str) or not form.fullmatch(value):
+            raise PydanticCustomError(_IDENTIFIER_OFF_FORM, "identifier not in its form")
+    elif isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     if not isinstance(value, str):
         raise ValueError("expected a string")  # noqa: TRY003, TRY004 - pydantic needs ValueError
     cleaned, truncated = sanitize_text_ex(value, max_len=max_len)
     if truncated:
         raise PydanticCustomError(_IDENTIFIER_TOO_LONG, "identifier too long")
+    if form is not None and not form.fullmatch(cleaned):
+        raise PydanticCustomError(_IDENTIFIER_OFF_FORM, "identifier not in its form")
     return cleaned
 
 
-def _identifier_validator(max_len: int) -> BeforeValidator:
-    return BeforeValidator(lambda v: _model_identifier(v, max_len=max_len))
+def _identifier_validator(max_len: int, form: re.Pattern[str] | None = None) -> BeforeValidator:
+    return BeforeValidator(lambda v: _model_identifier(v, max_len=max_len, form=form))
 
 
 def _label_validator(max_len: int) -> BeforeValidator:
@@ -685,7 +702,7 @@ _TASK_ID_V: Final = _identifier_validator(TASK_ID_MAX)
 _UPID_V: Final = _identifier_validator(UPID_MAX)
 _VOLID_V: Final = _identifier_validator(VOLID_MAX)
 _BACKUP_VOLID_V: Final = _identifier_validator(BACKUP_VOLID_MAX)
-_DIGEST_V: Final = _identifier_validator(DIGEST_MAX)
+_DIGEST_V: Final = _identifier_validator(DIGEST_MAX, _DIGEST_FORM_RE)
 _BOOL_V: Final = BeforeValidator(_model_bool)
 _RATIO_V: Final = BeforeValidator(_model_ratio)
 
@@ -724,8 +741,13 @@ VolidStr = Annotated[str, _VOLID_V, Field(max_length=VOLID_MAX)]
 """Volume ID of a stored object, refused over `VOLID_MAX`."""
 BackupVolidStr = Annotated[str, _BACKUP_VOLID_V, Field(max_length=BACKUP_VOLID_MAX)]
 """Backup volume ID, refused over `BACKUP_VOLID_MAX`."""
-DigestStr = Annotated[str, _DIGEST_V, Field(max_length=DIGEST_MAX)]
-"""Config digest, refused over `DIGEST_MAX`: a cut digest would be a plausible wrong one."""
+# The pattern comes before the validator: pydantic (2.14) leaves a pattern placed after a
+# before-validator out of the JSON schema. The refusal is the validator's, on the raw value.
+DigestStr = Annotated[
+    str, Field(pattern=f"^(?:{DIGEST_FORM})$"), _DIGEST_V, Field(max_length=DIGEST_MAX)
+]
+"""Config digest: 40 or 64 hex digits (T-273); anything else, or a value over `DIGEST_MAX`, is
+refused, never cut or cleaned into shape: a changed digest would be a plausible wrong one."""
 PveBool = Annotated[bool, _BOOL_V]
 """Proxmox boolean (``0``/``1``/``true``/``false``)."""
 PveRatio = Annotated[float, Field(ge=0), _RATIO_V]
@@ -970,11 +992,12 @@ class UntrustedRecord(BaseModel):
     def from_upstream_or_drop(
         cls, data: object, *, include_untrusted_text: bool = False
     ) -> Self | None:
-        """Like `from_upstream`, but ``None`` when the only defect is an over-long identifier.
+        """Like `from_upstream`, but ``None`` when the only defect is an identifier refused for
+        its length or its form.
 
         For one row of a list: another party can name an object with a long identifier, and
         one such row must not make the whole list unusable. The row is left out whole, never
-        edited. Any other defect, or an over-long identifier together with one, raises
+        edited. Any other defect, or a refused identifier together with one, raises
         `UpstreamDataError` as before.
         """
         # Deferred: errors.py imports this module.
@@ -986,7 +1009,7 @@ class UntrustedRecord(BaseModel):
             return cls.model_validate(data)
         except ValidationError as exc:
             only_too_long = all(
-                err["type"] == _IDENTIFIER_TOO_LONG
+                err["type"] in _IDENTIFIER_REFUSALS
                 for err in exc.errors(include_url=False, include_context=False, include_input=False)
             )
         if only_too_long:

@@ -24,7 +24,7 @@ from tests.tools.conftest import HarnessFactory
 from proxmox_mcp import task_tracker as tt
 from proxmox_mcp.endpoints import EndpointId, endpoint
 from proxmox_mcp.errors import UpstreamDataError
-from proxmox_mcp.output import FieldKind, project
+from proxmox_mcp.output import DigestStr, FieldKind, UntrustedRecord, project
 from proxmox_mcp.tools import cluster as cl
 from proxmox_mcp.tools import lxc_read as lx
 from proxmox_mcp.tools import qemu_read as qm
@@ -274,6 +274,140 @@ def test_a_digest_over_64_characters_fails_the_read_and_shows_nothing(model: Any
         model.from_upstream(_row(model, "digest", "DIGESTMARK" + "a" * 60))
     assert "DIGESTMARK" not in repr(err.value)
     assert err.value.__cause__ is None
+
+
+DIGEST_FORM = r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+"""The form of a digest, written out: 40 or 64 hex digits, either case (T-273 b)."""
+HEX40 = "0123456789abcdef0123456789abcdef01234567"
+HEX64 = "0123456789abcdef" * 4
+
+DIGESTS_IN_FORM = {
+    "40-lower": HEX40,
+    "64-lower": HEX64,
+    "40-upper": HEX40.upper(),
+    "64-mixed": "AbCd" * 16,
+    "40-zeros": "0" * 40,
+}
+
+# Values off the form; a refusal shows none of them (its whole payload is compared).
+DIGESTS_OFF_FORM: dict[str, object] = {
+    "empty": "",
+    "one-letter": "x",
+    "free-text": "digest written by someone",
+    "39-hex": HEX40[:39],
+    "41-hex": HEX40 + "a",
+    "63-hex": HEX64[:63],
+    "65-hex": HEX64 + "a",
+    "40-not-hex": HEX40[:39] + "g",
+    "trailing-newline": HEX40 + "\n",
+    "leading-newline": "\n" + HEX40,
+    "trailing-space": HEX40 + " ",
+    "zero-width-inside": HEX40[:20] + "​" + HEX40[20:],
+    "bidi-inside": HEX40[:20] + "‮" + HEX40[20:],
+    "full-width-digits": "".join(chr(0xFF10 + int(c)) for c in "1234567890" * 4),
+    "40-digit-integer": int("1" * 40),
+    "list": [HEX40],
+}
+
+
+@pytest.mark.parametrize("model", [qm.VmConfig, lx.ContainerConfig])
+@pytest.mark.parametrize("value", DIGESTS_IN_FORM.values(), ids=DIGESTS_IN_FORM.keys())
+def test_a_digest_in_its_form_is_shown_whole_in_any_letter_case(model: Any, value: str) -> None:
+    """T-273 (b): 40 or 64 hex digits, either case, are shown unchanged.
+    Mutant: the form written for lower case only."""
+    assert _shown(model, "digest", value) == value
+
+
+@pytest.mark.parametrize("model", [qm.VmConfig, lx.ContainerConfig])
+@pytest.mark.parametrize("value", DIGESTS_OFF_FORM.values(), ids=DIGESTS_OFF_FORM.keys())
+def test_a_digest_off_its_form_fails_the_single_read_and_shows_nothing(
+    model: Any, value: object
+) -> None:
+    """T-273 (b): a digest that is not 40 or 64 hex digits fails the read, as an identifier over
+    its cap does. The form is matched whole on the raw value, before any cleaning.
+
+    Mutants: no form; the form matched after cleaning (the zero-width, bidi and full-width
+    rows clean to hex); the form matched with a plain ``$`` (the trailing newline passes);
+    lengths 40 to 64 let through (the 41 and 63 rows); a number turned into text first."""
+    with pytest.raises(UpstreamDataError) as err:
+        model.from_upstream(_row(model, "digest", value))
+    assert err.value.__cause__ is None
+    # The whole payload is compared, not searched: a short value such as "x" is also a letter
+    # of the fixed message, so a search would be a chance match (RA-35).
+    payload = err.value.to_client(include_untrusted_text=True)["error"]
+    assert isinstance(payload, dict)
+    payload.pop("correlation_id")
+    assert payload == {
+        "category": "upstream_error",
+        "code": "upstream_invalid_data",
+        "message": "Proxmox returned data that failed validation.",
+    }
+
+
+def test_the_digest_form_is_the_registrys_input_rule_for_digest() -> None:
+    """Everything shown can be sent back and nothing the update tools accept is refused on
+    read: the read form and the registry's input rule agree on every value of both tables.
+    Mutant: either side's language changed alone."""
+    rule = endpoint(EndpointId.QEMU_CONFIG_UPDATE).rule_for("digest")
+    for value in [*DIGESTS_IN_FORM.values(), *DIGESTS_OFF_FORM.values()]:
+        try:
+            rule("digest", value)
+            accepted_back = True
+        except ValueError:
+            accepted_back = False
+        try:
+            qm.VmConfig.from_upstream(_row(qm.VmConfig, "digest", value))
+            shown = True
+        except UpstreamDataError:
+            shown = False
+        assert shown == accepted_back, repr(value)[:12]
+
+
+def test_a_digest_holding_a_registered_secret_is_refused_not_shown_masked() -> None:
+    """A digest in form that holds the registered secret (its hex form) would be masked by the
+    cleaning and then not be a digest any more. It is refused, never shown masked; in a list it
+    would leave its row out like any identifier off its form (next test).
+    Mutant: the check that cleaning left the digest unchanged removed (the schema pattern alone
+    then refuses it, with an error type that fails a whole list instead of one row)."""
+    from proxmox_mcp import logsetup
+
+    logsetup.register_redaction_literal(TAG_SECRET)
+    value = "fedcba98" + TAG_SECRET.replace("-", "")
+    assert len(value) == 40
+    with pytest.raises(UpstreamDataError) as err:
+        qm.VmConfig.from_upstream(_row(qm.VmConfig, "digest", value))
+    assert "fedcba98" not in repr(err.value)
+    assert _ListRow.from_upstream_or_drop({"vmid": 1, "digest": value}) is None
+
+
+class _ListRow(UntrustedRecord):
+    """A list row that carries a digest. No list tool shows one today; this model shows what a
+    list does with a digest off its form, so the rule does not depend on which tool adds it."""
+
+    vmid: int
+    digest: DigestStr | None = None
+
+
+@pytest.mark.parametrize("value", DIGESTS_OFF_FORM.values(), ids=DIGESTS_OFF_FORM.keys())
+def test_in_a_list_a_digest_off_its_form_leaves_its_row_out(value: object) -> None:
+    """The list flow: a row whose only defect is a digest off its form is left out (and counted
+    in ``dropped`` by the page, as for an identifier over its cap); with another defect too the
+    list read fails. Mutant: the off-form refusal not counted as an identifier refusal."""
+    assert _ListRow.from_upstream_or_drop({"vmid": 1, "digest": value}) is None
+    with pytest.raises(UpstreamDataError):
+        _ListRow.from_upstream_or_drop({"vmid": "not a number", "digest": value})
+    row = _ListRow.from_upstream_or_drop({"vmid": 1, "digest": HEX40})
+    assert row is not None
+    assert row.digest == HEX40
+
+
+@pytest.mark.parametrize("model", [qm.VmConfig, lx.ContainerConfig])
+def test_the_schema_shows_the_digest_form(model: Any) -> None:
+    """The form is in the output schema, so the output-model golden shows it.
+    Mutant: the pattern left out of the schema (or placed where pydantic drops it)."""
+    prop = model.model_json_schema()["properties"]["digest"]
+    options = [o for o in prop.get("anyOf", [prop]) if o.get("type") == "string"]
+    assert options == [{"maxLength": 64, "pattern": DIGEST_FORM, "type": "string"}]
 
 
 # ------------------------------------------------------------------ tags (conditions 6 and 7)
@@ -661,7 +795,6 @@ def test_the_new_types_are_accepted_and_a_plain_or_unapproved_string_is_refused(
     from pydantic import BeforeValidator, Field
 
     from proxmox_mcp.output import (
-        DigestStr,
         Label32Str,
         Label64Str,
         Label128Str,
