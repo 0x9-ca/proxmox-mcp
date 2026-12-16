@@ -164,15 +164,18 @@ characters, snapshot `name` and `parent` 40, `pool` 64, task `id` 128, task ID
 `pve_list_backups` 200. A value over its cap is never shortened. In a list,
 the row that holds it is left out whole and the call still succeeds. The row still
 counts in `total`, which counts the rows that passed the allowlists, and in `dropped`. A
-row outside the allowlists adds to neither. One exception: in `pve_list_backups` a volume
-ID over 200 characters cannot be a standard backup name, so the row is removed before
-counting and is in neither. The server writes one log line per call with the number of rows
-left out and no value. In a single-object result (a status, a configuration, one task)
-the call fails with the `upstream_invalid_data` error (the task `id` of a status read is
-the exception: it comes from the task ID you sent, see below). The `pool` column of
+row outside the allowlists adds to neither. Four cases differ, as built:
+(1) in `pve_list_backups` a volume ID over 200 characters cannot be a standard backup name,
+so the row is removed before counting and is in neither; (2) the `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its
-cap, as before; the row stays. Another defect in a row, such as an identifier of normal
-length that is invalid, still fails the whole call.
+cap, and the row stays; (3) in a task list the `id` of a row is compared with the `id` inside
+its task ID before any row is left out, so a task list row `id` over 128 characters cannot
+match and the whole call fails with `upstream_invalid_data` (no row is left out for it); and
+(4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
+(see below). The server writes one log line per call with the number of rows left out and no
+value. In a single-object result (a status, a configuration, one task) the call fails with the
+`upstream_invalid_data` error, except in case 4. Another defect in a row, such as an identifier
+of normal length that is invalid, still fails the whole call.
 
 **Task ID (UPID) limit.** A task ID is shown only up to 256 characters, although the
 format allows 512. A longer one is left out of a task list, and a task ID you send that
@@ -1239,15 +1242,17 @@ storage under a new VMID you give, starts one task and returns the task ID.
      no privilege beyond a valid token, so it also answers for guests the token cannot see. A
      taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's
      status text, so a proxy or gateway in front of the API that rewrites or drops that text does
-     not change the answer. Checked live on PVE 8.4 and 9.3 (single node each): on a direct
-     connection and through a hop that copies the status line unchanged. A hop that rewrites the
-     status text was not tested against a real one, only against recorded answers with the text
-     changed.
+     not change the answer. The answers of PVE 8.4 and 9.3 (single node each, direct connection) were recorded, and the
+     rule was written from them. An earlier form of the check was run live on both; the final
+     rule was run only in the test suite against answers rebuilt from the recorded values (see
+     Known limits in the change notes). A hop that rewrites the status text was not tested
+     against a real one, only against recorded answers with the text changed.
      What this read lets a holder of the clone switch learn is one bit per number: whether it is in
      use. A call needs the destructive tier, a confirmed question, a place in the rate budget, and
      leaves one audit record. A `pool` that is checked against nothing would have given a second
      way to ask, so it is refused before any request when `allowed_pools` is not set. The
-     remainder is a documented limit (SR-35 item 3). Two facts bound it less than they may
+     remainder is a documented limit (SR-41 item 3, threat model T-CLONE-1), accepted by the
+     repository owner on 2026-12-16. Two facts bound it less than they may
      seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
      `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
      can be set from the environment, which replaces the file's value (only `allowed_storages`

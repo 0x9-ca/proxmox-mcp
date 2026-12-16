@@ -122,7 +122,8 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   on write, so it can write tags that a later read does not list.
 - The rule that recognises a taken clone number was written from the answers PVE 8.4 and 9.3
   gave on a direct connection to a single node, and it has not been run on a live node in its
-  final form. A refusal it does not recognise fails closed: no clone is sent.
+  final form. A refusal it does not recognise fails closed: no clone is sent. No further lab
+  window was run for it: the repository owner declined one on 2026-12-16.
 - Not measured on a live node: how long `qmpstatus`, `running_machine` and `running_qemu` can be
   (caps 32, 64 and 64).
 

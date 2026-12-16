@@ -60,36 +60,41 @@ Do not push the tag until every line is true. Tags are not reused.
 ### Open items for the next release
 
 Lines added under the rule above, each with its source. A line is removed only in the
-commit that makes it true. None of them is done as of 2026-12-16.
+commit that makes it true; a line that is true is ticked and keeps its owner and source.
+Status as of 2026-12-16 (Sprint 6 close).
 
-- [ ] The repository owner's decision on what the clone tools tell about a number held by
-      a guest outside the scope is on record, and the argument check the ruling asks for is
-      merged. The free-number read answers for every guest in the cluster
-      ([TOOLS.md](TOOLS.md), clone check 6; SR-35 item 3). Owner: Senior Manager (brings the
-      decision to the repository owner); Developer (the check). Source: Security ruling of
-      2026-12-16 on the Sprint 6 lab window, section 4.
-- [x] `boot` and `cpu` output caps: either the cap of 256 is applied (code, the golden lines
-      read by Security, [TOOLS.md](TOOLS.md), `CHANGELOG.md`, SR-23). Applied on branch
-      `s6-close-caps`; it counts once that branch is merged. Owner: Developer (the change);
+- [x] The repository owner's decision on what the clone tools tell about a number held by
+      a guest outside the scope is on record (2026-12-16: close the main set-up, document the
+      rest), the argument check is merged (a `pool` argument is refused when `allowed_pools`
+      is not set), and the threat model (T-CLONE-1), SR-41 item 3 and
+      [TOOLS.md](TOOLS.md), clone check 6, state the remainder. Owner: Senior Manager
+      (decision); Developer (the check); Docs (the text). Source: Security ruling of
+      2026-12-16 on the Sprint 6 lab window, section 4. Security re-verifies the check.
+- [x] `boot` and `cpu` output caps: the cap of 256 is applied (code, the golden lines
+      read by Security, [TOOLS.md](TOOLS.md), `CHANGELOG.md`, SR-23). Merged on
+      `sprint-6` from `s6-close-caps`. Owner: Developer (the change);
       Security Engineer (the golden read). Source: the same ruling, section 2.
-- [ ] The merged rule that tells a taken number from a failed read (T-267) has been run on
-      a live PVE 8.4 and 9.x node, or the release notes say under "Known limits" that it
-      has not. Owner: Quality and Security Manager; a lab window needs the repository
-      owner's approval. Source: the Sprint 6 docs review ([TEST_REPORT.md](TEST_REPORT.md)).
+- [x] The merged rule that tells a taken number from a failed read (T-267) has not been run
+      live in its final form, and the release notes say so under "Known limits" (no further
+      lab window: the repository owner declined one on 2026-12-16). Owner: Quality and
+      Security Manager. Source: the Sprint 6 docs review ([TEST_REPORT.md](TEST_REPORT.md)).
 - [ ] The two test holes in the free-number read and the tag filter (QT-S6-01, QT-S6-03)
       are closed on the tip: the tests-only commits are read by a second reader and merged,
       and the gate is re-run. Owner: QA Lead (reads); Integrator (merges). Source:
       [the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6, item 3.
-- [ ] The rule sentence on identifier fields (SR-23, [TOOLS.md](TOOLS.md)) lists every
-      exception, the threat model states what the clone tools reveal about hidden guests,
-      and the one sentence of the tools reference on the live check of the free-number read
+- [x] The rule sentence on identifier fields (SR-23, [TOOLS.md](TOOLS.md)) lists every
+      exception (four cases), the threat model states what the clone tools reveal about hidden
+      guests, and the sentence of the tools reference on the live check of the free-number read
       matches the change notes. Owner: Docs. Source: the same record, items 1, 4 and 5.
-- [ ] The repository owner has ruled on how lowering an output cap and filtering shown
-      values count under [VERSIONING.md](VERSIONING.md); the version and date are set in
-      `pyproject.toml` and `CHANGELOG.md` (the project file still says 1.2.0). Owner:
-      Senior Manager. Source: the same record, item 6.
-- [ ] Backlog rows exist for every open ticket item of the gate record (ids grepped first).
-      Owner: Product Owner. Source: the same record, item 7.
+- [ ] The version and date are set in `pyproject.toml` and `CHANGELOG.md` (the project file
+      still says 1.2.0; the change notes are headed "Unreleased"). The repository owner has
+      ruled that the next release is a minor one (1.3.0); [VERSIONING.md](VERSIONING.md) now
+      names the rule for lowering an output cap, filtering shown values and adding an output
+      field. Open: the number and date, and the tag. Owner: Senior Manager. Source: the same
+      record, item 6.
+- [x] Backlog rows exist for every open ticket item of the gate record (ids grepped
+      first; `docs/PRODUCT_BACKLOG.md`, T-273 to T-280). Owner: Product Owner. Source: the
+      same record, item 7.
 - [ ] `make check`, `make repro` and `make build` are re-run on the exact commit to be
       tagged, with every return code read. Owner: Integrator; Quality and Security Manager
       reads the lines. Source: the same record, item 8.

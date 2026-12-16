@@ -218,10 +218,12 @@ with fixed texts (`errors.py`). Proxmox's own words reach the model only with
 `include_untrusted_text`, cleaned and capped. Every error carries a random correlation ID.
 
 **F3. Model arguments to Proxmox.** Validated arguments only, placed into a registry
-template and a fixed parameter set. Three free-text values travel outward: the snapshot
-`description` (lifecycle tier, no human), and the config `description` and VM `name`
-(destructive tier). They are bounded and cleaned on the way out, but they are stored in
-Proxmox and come back to every later reader of that guest.
+template and a fixed parameter set. Several model-chosen text values travel outward: at the lifecycle tier (no human asked) the
+snapshot `description` and the snapshot name; at the destructive tier the config `description` of a VM and of a
+container, the VM `name` (config update and clone) and the `tags` of a VM and of a container. The
+descriptions are bounded and cleaned on the way out; the VM name, the snapshot name and the tags
+are held to a pattern or character class. All are stored in Proxmox and come back to every later
+reader of that guest.
 
 **F4. Anything to the logs.** stderr only (stdout is the protocol). Every record is
 redacted for the registered secret and for authorization header forms before any handler
@@ -308,9 +310,10 @@ Residual:
   unit of the mutation budget per number, an audit record per try, and a free number
   produces a real clone. That the read also answers for hidden guests is stated in
   docs/TOOLS.md. An earlier form (Proxmox's own refusal of the clone request) was ruled
-  Low and accepted on 2026-12-15. Owner: Security Lead. **No dated ruling found for the
-  Sprint 6 form; by the team's scale, disclosure about hidden guests is Medium. Needs a
-  ruling before the tag.** Detail in the private review file.
+  Low and accepted on 2026-12-15. Owner: Security Lead. The Sprint 6 form is Medium by the
+  team's scale (disclosure about hidden guests): the main set-up is closed by an argument
+  check and the rest is accepted by the repository owner on 2026-12-16 (T-CLONE-1 in
+  the threat model). Detail in the private review file.
 - **AS-7** If the token cannot see node-level tasks, the check for a clone already running
   is skipped with a warning in the result, and the clone proceeds. Owner: Security Lead.
   No dated acceptance found; recorded 2026-12-16.
@@ -482,7 +485,7 @@ config keys, privileges, the tier and pool fixtures **[R: golden tests pass]**.
 
 Loose ends found while mapping (none blocks this map; each needs an owner):
 
-1. No dated Security ruling for the Sprint 6 form of AS-6.
+1. AS-6 (Sprint 6 form): decided on 2026-12-16, see AS-6.
 2. A comment in the registry still calls the privilege of the free-number read a
    placeholder; the live answer is recorded elsewhere.
 3. The registry entry for the free-number read does not itself require the number; its
