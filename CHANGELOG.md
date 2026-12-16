@@ -14,7 +14,7 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   fixed-vocabulary config tokens, storage content `content` and `format`, and backup `time` 32;
   structured config strings and the task `user` 128; other short text 256 (unchanged). A config
   `digest` is an identifier: it is shown whole up to 64 characters, and a longer one fails the
-  read. A label shown cut is exactly its cap long; the cut value is not usable as an identifier.
+  read. A label shown cut is at most its cap long; the cut value is not usable as an identifier.
   There is no per-record flag for cut fields: the marker is the only sign.
 - **Tags are filtered to the Proxmox class.** A tag is shown only if it is made of ASCII
   letters, digits, `_`, `.`, `+` and `-` and does not start with `.`, `+` or `-`; at most 16 tags

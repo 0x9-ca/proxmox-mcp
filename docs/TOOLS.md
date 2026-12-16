@@ -120,7 +120,7 @@ range 1-10000) after allowlist filtering. List results carry:
 
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
-`…[truncated]` where text was cut. A cut label is exactly its cap long and ends in the
+`…[truncated]` where text was cut. A cut label is at most its cap long and ends in the
 marker; its row is kept. Proxmox accepts longer values than these caps, so a long name,
 tag or user ID is shown cut. Caps for labels: guest name and container host name 64
 characters (also NIC name and bridge, `running_machine` and `running_qemu`); `status`,

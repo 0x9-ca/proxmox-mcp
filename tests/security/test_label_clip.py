@@ -1,7 +1,7 @@
 """Free-form labels are cut with a marker, identifiers never are; tags keep a class (T-256.2b).
 
 Design: SR-23. A *label* (guest name, status, config string, task user) is presentation: over
-its cap it is cut to exactly the cap and ends in ``…[truncated]``, and its row is kept. An
+its cap it is cut to at most the cap and ends in ``…[truncated]``, and its row is kept. An
 *identifier* is shown whole or its row is left out. A *tag* is shown only if it is in the class
 Proxmox accepts; whatever is left out or cut gives a trailing marker item.
 
@@ -12,6 +12,7 @@ fails here, and regenerating the golden cannot hide it.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -414,3 +415,47 @@ def test_the_new_types_are_accepted_and_a_plain_or_unapproved_string_is_refused(
 
         class Twice(UntrustedRecord):
             a: Annotated[str, get_args(Label32Str)[1], get_args(Label64Str)[1]]
+
+
+# ------------------------------------------------- what the documents say about a cut label
+
+
+def test_a_cut_label_is_at_most_its_cap_long_and_can_be_shorter() -> None:
+    """The clip decision is made on the raw length and invisible characters go after it, so a
+    cut label is never longer than its cap but may be much shorter. The documents say so."""
+    over = "ab" + "​" * 400
+    shown = _shown(qm.VmSummary, "name", over)
+    assert shown.endswith(MARKER)
+    assert len(shown) <= 64
+    assert len(shown) < 64  # the case the documents must not call "exactly the cap"
+
+
+_ROOT = Path(__file__).resolve().parents[2]
+_DOCS_WITH_THE_CLAIM = [
+    "docs/TOOLS.md",
+    "CHANGELOG.md",
+    "docs/security/SECURITY_REQUIREMENTS.md",
+]
+
+
+def _flat(path: str) -> str:
+    return " ".join((_ROOT / path).read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize("path", _DOCS_WITH_THE_CLAIM)
+def test_no_document_says_a_cut_label_is_exactly_its_cap_long(path: str) -> None:
+    text = _flat(path)
+    assert "exactly its cap long" not in text
+    assert "a cut label is exactly" not in text.lower()
+    assert "label shown cut is exactly" not in text.lower()
+
+
+@pytest.mark.parametrize("path", _DOCS_WITH_THE_CLAIM)
+def test_each_document_says_a_cut_label_is_at_most_its_cap_long(path: str) -> None:
+    assert "at most its cap long" in _flat(path)
+
+
+def test_the_requirement_verify_line_covers_the_cut_length() -> None:
+    text = _flat("docs/security/SECURITY_REQUIREMENTS.md")
+    verify = text.split("### SR-23", 1)[1].split("### SR-24", 1)[0].split("- Verify:", 1)[1]
+    assert "at most its cap" in verify
