@@ -46,7 +46,7 @@ Own mutation run: 14 mutants, 13 killed, 1 survived (S6L-9).
 | S6L-5 | Low | Endpoint registry | One property of the new entry is enforced by its only caller (and pinned by a test) but not by the registry itself. Defence in depth; not reachable from a tool. Reproduced | Developer, golden |
 | S6L-6 | Low | Clone tools | Recognition of a taken number depends on one more property of the answer than it needs. Where an intermediary changes it the tool still refuses, with another code, and the fixed-text promise no longer holds when the free-text opt-in is on. Reproduced against the test double; not seen live | Developer |
 | S6L-7 | Low | Clone tools | A success answer that is not the number is reported as an allowlist refusal instead of an upstream-data error, with no log line. Fails closed; misleading for the operator if a later Proxmox version changes the answer type | Developer |
-| S6L-8 | Low | Tests | One assertion in the hidden-guest test for the free-number read can fail by chance. Reproduced by pinning the random part | Test |
+| S6L-8 | Low | Tests | One assertion in the hidden-guest test for the free-number read can fail by chance. Reproduced by pinning the random part, and it failed one of my two full gate runs unforced (section 5) | Test |
 | S6L-9 | Low | Tests | One output field left the hostile corpus when its cap changed, so one class of regression in that field would pass the security suite. Shown with a surviving mutant | Test |
 | S6L-10 | Low | Output | The same field is described as an identifier but is not bound to its known form | Developer |
 
@@ -76,5 +76,14 @@ Info:
 
 ## 5. Gate
 
-Targeted suite before the notes: 2652 passed. The full gate result for this branch is in the
-hand-back, not here, because it runs after this file is committed.
+Targeted suite before the notes: 2652 passed.
+
+Full gate on this branch at `ce8bc12` (the commit that added this file), run twice, serialised:
+
+1. First run: **failed** (return code 2). One test failed, 15486 passed: the assertion of S6L-8,
+   by chance, not forced. The gates that run after the tests did not run.
+2. Second run, nothing changed in between: **passed** (return code 0), 15487 passed, 66 skipped.
+
+So S6L-8 is not theoretical. By my count it fails roughly one full gate run in 25. A release
+gate that fails by chance teaches people to re-run a red gate, and that is a habit I do not
+want on a security project. Fix it before the tag.
