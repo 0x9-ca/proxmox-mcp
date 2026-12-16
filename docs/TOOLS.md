@@ -168,14 +168,15 @@ row outside the allowlists adds to neither. Four cases differ, as built:
 (1) in `pve_list_backups` a volume ID over 200 characters cannot be a standard backup name,
 so the row is removed before counting and is in neither; (2) the `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its
-cap, and the row stays; (3) in a task list the `id` of a row is compared with the `id` inside
-its task ID before any row is left out, so a task list row `id` over 128 characters cannot
-match and the whole call fails with `upstream_invalid_data` (no row is left out for it); and
+cap, and the row stays; (3) in a task list the `id` of each row that passed the allowlists is compared with the `id`
+inside its task ID before the list is cut and before any row is left out, so a task list row
+`id` over 128 characters cannot match and the whole call fails with `upstream_invalid_data`
+(no row is left out for it; a row an allowlist hides is not compared); and
 (4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
 (see below). The server writes one log line per call with the number of rows left out and no
 value. In a single-object result (a status, a configuration, one task) the call fails with the
 `upstream_invalid_data` error, except in case 4. Another defect in a row, such as an identifier
-of normal length that is invalid, still fails the whole call.
+of normal length that is invalid, in a row that passed the allowlists, still fails the whole call.
 
 **Task ID (UPID) limit.** A task ID is shown only up to 256 characters, although the
 format allows 512. A longer one is left out of a task list, and a task ID you send that

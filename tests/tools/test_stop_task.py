@@ -7,7 +7,6 @@ commit message (the edit that makes each one fail).
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -331,9 +330,10 @@ async def test_a_guest_missing_from_the_cluster_is_refused_in_pool_mode(
 # ---------------------------------------------------------------- size - K-7
 
 
-def test_no_stoppable_upid_can_be_clipped_so_the_size_check_is_a_second_wall() -> None:
-    """K-7: the longest UPID of an allowed type fits an output string, so the check in
-    `_check_stoppable` can only fire if the type list or the UPID grammar is ever widened."""
+def test_no_stoppable_upid_can_be_clipped_so_no_size_check_is_needed() -> None:
+    """K-7: the longest UPID of an allowed type fits an output string, and `_check_stoppable`
+    has no length check of its own: the argument schema refuses anything over 256 first
+    (`test_upid_argument_over_256_is_refused_at_input_before_any_request`)."""
     longest = parse_upid(
         make_upid(
             "n" * 63,
@@ -347,9 +347,6 @@ def test_no_stoppable_upid_can_be_clipped_so_the_size_check_is_a_second_wall() -
     )
     assert len(longest.raw) <= 256
     _check_stoppable(SimpleNamespace(token_id="u" * 128), longest, longest.node)  # type: ignore[arg-type]
-    clipped = dataclasses.replace(longest, raw=longest.raw + "x" * 20)
-    with pytest.raises(PolicyDenied):
-        _check_stoppable(SimpleNamespace(token_id="u" * 128), clipped, longest.node)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------- lock on the guest - K-8
