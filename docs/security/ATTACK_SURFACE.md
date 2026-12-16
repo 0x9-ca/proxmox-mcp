@@ -218,10 +218,12 @@ with fixed texts (`errors.py`). Proxmox's own words reach the model only with
 `include_untrusted_text`, cleaned and capped. Every error carries a random correlation ID.
 
 **F3. Model arguments to Proxmox.** Validated arguments only, placed into a registry
-template and a fixed parameter set. Three free-text values travel outward: the snapshot
-`description` (lifecycle tier, no human), and the config `description` and VM `name`
-(destructive tier). They are bounded and cleaned on the way out, but they are stored in
-Proxmox and come back to every later reader of that guest.
+template and a fixed parameter set. Several model-chosen text values travel outward: at the lifecycle tier (no human asked) the
+snapshot `description` and the snapshot name; at the destructive tier the config `description` of a VM and of a
+container, the VM `name` (config update and clone) and the `tags` of a VM and of a container. The
+descriptions are bounded and cleaned on the way out; the VM name, the snapshot name and the tags
+are held to a pattern or character class. All are stored in Proxmox and come back to every later
+reader of that guest.
 
 **F4. Anything to the logs.** stderr only (stdout is the protocol). Every record is
 redacted for the registered secret and for authorization header forms before any handler
