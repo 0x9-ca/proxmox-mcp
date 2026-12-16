@@ -205,9 +205,6 @@ async def list_tasks(
         EndpointId.TASK_LIST, params=params, correlation_id=env.correlation_id, node=node
     )
     records = upstream_records(data)
-    for record in records:
-        if not _over_cap_task(record):  # such a row is left out below, after the allowlists
-            _check_id_matches_upid(record)
     kept = filter_by_allowlist(
         records,
         env.settings,
@@ -222,6 +219,12 @@ async def list_tasks(
     # A task the by-ID tools would refuse is not listed either, with or without an
     # allowlist: whatever the list shows can be fetched (T65-1).
     kept = [r for r in kept if _guest_id_valid(r)]
+    # The id check runs only on rows in scope, on all of them (also those past the cap, which
+    # paging reaches), before the cap. A row outside scope is never looked at, so it cannot
+    # change the answer or the error. An over-cap row is left out below and is exempt.
+    for record in kept:
+        if not _over_cap_task(record):
+            _check_id_matches_upid(record)
     capped = cap_list(kept, env.settings.max_list_items)
     rows: list[dict[str, object]] = []
     left_out = 0
@@ -436,7 +439,9 @@ def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
     """The step-2 rules of `pve_stop_task` on a parsed UPID: refuse with `PolicyDenied`.
 
     The task must be on *node* (K-6), be one of this server's own token (K-5), be of an allowed
-    type (K-3) and fit an output string (K-7). Messages never repeat the UPID.
+    type (K-3). Messages never repeat the UPID. There is no length check (K-7): the argument
+    schema refuses a UPID over `UPID_ARGUMENT_MAX_LEN`, which equals `UPID_MAX`, before any
+    precheck or handler runs, so a UPID that gets here always fits an output string.
     """
     if upid.node != node:
         raise PolicyDenied("The task belongs to a different node.")  # noqa: TRY003
@@ -448,8 +453,6 @@ def _check_stoppable(settings: Settings, upid: UPID, node: object) -> None:
         raise PolicyDenied(NEVER_STOPPED_TEXT)
     if upid.task_type not in STOPPABLE_TASK_TYPES:
         raise PolicyDenied("This type of task cannot be stopped by this server.")  # noqa: TRY003
-    if len(upid.raw) > UPID_MAX:
-        raise PolicyDenied("The task ID is too long.")  # noqa: TRY003
 
 
 def _precheck_stop_task(settings: Settings, args: Mapping[str, object]) -> None:
