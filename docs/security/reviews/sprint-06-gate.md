@@ -362,6 +362,10 @@ two of them.
   left is the finding itself: the documented verify command pins the repository only, less than the
   text around it claims. T-280 (Sprint 7) changes the command. HD-16 is not changed by this note;
   it closes with T-280.
+- **2026-12-16, AC-03 and HD-16: closed by T-280** (Security Engineer, Sprint 7). The documented
+  verify command now pins the workflow and the tag. It was run as written on the published 1.3.0
+  files, and a wrong tag was refused (`docs/TEST_REPORT.md`, "Release verification run on 1.3.0").
+  The limits of that run are in `sprint-07-gate.md`, section 6.
 
 ## 8. Private detail
 
