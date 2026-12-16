@@ -92,6 +92,8 @@ class SnapshotList(ToolOutput):
     snapshots: Annotated[list[SnapshotRecord], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 @REGISTRY.tool(
@@ -145,7 +147,9 @@ async def list_snapshots(
             row[UNTRUSTED_KEY] = {"description": record["description"]}
         rows.append(row)
     page = build_page(rows, SnapshotRecord, env.settings, left_out_before=left_out)
-    return SnapshotList(snapshots=page.items, total=page.total, truncated=page.truncated)
+    return SnapshotList(
+        snapshots=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
+    )
 
 
 @REGISTRY.tool(

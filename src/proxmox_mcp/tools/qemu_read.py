@@ -40,7 +40,11 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import UpstreamDataError
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    DigestStr,
     FreeTextStr,
+    Label32Str,
+    Label64Str,
+    Label128Str,
     NameStr,
     NodeIdStr,
     PveBool,
@@ -121,11 +125,11 @@ def slot_values(conf: Mapping[str, object], pattern: re.Pattern[str]) -> list[tu
 class VmSummary(UntrustedRecord):
     vmid: int
     node: NodeIdStr | None = None
-    name: NameStr | None = None
-    status: ShortStr | None = None
+    name: Label64Str | None = None
+    status: Label32Str | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
-    lock: ShortStr | None = None
+    lock: Label32Str | None = None
     cpu: Ratio | None = None
     cpus: Count | None = None
     mem: Count | None = None
@@ -139,6 +143,8 @@ class VmList(ToolOutput):
     vms: Annotated[list[VmSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 _SUMMARY_KEYS: Final = (
@@ -197,7 +203,7 @@ async def list_vms(env: ToolEnv, node: NodeName | None = None) -> VmList:
         vmid_key="vmid",
         guests=await pool_snapshot(env),
     )
-    return VmList(vms=page.items, total=page.total, truncated=page.truncated)
+    return VmList(vms=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped)
 
 
 # ---------------------------------------------------------------- status
@@ -206,12 +212,12 @@ async def list_vms(env: ToolEnv, node: NodeName | None = None) -> VmList:
 class VmStatus(UntrustedRecord):
     vmid: int
     node: NodeIdStr
-    name: NameStr | None = None
-    status: ShortStr | None = None
-    qmpstatus: ShortStr | None = None
+    name: Label64Str | None = None
+    status: Label32Str | None = None
+    qmpstatus: Label32Str | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
-    lock: ShortStr | None = None
+    lock: Label32Str | None = None
     agent: PveBool | None = None
     cpu: Ratio | None = None
     cpus: Count | None = None
@@ -226,8 +232,8 @@ class VmStatus(UntrustedRecord):
     netin: Count | None = None
     netout: Count | None = None
     uptime: Count | None = None
-    running_machine: ShortStr | None = None
-    running_qemu: ShortStr | None = None
+    running_machine: Label64Str | None = None
+    running_qemu: Label64Str | None = None
 
 
 class VmStatusOutput(ToolOutput):
@@ -286,7 +292,7 @@ class NicRecord(UntrustedRecord):
 
     slot: NameStr
     model: ShortStr | None = None
-    bridge: ShortStr | None = None
+    bridge: Label64Str | None = None
     tag: ShortStr | None = None
     firewall: PveBool | None = None
     link_down: PveBool | None = None
@@ -309,32 +315,32 @@ class VmText(UntrustedText):
 class VmConfig(UntrustedRecord):
     vmid: int
     node: NodeIdStr
-    name: NameStr | None = None
+    name: Label64Str | None = None
     tags: TagList = Field(default_factory=list)
-    digest: ShortStr | None = None
-    lock: ShortStr | None = None
+    digest: DigestStr | None = None
+    lock: Label32Str | None = None
     onboot: PveBool | None = None
     protection: PveBool | None = None
     template: PveBool | None = None
-    agent: ShortStr | None = None
-    ostype: ShortStr | None = None
-    bios: ShortStr | None = None
-    machine: ShortStr | None = None
-    arch: ShortStr | None = None
-    boot: ShortStr | None = None
-    bootdisk: ShortStr | None = None
-    startup: ShortStr | None = None
-    cpu: ShortStr | None = None
+    agent: Label128Str | None = None
+    ostype: Label32Str | None = None
+    bios: Label32Str | None = None
+    machine: Label128Str | None = None
+    arch: Label32Str | None = None
+    boot: ShortStr | None = None  # 256: valid boot orders and CPU strings run over 128
+    bootdisk: Label32Str | None = None
+    startup: Label128Str | None = None
+    cpu: ShortStr | None = None  # 256, as above
     cores: Count | None = None
     sockets: Count | None = None
     vcpus: Count | None = None
-    cpulimit: ShortStr | None = None
+    cpulimit: Label32Str | None = None
     cpuunits: Count | None = None
     numa: PveBool | None = None
     memory: Count | None = None
     balloon: Count | None = None
-    scsihw: ShortStr | None = None
-    vga: ShortStr | None = None
+    scsihw: Label32Str | None = None
+    vga: Label128Str | None = None
     disks: Annotated[list[DiskRecord], Field(max_length=LIST_ITEMS_HARD_MAX)] = Field(
         default_factory=list
     )

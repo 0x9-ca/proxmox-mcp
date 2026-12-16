@@ -49,7 +49,7 @@ supply a path or query string.
 | `node` | Proxmox node name: a DNS label, 1-63 ASCII letters, digits and inner hyphens. |
 | `vmid` | Guest ID, an integer 100-999999999. |
 | `storage` | Storage ID: starts with a letter, then letters, digits, `.`, `_`, `-`; ends with a letter or digit; at most 100 characters. |
-| `upid` | Proxmox task ID (`UPID:node:...`), at most 512 characters. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
+| `upid` | Proxmox task ID (`UPID:node:...`), at most 256 characters; a longer one is refused as `invalid_input` before any request. Its embedded node must equal the `node` argument; otherwise it is refused before any request. |
 
 Integers are strict (no strings or floats), and so are booleans: only JSON `true` and
 `false` are accepted (not `"yes"`, `"true"`, `1` or `"1"`). Values are validated before any
@@ -109,14 +109,53 @@ range 1-10000) after allowlist filtering. List results carry:
 
 - `total`: the number of items that passed the allowlists, before the cap. It also counts
   rows left out for an over-cap identifier (see below);
-- `truncated`: `true` if the cap removed items. When `truncated` is `false`, a `total` above
-  the number of rows listed means rows were left out.
+- `truncated`: `true` if the cap removed items;
+- `dropped`: the number of rows left out whole for an over-cap identifier, among the rows
+  that passed the allowlists (0 when none; present on every call of the list tools). With
+  `truncated` false, rows listed plus `dropped` equal `total`. With `truncated` true the list
+  stopped at the cap, so `dropped` counts only the rows examined. Rows an allowlist hides
+  are in neither `total` nor `dropped`. Rows that are not that kind of object are removed
+  before counting and are in neither `total` nor `dropped`: a backup list row without a
+  standard vzdump file name (which includes every backup volume ID over 200 characters); a
+  backup volume in `pve_list_storage_content`; a guest volume without a guest ID under a
+  VMID or pool list; a task whose numeric ID is no valid VMID; a cluster resource of
+  another type or, with the `node` filter, on another node. `pve_list_storage` and
+  `pve_list_backups` return `dropped` and it is always 0 today: no row they list can hold
+  an over-cap identifier.
 
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
-`…[truncated]` where text was cut. Per-field caps: names 128 characters,
-other short text 256, free text 2048. A task ID is never clipped; a task ID that does
-not fit is an upstream-data error.
+`…[truncated]` where text was cut. A cut label ends in the marker and is at most its cap
+long; its row is kept. A value over its cap is cut to exactly the cap, unless
+the raw value was longer than four times the cap plus 64 characters: that is cut before
+invisible characters are removed, so what remains can be shorter than the cap and is
+still marked. Proxmox accepts longer values than these caps,
+so a long name, tag or user ID is shown cut. Two structured config strings can be valid
+and over 128 characters: a `boot` order of 20 devices is 135, and a `cpu` line with eight
+flags that the PVE 8.4 and 9.3 lab nodes accepted was 151; their cap is 256. Caps for labels: guest name
+and container host name 64 characters (also `running_machine` and `running_qemu`); the
+guest `status`, `lock`, `qmpstatus`, `arch`, `bios`, `bootdisk`, `ostype`, `scsihw`,
+`cpulimit`, and the storage content `content`, `format` and backup `time` 32; structured
+config strings (`agent`, `machine`, `vga`, `startup`, `features`) and the task `user` 128;
+the `boot` and `cpu` config strings 256; other names (cluster name, storage name, config `slot`) 128; other
+short text 256 (the `status` of a
+node, a storage or a task, `level`, storage `type` and `content`, task `type`, versions);
+free text 2048. A config `digest` and the identifiers below are never clipped: a `digest`
+over 64 characters fails the read. The NIC `name` and `bridge` are not cut either: a value
+over 64 characters, or outside the pattern, is left out
+(see [Disk lines and network fields](#disk-lines-and-network-fields-t-263)).
+
+**Tags.** A tag is shown only if it is made of ASCII letters (any case), digits, `_`, `.`,
+`+` and `-`, and does not start with `.`, `+` or `-` (the tags Proxmox accepts). At most 16
+tags of at most 32 characters are shown. A longer tag is cut and marked. If anything was
+left out (a tag outside that class, more than 16 tags, or text cut before it was read), the
+list holds at most 15 tags and ends with one extra item, `…[truncated]`. That item is not a
+valid tag, so a list read back and written with `tags` is refused instead of silently
+dropping the tags that were not shown. A list that ends in that item is incomplete: do not
+build a new `tags` value from it with the item removed, because `tags` replaces all tags and
+the ones that were not shown would be deleted. The write side accepts more than the read
+side shows (up to 32 tags), so a guest can hold tags that a read does not list. This
+reduces room for text; it does not stop instructions that fit inside the allowed length.
 
 **Identifiers are never clipped.** A field that names an object and may be used in
 a later call is shown whole or not at all. The fields and their caps are: `node` 63
@@ -124,20 +163,27 @@ characters, snapshot `name` and `parent` 40, `pool` 64, task `id` 128, task ID
 (`upid`) 256, the volume ID (`volid`) in `pve_list_storage_content` 256 and in
 `pve_list_backups` 200. A value over its cap is never shortened. In a list,
 the row that holds it is left out whole and the call still succeeds. The row still
-counts in `total`, which counts the rows that passed the allowlists: with `truncated`
-`false`, a `total` above the rows listed means rows were left out. A row outside the
-allowlists adds nothing. The server writes one log line per call with the number of rows
-left out and no value. In a single-object result (a status, a configuration, one task)
-the call fails with the `upstream_invalid_data` error. The `pool` column of
+counts in `total`, which counts the rows that passed the allowlists, and in `dropped`. A
+row outside the allowlists adds to neither. Four cases differ, as built:
+(1) in `pve_list_backups` a volume ID over 200 characters cannot be a standard backup name,
+so the row is removed before counting and is in neither; (2) the `pool` column of
 `pve_list_cluster_resources` is shown as `null` when the pool ID is not valid or over its
-cap, as before; the row stays. Another defect in a row, such as an identifier of normal
-length that is invalid, still fails the whole call.
+cap, and the row stays; (3) in a task list the `id` of a row is compared with the `id` inside
+its task ID before any row is left out, so a task list row `id` over 128 characters cannot
+match and the whole call fails with `upstream_invalid_data` (no row is left out for it); and
+(4) the task `id` of a status read comes from the task ID you sent, not from Proxmox's reply
+(see below). The server writes one log line per call with the number of rows left out and no
+value. In a single-object result (a status, a configuration, one task) the call fails with the
+`upstream_invalid_data` error, except in case 4. Another defect in a row, such as an identifier
+of normal length that is invalid, still fails the whole call.
 
 **Task ID (UPID) limit.** A task ID is shown only up to 256 characters, although the
-format allows 512. A longer one is left out of a task list, and a by-ID read or a
-wait for such a task fails with `upstream_invalid_data`, as it already did. Real task
-IDs are well under 100 characters; the limit has not yet been checked against a live
-node.
+format allows 512. A longer one is left out of a task list, and a task ID you send that
+is over 256 characters is refused as `invalid_input` before any request. The task `id`
+in a status read is taken from the validated task ID, not from Proxmox's reply. Proxmox
+sets no length limit on a task ID. The longest seen on the PVE 8.4 and 9.3 lab nodes was 97
+characters; a longer node name, task type or user name makes it longer, and no task ID
+near 256 characters has been produced on a live node.
 
 **What the caps do and do not do.** A cap leaves another party less room to write
 in a field that is always returned. It does not stop instruction text that fits
@@ -265,7 +311,7 @@ Lists the nodes visible to the token with their status and resource usage.
 - **Endpoint:** `GET /nodes`.
 - **Privilege:** none beyond authentication; the result is filtered by the
   token's ACLs (`Sys.Audit` on `/nodes/<node>`).
-- **Output:** `nodes` (list), `total`, `truncated`. Each node: `node`,
+- **Output:** `nodes` (list), `total`, `truncated`, `dropped`. Each node: `node`,
   `status`, `cpu` (fraction), `maxcpu`, `mem`, `maxmem`, `disk`, `maxdisk`
   (bytes), `uptime` (seconds), `level`. Offline nodes carry no usage figures.
 - **Caps:** `max_list_items`.
@@ -301,7 +347,7 @@ Cluster name, quorum state and member nodes.
   from the node's status; quorum is not shown.
 - **Output:** `cluster` (`name`, `quorate`, `version`; null on a standalone
   node), `nodes` (list of `name`, `nodeid`, `ip`, `online`, `local`,
-  `level`), `total`, `truncated`.
+  `level`), `total`, `truncated`, `dropped`.
 - **Caps:** `max_list_items`.
 - **Free text:** none.
 - **Allowlist:** member nodes are filtered by `allowed_nodes`. `total` is the
@@ -317,7 +363,7 @@ Guests, storages or nodes from the cluster resource list, one kind per call.
 - **Endpoint:** `GET /cluster/resources?type=<type>`. `node` is applied by this
   server, not sent to Proxmox.
 - **Privilege:** none beyond authentication; Proxmox filters by the token's ACLs.
-- **Output:** `type`, `resources`, `total`, `truncated`. Each entry has `kind`
+- **Output:** `type`, `resources`, `total`, `truncated`, `dropped`. Each entry has `kind`
   (`vm`, `storage` or `node`):
   - `vm`: `guest_type` (`qemu` or `lxc`), `vmid`, `node`, `name`, `status`,
     `pool`, `tags`, `template`, `cpu`, `maxcpu`, `mem`, `maxmem`, `disk`,
@@ -392,7 +438,7 @@ Lists QEMU VMs with status, tags and resource usage.
   `GET /cluster/resources?type=vm`, keeping entries of type `qemu`.
 - **Privilege:** `VM.Audit` on `/pool/<pool>` or `/vms/<id>`. Without `node`,
   Proxmox returns only guests the token can audit.
-- **Output:** `vms`, `total`, `truncated`. Each VM: `vmid`, `node`, `name`,
+- **Output:** `vms`, `total`, `truncated`, `dropped`. Each VM: `vmid`, `node`, `name`,
   `status`, `tags` (list), `template`, `lock`, `cpu` (fraction), `cpus`,
   `mem`, `maxmem`, `disk`, `maxdisk` (bytes), `uptime` (seconds).
 - **Caps:** `max_list_items`.
@@ -504,7 +550,7 @@ Lists LXC containers with status, tags and resource usage.
 - **Endpoint:** with `node`: `GET /nodes/{node}/lxc`. Without:
   `GET /cluster/resources?type=vm`, keeping entries of type `lxc`.
 - **Privilege:** `VM.Audit` on `/pool/<pool>` or `/vms/<id>`.
-- **Output:** `containers`, `total`, `truncated`. Same fields per entry as
+- **Output:** `containers`, `total`, `truncated`, `dropped`. Same fields per entry as
   `pve_list_vms`.
 - **Caps:** `max_list_items`.
 - **Free text:** none.
@@ -572,7 +618,7 @@ Storages configured on one node, with usage.
 - **Endpoint:** `GET /nodes/{node}/storage`.
 - **Privilege:** `Datastore.Audit` on `/storage/<id>` (storages the token
   cannot audit do not appear).
-- **Output:** `storages`, `total`, `truncated`. Each: `storage`, `type`,
+- **Output:** `storages`, `total`, `truncated`, `dropped`. Each: `storage`, `type`,
   `content` (comma-separated content types), `active`, `enabled`, `shared`,
   `total`, `used`, `avail` (bytes), `used_fraction`.
 - **Caps:** `max_list_items`.
@@ -620,7 +666,7 @@ Volumes in one storage.
   without a content filter volumes of content type `backup` (or whose volume ID has
   `backup/` right after the storage name) are dropped before the cap. Backups are
   listed by `pve_list_backups`, which exists only with `backup_tools = true`.
-- **Output:** `volumes`, `total`, `truncated`. Each: `volid`, `content`,
+- **Output:** `volumes`, `total`, `truncated`, `dropped`. Each: `volid`, `content`,
   `format`, `size`, `used`, `vmid`, `ctime`, `protected`.
 - **Caps:** `max_list_items`. The cap is applied after the VMID filter.
 - **Free text:** none.
@@ -653,7 +699,7 @@ in one storage, as metadata only; it reads no backup content and changes nothing
 - **Privilege:** `Datastore.Audit` on `/storage/<id>`, and Proxmox lists a backup only
   to a token that also holds `Datastore.AllocateSpace` on the storage and `VM.Backup` on
   the guest. A token without them gets an empty list from Proxmox, not an error.
-- **Output:** `backups`, `total`, `truncated`. Each: `volid`, `storage`, `vmid`,
+- **Output:** `backups`, `total`, `truncated`, `dropped`. Each: `volid`, `storage`, `vmid`,
   `guest_type` (`qemu` or `lxc`), `time`, `format`, and when Proxmox sends a valid value
   `size` (bytes), `ctime` (epoch seconds) and `protected`. `time` is the time in the
   file name, which is the node's local time with no zone; it is not UTC. `ctime` is the
@@ -701,7 +747,7 @@ Snapshots of one guest, QEMU or LXC.
   required.
 - **Endpoint:** `GET /nodes/{node}/{type}/{vmid}/snapshot`.
 - **Privilege:** `VM.Audit` on `/pool/<pool>` or `/vms/<id>`.
-- **Output:** `snapshots`, `total`, `truncated`. Each: `name`, `is_current`,
+- **Output:** `snapshots`, `total`, `truncated`, `dropped`. Each: `name`, `is_current`,
   `parent`, `snaptime`, `vmstate`, `running`. The entry Proxmox calls
   `current` is the live state, not a snapshot; it is returned with
   `is_current: true`. An answer with two such entries is refused as invalid
@@ -735,7 +781,7 @@ tasks, newest first. With `errors_only`, finished tasks that failed only.
   `errors` and no `source`, because Proxmox would count a running task as failed.
 - **Privilege:** the token sees its own tasks; `Sys.Audit` on `/nodes/<node>`
   is needed to see all tasks.
-- **Output:** `tasks`, `total`, `truncated`. Each: `upid`, `node`, `pid`,
+- **Output:** `tasks`, `total`, `truncated`, `dropped`. Each: `upid`, `node`, `pid`,
   `pstart`, `starttime`, `endtime`, `type`, `id`, `user`, `status`.
   `status` is `running` for a task with no `endtime` (and no exit status, or
   `RUNNING`); it carries no `untrusted_text`. Otherwise it is the exit text,
@@ -1152,7 +1198,7 @@ storage under a new VMID you give, starts one task and returns the task ID.
 
 - **Parameters:** `node`, `vmid` (the source), `new_vmid` (the new guest; one integer, 100 to
   999999999), `storage` (an ID in `allowed_storages`), `confirm`; optional `pool` (required when
-  `allowed_pools` is set, and then it must be listed), `name` (VM only, the new guest's name),
+  `allowed_pools` is set, and then it must be listed; refused when `allowed_pools` is not set), `name` (VM only, the new guest's name),
   `wait`, `timeout_s` as above. Nothing else is accepted: no `full`, `snapname`, `target`,
   `bwlimit`, `format`, `description` and no container host name; a list or a second guest cannot be
   sent. The Proxmox key is `newid`; the server sends it from the validated `new_vmid`.
@@ -1162,11 +1208,11 @@ storage under a new VMID you give, starts one task and returns the task ID.
 - **Both numbers are scoped.** `vmid` and `new_vmid` must each pass `allowed_vmids` (and the node
   check for the source); a new number outside the list, or equal to the source, is refused
   (`target_not_allowed`) before any request. An existing guest under the new number is refused with the
-  same answer, whatever it is, except that a VM clone onto a number held by a container outside
-  your pools is accepted by Proxmox and the task then fails (`ok: false`, `exitstatus: error`,
-  nothing left behind), unless it shows a lock and the allowlists admit it (`clone_busy`).
-  This includes a number that a guest outside your pools holds: the server asks Proxmox and gives
-  the same answer (for that one case see above). The number in the result and in the task handle is the validated argument, never a value from Proxmox.
+  same answer, whatever it is and whichever kind it is, unless it shows a lock and the allowlists
+  admit it (`clone_busy`). A guest outside your pools is not in the guest list, so the server asks
+  Proxmox whether the number is free, for every kind of guest, just before the clone request (check
+  6 below); the number in that read is always the validated `new_vmid`. The number in the result and
+  in the task handle is the validated argument, never a value from Proxmox.
 - **Confirmation:** `clone qemu 100 on pve1 to 150` (or `lxc`). The question names the tool, node, both
   numbers, the storage, the pool and whether the source is a template (`template: yes` or `no`). It
   never shows a name, description or tag.
@@ -1187,6 +1233,34 @@ storage under a new VMID you give, starts one task and returns the task ID.
      in its config (disks, EFI and TPM disks, container root and mount points); the call is refused if
      `avail` is below that plus 5 percent of the storage's total, or if any disk size cannot be
      read. A thin or sparse storage may be refused although it would fit.
+  6. the free-number read, the last request before the clone: `GET /cluster/nextid` with `vmid` set
+     to the new number (never without it). Only an answer that is the number itself, as text, lets
+     the clone go out. The answer for a taken number (of any kind, and whether or not you can see
+     the guest) gives `target_not_allowed` with the fixed text and no Proxmox words; so does any
+     other answer that is not the number. A failed read (any other error status, a timeout, no
+     permission) is `upstream_error` (or its own code) and the clone is not sent. The read needs
+     no privilege beyond a valid token, so it also answers for guests the token cannot see. A
+     taken number is recognised by the status code 400 and an error on `vmid`, not by Proxmox's
+     status text, so a proxy or gateway in front of the API that rewrites or drops that text does
+     not change the answer. The answers of PVE 8.4 and 9.3 (single node each, direct connection) were recorded, and the
+     rule was written from them. An earlier form of the check was run live on both; the final
+     rule was run only in the test suite against answers rebuilt from the recorded values (see
+     Known limits in the change notes). A hop that rewrites the status text was not tested
+     against a real one, only against recorded answers with the text changed.
+     What this read lets a holder of the clone switch learn is one bit per number: whether it is in
+     use. A call needs the destructive tier, a place in the rate budget, and a question that a
+     person answers when the client can ask one (with `confirm_destructive = client` and a
+     client that cannot ask, no person is asked and the call runs), and leaves one audit record. A `pool` that is checked against nothing would have given a second
+     way to ask, so it is refused before any request when `allowed_pools` is not set. The
+     remainder is a documented limit (SR-41 item 3, threat model T-CLONE-1), accepted by the
+     repository owner on 2026-12-16 (close the main set-up with an argument check, document the
+     rest). Not measured on a real node: the order in which Proxmox's own clone refusals apply when
+     the number is in use, and the free-number read behind a real intermediary (the owner declined
+     another lab window). Two facts bound it less than they may
+     seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
+     `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
+     can be set from the environment, which replaces the file's value (only `allowed_storages`
+     is refused there while a switch is on).
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).
@@ -1248,7 +1322,10 @@ Only these keys exist; no other Proxmox option (including `protection`,
 - **Pre-check:** none; `protection` does not block config changes in this
   server.
 - **Tags:** Proxmox may refuse tags depending on datacenter tag settings; see
-  [PROXMOX_SETUP.md](PROXMOX_SETUP.md).
+  [PROXMOX_SETUP.md](PROXMOX_SETUP.md). `tags` replaces every tag of the guest. A `tags`
+  list read from this server that ends in `…[truncated]` does not show every tag (see
+  [Caps and truncation](#conventions)): a value built from it deletes the tags that were
+  not shown. Sent back unchanged, the list is refused, because the marker item is not a tag.
 
 ## What is never returned
 

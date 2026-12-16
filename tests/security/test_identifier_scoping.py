@@ -226,9 +226,12 @@ async def test_task_list_node_over_the_cap_removes_only_its_row(
     assert TOO_LONG_MARK not in _text(result)
 
 
-async def test_task_status_id_at_the_cap_is_shown_whole_and_over_it_fails_closed(
+async def test_task_status_id_is_the_upids_even_when_upstream_sends_one_over_the_cap(
     harness: HarnessFactory, fake_pve: FakePVE
 ) -> None:
+    # T-256.3(b): the status `id` comes from the validated UPID (at most 128 characters), never
+    # from the upstream body, so an over-cap upstream `id` cannot fail the read (it used to be
+    # refused as upstream_invalid_data). The over-cap text is never shown.
     from urllib.parse import quote
 
     upid = make_upid(NODE, "qmstart", str(VMID))
@@ -241,12 +244,12 @@ async def test_task_status_id_at_the_cap_is_shown_whole_and_over_it_fails_closed
         harness, fake_pve, path, {**body, "id": at_cap}, "pve_get_task_status", args
     )
     assert not result.is_error, result.structured_content
-    assert result.structured_content["task"]["id"] == at_cap
+    assert result.structured_content["task"]["id"] == str(VMID)
 
     over = _padded(TOO_LONG_MARK, TASK_ID_CAP + 1)
     result = await _call(harness, fake_pve, path, {**body, "id": over}, "pve_get_task_status", args)
-    assert result.is_error
-    assert result.structured_content["error"]["code"] == "upstream_invalid_data"
+    assert not result.is_error, result.structured_content
+    assert result.structured_content["task"]["id"] == str(VMID)
     assert TOO_LONG_MARK not in _text(result)
     assert set(fake_pve.request_paths) == {path}
 
@@ -263,6 +266,19 @@ from tests.security.test_untrusted_output import (  # noqa: E402
 )
 
 _CAPPED_KINDS = {"node", "snapshot", "upid"}
+
+
+def _values_of(node: Any, key: str) -> list[Any]:
+    """Every value stored under *key*, at any depth of a structured result."""
+    found: list[Any] = []
+    if isinstance(node, dict):
+        found.extend(v for k, v in node.items() if k == key)
+        for v in node.values():
+            found.extend(_values_of(v, key))
+    elif isinstance(node, list):
+        for v in node:
+            found.extend(_values_of(v, key))
+    return found
 
 
 @pytest.mark.parametrize(
@@ -291,8 +307,10 @@ async def test_over_long_upstream_identifier_removes_its_row_and_is_never_shown(
             problems.extend(
                 f"{bad.reason}: {frag!r} shown" for frag in _fragments(bad.value) if frag in shown
             )
-            if "truncated]" in shown:
-                problems.append(f"{bad.reason}: a cut value was shown")
+            # Labels are cut with a marker now; only the identifier itself must never carry one.
+            shown_ids = _values_of(result.structured_content, poison.key)
+            if any("truncated]" in str(v) for v in shown_ids):
+                problems.append(f"{bad.reason}: a cut identifier was shown")
             if sc.out_key is not None and poison.key not in ("vmid",):
                 rows = (result.structured_content or {}).get(sc.out_key) or []
                 if len(rows) >= len(poison.build("ok")):

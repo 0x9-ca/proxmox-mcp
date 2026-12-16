@@ -1,5 +1,134 @@
 # Changelog
 
+## Unreleased
+
+Changes on the development branch since 1.2.0. The release number and date are not set. All of
+them are tightening or additive: no tool, argument, config key or privilege is added, removed or
+moved, and no existing field changes type. One output field is new (`dropped`), which is a minor
+change under docs/VERSIONING.md. An existing config file works unchanged.
+
+### Security-relevant
+- **Clone tools: `pool` is refused without a pool list.** `pve_clone_vm` and `pve_clone_container`
+  accepted a `pool` argument with a guest list and no `allowed_pools`, and sent it on unchecked.
+  It is now refused before any request with `target_not_allowed` (the text of every unusable
+  number). With `allowed_pools` set nothing changes: `pool` is still required and must be listed.
+  A call that named a pool under a guest list alone must drop the argument or set `allowed_pools`.
+- **Output scoping, clip half (T-256.2).** Free-form labels are now cut to a smaller cap and end
+  in the marker `…[truncated]`; the row is always kept. Caps: guest name and container host name
+  64 characters (was 128); the guest `status`, `lock`, `qmpstatus` and similar fixed-vocabulary
+  config tokens, storage content `content` and `format`, and backup `time` 32 (was 256);
+  the structured config strings `agent`, `machine`, `vga`, `startup` and `features` and the task
+  `user` 128 (was 256); the `boot` and `cpu` config strings 256 (unchanged, because valid values
+  of these two run over 128); other names 128 and other short text 256 (both unchanged).
+  A config `digest` is an identifier: it is shown whole up to
+  64 characters, and a longer one fails the read. A label shown cut ends in the marker and is at most its
+  cap long (exactly the cap, except for a raw value longer than four times the cap
+  plus 64 characters, where the part left after cleaning can be shorter); the cut value is not
+  usable as an identifier. There is no per-record flag for cut fields: the marker is the only
+  sign. The NIC `name` and `bridge` are not cut: as in 1.2.0 a value over 64 characters or
+  outside the pattern is left out; only their limit in the output schema changed (256 to 64).
+  A boot order of 20 devices is 135 characters and a `cpu` line of 151 was accepted on the lab
+  nodes, so those two fields keep the cap of 256.
+- **Tags are filtered to the Proxmox class.** A tag is shown only if it is made of ASCII
+  letters, digits, `_`, `.`, `+` and `-` and does not start with `.`, `+` or `-`; at most 16 tags
+  of at most 32 characters. If anything was left out (a tag outside the class, more than 16, or
+  text cut before it was read), the list holds at most 15 tags and ends with one extra item
+  `…[truncated]`. That item is not a valid tag, so a list read back and written with `tags` is
+  refused and does not silently drop the tags that were not shown. This reduces room for text; it
+  does not stop instruction text inside the allowed length.
+- **Rows left out are now counted: `dropped` (T-256.1).** The ten list tools return an integer
+  `dropped`: the rows left out whole for an over-cap identifier among the rows that passed the
+  allowlists (0 when none; always 0 today for `pve_list_storage` and `pve_list_backups`, where no
+  listed row can hold such an identifier). With `truncated` false, rows listed plus `dropped`
+  equal `total`.
+  Rows an allowlist hides are in neither `total` nor `dropped`, so the count says nothing about
+  guests outside the token's scope. Rows removed before counting because they are not that kind
+  of object (a backup row without a standard vzdump file name, a guest volume without a guest ID
+  under a VMID or pool list) are in neither either. See docs/TOOLS.md.
+- **Clone refuses a taken number of either kind before the request (T-267).** Just before the
+  clone request, `pve_clone_vm` and `pve_clone_container` read `GET /cluster/nextid` with `vmid`
+  set to the new number (never without it, so Proxmox cannot choose a number). Only an answer that
+  is that number lets the clone go out. The answer for a taken number, whether or not the token
+  can see the guest and whatever its kind, is the fixed `target_not_allowed` refusal with no
+  Proxmox words; any other answer is refused the same way, and a failed read is its own error and
+  sends no clone. The read needs no privilege beyond a valid token. The case recorded in 1.2.0
+  Known limits (a VM clone onto a number held by a container outside the token's pools: a failed
+  task after the disk copy) is closed. A taken number is recognised by the status code 400 and an
+  error on `vmid`, not by Proxmox's status text, so a proxy or gateway that rewrites that text does
+  not change the refusal. Checked against the live answers of PVE 8.4 and 9.3 (recorded as test
+  fixtures; single node each, on a direct connection and through a hop that copies the status
+  line). A hop that rewrites the status text was tested only with recorded answers whose text was
+  changed, not with a real one.
+- **A task ID you send is limited to 256 characters (T-256.3).** One of 257 to 512 characters
+  (the format allows 512) is refused as `invalid_input` before any request, instead of reaching
+  Proxmox and failing as `upstream_invalid_data` (`pve_stop_task` refused it later). The limit is
+  on the argument only; a longer task ID in a Proxmox reply is still parsed and left out of a
+  list whole. The task `id` in a status read is now taken from the validated task ID and no
+  longer from Proxmox's reply, so an odd `id` there cannot fail a status read after a change.
+- **`pve_create_backup` checks the guest again just before the request (T-258.1).** After its last
+  read the tool renews the guest snapshot and requires the guest (node, pool, allowlists, no lock)
+  once more; a guest that moved out of its scope or got a lock in between is refused with the
+  usual fixed answers and no request is sent.
+- **Changed security goldens** (each regenerated and read by Security):
+  - `tests/security/mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
+    `mcp_surface_destructive.golden.json`, `mcp_surface_backup.golden.json`,
+    `mcp_surface_backup_lifecycle.golden.json`, `mcp_surface_clone_destructive.golden.json`:
+    only the `maxLength` of the task ID argument (T-256.3).
+  - `tests/security/output_models.golden.json`: `maxLength` and `maxItems` values of the label and
+    tag fields (T-256.2), and one integer property `dropped` (default 0, not required) on each of
+    the ten list models (T-256.1).
+  - `tests/security/registry.golden.json`: one new entry, the free-number read (T-267), limited
+    to one GET with one key.
+  - `tests/fixtures/tier_tools.json` and `tests/fixtures/pool_treatment.json`: unchanged.
+
+### Upgrade steps
+- None. Clients that read `tags` back should expect the final `…[truncated]` item when a list
+  was cut, and must not write a `tags` value built from such a list with the item removed: `tags`
+  replaces all tags, so the ones that were not shown would be deleted. Clients that sent a task
+  ID of 257 to 512 characters now get `invalid_input`.
+
+### Changed
+- A guest name or container host name over 64 characters is now shown cut with the marker
+  (before: up to 128), and so are the other labels over the caps above (before: up to 256).
+  Proxmox accepts longer values.
+- At most 16 tags are shown (before: 64), each of at most 32 characters (before: 128).
+- A tag outside the Proxmox class is no longer shown (before: any text up to the cap).
+- `docs/TOOLS.md`, SR-23 and the traceability table describe the above.
+
+### Fixed
+- A clone onto a number held by a container outside the token's pools no longer fails late (T-267).
+
+### Tests and records
+- The scope fuzz test compares whole messages instead of searching for random values (T-266);
+  the release attestation and PEP 740 records of 1.0.0, 1.1.0 and 1.2.0 were checked
+  (docs/TEST_REPORT.md, T-255); the release checklist gains a line for items a Security ruling
+  marks "before the tag" (T-269); the lab window of this sprint is in docs/TEST_REPORT.md.
+
+### Tested on
+- The free-number read before a clone: the answers were recorded on single nodes of PVE 8.4.21
+  and PVE 9.3.1 on 2026-12-15, on a direct connection. An earlier build of the check was run
+  through the product on both nodes; the final rule has been run only in the test suite, against
+  answers rebuilt from the recorded values (docs/TEST_REPORT.md, Sprint 6 lab window).
+- The label caps were compared with what the same two nodes accept (the same section, block 0).
+  The label caps, the tag filter, `dropped`, the task ID limit and the second guest check of
+  `pve_create_backup` were not run through the product on a live node; the test suite covers them.
+- Clusters, HA-managed guests and Proxmox Backup Server storage remain untested with the built
+  tools.
+
+### Known limits
+- The Known limits of 1.2.0 still apply, except its last two lines (the clone onto a number held
+  by a hidden container, and the missing clip half), which this section closes.
+- The server shows at most 16 tags of 32 characters and accepts up to 32 tags of 64 characters
+  on write, so it can write tags that a later read does not list.
+- The rule that recognises a taken clone number was written from the answers PVE 8.4 and 9.3
+  gave on a direct connection to a single node, and it has not been run on a live node in its
+  final form. A refusal it does not recognise fails closed: no clone is sent. No further lab
+  window was run for it: the repository owner declined one on 2026-12-16.
+- Not measured on a real node: the order in which Proxmox's own refusals apply when a clone
+  names a number in use, and the free-number read behind a real intermediary (same decision).
+- Not measured on a live node: how long `qmpstatus`, `running_machine` and `running_qemu` can be
+  (caps 32, 64 and 64).
+
 ## 1.2.0 (2026-12-15)
 
 A minor release: two optional tool groups that are off by default (start one backup; make one full

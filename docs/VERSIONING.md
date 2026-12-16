@@ -38,6 +38,12 @@ Rules that follow from this:
   read that step.
 - **A tool never moves to a lower tier without a note.** A tool that moves to a
   higher tier is a major change. A tool added at a tier is a minor change.
+- **Output caps, shown values and output fields are a minor matter.** Lowering an output
+  cap, filtering the values shown (for example showing only the tags that fit the Proxmox
+  class), and adding an output field are minor-release changes, not patches and not major.
+  The notes carry an entry under "Security-relevant" for each. A value that was shown before
+  may then be shown cut, shown differently or left out, so the entry says which fields and
+  what the limit is. Removing or renaming an output field stays a major change.
 - **Tightening a check is not breaking** if it only refuses what the documentation
   already said was refused. It is listed in the notes.
 - The release notes list every change to the security test goldens

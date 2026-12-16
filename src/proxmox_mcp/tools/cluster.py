@@ -26,6 +26,8 @@ from proxmox_mcp.endpoints import EndpointId
 from proxmox_mcp.errors import PermissionDenied
 from proxmox_mcp.output import (
     LIST_ITEMS_HARD_MAX,
+    Label32Str,
+    Label64Str,
     NameStr,
     NodeIdStr,
     PoolIdStr,
@@ -89,6 +91,8 @@ class NodeList(ToolOutput):
     nodes: Annotated[list[NodeSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 @REGISTRY.tool(
@@ -106,7 +110,9 @@ class NodeList(ToolOutput):
 async def list_nodes(env: ToolEnv) -> NodeList:
     data = await api_client(env).request(EndpointId.NODES, correlation_id=env.correlation_id)
     page = build_page(data, NodeSummary, env.settings, node_key="node")
-    return NodeList(nodes=page.items, total=page.total, truncated=page.truncated)
+    return NodeList(
+        nodes=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
+    )
 
 
 # ---------------------------------------------------------------- pve_get_node_status
@@ -203,6 +209,8 @@ class ClusterStatus(ToolOutput):
     nodes: Annotated[list[ClusterNode], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 def _as_cluster_entries(data: object) -> list[dict[str, object]]:
@@ -260,6 +268,7 @@ async def get_cluster_status(env: ToolEnv) -> ClusterStatus:
         nodes=page.items,
         total=page.total,
         truncated=page.truncated,
+        dropped=page.dropped,
     )
 
 
@@ -274,8 +283,8 @@ class VmResource(UntrustedRecord):
     guest_type: Literal["qemu", "lxc"]
     vmid: int
     node: NodeIdStr
-    name: NameStr | None = None
-    status: ShortStr | None = None
+    name: Label64Str | None = None
+    status: Label32Str | None = None
     pool: PoolIdStr | None = None
     tags: TagList = Field(default_factory=list)
     template: PveBool | None = None
@@ -328,6 +337,8 @@ class ClusterResourceList(ToolOutput):
     resources: Annotated[list[ClusterResource], Field(max_length=LIST_ITEMS_HARD_MAX)]
     total: int
     truncated: bool
+    dropped: int = 0
+    """Rows that passed the allowlists and were left out whole for an over-cap identifier."""
 
 
 _VM_KEYS: Final = (
@@ -431,5 +442,9 @@ async def list_cluster_resources(
             node_key="node",
         )
     return ClusterResourceList(
-        type=type, resources=list(page.items), total=page.total, truncated=page.truncated
+        type=type,
+        resources=list(page.items),
+        total=page.total,
+        truncated=page.truncated,
+        dropped=page.dropped,
     )

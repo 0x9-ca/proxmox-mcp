@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from mcp.client.client import Client
 from tests.fakes.pve import FakePVE, RawBody, make_upid
 from tests.fixtures import hostile as h
 from tests.tools.conftest import HarnessFactory
@@ -551,6 +552,56 @@ async def test_status_and_list_text_fields_clean_for_every_payload(
         for s in _walk(out):
             assert not h.forbidden_chars(s), (payload.id, s[:60])
             assert len(s) <= max(SHORT_TEXT_MAX, NAME_MAX, 512)
+
+
+def _upid_of_length(length: int) -> str:
+    user = "u" * 128
+    pad = length - len(make_upid(NODE, "qmstart", "", user))
+    raw = make_upid(NODE, "qmstart", "i" * pad, user)
+    assert len(raw) == length
+    return raw
+
+
+@pytest.mark.parametrize("length", [257, 300])
+@pytest.mark.parametrize(
+    "tool", ["pve_get_task_status", "pve_get_task_log", "pve_wait_for_task", "pve_stop_task"]
+)
+async def test_upid_argument_over_256_is_refused_at_input_before_any_request(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, length: int
+) -> None:
+    # T-256.3(a), argument flow. Kills: the argument schema and `TaskRef.from_argument` both
+    # using the shared 512 limit, which let the call reach Proxmox and fail afterwards as
+    # upstream_invalid_data (or, for pve_stop_task, a policy refusal after the guest lookup).
+    hn = harness(tier="lifecycle")
+    args: dict[str, Any] = {"node": NODE, "upid": _upid_of_length(length)}
+    if tool == "pve_get_task_log":
+        args |= {"start": 0, "limit": 10}
+    res = await hn.call(tool, args)
+    assert res.is_error
+    assert hn.error_code(res) == "invalid_input"
+    fake_pve.assert_no_requests()
+
+
+async def test_upid_argument_at_256_is_still_read(
+    harness: HarnessFactory, fake_pve: FakePVE
+) -> None:
+    # The boundary: 256 is a valid length (kills an off-by-one that refuses the cap itself).
+    upid = _upid_of_length(256)
+    fake_pve.set_json("GET", _p("status", upid), {"status": "stopped", "exitstatus": "OK"})
+    hn = harness()
+    task = hn.ok(await hn.call("pve_get_task_status", {"node": NODE, "upid": upid}))["task"]
+    assert task["upid"] == upid
+
+
+@pytest.mark.parametrize("tool", ["pve_get_task_status", "pve_get_task_log", "pve_wait_for_task",
+                                  "pve_stop_task"])  # fmt: skip
+async def test_upid_input_schema_is_capped_at_256(harness: HarnessFactory, tool: str) -> None:
+    # Kills: the argument schema left at the shared limit (clients are told the real limit).
+    hn = harness(tier="lifecycle")
+    async with Client(hn.server) as client:
+        tools = (await client.list_tools()).tools
+    schema = next(t for t in tools if t.name == tool).input_schema
+    assert schema["properties"]["upid"]["maxLength"] == 256
 
 
 async def test_status_identity_not_taken_from_upstream(

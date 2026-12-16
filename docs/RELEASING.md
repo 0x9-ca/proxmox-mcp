@@ -52,6 +52,71 @@ Do not push the tag until every line is true. Tags are not reused.
 - [ ] `make check` is green on the commit to be tagged, and that commit is on `main`.
 - [ ] `make build`, `make repro` and `make sbom` pass locally (see below).
 - [ ] No secret, token id, address or host name in the changelog, docs or fixtures.
+- [ ] Every item that a Security ruling marks "before the tag" is on this checklist as its
+      own line, with a named owner, and is done. The person who writes the ruling adds the
+      line and the owner the same day; the person who cuts the release reads the rulings
+      for the release once more before tagging.
+
+### Open items for the next release
+
+Lines added under the rule above, each with its source. A line is removed only in the
+commit that makes it true; a line that is true is ticked and keeps its owner and source.
+Status as of 2026-12-16 (final Security gate pass on `sprint-6` at `f147186`; see
+[the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6).
+
+- [x] The repository owner's decision on what the clone tools tell about a number held by
+      a guest outside the scope is on record (2026-12-16: close the main set-up, document the
+      rest), the argument check is merged (a `pool` argument is refused when `allowed_pools`
+      is not set), and the threat model (T-CLONE-1), SR-41 item 3 and
+      [TOOLS.md](TOOLS.md), clone check 6, state the remainder. Owner: Senior Manager
+      (decision); Developer (the check); Docs (the text). Source: Security ruling of
+      2026-12-16 on the Sprint 6 lab window, section 4. Security re-verified the check (the gate record, section 6).
+- [x] `boot` and `cpu` output caps: the cap of 256 is applied (code, the golden lines
+      read by Security, [TOOLS.md](TOOLS.md), `CHANGELOG.md`, SR-23). Merged on
+      `sprint-6` from `s6-close-caps`. Owner: Developer (the change);
+      Security Engineer (the golden read). Source: the same ruling, section 2.
+- [x] The merged rule that tells a taken number from a failed read (T-267) has not been run
+      live in its final form, and the release notes say so under "Known limits" (no further
+      lab window: the repository owner declined one on 2026-12-16). Owner: Quality and
+      Security Manager. Source: the Sprint 6 docs review ([TEST_REPORT.md](TEST_REPORT.md)).
+- [x] The two test holes in the free-number read and the tag filter (QT-S6-01, QT-S6-03)
+      are closed on the tip: the tests-only commits were read by a second reader and merged,
+      the mutants that survived before are killed on the tip, and the gate is green on it.
+      Owner: QA Lead (reads); Integrator (merges). Source:
+      [the Sprint 6 gate record](security/reviews/sprint-06-gate.md), section 6, item 3.
+- [x] The rule sentence on identifier fields (SR-23, [TOOLS.md](TOOLS.md)) lists every
+      exception (four cases), the threat model states what the clone tools reveal about hidden
+      guests, and the sentence of the tools reference on the live check of the free-number read
+      matches the change notes. Owner: Docs. Source: the same record, items 1, 4 and 5.
+- [ ] The version and date are set in `pyproject.toml` and `CHANGELOG.md` (the project file
+      still says 1.2.0; the change notes are headed "Unreleased"). The repository owner has
+      ruled that the next release is a minor one (1.3.0); [VERSIONING.md](VERSIONING.md) now
+      names the rule for lowering an output cap, filtering shown values and adding an output
+      field. Open: the number and date, and the tag (none is cut now). Owner: Senior Manager.
+      Source: the same record, item 6.
+- [x] Three documentation corrections: [TOOLS.md](TOOLS.md), clone check 6, no longer says a
+      call needs "a confirmed question" (with `confirm_destructive = client` no person is
+      asked); SR-41 item 2 points to SR-41 item 7; and one line under "Known limits" in the
+      change notes says that the order of Proxmox's own refusals when a clone names a number in
+      use, and the free-number read behind a real intermediary, were not measured (no lab
+      window, by the owner's decision of 2026-12-16). Owner: Docs. Source: the gate record,
+      section 6, "What is left".
+- [x] Backlog corrections: rows T-281 (the model-facing description of the two clone tools; it
+      does not say that `pool` is refused without a pool list; Sprint 7, Security regenerates
+      the golden) and T-282 with decision D8 (closing in code the settings that can be given
+      through the environment while `clone_tools` is on); the finished finding is dropped from
+      `T-279`. Owner: Product Owner. Source: the same record, section 6, item 3.
+- [ ] The settings that can be given through the environment while `clone_tools` is on are
+      stated, not closed in code; the Security Lead and the Senior Manager confirm once that the
+      owner's decision of 2026-12-16 ("document the rest") covers them, with the code closure a
+      ticket. If either does not, this line becomes a change before the tag. Owner: Senior
+      Manager, Security Lead. Source: the same record, item 4.
+- [x] Backlog rows exist for every open ticket item of the gate record (ids grepped
+      first; `docs/PRODUCT_BACKLOG.md`, T-273 to T-280). Owner: Product Owner. Source: the
+      same record, item 7.
+- [ ] `make check`, `make repro` and `make build` are re-run on the exact commit to be
+      tagged, with every return code read. Owner: Integrator; Quality and Security Manager
+      reads the lines. Source: the same record, item 8.
 
 ## Cutting a release
 

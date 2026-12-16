@@ -13,6 +13,10 @@ order they run (the allowlists, the lock on both VMIDs and the confirmation come
   then the target storage (one active row on the node that offers ``images`` for a VM or
   ``rootdir`` for a container, with readable sizes), the source config (one read: disk sizes
   and the fixed warnings), the space rule, and the running-clone check;
+* the free-number read (T-267), the last request before the clone: ``GET /cluster/nextid`` with
+  ``vmid`` set to the new number. Proxmox answers for a guest of any kind and for one the token
+  cannot see, so a number held by a hidden guest is refused here, before anything changes. Only
+  a clean "free" goes ahead; see `_number_is_free`;
 * the request: ``newid``, ``storage``, ``pool`` when given, ``name`` for a VM, and the pin
   ``full=1`` that the registry adds. Nothing else can leave the server;
 * with ``wait`` and a task that finished well, the read-back of the new guest (`_read_back`):
@@ -128,8 +132,9 @@ def _precheck(settings: Settings, args: Mapping[str, object]) -> None:
 
     The switch is on, a storage list and a guest list exist and the storage is on the list,
     the new number is not the source, and with ``allowed_pools`` the pool is given and
-    listed. Not `_precheck_storage`: ``storage_allowed`` is true for every storage when no
-    list is set, which must never be the answer here.
+    listed; without ``allowed_pools`` no pool is given. Not `_precheck_storage`:
+    ``storage_allowed`` is true for every storage when no list is set, which must never be the
+    answer here.
     """
     if (
         not settings.clone_tools
@@ -142,6 +147,11 @@ def _precheck(settings: Settings, args: Mapping[str, object]) -> None:
     if not isinstance(vmid, int) or not isinstance(new, int) or vmid == new:
         raise TargetNotAllowed()
     if settings.allowed_pools is not None and not settings.pool_allowed(args.get("pool")):
+        raise TargetNotAllowed()
+    if settings.allowed_pools is None and args.get("pool") is not None:
+        # No pool list: `pool` is checked against nothing, and a value that Proxmox refuses
+        # would make the clone request fail for a free number but not for a held one (the
+        # read refuses that first). The refusal is the one text of every unusable number.
         raise TargetNotAllowed()
 
 
@@ -317,6 +327,11 @@ def _config_warnings(config: Mapping[str, object], kind: GuestKind) -> list[Tool
 _TAKEN_PHRASE: Final = "already exists"
 
 
+def _holds_number(text: str, number: int) -> bool:
+    """True if *text* holds *number* as a whole number (digits not next to other digits)."""
+    return re.search(rf"(?<![0-9]){int(number)}(?![0-9])", text, re.ASCII) is not None
+
+
 def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
     """True only for Proxmox's own immediate refusal of a number that exists.
 
@@ -327,11 +342,62 @@ def _refused_as_taken(exc: UpstreamError, new_vmid: int) -> bool:
     number, or another condition, stays an upstream error.
     """
     reason = exc.upstream_errors.get(REASON_KEY, "")
-    return (
-        exc.http_status == 500
-        and _TAKEN_PHRASE in reason
-        and re.search(rf"(?<![0-9]){int(new_vmid)}(?![0-9])", reason, re.ASCII) is not None
-    )
+    return exc.http_status == 500 and _TAKEN_PHRASE in reason and _holds_number(reason, new_vmid)
+
+
+# ---------------------------------------------------------------- the free-number read (T-267)
+
+# The live answer for a number that is not free (PVE 8.4 and 9.3, T-267.1): status 400 and one
+# `vmid` error whose text differs by version. The same answer also has the reason phrase
+# ``Parameter verification failed.`` and a body ``message`` with that sentence; neither is read,
+# because a hop in front of the API may rewrite the status text (it was measured on a direct
+# connection and through a hop that copies it, not through one that rewrites it). The status
+# code and the `errors` key survive such a hop. The error texts are not read either.
+_NEXTID_TAKEN_STATUS: Final = 400
+_NEXTID_TAKEN_KEY: Final = "vmid"
+
+
+def _says_taken(exc: UpstreamError) -> bool:
+    """True only for the answer Proxmox gives for a number that is not free (not a failed read).
+
+    Status 400 and a ``vmid`` error, whatever the status text says. The read sends the one
+    validated ``vmid`` and nothing else, so a 400 that blames ``vmid`` can only mean the number
+    is not usable: taken, or (as live) outside the schema, which is just as unusable. Any other
+    status (another 4xx, a 5xx, 595, none) or another key is a failed read and keeps its own
+    error; a 500 that names the number is not a taken answer (Proxmox does not give one here).
+    """
+    return exc.http_status == _NEXTID_TAKEN_STATUS and _NEXTID_TAKEN_KEY in exc.upstream_errors
+
+
+def _is_the_number(data: object, new_vmid: int) -> bool:
+    """True only for the number itself as its plain decimal text, the live answer on 8.4 and 9.3.
+
+    An integer is not the known answer, so it is not free (a refused clone is the safe side).
+    """
+    return type(data) is str and data == str(int(new_vmid))
+
+
+async def _number_is_free(env: ToolEnv, new_vmid: int) -> None:
+    """Refuse unless Proxmox says, for this one number, that no guest of any kind holds it.
+
+    One read, ``vmid`` always set (without it Proxmox picks a number itself): a clean answer is
+    the number back as text; the taken shape, or a 200 that is anything else, is
+    `NewNumberTaken` (the one text for every unusable number, no Proxmox words); a failed read
+    (any other status, timeout, 401, 403, 404) is the error of that read. There is no retry and
+    no other path to the clone.
+    """
+    try:
+        data = await api_client(env).request(
+            EndpointId.CLUSTER_NEXTID,
+            params={"vmid": int(new_vmid)},
+            correlation_id=env.correlation_id,
+        )
+    except UpstreamError as exc:
+        if _says_taken(exc):
+            raise NewNumberTaken(correlation_id=env.correlation_id) from None
+        raise
+    if not _is_the_number(data, int(new_vmid)):
+        raise NewNumberTaken(correlation_id=env.correlation_id)
 
 
 # ---------------------------------------------------------------- running clone (ruling 4.2)
@@ -522,6 +588,9 @@ async def _clone(
         raise CloneBusy()
     if running is None or visible is not True:
         warnings.insert(0, ToolWarning.BUSY_CHECK_UNAVAILABLE)
+    # 5. The new number, on every kind and for guests the token cannot see. Last read before the
+    #    request, so the answer is as fresh as it can be.
+    await _number_is_free(env, int(new_vmid))
     body: dict[str, ParamValue] = {"newid": int(new_vmid), "storage": str(storage)}
     if pool is not None:
         body["pool"] = str(pool)

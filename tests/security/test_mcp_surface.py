@@ -319,6 +319,8 @@ _V110_DESCRIPTION = (
     "guest ID. The list is capped. Backup notes are returned only when free-text output "
     "is enabled."
 )
+_V110_UPID_CAP = 512
+_UPID_ARGUMENT_CAP = 256
 _V110_HASHES = {
     "read": "feb48bdcc8facc91d3d04d71aff4556dc933f81133f0600ccae2c15a5c929197",
     "lifecycle": "e20dfa15fcbad0ba9eaaecb5111d80e1d4e3d72abcff25008b5ee136f7b15707",
@@ -335,6 +337,12 @@ def test_default_surface_differs_from_v110_only_in_one_description(tier: str) ->
             assert tool["description"] != _V110_DESCRIPTION
             tool["description"] = _V110_DESCRIPTION
             touched += 1
+        # T-256.3: the task ID argument is now capped at 256 (it was 512 in v1.1.0); only
+        # that one value may differ, and only on a property named upid.
+        upid = tool["inputSchema"].get("properties", {}).get("upid")
+        if upid is not None:
+            assert upid["maxLength"] == _UPID_ARGUMENT_CAP
+            upid["maxLength"] = _V110_UPID_CAP
     assert touched == 1
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     assert digest == _V110_HASHES[tier]

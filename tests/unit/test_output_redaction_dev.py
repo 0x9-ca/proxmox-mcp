@@ -6,10 +6,11 @@ from hypothesis import strategies as st
 
 from proxmox_mcp import logsetup
 from proxmox_mcp.output import (
-    NAME_MAX,
-    TAGS_MAX,
     FieldKind,
     FreeTextStr,
+    Label32Str,
+    Label64Str,
+    Label128Str,
     NameStr,
     ShortStr,
     TagList,
@@ -21,6 +22,8 @@ from proxmox_mcp.output import (
 
 SECRET = "0123abcd-4567-89ef-fedc-ba9876543210"  # noqa: S105
 ZW = "​"
+TAG_WORK_BOUND = (32 + 2) * 16
+"""Raw characters of a tag string looked at: (tag cap + 2) * tag count, literals (T-256.2b)."""
 
 
 @pytest.fixture(autouse=True)
@@ -134,7 +137,7 @@ def test_visible_filler_cut_leaves_no_window(kept: int) -> None:
 
 @pytest.mark.parametrize("kept", range(1, len(SECRET)))
 def test_secret_cut_by_the_tag_string_limit_leaves_no_window(kept: int) -> None:
-    limit = NAME_MAX * TAGS_MAX
+    limit = TAG_WORK_BOUND
     value = "x" * (limit - kept - 1) + ";" + SECRET
     out = project({"tags": value}, {"tags": FieldKind.TAGS})
     tags = out.get("tags", [])
@@ -176,7 +179,32 @@ def test_cut_secret_in_any_case_or_form_leaves_no_window(form: str, kept: int) -
 def test_cut_tag_in_any_case_or_form_leaves_no_window(form: str, kept: int) -> None:
     secret = FORMS[form](SECRET)
     kept = min(kept, len(secret) - 1)
-    value = "x" * (NAME_MAX * TAGS_MAX - kept - 1) + ";" + secret
+    value = "x" * (TAG_WORK_BOUND - kept - 1) + ";" + secret
     tags = project({"tags": value}, {"tags": FieldKind.TAGS}).get("tags", [])
     assert isinstance(tags, list)
     _assert_no_window_of_forms(" ".join(str(t) for t in tags))
+
+
+class _Labels(UntrustedRecord):
+    short: Label32Str | None = None
+    medium: Label64Str | None = None
+    long: Label128Str | None = None
+
+
+@pytest.mark.parametrize(("field", "cap"), [("short", 32), ("medium", 64), ("long", 128)])
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("kept", range(1, 30))
+def test_a_secret_straddling_the_label_cut_leaves_no_window(
+    field: str, cap: int, form: str, kept: int
+) -> None:
+    """T-256.2b: masking runs before the clip, so a cut cannot leave half a registered secret."""
+    secret = FORMS[form](SECRET)
+    kept = min(kept, len(secret) - 1)
+    # The clip keeps cap - 12 characters (the marker takes 12): put `kept` secret characters
+    # inside the kept part and the rest beyond it.
+    # A zero-width character inside the secret hides it from the first (whole literal) pass;
+    # only the pass after stripping sees it, and that pass must come before the clip.
+    split = len(secret) // 2
+    value = "a" * (cap - 12 - kept) + secret[:split] + ZW + secret[split:] + "tail"
+    shown = _Labels.model_validate({field: value})
+    _assert_no_window_of_forms(str(getattr(shown, field)))

@@ -1,7 +1,9 @@
 """Check docs/security/TRACEABILITY.md against the repository (T-130).
 
-Every ``- Code:`` and ``- Tests:`` bullet lists references written as
-```path::symbol```. This script fails when
+Every ``- Code:``, ``- Tests:`` and ``- Code and tests:`` bullet lists references
+written as ```path::symbol```. The label may carry a tag before the colon, for
+example ``- Code (T-256, what it is):``; a bullet with a tag is read like any other.
+This script fails when
 
 * a file does not exist,
 * a ``.py`` file does not define the symbol (function, class, constant or method;
@@ -30,7 +32,9 @@ NO_TEST_OK = frozenset({"deferred", "docs-only", "ci-only"})
 
 _SECTION_RE = re.compile(r"^### SR-(\d\d)\b", re.MULTILINE)
 _STATUS_RE = re.compile(r"^- Status: (\S+)", re.MULTILINE)
-_BULLET_RE = re.compile(r"^- (Code|Tests):(.*(?:\n  .*)*)", re.MULTILINE)
+_BULLET_RE = re.compile(
+    r"^- (Code and tests|Code|Tests)(?: \([^\n]*?\))?:(.*(?:\n  .*)*)", re.MULTILINE
+)
 _REF_RE = re.compile(r"`([^`\s:]+)::([^`\s]+)`")
 
 
@@ -78,7 +82,10 @@ def check(doc: Path) -> list[str]:
         refs = {"Code": 0, "Tests": 0}
         for bullet in _BULLET_RE.finditer(body):
             for rel, symbol in _REF_RE.findall(bullet.group(2)):
-                refs[bullet.group(1)] += 1
+                kind = bullet.group(1)
+                if kind == "Code and tests":
+                    kind = "Tests" if rel.startswith("tests/") else "Code"
+                refs[kind] += 1
                 error = _check_ref(rel, symbol, cache)
                 if error is not None:
                     problems.append(f"{sr}: {error}")

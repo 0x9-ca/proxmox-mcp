@@ -38,6 +38,7 @@ the reference implementations.
            vms: Annotated[list[VmSummary], Field(max_length=LIST_ITEMS_HARD_MAX)]
            total: int
            truncated: bool
+           dropped: int = 0                       # rows left out whole for an over-cap identifier
 
    ``ToolOutput`` adds the fixed ``_notice``. Plain ``str`` fields, extra
    validators, serializers, aliases and sensitive-looking names (``password``,
@@ -67,10 +68,12 @@ the reference implementations.
            )
            rows = [r for r in upstream_records(data) if r.get("type") == "qemu"]
            page = build_page(rows, VmSummary, env.settings, node_key="node", vmid_key="vmid")
-           return VmList(vms=page.items, total=page.total, truncated=page.truncated)
+           return VmList(
+               vms=page.items, total=page.total, truncated=page.truncated, dropped=page.dropped
+           )
 
 4. **Lists** go through `_support.build_page`: allowlist filter first (SR-13),
-   then the ``max_list_items`` cap with ``truncated`` and ``total`` (SR-29), then
+   then the ``max_list_items`` cap with ``truncated``, ``total`` and ``dropped`` (SR-29), then
    a raw re-validation of every node/VMID Proxmox returned (SR-06, V-4). Do the
    same by hand for any other identifier you reuse in a later request: call
    ``revalidate_upstream(NodeName, raw_value)`` on the **raw** value, never on

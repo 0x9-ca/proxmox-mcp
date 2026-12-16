@@ -310,7 +310,7 @@
             "type": "integer"
           },
           "upid": {
-            "maxLength": 512,
+            "maxLength": 256,
             "title": "Upid",
             "type": "string"
           }
@@ -343,7 +343,7 @@
             "type": "string"
           },
           "upid": {
-            "maxLength": 512,
+            "maxLength": 256,
             "title": "Upid",
             "type": "string"
           }
@@ -1205,7 +1205,7 @@
             "type": "string"
           },
           "upid": {
-            "maxLength": 512,
+            "maxLength": 256,
             "title": "Upid",
             "type": "string"
           }
@@ -1331,7 +1331,7 @@
             "type": "integer"
           },
           "upid": {
-            "maxLength": 512,
+            "maxLength": 256,
             "title": "Upid",
             "type": "string"
           }
