@@ -711,6 +711,54 @@ def test_the_bound_falls_at_every_place_of_an_item_and_no_part_is_shown() -> Non
     assert _tags(_reach("keep", item, len(item))) == ["keep", item]
 
 
+# (id, item placed between "ok" and "more", the tag shown for it). Every masked form: the shaping
+# keeps no guard against an empty tag, so the mask itself must never be empty (T-275.2).
+MASKED_ITEMS: list[tuple[str, str, str]] = [
+    ("secret", TAG_SECRET, MASK),
+    ("secret-upper-case", TAG_SECRET.upper(), MASK),
+    ("secret-without-dashes", TAG_SECRET.replace("-", ""), MASK),
+    ("first-group-only", TAG_SECRET[:8], MASK),
+    ("first-group-twice", TAG_SECRET[:8] * 2, MASK * 2),
+    ("secret-twice", TAG_SECRET * 2, MASK * 2),
+    ("secret-after-a-letter", "a" + TAG_SECRET, "a" + MASK),
+    ("past-the-pre-cut", TAG_SECRET * 6, "*" * 18 + MARKER),
+]
+
+ONE_CHARACTER_TAGS = TAG_FIRST_CHARACTERS
+
+
+@pytest.mark.parametrize("flow", TAG_FLOWS)
+@pytest.mark.parametrize(
+    ("item", "masked"),
+    [case[1:] for case in MASKED_ITEMS],
+    ids=[case[0] for case in MASKED_ITEMS],
+)
+def test_no_shown_tag_is_empty_even_a_masked_secret(flow: str, item: str, masked: str) -> None:
+    """A tag that is, or holds, a registered secret is shown masked, never as an empty string,
+    and keeps its place. Since T-275.2 nothing in the tag shaping drops an empty tag, so this
+    pins what that relies on: cleaning a raw item of the class never returns an empty text.
+
+    Mutants: the mask made empty; cleaning that strips the mask characters; the masked text
+    removed instead of replaced. Each would show an empty tag here."""
+    from proxmox_mcp import logsetup
+
+    logsetup.register_redaction_literal(TAG_SECRET)
+    shown = _tags_through(flow, f"ok;{item};more")
+    assert shown == ["ok", masked, "more"]
+    assert "" not in shown
+
+
+@pytest.mark.parametrize("flow", TAG_FLOWS)
+def test_no_shown_tag_is_empty_for_any_one_character_tag(flow: str) -> None:
+    """Every tag of one character (the shortest a tag can be) is shown as itself, sixteen to a
+    string. Mutant: cleaning that removes a character of the class."""
+    for start in range(0, len(ONE_CHARACTER_TAGS), 16):
+        group = list(ONE_CHARACTER_TAGS[start : start + 16])
+        shown = _tags_through(flow, ";".join(group))
+        assert shown == group
+        assert "" not in shown
+
+
 SIXTEEN_LONGEST = [f"{i:02d}" + "w" * 30 for i in range(16)]
 """Sixteen tags of the longest length shown whole (32 characters each)."""
 AT_THE_BOUND = SIXTEEN_LONGEST[0] + ";" * 18 + ";".join(SIXTEEN_LONGEST[1:])
