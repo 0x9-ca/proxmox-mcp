@@ -154,11 +154,12 @@ list holds at most 15 tags and ends with one extra item, `…[truncated]`. That 
 valid tag, so a list read back and written with `tags` is refused instead of silently
 dropping the tags that were not shown. Only the first 544 characters of the tag string are
 read; when it is longer, the tag that reaches that point is left out even if it ends there,
-so a tag shown is always a whole tag, never the start of a longer one. A list that ends in
+so a tag shown is a whole tag, never the start of a longer one, except that a tag over 32
+characters is shown cut and ends in `…[truncated]` itself. A list that ends in
 `…[truncated]` is incomplete: do not build a new `tags` value from it with the item removed,
-because `tags` replaces all tags and the ones that were not shown would be deleted. The write side accepts more than the read
-side shows (up to 32 tags), so a guest can hold tags that a read does not list. This
-reduces room for text; it does not stop instructions that fit inside the allowed length.
+because `tags` replaces all tags and the ones that were not shown would be deleted. The
+write side accepts more than the read side shows (up to 32 tags), so a guest can hold tags
+that a read does not list. This reduces room for text; it does not stop instructions that fit inside the allowed length.
 
 **Identifiers are never clipped.** A field that names an object and may be used in
 a later call is shown whole or not at all. The fields and their caps are: `node` 63

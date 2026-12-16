@@ -642,6 +642,11 @@ TAG_CUT_CASES: list[tuple[str, str, list[str]]] = [
     ("bound-inside-an-item", _reach("keep", "web-front-end", 4), ["keep", MARKER]),
     ("bound-after-one-character", _reach("keep", "web-front-end", 1), ["keep", MARKER]),
     ("bound-before-the-last-character", _reach("keep", "webx", 3), ["keep", MARKER]),
+    # The bound falls right after a sign inside an item: a sign is no separator.
+    ("bound-after-a-dot", _reach("keep", "ab.cd", 3), ["keep", MARKER]),
+    ("bound-after-a-plus", _reach("keep", "ab+cd", 3), ["keep", MARKER]),
+    ("bound-after-a-minus", _reach("keep", "ab-cd", 3), ["keep", MARKER]),
+    ("bound-after-an-underscore", _reach("keep", "ab_cd", 3), ["keep", MARKER]),
     # The bound falls at the end of an item: the code cannot see that the item ends there.
     ("bound-at-an-item-end", _reach("keep", "prod", 4, ";more"), ["keep", MARKER]),
     ("bound-in-a-separator-run", "keep" + ";" * 545 + "late", ["keep", MARKER]),

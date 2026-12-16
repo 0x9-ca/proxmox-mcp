@@ -419,7 +419,6 @@ _DEFAULT_CAPS: Final = {
 }
 _FIELD_NAME_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", re.ASCII)
 _INT_STR_RE: Final = re.compile(r"-?[0-9]{1,18}", re.ASCII)
-_TAG_SEPARATORS: Final = ";, "
 _TAG_SPLIT_RE: Final = re.compile(r"[;, ]+")
 _TAG_CLASS_RE: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", re.ASCII)
 """What Proxmox accepts as a tag (any case, ASCII only). Applied to the raw item."""
@@ -455,7 +454,10 @@ def _shape_tags(value: str, cap: int) -> tuple[list[str], bool]:
     work_cut = len(value) > work
     head = value[:work]
     if work_cut:
-        head = head[: max(head.rfind(sep) for sep in _TAG_SEPARATORS) + 1]
+        # Cut at the end of the last separator run, read from the split pattern itself, so the
+        # cut and the split cannot disagree about what a separator is. No separator: no item.
+        ends = [m.end() for m in _TAG_SPLIT_RE.finditer(head)]
+        head = head[: ends[-1] if ends else 0]
     raw_tags = [t for t in _TAG_SPLIT_RE.split(head) if t]
     valid = [t for t in raw_tags if _TAG_CLASS_RE.fullmatch(t)]
     marked = work_cut or len(valid) != len(raw_tags) or len(valid) > TAGS_MAX
