@@ -66,7 +66,17 @@ NEXTID = "/cluster/nextid"
 FREE = 150  # nobody holds it, inside the allowed range
 HELD_CT = 160  # a container the token cannot see
 HELD_VM = 161  # a virtual machine the token cannot see
-PROXMOX_WORDS = ("exist", "unable", "config file", "Parameter verification", "nextid")
+# Every word of a Proxmox answer a refusal must not carry: the 8.4 taken text ("exist"), the 9.3
+# taken text ("in use", "guest ID"), the reason sentence and the endpoint.
+PROXMOX_WORDS = (
+    "exist",
+    "unable",
+    "config file",
+    "Parameter verification",
+    "nextid",
+    "in use",
+    "guest ID",
+)
 
 
 def reads(fake: FakePVE) -> list[Any]:
@@ -280,6 +290,13 @@ FAILED_READS = [
         "upstream_error",
         id="409-taken-shape",
     ),
+    # The key is exactly `vmid`: another spelling, a longer name or a name that holds it is not it.
+    pytest.param(Status(400, REASON, errors={"VMID": "x"}), "upstream_error", id="400-key-upper"),
+    pytest.param(Status(400, REASON, errors={"vmid2": "x"}), "upstream_error", id="400-key-longer"),
+    pytest.param(Status(400, REASON, errors={"newvmid": "x"}), "upstream_error", id="400-key-ends"),
+    # The status is exactly 400: its neighbours and the other 4xx a gateway may answer with.
+    pytest.param(Status(401, REASON, errors={"vmid": "x"}), "auth_failed", id="401-taken-shape"),
+    pytest.param(Status(404, REASON, errors={"vmid": "x"}), "not_found", id="404-taken-shape"),
     pytest.param(Status(500, "boom"), "upstream_error", id="500"),
     # Proxmox does not answer a taken number with a 500 (the old, late form): no longer taken.
     pytest.param(Status(500, RECORDED.format(n=FREE)), "upstream_error", id="500-taken-in-reason"),
@@ -381,7 +398,7 @@ async def test_the_refusal_of_a_taken_number_does_not_depend_on_the_status_line(
     assert set(error) == {"category", "code", "message", "correlation_id"}
     dump = json.dumps(result.structured_content)
     assert "untrusted_text" not in dump
-    assert not any(word in dump for word in (*PROXMOX_WORDS, "in use", "guest ID", "Bad Request"))
+    assert not any(word in dump for word in (*PROXMOX_WORDS, "Bad Request"))
     wanted = {**reference.structured_content["error"], "correlation_id": ""}
     assert {**error, "correlation_id": ""} == wanted
     assert posts(fake_pve) == []
@@ -437,6 +454,92 @@ async def test_an_answer_that_is_not_exactly_the_number_is_not_free(
     result = await clone(h, tool, new_vmid=FREE)
     assert h.error_code(result) == "target_not_allowed"
     assert posts(fake_pve) == []
+
+
+class Recorded:
+    """One recorded answer of ``nextid_live.RECORDED_ANSWERS``, served byte for byte.
+
+    The fake's own answers keep their defaults (its 401 sends a body, it never sends the body
+    ``message`` key); this is injected for the replay test only.
+    """
+
+    def __init__(self, name: str, number: int) -> None:
+        self.status, self.reason, template = nextid_live.RECORDED_ANSWERS[name]
+        self.body = template.replace("{n}", str(number))
+
+    async def respond(self, request: httpx2.Request) -> httpx2.Response:
+        extensions = {} if self.reason is None else {"reason_phrase": self.reason.encode("ascii")}
+        headers = {"Content-Type": "application/json"} if self.body else {}
+        return httpx2.Response(
+            self.status, content=self.body.encode(), headers=headers, extensions=extensions
+        )
+
+
+REPLAYS = [
+    ("taken-8.4", "target_not_allowed"),
+    ("taken-8.4-message-first", "target_not_allowed"),
+    ("taken-9.3", "target_not_allowed"),
+    ("taken-9.3-errors-first", "target_not_allowed"),
+    ("free", None),
+    ("unauthorized-wrong-secret", "auth_failed"),
+    ("unauthorized-no-credentials", "auth_failed"),
+]
+
+
+def test_every_recorded_answer_has_a_replay_and_its_whole_body() -> None:
+    """T-276 (b). Mutants: a body shortened (the `message` or `data` key dropped, the text cut, a
+    401 given a body); a recorded answer with no replay."""
+    assert [name for name, _ in REPLAYS] == list(nextid_live.RECORDED_ANSWERS)
+    for name, (status, reason, template) in nextid_live.RECORDED_ANSWERS.items():
+        body = template.replace("{n}", str(FREE))
+        if name.startswith("taken"):
+            parsed = json.loads(body)
+            assert set(parsed) == nextid_live.TAKEN_BODY_KEYS, name
+            assert (status, reason) == (400, nextid_live.TAKEN_REASON), name
+            assert parsed["data"] is None, name
+            assert parsed["message"] == nextid_live.TAKEN_MESSAGE, name
+            assert list(parsed["errors"]) == [nextid_live.TAKEN_KEY], name
+            version = "8.4" if "8.4" in name else "9.3"
+            assert parsed["errors"][nextid_live.TAKEN_KEY] == nextid_live.TAKEN_TEXT[
+                version
+            ].format(n=FREE), name
+        elif name == "free":
+            assert (status, json.loads(body)) == (200, {"data": str(FREE)})
+        else:
+            assert (status, body) == (401, ""), name
+            assert reason in nextid_live.UNAUTHORIZED_REASONS
+    unauthorized = [n for n in nextid_live.RECORDED_ANSWERS if n.startswith("unauthorized")]
+    assert {nextid_live.RECORDED_ANSWERS[n][1] for n in unauthorized} == set(
+        nextid_live.UNAUTHORIZED_REASONS
+    )
+
+
+@BOTH
+@pytest.mark.parametrize(("name", "code"), REPLAYS)
+async def test_a_recorded_answer_replayed_gives_the_recorded_outcome(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, name: str, code: str | None
+) -> None:
+    """T-276 (b). Each full recorded answer goes through the client and the pre-check. Taken (both
+    versions, either key order): the fixed refusal, no Proxmox word, no POST. Free: one POST.
+    401 with an empty body, with and without a status text: an authentication failure. Mutants: a
+    body key read that the product does not read; the empty 401 body treated as a taken or
+    free answer; the live key order mattering.
+    The searched text holds the random correlation id: it is hex digits and dashes only, and every
+    word searched for has a letter outside a-f or a space, so a chance match cannot happen."""
+    fake_pve.inject(Recorded(name, FREE), method="GET", path=NEXTID)
+    h = on(harness, fake_pve, include_untrusted_text=True)
+    result = await clone(h, tool, new_vmid=FREE)
+    if code is None:
+        assert h.ok(result)["task"]["new_vmid"] == FREE
+        assert len(posts(fake_pve)) == 1
+        return
+    assert h.error_code(result) == code
+    assert posts(fake_pve) == []
+    if code == "target_not_allowed":
+        assert message(h, result) == TAKEN_TEXT
+        dump = json.dumps(result.structured_content)
+        assert "untrusted_text" not in dump
+        assert not any(word in dump for word in PROXMOX_WORDS)
 
 
 @BOTH
