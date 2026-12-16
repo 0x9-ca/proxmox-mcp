@@ -44,6 +44,8 @@ from typing import Any, Literal, Protocol
 
 import httpx2
 
+from tests.fixtures import nextid_live
+
 BASE_URL = "https://pve.test:8006/api2/json"
 API_PREFIX = "/api2/json"
 BASE_TIME = 1733800000  # fixed epoch so fixtures are deterministic
@@ -231,6 +233,21 @@ class Status:
         return pve_response(
             status=self.status, reason=self.reason, errors=self.errors, headers=self.headers
         )
+
+
+@dataclass
+class NextidFree:
+    """Answer ``GET /cluster/nextid?vmid=N`` as for a free number, whatever holds it (T-267).
+
+    For a test of the second control: the clone request still has to be refused by Proxmox when
+    the free-number read is blind. A read without ``vmid`` falls through to the route.
+    """
+
+    async def respond(self, request: httpx2.Request) -> httpx2.Response | None:
+        raw = request.url.params.get("vmid")
+        if raw is None or not raw.isdigit():
+            return None
+        return pve_response(raw)
 
 
 def unauthorized() -> Status:
@@ -1348,6 +1365,36 @@ class FakePVE:
             return pve_response(out)
 
         add("GET", "/cluster/resources", cluster_resources)
+
+        def cluster_nextid(rq: httpx2.Request, p: dict[str, str]) -> httpx2.Response:
+            """``GET /cluster/nextid`` (T-267). With ``vmid``: the number if no guest of ANY kind
+            holds it, whether or not the token can see the guest (the check is cluster wide and
+            needs no guest privilege); a taken number is refused. Without ``vmid`` Proxmox picks
+            a number itself. Every answer is built from ``tests/fixtures/nextid_live.py``, which
+            holds the live answers of PVE 8.4 and 9.3 (T-267.1)."""
+            raw = rq.url.params.get("vmid")
+            if raw is None:
+                free = next(n for n in range(100, 1_000_000) if n not in s.guests)
+                return pve_response(str(free))
+            if not raw.isascii() or not raw.isdigit():
+                text = nextid_live.NOT_A_NUMBER_TEXT.format(raw=raw)
+                return _param_error("vmid", text)
+            vmid = int(raw)
+            if not 100 <= vmid <= 999999999:
+                return _param_error("vmid", nextid_live.OUT_OF_RANGE_TEXT)
+            if vmid in s.guests:
+                return pve_response(
+                    status=nextid_live.TAKEN_STATUS,
+                    reason=nextid_live.TAKEN_REASON,
+                    errors={
+                        nextid_live.TAKEN_KEY: nextid_live.TAKEN_TEXT[
+                            nextid_live.SERVED_VERSION
+                        ].format(n=vmid)
+                    },
+                )
+            return pve_response(str(vmid))
+
+        add("GET", "/cluster/nextid", cluster_nextid)
 
         for kind in ("qemu", "lxc"):
             self._install_guest_routes(kind)

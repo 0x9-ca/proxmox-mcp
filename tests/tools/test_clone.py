@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from tests.fakes.harness import HarnessFactory, ToolHarness
-from tests.fakes.pve import FakePVE, Guest, Json, Status, Timeout
+from tests.fakes.pve import FakePVE, Guest, Json, NextidFree, Status, Timeout
 
 from proxmox_mcp.client import SDN_USE_DENIED_TEXT
 from proxmox_mcp.errors import TargetNotAllowed
@@ -1274,6 +1274,7 @@ async def test_the_warnings_come_from_the_one_config_read(
         ("GET", CONFIG_PATH[VM]),
         ("GET", STATUS),  # the probe: can the token see other users' tasks on the node
         ("GET", TASKS),
+        ("GET", "/cluster/nextid"),  # T-267: the free-number read, last before the request
         ("POST", CLONE_PATH[VM]),
     ]
 
@@ -1418,6 +1419,14 @@ def hide(fake: FakePVE, vmid: int = HIDDEN) -> None:
     fake.state.permissions[f"/vms/{vmid}"] = {}
 
 
+def blind(fake: FakePVE) -> None:
+    """The free-number read (T-267) says "free" for every number, as if it could not see the guest.
+
+    The tests below are for the second control, the mapping of Proxmox's refusal of the clone
+    request itself; the pre-check that comes first is in ``test_clone_nextid.py``."""
+    fake.inject(NextidFree(), method="GET", path="/cluster/nextid")
+
+
 @BOTH
 @pytest.mark.parametrize("lock", [None, "clone"], ids=["unlocked", "locked"])
 @pytest.mark.parametrize("scope", ["vmids", "pools"])
@@ -1427,6 +1436,7 @@ async def test_a_hidden_taken_number_gets_the_text_of_not_available(
     """BUG 2. Mutants: the mapping removed; the outcome-unknown text left active; Proxmox text or
     the number shown; a second request after the refusal."""
     hide(fake_pve)
+    blind(fake_pve)
     if lock is not None:
         fake_pve.guest(HIDDEN).config["lock"] = lock
     extra: dict[str, Any] = {}
@@ -1542,6 +1552,7 @@ async def test_the_audit_line_of_the_mapped_refusal_has_no_proxmox_text(
 ) -> None:
     """Mutant: the reason stored in the audit record."""
     hide(fake_pve)
+    blind(fake_pve)
     h = on(harness, fake_pve)
     await clone(h, VM, new_vmid=HIDDEN)
     last = audit(tmp_path)[-1]
@@ -1568,6 +1579,7 @@ async def test_the_mapped_error_drops_the_proxmox_exception_from_its_chain(
 
     monkeypatch.setattr(policy, "to_client_error", spy, raising=True)
     hide(fake_pve)
+    blind(fake_pve)
     h = on(harness, fake_pve)
     await clone(h, VM, new_vmid=HIDDEN)
     (err,) = [e for e in seen if type(e).__name__ == "NewNumberTaken"]

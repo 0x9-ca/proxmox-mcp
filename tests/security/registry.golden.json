@@ -30,6 +30,18 @@
       "template": "/nodes/{node}/vzdump",
       "tier": "lifecycle"
     },
+    "cluster_nextid": {
+      "bounds": {},
+      "method": "GET",
+      "mutating": false,
+      "params": [
+        "vmid"
+      ],
+      "pinned": {},
+      "privilege": "(authenticated)",
+      "template": "/cluster/nextid",
+      "tier": "read"
+    },
     "cluster_resources": {
       "bounds": {},
       "method": "GET",

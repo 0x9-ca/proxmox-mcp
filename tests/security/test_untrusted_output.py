@@ -528,6 +528,7 @@ _CLONE_GUARD_READS = (
     f"/nodes/{NODE}/qemu/{VMID}/config",
     f"/nodes/{NODE}/status",
     f"/nodes/{NODE}/tasks",
+    "/cluster/nextid",  # T-267: the free-number read
 )
 SCENARIOS["pve_clone_vm"] = Scenario(
     {
@@ -568,6 +569,7 @@ SCENARIOS["pve_clone_container"] = Scenario(
         f"/nodes/{NODE}/lxc/200/config",
         f"/nodes/{NODE}/status",
         f"/nodes/{NODE}/tasks",
+        "/cluster/nextid",  # T-267: the free-number read
     ),
     upid=_CT_CLONE_UPID,
     prepare=lambda fake: setattr(fake.guest(200), "status", "stopped"),
