@@ -57,6 +57,27 @@ Do not push the tag until every line is true. Tags are not reused.
       line and the owner the same day; the person who cuts the release reads the rulings
       for the release once more before tagging.
 
+### Open items for the next release
+
+Lines added under the rule above, each with its source. A line is removed only in the
+commit that makes it true. None of them is done as of 2026-12-16.
+
+- [ ] The repository owner's decision on what the clone tools tell about a number held by
+      a guest outside the scope is on record, and the argument check the ruling asks for is
+      merged. The free-number read answers for every guest in the cluster
+      ([TOOLS.md](TOOLS.md), clone check 6; SR-35 item 3). Owner: Senior Manager (brings the
+      decision to the repository owner); Developer (the check). Source: Security ruling of
+      2026-12-16 on the Sprint 6 lab window, section 4.
+- [ ] `boot` and `cpu` output caps: either the cap of 256 is applied (code, the golden lines
+      read by Security, [TOOLS.md](TOOLS.md), `CHANGELOG.md`, SR-23), or a backlog row
+      carries it and the docs say that valid values over 128 are shown cut (they say so as
+      of this line). Owner: Developer (the change); Security Engineer (the golden read);
+      Product Owner (the row, if the change waits). Source: the same ruling, section 2.
+- [ ] The merged rule that tells a taken number from a failed read (T-267) has been run on
+      a live PVE 8.4 and 9.x node, or the release notes say under "Known limits" that it
+      has not. Owner: Quality and Security Manager; a lab window needs the repository
+      owner's approval. Source: the Sprint 6 docs review ([TEST_REPORT.md](TEST_REPORT.md)).
+
 ## Cutting a release
 
 1. Merge to `main`; `make check` green.

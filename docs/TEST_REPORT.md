@@ -656,3 +656,96 @@ built tools.
 ## Release provenance check (T-255, 2026-12-15)
 
 Published `proxmox-mcp-0x9` 1.0.0, 1.1.0 and 1.2.0 (wheel and sdist, six files): PyPI hashes match the downloads, and `gh attestation verify --repo 0x9-ca/proxmox-mcp` (GitHub CLI 2.107, user-local) passes for all six, naming `release.yml` at the matching `vX.Y.Z` tag; the PEP 740 records on PyPI name the same repository, workflow and `pypi` environment with subject digests equal to the files. No failures. Not done: an independent cryptographic check of the PEP 740 signatures (only the record contents and digests were compared).
+
+## Sprint 6 lab window (2026-12-15 to 2026-12-16)
+
+One window on two fresh disposable single nodes, **PVE 8.4.21** and **PVE 9.3.1**, built from the stock
+image; no guest was ever started. Planned: 8.0 node-hours with a hard stop at 9.0. Held: **0.70**
+node-hours (about 20 minutes per node, read from the cloud's own launch and terminate times). This
+section is transcribed from the live-lab record of the window; the raw outputs are not in this
+repository. No addresses, IDs or secrets appear.
+
+**Block 0: label caps against what Proxmox accepts.** The API description of each node was read for
+every capped field, and probes ran as root on throw-away guests. Both versions agreed unless noted.
+
+| Field | Cap in the output | Longest value accepted or seen |
+|---|---|---|
+| Guest name | 64 | 300 (one DNS label over 63 is refused) |
+| Container host name | 64 | 255 (the schema limit) |
+| One tag | 32 | 200 |
+| Number of tags | 16 | 40 |
+| Container NIC `name` | 64 | 200 |
+| `boot` | 128 | 135 for 20 devices, 212 for 31 |
+| `cpu` | 128 | 151 (one CPU type, eight flags, the vendor and phys-bits keys) |
+| `agent`, `machine`, `vga`, `startup`, `features` | 128 | 65, 29, 34, 25, 83 |
+| `lock`, guest `status`, config tokens | 32 | 15, 9, 18 |
+| `digest` | 64 (identifier) | 40 |
+| Task `user` | 128 | 8; the status `user` of a token's task is the bare user |
+| Task `id`, task ID | 128, 256 (identifiers) | 41, 97 |
+
+An upper-case tag is stored in lower case under the default tag style and reads back as typed with
+the case-sensitive style, on both versions. `boot` and `cpu` are the two fields where a valid value
+is longer than the cap of this build. Not measured: `qmpstatus`, `running_machine` and
+`running_qemu` (no guest ran); the longest `agent` and `cpu` strings of 9.3 (it has more keys than
+8.4); pool ID, volume ID and node name limits (the Sprint 5 results stand).
+
+**Block A: `GET /cluster/nextid` with `vmid`.** Five identities (root on the node, a token with no
+ACL, the clone token without and with `Sys.Audit` on the node, a read-tier token); each number case
+ran three times, each failure case once. Root asked on the node's own command line, the tokens
+over HTTPS with verification on. Every answer was the same for all five identities and stable, on both versions.
+
+- A taken number (a VM, a container or a template; in or outside the token's pools; in or outside
+  the datacenter next-ID range; just created): status 400, an `errors` object with the key `vmid`.
+  Only the text under that key differs between 8.4 and 9.3.
+- A free number: status 200, and `data` is the same number as a JSON string, not an integer.
+- A number outside the schema (99, 1000000000, not a number): the same status, reason and key as a
+  taken number.
+- A wrong secret or a removed token: 401 with an empty body. A stopped web service: no HTTP status.
+- No privilege beyond a valid token is needed, so the read answers the same for guests the token
+  cannot see. A permission-denied answer was never produced.
+- No task and no change on the node from any of these reads. Without `vmid` (tried as root only)
+  Proxmox answers the lowest free number; the server never sends that form.
+
+**Block B: the clone pre-check through the product.** Code under test: the T-267 branch at 367a478,
+built as a wheel in a throw-away environment and driven through `token import`, `doctor --online` and
+the stdio server, with `allowed_pools` only and with `allowed_vmids` only, each for a clone token
+with and without `Sys.Audit` on the node. The mutation limits were raised above their defaults for
+the run. Results were the same on both versions.
+
+- A clone onto a free number in range: one free-number read with `vmid`, then the clone request.
+- A clone onto a number held by a visible guest of either kind, or onto the source's own number:
+  `target_not_allowed`, no free-number read, no question, nothing created.
+- A clone onto a number held by a guest outside the token's pools, all four kind combinations,
+  including a VM onto a hidden container (the 1.2.0 known limit): the same fixed text after one read,
+  no clone request, no disk copy, nothing created. The refusal texts were byte-identical. The audit
+  lines were searched for the 8.4 wording and held none; the search did not include the 9.3 wording.
+- With `allowed_vmids`, a number outside the range is refused before any read.
+- The free-number answer replaced by a loopback proxy: 500 gives `upstream_error`, 403
+  `permission_denied`, a timeout `upstream_timeout`, and a 200 whose value is not the number (an
+  integer was sent) or is `null` the fixed `target_not_allowed` text. No clone request followed in any of them.
+- The request log of the run: every free-number request line carried `vmid=`.
+
+**What this window does not show.**
+- Block B ran the commit before the rule that tells a taken number from a failed read took its
+  final form. The tested commit counted more refusals as "taken" than the merged code does; the
+  merged rule (the form recorded in block A) is covered by tests whose answers are rebuilt from the
+  recorded values (status, key and texts; not the bodies as received) and has not been run on a
+  live node.
+- The answers were taken on a direct connection to a single node.
+- A real server error on the free-number read was not seen; it was injected.
+- Two planned rows were not run: a token whose privileges withhold the answer (block A found no such
+  privilege) and a token removed after the server started (the first read of the call fails first).
+- The second guest check of `pve_create_backup` (T-258.1), the label caps, the tag filter and
+  `dropped` were not exercised through the product on a live node in this window.
+- Security ruled on this window on 2026-12-16 (the ruling is in the team's sprint records, not in
+  this repository): the block A table is accepted as the live evidence for the free-number read,
+  with the limits above as conditions; `boot` and `cpu` are to rise to 256 before the tag, or the
+  docs are to say that valid values are shown cut; what the clone tools tell about a number held
+  by a guest outside the scope is open until the repository owner decides. The ruling asks for one
+  more short window for the rows not run; none has been started.
+
+**Teardown.** Both nodes and every lab resource were removed at the end of the window; a sweep of
+every enabled region found nothing left running.
+
+**Not covered.** Clusters, HA-managed guests and Proxmox Backup Server storage remain untested with the
+built tools.
