@@ -138,13 +138,25 @@ _ANY_METHOD_PATTERNS: Final = (
     r"/(?:report|journal|syslog)(?:/|$)",
     r"/(?:unlink|cloudinit|prunebackups)(?:/|$)",
     # E-3: cluster settings that hold secrets or control the host
-    r"^/cluster/(?:notifications|config|mapping|metrics|ha|replication|jobs|options)(?:/|$)",
+    r"^/cluster/(?:notifications|config|mapping|metrics|ha|replication|jobs|options|log)(?:/|$)",
+    # T-274: host settings (any single node segment; the guest `config` paths sit deeper and
+    # are not matched), guest D-Bus state, and node-level replication (its cluster twin is above)
+    r"^/nodes/[^/]+/config(?:/|$)",
+    r"/dbus-vmstate(?:/|$)",
+    r"/replication(?:/|$)",
+    # T-274: PVE 9.x fetches the host makes from a remote image registry (same class as the
+    # URL downloads above)
+    r"/(?:query-oci-repo-tags|oci-registry-pull)(?:/|$)",
 )
 
 # E-3: forbidden only for writes (the GET on the same path is a normal read).
 _WRITE_PATTERNS: Final = (
-    r"^/nodes/\{node\}/status$",  # POST reboots / shuts down the node
-    r"^/nodes/\{node\}/(?:qemu|lxc)$",  # POST creates a guest
+    # T-274: any single node segment (placeholder or literal name), and the guest-type
+    # placeholder as well as both literal kinds.
+    r"^/nodes/[^/]+/(?:status|qemu|lxc|\{type\})$",  # POST reboots the node / creates a guest
+    # T-274: volumes under storage content (allocate, copy, change attributes, delete) are
+    # created and destroyed only by the offered tools; the content list read stays registered.
+    r"/storage/[^/]+/content(?:/|$)",
     r"^/nodes$",
     r"^/storage(?:/|$)",
     r"^/pools?(?:/|$)",

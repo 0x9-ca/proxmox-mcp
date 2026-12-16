@@ -80,7 +80,8 @@ def test_a_read_without_the_number_is_refused_naming_the_key() -> None:
 
     Both the build step (`prepare`) and the client's send-time check go through `validate_params`.
     """
-    for params in (None, {}):
+    bare: tuple[dict[str, Any] | None, ...] = (None, {})
+    for params in bare:
         with pytest.raises(InputValidationError) as err:
             endpoint(NEXTID).prepare(params)
         assert err.value.field == "vmid"
