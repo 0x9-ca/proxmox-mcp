@@ -1,5 +1,105 @@
 # Changelog
 
+## Unreleased
+
+Changes since 1.3.0. The release number and date are not set. No tool,
+argument, config key or privilege is added, removed or moved, and no existing field changes
+type. An existing config file works unchanged. Two things you may notice at once: a new
+start-up warning when a clone limit comes from the environment, and a stricter rule on the config
+`digest` that a real Proxmox node already meets.
+
+### Security-relevant
+- **Start-up warning for clone limits set in the environment.** With `clone_tools = true`, the
+  server and `doctor` now print one warning line for each of `allowed_vmids`, `allowed_pools` and
+  `confirm_destructive` that is set through its `PROXMOX_MCP_` environment variable, whatever the
+  value is (a stricter one included). The line names the setting and never prints a value. The
+  variable already took precedence over the config file; this only tells you, so the file may
+  not show the limit in force. To silence a line, unset the variable and set the value in the
+  config file. Nothing is refused: refusing these from the environment would need a major
+  release.
+- **The config `digest` must be 40 or 64 hex digits.** `pve_get_vm_config`,
+  `pve_get_container_config`, `pve_get_vm_pending` and `pve_get_container_pending` show `digest`
+  only when it is 40 or 64 hex digits (either case), the form the update tools accept. Any other
+  value fails the read as `upstream_invalid_data`, as an over-long identifier does. The nodes we
+  tested send 40 hex digits, and no Proxmox release that sends another form is known to us. The
+  output schema shows the form. This replaces the 1.3.0 rule, which allowed any digest up to 64
+  characters.
+- **A shown tag is always a whole tag.** Only the first 544 characters of a guest's tag string are
+  read. When the string is longer, the tag that reaches that point is now left out even if it
+  ends there, and the list ends in the `…[truncated]` item as before. Before, the part that was
+  read could be shown as a tag of its own. A tag over 32 characters is still shown cut and ends in
+  the marker itself.
+- **List reads no longer fail on rows you cannot see.** `pve_list_tasks` and `pve_list_storage`
+  check the identifiers of a row only after the allowlists have decided it is in scope, so a
+  malformed row that your allowlists hide no longer fails the whole call. A malformed row in
+  scope still fails it, and rows past the item cap are still checked.
+- **A free-number answer that is not the number is now `upstream_invalid_data`.** The clone
+  tools read `GET /cluster/nextid` with the new number before cloning. Any success answer that is
+  not exactly the number as text (an integer, another number, `null`, an object) now gives
+  `upstream_invalid_data` with its fixed text, and no clone request is sent. Before, it gave
+  `target_not_allowed`; the 1.3.0 notes say "any other answer is refused the same way", which
+  this replaces. In the audit log these answers are now an error, no longer a refusal (the outcome
+  changes from denied to error). A number that is taken (status 400 with an error on `vmid`)
+  still gives `target_not_allowed`.
+- **The free-number read must carry the number.** The request registry now has a required-key
+  rule: a call to that endpoint without `vmid` is refused before it is sent, and the server
+  refuses to start if the entry loses that requirement.
+- **The path backstop covers seven more classes.** The list of Proxmox paths that no tool may
+  call, a second check behind the tool registry, now also covers the cluster log, node
+  configuration, writes under storage content, the guest D-Bus state, node replication and
+  container image fetches, and its patterns for node and guest creation are wider. No tool
+  uses any of these paths.
+- **Clone tool descriptions say that `pool` is refused without a pool list.** Wording only; the
+  refusal itself came with 1.3.0.
+- **Wording of two output descriptions.** The `CloneHandle` and `TaskStatusRecord` descriptions
+  now say that a task ID in a result comes from Proxmox and is checked to belong to the call's
+  node and guest, or, where a tool only reads a task, is the one you sent. `MetricPoint` and
+  `CloneHandle` lost internal process wording.
+- **Changed security goldens** (each regenerated and read by Security):
+  - `tests/security/output_models.golden.json`: the `pattern` of the config `digest` (four tools),
+    and description wording of `CloneHandle` (two tools), `MetricPoint` (two tools) and
+    `TaskStatusRecord` (eighteen tools). Nothing else moved.
+  - `tests/security/mcp_surface_clone_destructive.golden.json`: the two clone tool descriptions
+    (the `pool` clause only).
+  - `tests/security/registry.golden.json`: a `required` field on every entry (`[]` on 43,
+    `["vmid"]` on the free-number read).
+
+### Upgrade steps
+- None are required. If you set a clone limit through the environment and want no warning, move
+  it to the config file.
+
+### Changed
+- The documentation now states what the length cap counts: the cleaned text, with the marker
+  inside the cap. The 1.3.0 wording is correct but did not say it.
+- `doctor` and start-up: when a token holds `SDN.Use` on `/`, `/sdn` or `/sdn/zones` and
+  `clone_tools` refuses it, the separate warning about `SDN.Use` on a whole zone is no longer
+  printed, whether or not the grant propagates, because such a grant covers every zone and
+  Proxmox reports it on those paths. The refusal and its text are unchanged. With
+  `allow_overprivileged_token`, where the refusal is only a warning, the zone warning is printed
+  as before. A separate grant on a whole zone next to a wide grant that does not propagate
+  therefore shows its warning only once the wide grant is removed. (The 1.2.0 notes say
+  `doctor` may print both lines for the same grant; that is no longer so.)
+
+### Fixed
+- `pve_list_tasks` and `pve_list_storage`: see the list-read item above (a hidden malformed row
+  no longer fails the call).
+
+### Tests and records
+- New check `scripts/check_sr_items.py`, run by `make traceability`: every "SR-NN item N"
+  pointer in the tree must name a numbered item of that requirement.
+- More tests: the renewed guest check before a backup with a guest ID list and `wait`; the
+  taken-number answer with the recorded 8.4 and 9.3 bodies replayed whole; the digest in the
+  hostile-text corpus; the tag read at each place the 544-character bound can fall; a fuzz
+  property that no longer searches a `*` secret in masked text; the path backstop by class.
+- A path that opens but is not a terminal is refused by the terminal check (test only).
+- Sprint 7 gate record added under `docs/security/reviews/`.
+
+### Known limits
+- A guest config whose `digest` is not 40 or 64 hex digits fails the whole read. The update
+  tools already accept only that form, and no Proxmox release that sends another form is known.
+- The clone limits set in the environment take precedence over the file and are warned about,
+  not refused.
+
 ## 1.3.0 (2026-12-16)
 
 A minor release: tighter output limits and a few extra checks, with one new output field. All of
