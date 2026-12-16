@@ -37,11 +37,18 @@ key (40 or 64 hex digits, either case, matched whole on the raw value).
 | `s7-registry` | T-274 (a), (b) | `554197b` | PASS | Info: the must-stay-allowed table checked reads only; three real neighbouring writes added as a test-only commit, `d5f341c`. |
 | `s7-hygiene` | T-275.2 (list order, constant-zero fields, dead length check) | `e600ecb` | Signed | None. |
 | `s7-config` | T-282.1 | `300ca2b`, then `e7eb7bc` | Signed at `e7eb7bc` | S7C-1 (Low): a hand-written equality on the settings class could stop comparing a limit without a test failing; removed, the library's equality restored. S7C-2 (Low): the warning line was untrue when the file did not set the key; reworded. S7C-3 (Info): the warning is now a sentence of SR-37 with a traceability line. All three fixed in `26d1cd1`. |
-| `s7-output` | T-273 (a), (b), (c); T-275.2 guard | mid-branch `9b8e3e8`; final `5a01ba1` | PASS | S7O-1 (Low): the cut point of the tag string read a second copy of the separator set, so a future edit to one copy could show part of an item; fixed in `d327e19` (the cut reads the split pattern). S7O-2 (Info): two sentences dropped a qualifier; fixed in `d327e19`. Info: the "no shown tag is empty" invariant had no test after the guard was removed; test requested, open with the developer. |
+| `s7-output` | T-273 (a), (b), (c); T-275.2 guard | mid-branch `9b8e3e8`; final `5a01ba1` | PASS | S7O-1 (Low): the cut point of the tag string read a second copy of the separator set, so a future edit to one copy could show part of an item; fixed in `d327e19` (the cut reads the split pattern). S7O-2 (Info): two sentences dropped a qualifier; fixed in `d327e19`. Info: the "no shown tag is empty" invariant had no test after the guard was removed; test requested, added in `f14a04e` and read. |
+| `s7-output` (after the sprint merge) | T-275.2 test, T-271 | `b25da6c` | Signed | The merge `74a6570` joined two edits of one SR-23 sentence: the task-list order signed under T-275.2 and the T-273 digest rule are both in it, word for word. T-271 reworded two output model descriptions; the meaning is the same. S7O-3 (Info): one of them said every value of the clone result is an argument of the call, which is not true of the task ID (Proxmox returns it and the server checks it). The old text had the same error, so the golden was not held; fixed on `s7-wording` (below). |
+| `s7-small` | T-254, T-268 | `af86b65`, then `cbc2526` | Signed at `cbc2526` | T-254 is test only; a mutant that drops the terminal-mode check is killed. T-268 removes only a warning line, and only when a refusal is already in the report, so neither the start-up nor `doctor` can pass where it refused before. At `af86b65` the line was also dropped next to an unrelated refused path; ruling R25 narrowed it to the three paths that cover every zone, with the setup guide corrected (`cbc2526`). Accepted with no change: a wide grant counts whatever its propagate flag says, so a separate zone grant next to a grant on one of the three paths that is not propagated is not shown on that run. The start-up is refused either way, and the line returns once the wide grant is fixed. Two mutants survived at `cbc2526` (test gaps, Info); tests added on `s7-small-tests`. |
+| `s7-small-tests` | T-268 tests | `18da4b1` | Signed | Test only. Kills both mutants that survived at `cbc2526`. Batch M5. |
+| `s7-wording` | S7O-3 | `b103e1e` | Signed | The clone result text is the reader's wording. The same wrong claim was in the task status record and is corrected: each of the 16 tools that start a task binds the returned task ID to the call's node and guest, and all 16 take a guest number. The two status tools check the client's task ID against the node. Batch M5. |
+| `s7-docs` | T-279 | `aa1b54e`, then `e5981e6` | Signed at `e5981e6` | No product code. Each clause on what the cap is measured on matches the sanitizer, and nothing SR-23 promised before is weaker: a shown label is still never longer than its cap. The order of the two masking steps is pinned by an existing test. Info: the shorter `docs/TOOLS.md` sentence no longer says that masking counts toward the cap; goes to the docs close-out. Batch M5. |
+| `s7-corpus` | T-277 | `dca58ec` | Read by QA (test only) | To be filled in when QA hands back. |
 
 Each read covered the whole branch against `a7c404b`. For every branch that changes a refusal or an
 output, the reader ran mutants of their own beyond the developer's list. Survivors were judged one by
-one: each was equivalent, unreachable, or covered by a golden invariant.
+one: each was equivalent, unreachable, covered by a golden invariant, or, on `s7-small`, a test gap
+closed by a later test-only commit.
 
 ## 3. Goldens
 
@@ -52,16 +59,25 @@ value. Every changed line is explained by its story.
 |---|---|---|---|
 | `tests/security/mcp_surface_clone_destructive.golden.json` | `s7-clone-golden`, `498ae65` (from `22ca316`) | two `description` values, one clause each | `c365188c1cd39aa1bf3705b1b2fa1f28c1a3903a2685572abd61b6f33f338144` |
 | `tests/security/registry.golden.json` | `s7-registry-golden`, `e6e7d29` (from `554197b`) | `required` on all 44 entries (`["vmid"]` on `cluster_nextid`), all additions; new invariants in `test_golden_file_invariants` | `6a4cd8ee28bf779da753c9c2b3140f02e739ea026f48786e9828ebfe720c3d07` |
-| `tests/security/output_models.golden.json` | `s7-output-golden`, `f72b6a3` (from `5a01ba1`) | four `pattern` values on `digest` (VM and container config, in the config and pending tools) | `9fb0d5369b7c5faec9ab35323aac3c356b157e4d4c2bee405b8b06269563674b` |
-
-Pending: the output golden once more for T-271 (wording only).
+| `tests/security/output_models.golden.json` (1 of 3) | `s7-output-golden`, `f72b6a3` (from `5a01ba1`) | T-273: four `pattern` values on `digest` (VM and container config, in the config and pending tools) | `9fb0d5369b7c5faec9ab35323aac3c356b157e4d4c2bee405b8b06269563674b` |
+| `tests/security/output_models.golden.json` (2 of 3) | `s7-output-golden2`, `bb23767` (from `b25da6c`) | T-271: four `description` values (the clone result in both clone tools, the metrics point in both metrics tools) | `c4ff2283431284bedd21c50a7607c7afc9d598329febdc04815f982fe07fbd05` |
+| `tests/security/output_models.golden.json` (3 of 3) | `s7-wording-golden`, `42dc39b` (from `b103e1e`) | S7O-3: twenty `description` values (the clone result in both clone tools, the task status record in the 18 tools that return it); batch M5 | `6a5ffbb09adeb88d8660214030638fa85ee78074a02d2395a092b9293438b2a2` |
 
 ## 4. Gate runs by the Security Engineer
 
 - `s7-clone-golden` at `498ae65`: `make check PYTEST_WORKERS=4` under the shared lock, rc=0; 16110
   passed, 66 skipped, total coverage 99%.
-- `s7-registry-golden` and `s7-output-golden`: targeted tests and the static checks only, by
-  instruction (rc=0 each); the integrator gates the merged batches.
+- `s7-registry-golden`, `s7-output-golden`, `s7-output-golden2` and `s7-wording-golden`, and the
+  reads of `s7-small`, `s7-small-tests`, `s7-wording` and `s7-docs`: targeted tests and the static
+  checks only, by instruction (rc=0 each); the integrator gates the merged batches.
+
+Gates of the merged batches by the integrator, `make check` on `sprint-7`, each rc=0 with 66 skipped:
+
+| `sprint-7` at | Passed |
+|---|---|
+| `50d9cbc` | 16137 |
+| `6c6c83e` | 16209 |
+| `0d6bfcb` | 16393 |
 
 ## 5. Tickets raised
 
@@ -85,6 +101,7 @@ Pending: the output golden once more for T-271 (wording only).
 
 ## 8. Still to come
 
-The empty-tag test and T-271 on `s7-output`; the stretch branch `s7-small` (one question on its
-privilege-check change); the independent closing read; the integrator's gates of the merged batches;
-then the verdict of this record.
+This record is not final. Still to come: batch M5 (`s7-small-tests`, `s7-wording` with
+`s7-wording-golden`, `s7-docs`) and its gate; `s7-corpus` (QA read); T-280, which closes HD-16 and
+AC-03 (both open until then); the docs close-out, T-284; the independent closing read; and then the
+verdict of this record.
