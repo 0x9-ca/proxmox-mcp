@@ -176,7 +176,7 @@ can also come from `PROXMOX_MCP_<KEY>`, and **the environment wins over the file
 | Target and identity | `base_url`, `token_id`, `token_secret_file` | yes | Where the token is sent and which token |
 | Secret | `PROXMOX_MCP_TOKEN_SECRET` (variable only) | n/a | Alternative to the secret file; exactly one source is accepted |
 | Agency | `tier`, `confirm_destructive`, `mutations_per_minute`, `mutations_per_session` | yes | How much the model may do and whether a human is asked |
-| Scope | `allowed_nodes`, `allowed_vmids`, `allowed_pools`, `allowed_storages` | yes (storages refused from the environment while a switch is on) | What the model may see and touch |
+| Scope | `allowed_nodes`, `allowed_vmids`, `allowed_pools`, `allowed_storages` | yes (storages refused from the environment while a switch is on; with `clone_tools`, the three clone limits are warned about when set there) | What the model may see and touch |
 | Optional tools | `backup_tools`, `clone_tools`, `backup_max_per_guest` | **file only** | Adds tools and privileges |
 | Transport | `ca_bundle`, `proxy`, `tls_insecure_skip_verify`, `i_understand_tls_risk` | **file only** | Trust anchors and the path of the token |
 | Exposure | `include_untrusted_text`, `allow_overprivileged_token` | yes | Free text to the model; start despite an over-privileged token |

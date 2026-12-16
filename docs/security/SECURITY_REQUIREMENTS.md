@@ -609,6 +609,7 @@ cannot decide where `Datastore.AllocateSpace` is accepted. `allowed_storages` na
 that lists or names a storage: `pve_list_storage`, the storage rows of
 `pve_list_cluster_resources`, `pve_list_storage_content` and `pve_list_backups`.
 For `pve_list_backups` the list is mandatory: unset is refused, not read as every storage.
+With `clone_tools` true, `allowed_vmids`, `allowed_pools` and `confirm_destructive` are not refused from the environment, where they take precedence over the file: the server prints one start-up warning line for each that came from the environment (`doctor` the same), naming the setting and never the value.
 
 **WARNING only:**
 - `SDN.Audit` or `Mapping.Audit`. These come with built-in roles such as

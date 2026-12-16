@@ -63,7 +63,11 @@ Env name: ``PROXMOX_MCP_`` + the upper-cased key. Format: key (type, default): r
   ``pve_clone_container``, destructive tier) and accept ``VM.Clone`` on guest paths,
   ``Datastore.AllocateSpace`` on the listed storages and, optionally, ``SDN.Use`` on bridge
   paths at start-up (T-257, SR-35, SR-37). Needs ``allowed_storages`` and ``allowed_vmids``
-  or ``allowed_pools``. File only; warned.
+  or ``allowed_pools``. File only; warned. ``allowed_vmids``, ``allowed_pools`` and
+  ``confirm_destructive`` may still come from the environment, which takes precedence over the
+  file's value;
+  while the switch is on, each one that did gets one more warning line (the setting and the
+  variable, never the value; `doctor` prints it too). Only the file can set the switch itself.
 * ``backup_max_per_guest`` (int, 5): 1-50, file only. ``pve_create_backup`` (T-258) refuses
   when the guest already has this many backups on the storage. Counted through the
   ``pve_list_backups`` read; best effort across several server instances.
@@ -118,6 +122,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
     field_validator,
     model_validator,
@@ -144,6 +149,9 @@ ENV_PREFIX: Final = "PROXMOX_MCP_"
 CONFIG_ENV_VAR: Final = "PROXMOX_MCP_CONFIG"
 """Env var naming the optional TOML config file."""
 _RESERVED_ENV: Final = frozenset({CONFIG_ENV_VAR, SECRET_ENV_VAR})
+# Clone limits whose environment value takes precedence over the file's: warned, not refused.
+_CLONE_ENV_LIMITS: Final = ("allowed_pools", "allowed_vmids", "confirm_destructive")
+
 _FILE_ONLY_KEYS: Final = frozenset(
     {
         "tls_insecure_skip_verify",
@@ -482,6 +490,10 @@ class Settings(BaseModel):
         revalidate_instances="always",
     )
 
+    # Which of the clone limits came from the environment (T-282.1). A private attribute, not a
+    # field: it is in no dump, schema or repr.
+    _clone_limits_from_env: tuple[str, ...] = PrivateAttr(default=())
+
     base_url: Annotated[str, BeforeValidator(_check_base_url)]
     token_id: TokenId
     token_secret_file: AbsPath | None = None
@@ -671,7 +683,9 @@ class Settings(BaseModel):
         server.py writes every entry straight to stderr at startup,
         independent of the log level. Covers: insecure TLS, proxy,
         ``confirm_destructive = client``, ``include_untrusted_text`` and
-        ``allow_overprivileged_token``.
+        ``allow_overprivileged_token``; and, with ``clone_tools`` on, one line for each of
+        ``allowed_vmids``, ``allowed_pools`` and ``confirm_destructive`` that came from the
+        environment (the line names the setting, never the value).
         """
         warnings: list[str] = []
         if self.tls_insecure_skip_verify:
@@ -716,6 +730,14 @@ class Settings(BaseModel):
                 "its disks and configuration to any storage they hold space on; the server's "
                 "own controls are the only boundary for that."
             )
+        if self.clone_tools:
+            for key in self._clone_limits_from_env:
+                warnings.append(
+                    f"{key} comes from the environment variable {ENV_PREFIX}{key.upper()}, "
+                    f"which takes precedence over any {key} in the config file, so the file "
+                    f"may not show the limit in force. Unset the variable and set {key} in "
+                    f"the config file."
+                )
         if self.allow_overprivileged_token:
             warnings.append(
                 "allow_overprivileged_token = true: the server will start even if the API "
@@ -914,6 +936,11 @@ def load_settings(
     except ValidationError as exc:
         err = _config_error(exc)
     else:
+        if settings.clone_tools:
+            # `clone_tools` is file-only, so it is known before the environment is merged.
+            settings._clone_limits_from_env = tuple(
+                key for key in _CLONE_ENV_LIMITS if key in from_env
+            )
         for line in settings.startup_summary():
             _log.info("config: %s", line)
         return settings

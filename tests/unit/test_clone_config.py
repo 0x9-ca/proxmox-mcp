@@ -109,3 +109,116 @@ def test_the_settings_stay_frozen() -> None:
     with pytest.raises(Exception, match=r"frozen|immutable"):
         s.clone_tools = True  # type: ignore[misc]
     assert isinstance(s, Settings)
+
+
+# ------------------------------------------------ T-282.1: limits taken from the environment
+
+# Values chosen so that none can occur in the sentence by chance (RA-35): the numbers and
+# the pool name are fixed, odd strings; "require" is a word the warning text never uses.
+ENV_VALUES = {
+    "allowed_vmids": "4242",
+    "allowed_pools": "zzpool",
+    "confirm_destructive": "require",
+}
+
+
+def _env_line(key: str) -> str:
+    return (
+        f"{key} comes from the environment variable PROXMOX_MCP_{key.upper()}, which takes "
+        f"precedence over any {key} in the config file, so the file may not show the limit in "
+        f"force. Unset the variable and set {key} in the config file."
+    )
+
+
+def _from_env_lines(settings: Settings) -> list[str]:
+    return [w for w in settings.security_warnings() if "environment variable" in w]
+
+
+@pytest.mark.parametrize("key", sorted(ENV_VALUES))
+def test_a_limit_from_the_environment_warns_with_the_switch_on(tmp_path: Path, key: str) -> None:
+    """Mutants: the key missing from the checked set (one per parametrized key);
+    the line names a different key; the line carries the value."""
+    env = {f"PROXMOX_MCP_{key.upper()}": ENV_VALUES[key]}
+    s = load_settings(_file(tmp_path, ON), environ=env)
+    assert _from_env_lines(s) == [_env_line(key)]
+    assert ENV_VALUES[key] not in _env_line(key)  # the expected text itself holds no value
+
+
+def test_all_three_from_the_environment_warn_once_each(tmp_path: Path) -> None:
+    env = {f"PROXMOX_MCP_{k.upper()}": v for k, v in ENV_VALUES.items()}
+    s = load_settings(_file(tmp_path, ON), environ=env)
+    assert _from_env_lines(s) == [_env_line(k) for k in sorted(ENV_VALUES)]
+
+
+def test_a_value_equal_to_the_files_still_warns(tmp_path: Path) -> None:
+    """The environment replaces the file even when the two agree."""
+    s = load_settings(_file(tmp_path, ON), environ={"PROXMOX_MCP_ALLOWED_VMIDS": "100-199"})
+    assert _from_env_lines(s) == [_env_line("allowed_vmids")]
+
+
+def test_no_value_is_printed_by_any_warning(tmp_path: Path) -> None:
+    """Mutant: the value is added to the line (the whole warning set is searched)."""
+    env = {f"PROXMOX_MCP_{k.upper()}": v for k, v in ENV_VALUES.items()}
+    s = load_settings(_file(tmp_path, ON), environ=env)
+    for value in ("4242", "zzpool"):
+        assert not any(value in w for w in s.security_warnings())
+    assert not any("require" in line for line in _from_env_lines(s))
+
+
+@pytest.mark.parametrize("key", sorted(ENV_VALUES))
+def test_a_limit_from_the_file_does_not_warn(tmp_path: Path, key: str) -> None:
+    """Mutant: the warning keyed on the value being set, not on where it came from."""
+    # ON already sets allowed_vmids in the file; the other two are added to it
+    extra = {"allowed_pools": 'allowed_pools = ["zzpool"]\n'}.get(
+        key, 'confirm_destructive = "require"\n' if key == "confirm_destructive" else ""
+    )
+    s = load_settings(_file(tmp_path, ON + extra), environ={})
+    assert _from_env_lines(s) == []
+
+
+@pytest.mark.parametrize("key", sorted(ENV_VALUES))
+def test_a_limit_from_the_environment_does_not_warn_with_the_switch_off(
+    tmp_path: Path, key: str
+) -> None:
+    """Mutant: the switch not consulted."""
+    file_off = _file(tmp_path, 'allowed_storages = ["vmdisks"]\n')
+    s = load_settings(file_off, environ={f"PROXMOX_MCP_{key.upper()}": ENV_VALUES[key]})
+    assert _from_env_lines(s) == []
+
+
+def test_where_a_value_came_from_is_not_part_of_the_settings(tmp_path: Path) -> None:
+    """The origin never reaches a dump, a JSON dump, a repr or the schema.
+
+    Mutant: the origin kept as a field (it would show in the dumps and the schema). The two
+    set-ups warn differently, so they are not equal; equality is pydantic's own, not ours.
+    """
+    via_env = load_settings(_file(tmp_path, ON), environ={"PROXMOX_MCP_ALLOWED_VMIDS": "100-199"})
+    via_file = load_settings(_file(tmp_path, ON), environ={})
+    assert via_env.model_dump() == via_file.model_dump()
+    assert repr(via_env) == repr(via_file)
+    assert via_env.model_dump_json() == via_file.model_dump_json()
+    assert set(Settings.model_json_schema()["properties"]) == set(Settings.model_fields)
+    assert "environ" not in repr(via_env).lower()
+    # they warn differently, so the two set-ups are not the same configuration
+    assert via_env.security_warnings() != via_file.security_warnings()
+    assert via_env != via_file
+
+
+def test_a_limit_the_file_does_not_set_still_warns(tmp_path: Path) -> None:
+    """The line must be true when the file has no such key (S7C-2). Mutant: warn only when the
+    file also sets it."""
+    s = load_settings(_file(tmp_path, ON), environ={"PROXMOX_MCP_ALLOWED_POOLS": "zzpool"})
+    assert _from_env_lines(s) == [_env_line("allowed_pools")]
+    assert "allowed_pools" not in ON
+
+
+def test_a_stricter_value_from_the_environment_warns_too(tmp_path: Path) -> None:
+    """The warning does not depend on the value. Mutant: no line when the value is narrower."""
+    text = ON.replace('["100-199"]', '["100-199", "300-399"]')
+    s = load_settings(_file(tmp_path, text), environ={"PROXMOX_MCP_ALLOWED_VMIDS": "150"})
+    assert _from_env_lines(s) == [_env_line("allowed_vmids")]
+    c = load_settings(
+        _file(tmp_path, ON + 'confirm_destructive = "client"\n'),
+        environ={"PROXMOX_MCP_CONFIRM_DESTRUCTIVE": "require"},
+    )
+    assert _from_env_lines(c) == [_env_line("confirm_destructive")]

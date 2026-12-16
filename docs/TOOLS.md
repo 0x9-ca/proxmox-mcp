@@ -1267,8 +1267,12 @@ storage under a new VMID you give, starts one task and returns the task ID.
      another lab window). Two facts bound it less than they may
      seem to: with `allowed_pools` and no `allowed_vmids`, no number range limits
      `new_vmid` (100 to 999999999); and `allowed_vmids`, `allowed_pools` and `confirm_destructive`
-     can be set from the environment, which replaces the file's value (only `allowed_storages`
-     is refused there while a switch is on).
+     can be set from the environment, which takes precedence over the file's value (only `allowed_storages`
+     is refused there while a switch is on). The server warns instead: with `clone_tools` on, each
+     of the three that came from the environment gets one start-up warning line naming the
+     setting and saying that the environment variable takes precedence over any value in the file,
+     never printing a value; the line appears whatever the value is, a stricter one included.
+     `doctor` prints the same lines. No warning when the value comes from the file.
   If the running-task list cannot be read the call goes ahead with the warning
   `busy_check_unavailable`, as for the backup tool, and also when the token lacks `Sys.Audit` on
   the node (it then cannot see other users' tasks).
