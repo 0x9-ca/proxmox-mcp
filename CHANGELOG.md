@@ -14,8 +14,8 @@ change under docs/VERSIONING.md. An existing config file works unchanged.
   config tokens, storage content `content` and `format`, and backup `time` 32 (was 256);
   structured config strings and the task `user` 128 (was 256); other names 128 and other short
   text 256 (both unchanged). A config `digest` is an identifier: it is shown whole up to 64
-  characters, and a longer one fails the read. A label shown cut ends in the marker and is never
-  longer than its cap (a value just over the cap is cut to exactly the cap); the cut value is not
+  characters, and a longer one fails the read. A label shown cut ends in the marker and is at most its
+  cap long (a value just over the cap is cut to exactly the cap); the cut value is not
   usable as an identifier. There is no per-record flag for cut fields: the marker is the only
   sign. The NIC `name` and `bridge` are not cut: as in 1.2.0 a value over 64 characters or
   outside the pattern is left out; only their limit in the output schema changed (256 to 64).

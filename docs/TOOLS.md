@@ -125,8 +125,8 @@ range 1-10000) after allowlist filtering. List results carry:
 
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
-`…[truncated]` where text was cut. A cut label ends in the marker and is never longer
-than its cap; its row is kept. A value one or more characters over its cap is cut to
+`…[truncated]` where text was cut. A cut label ends in the marker and is at most its cap
+long; its row is kept. A value one or more characters over its cap is cut to
 exactly the cap. A value that is several times its cap long before the invisible
 characters are removed is marked as cut even when little visible text is left, so a
 marked label can be shorter than its cap. Proxmox accepts longer values than these caps,
