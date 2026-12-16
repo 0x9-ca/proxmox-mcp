@@ -183,3 +183,23 @@ def test_the_registered_neighbours_are_in_the_allowed_table() -> None:
         "/nodes/{node}/lxc/{vmid}/rrddata",
     ):
         assert template in registered, template
+
+
+# Writes the project could offer one day: real Proxmox calls, none registered (a pattern that
+# hit a registered write already fails the import, so none is listed). Each row uses its own method.
+MUST_STAY_ALLOWED_WRITES: Final = (
+    (Method.POST, "/nodes/{node}/qemu/{vmid}/status/reset"),
+    (Method.PUT, "/nodes/{node}/{type}/{vmid}/snapshot/{snapname}/config"),
+    (Method.POST, "/nodes/{node}/qemu/{vmid}/config"),
+)
+
+
+@pytest.mark.parametrize(("method", "template"), MUST_STAY_ALLOWED_WRITES)
+def test_writes_the_project_could_offer_stay_allowed(method: Method, template: str) -> None:
+    """Mutants: a write pattern `/reset` or `/snapshot/[^/]+/config` added (rows 1 and 2).
+
+    Row 3 shares its path with the registered config update, so any pattern that hits it also
+    hits that entry and fails the import: the row guards a future method-aware pattern.
+    """
+    assert forbidden_matches(template, method) == []
+    assert not any(e.template == template and e.method is method for e in REGISTRY.values())
