@@ -13,7 +13,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 def _items() -> list[str]:
     text = (_ROOT / "docs/RELEASING.md").read_text(encoding="utf-8")
-    block = text[text.index("### Open items for the next release") : text.index("## Cutting a release")]
+    start = text.index("### Open items for the next release")
+    block = text[start : text.index("## Cutting a release")]
     items: list[str] = []
     for line in block.splitlines():
         if line.startswith("- ["):
