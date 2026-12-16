@@ -1,8 +1,8 @@
 """VERSIONING.md names the rule for output caps and shown values (HD-13).
 
 Lowering an output cap, filtering the values shown, and adding an output field are minor-release
-matters with an entry under "Security-relevant" in the change notes. The first change-notes
-heading names the version in the project file, with a date.
+matters with an entry under "Security-relevant" in the change notes. The newest numbered
+change-notes heading (an "Unreleased" section may sit above it) names the project version.
 """
 
 from __future__ import annotations
@@ -24,10 +24,10 @@ def test_versioning_names_the_output_cap_rule() -> None:
     assert "security-relevant" in rule
 
 
-def test_changelog_head_is_the_project_version_with_a_date() -> None:
+def test_newest_numbered_changelog_heading_is_the_project_version() -> None:
     lines = (_ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-    first = next(line for line in lines if line.startswith("## "))
-    match = re.fullmatch(r"## (\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)", first)
-    assert match, first
+    pattern = re.compile(r"## (\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)")
+    match = next((m for m in map(pattern.fullmatch, lines) if m), None)
+    assert match, "no heading of the form '## X.Y.Z (YYYY-MM-DD)'"
     project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert match.group(1) == project["project"]["version"]
