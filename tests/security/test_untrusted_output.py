@@ -1199,7 +1199,16 @@ async def test_identifiers_in_a_single_record_come_from_the_arguments(
 # raw value. Anything else makes the single read fail as upstream-invalid and nothing of the value
 # is shown; a valid digest is shown whole, unchanged.
 
-_DIGEST_TOOLS = ("pve_get_vm_config", "pve_get_container_config")
+_DIGEST_TOOLS = (
+    "pve_get_vm_config",
+    "pve_get_container_config",
+    "pve_get_vm_pending",
+    "pve_get_container_pending",
+)
+# The pending reads show the digest too, as the "digest" row of /pending (value and pending).
+# Mutants: the same two-wall mutants kill them (both reads use the one `DigestStr`). The schema
+# pattern alone, with the validator intact, is guarded by `test_the_schema_shows_the_digest_form`
+# in test_label_clip.py and by the output-model golden, not by the cases here.
 _FIXED_ERROR_MESSAGE = "Proxmox returned data that failed validation."
 _HEX40 = "0123456789abcdef" * 2 + "01234567"
 _HEX64 = "0123456789abcdef" * 4
@@ -1233,14 +1242,18 @@ _DIGEST_VALID = {
 
 
 def _digest_config(tool: str, digest: Any) -> Any:
-    ps = PLANTS[:1]
-    conf = SCENARIOS[tool].build(ps)
+    conf = SCENARIOS[tool].build(PLANTS[:1])
+    if isinstance(conf, list):  # a /pending answer: rows of key, value, pending
+        return [
+            {**row, "value": digest, "pending": digest} if row.get("key") == "digest" else row
+            for row in conf
+        ]
     return {**conf, "digest": digest}
 
 
 async def _digest_call(
     harness: HarnessFactory, fake: FakePVE, tool: str, digest: Any
-) -> tuple[CallToolResult, set[str]]:
+) -> tuple[CallToolResult, list[str]]:
     sc = SCENARIOS[tool]
     assert sc.path is not None
     fake.clear_injections()
@@ -1249,7 +1262,7 @@ async def _digest_call(
     hn = harness(include_untrusted_text=True)
     async with Client(hn.server) as client:
         result = await client.call_tool(tool, sc.args)
-    return result, set(fake.request_paths)
+    return result, list(fake.request_paths)
 
 
 def _assert_refused_without_the_value(result: CallToolResult, value: Any, label: str) -> None:
@@ -1290,8 +1303,8 @@ async def test_a_hostile_digest_fails_the_single_read_and_none_of_it_is_shown(
             _assert_refused_without_the_value(result, plant.short, plant.id)
         except AssertionError as exc:
             problems.append(str(exc)[:80])
-        if paths != {sc.path}:
-            problems.append(f"{plant.id}: requests {sorted(paths)}")
+        if paths != [sc.path]:  # exactly one request: a repeated GET would show here
+            problems.append(f"{plant.id}: requests {paths}")
     assert not problems, problems[:10]
 
 
@@ -1305,8 +1318,9 @@ async def test_a_digest_that_cleaning_would_turn_into_a_valid_one_is_refused(
     Mutant: the form matched on the cleaned value only (the raw check removed): the cases whose
     cleaned form is a valid digest then succeed and show it."""
     value = _DIGEST_SMUGGLING[label]
-    result, _ = await _digest_call(harness, fake_pve, tool, value)
+    result, paths = await _digest_call(harness, fake_pve, tool, value)
     _assert_refused_without_the_value(result, value, label)
+    assert paths == [SCENARIOS[tool].path], label  # exactly one request
 
 
 @pytest.mark.parametrize("tool", _DIGEST_TOOLS)
@@ -1315,7 +1329,9 @@ async def test_a_valid_digest_is_shown_whole_and_unchanged(
     harness: HarnessFactory, fake_pve: FakePVE, tool: str, label: str
 ) -> None:
     value = _DIGEST_VALID[label]
-    result, _ = await _digest_call(harness, fake_pve, tool, value)
+    result, paths = await _digest_call(harness, fake_pve, tool, value)
     assert not result.is_error, label
+    assert paths == [SCENARIOS[tool].path], label  # exactly one request
     digests = [v for k, v in _items(result.structured_content) if k == "digest"]
-    assert digests == [value], label  # compared whole, not searched in text
+    assert digests, label  # shown at least once (a pending read shows it twice)
+    assert set(digests) == {value}, label  # compared whole, not searched in text
