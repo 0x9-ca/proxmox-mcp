@@ -1,9 +1,10 @@
 """Free-form labels are cut with a marker, identifiers never are; tags keep a class (T-256.2b).
 
 Design: SR-23. A *label* (guest name, status, config string, task user) is presentation: over
-its cap it is cut to exactly the cap and ends in ``…[truncated]``, and its row is kept. An
-*identifier* is shown whole or its row is left out. A *tag* is shown only if it is in the class
-Proxmox accepts; whatever is left out or cut gives a trailing marker item.
+its cap it is cut to the cap (shorter only past the pre-clip bound, see below) and ends in
+``…[truncated]``, and its row is kept. An *identifier* is shown whole or its row is left out.
+A *tag* is shown only if it is in the class Proxmox accepts; whatever is left out or cut gives
+a trailing marker item.
 
 Every cap below is a literal, not read from ``src/``: widening or narrowing a cap in the source
 fails here, and regenerating the golden cannot hide it.
@@ -133,6 +134,32 @@ def test_hidden_characters_do_not_move_the_cut(model: Any, prop: str, cap: int) 
     shown = _shown(model, prop, over)
     assert len(shown) == cap
     assert shown.endswith(MARKER)
+
+
+ZERO_WIDTH = "\u200b"
+
+
+@pytest.mark.parametrize(("model", "prop", "cap"), LABELS, ids=_ids(LABELS))
+def test_a_label_cut_before_cleaning_is_marked_even_if_it_ends_up_short(
+    model: Any, prop: str, cap: int
+) -> None:
+    """Pins the result across the pre-clip bound (4 * cap + 64 raw characters).
+
+    Input past the bound is cut before the invisible characters are stripped. What is left can
+    be far shorter than the cap and the label is still marked. So "cut" does not mean "exactly
+    the cap long": the length is the cap only when the cleaned text is long enough to fill it.
+    A label of exactly the bound is not past it: it is shown whole and unmarked. The docs say
+    so (TOOLS.md, SR-23, CHANGELOG); this test keeps docs and code together.
+    """
+    bound = cap * 4 + 64
+    at_bound = "ab" + ZERO_WIDTH * (bound - 2)
+    assert len(at_bound) == bound
+    assert _shown(model, prop, at_bound) == "ab"
+    past_bound = "ab" + ZERO_WIDTH * (bound - 1)
+    assert len(past_bound) == bound + 1
+    shown = _shown(model, prop, past_bound)
+    assert shown == "ab" + MARKER
+    assert len(shown) < cap  # marked, shorter than its cap, never longer
 
 
 # ------------------------------------------------------------------ the row is kept (condition 1)
