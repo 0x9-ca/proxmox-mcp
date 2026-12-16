@@ -466,8 +466,7 @@ def _shape_tags(value: str, cap: int) -> tuple[list[str], bool]:
     for raw in valid[: TAGS_MAX - 1 if marked else TAGS_MAX]:
         tag, t_trunc = sanitize_text_ex(raw, max_len=cap)
         truncated = truncated or t_trunc
-        if tag:
-            tags.append(tag)
+        tags.append(tag)  # never empty: a raw item of the class cleans to at least one character
     if marked:
         tags.append(TRUNCATION_MARKER)
     return tags, truncated

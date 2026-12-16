@@ -159,7 +159,8 @@ characters is shown cut and ends in `…[truncated]` itself. A list that ends in
 `…[truncated]` is incomplete: do not build a new `tags` value from it with the item removed,
 because `tags` replaces all tags and the ones that were not shown would be deleted. The
 write side accepts more than the read side shows (up to 32 tags), so a guest can hold tags
-that a read does not list. This reduces room for text; it does not stop instructions that fit inside the allowed length.
+that a read does not list. This reduces room for text; it does not stop instructions that
+fit inside the allowed length.
 
 **Identifiers are never clipped.** A field that names an object and may be used in
 a later call is shown whole or not at all. The fields and their caps are: `node` 63
