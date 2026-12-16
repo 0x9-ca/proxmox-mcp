@@ -126,10 +126,10 @@ range 1-10000) after allowlist filtering. List results carry:
 Individual strings are sanitized (control, bidi and other invisible
 characters removed, NFKC-normalized) and clipped, with the marker
 `…[truncated]` where text was cut. A cut label ends in the marker and is at most its cap
-long; its row is kept. A value one or more characters over its cap is cut to
-exactly the cap. A value that is several times its cap long before the invisible
-characters are removed is marked as cut even when little visible text is left, so a
-marked label can be shorter than its cap. Proxmox accepts longer values than these caps,
+long; its row is kept. A value over its cap is cut to exactly the cap, unless
+the raw value was longer than four times the cap plus 64 characters: that is cut before
+invisible characters are removed, so what remains can be shorter than the cap and is
+still marked. Proxmox accepts longer values than these caps,
 so a long name, tag or user ID is shown cut. Two structured config strings can be valid
 and over their cap: a `boot` order of 20 devices is 135 characters, and a `cpu` line with
 eight flags that the PVE 8.4 and 9.3 lab nodes accepted was 151; both are shown cut at
