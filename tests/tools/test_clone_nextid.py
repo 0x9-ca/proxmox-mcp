@@ -15,12 +15,26 @@ anything was sent.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from tests.fakes.harness import HarnessFactory
-from tests.fakes.pve import FakePVE, Guest, Json, Status, Timeout, forbidden, unauthorized
+from tests.fakes.pve import (
+    FakePVE,
+    Guest,
+    Json,
+    Raise,
+    RawBody,
+    Redirect,
+    Status,
+    Timeout,
+    forbidden,
+    oversized,
+    unauthorized,
+)
 from tests.fixtures import nextid_live
 from tests.tools.test_clone import (
     BOTH,
@@ -39,6 +53,7 @@ from tests.tools.test_clone import (
     posts,
 )
 
+from proxmox_mcp import policy
 from proxmox_mcp.errors import NewNumberTaken
 from proxmox_mcp.tools import clone as module
 
@@ -58,6 +73,33 @@ def hold(fake: FakePVE, kind: str, vmid: int) -> None:
     config = {"hostname": "held"} if kind == "lxc" else {"name": "held"}
     fake.state.guests[vmid] = Guest(vmid, NODE, kind, "stopped", config)  # type: ignore[arg-type]
     hide(fake, vmid)
+
+
+UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
+def id_spelling(number: int) -> str:
+    """A well-formed correlation id whose digits spell *number* three times.
+
+    A random id does this by chance about once in two hundred draws for a three-digit number,
+    so a test that searches the whole answer for the number has to cope with it every time.
+    """
+    return f"{number:0>8}-0000-4000-8000-{number:0>6}{number:0>6}"
+
+
+def said(result: Any) -> str:
+    """Everything the answer says, as one text, without the correlation id.
+
+    The id is a random uuid: 32 hex digits that can spell any short number. It is the server's
+    own value and carries nothing from Proxmox, so it is checked for its form and then taken
+    out of the text that is searched; the search is then the same on every run.
+    """
+    content = result.structured_content
+    cid = content["error"]["correlation_id"]
+    assert UUID4.fullmatch(cid), cid
+    rest = json.dumps(content).replace(cid, "")
+    assert "correlation_id" in rest  # only the value was taken out
+    return rest
 
 
 # ---------------------------------------------------------------- the clean answer goes ahead
@@ -109,6 +151,7 @@ async def test_the_request_is_never_sent_without_the_number(
 # ---------------------------------------------------------------- a taken number, either kind
 
 
+@pytest.mark.parametrize("correlation_id", ["random", "spells-the-number"])
 @pytest.mark.parametrize("version", nextid_live.VERSIONS)
 @pytest.mark.parametrize(
     ("tool", "held_kind"),
@@ -122,13 +165,20 @@ async def test_a_number_held_by_a_hidden_guest_of_either_kind_is_refused_before_
     tool: str,
     held_kind: str,
     version: str,
+    correlation_id: str,
 ) -> None:
     """The cross-kind case of the Sprint 5 ruling, with the same text as every other unusable
     number, on the taken text of each recorded version (they differ). Mutants: the check
     skipped; the clone sent before the check; Proxmox text, the number or the word nextid in the
-    answer, the audit line or the chain."""
+    answer, the audit line or the chain.
+
+    The answer is searched without its correlation id (see `said`). The second id case makes
+    the id spell the held number on purpose: the search has to pass then too, which it did not
+    while it ran over the id (about one full run in twenty-five failed on that alone)."""
     monkeypatch.setattr(nextid_live, "SERVED_VERSION", version)
     held = HELD_CT if held_kind == "lxc" else HELD_VM
+    if correlation_id == "spells-the-number":
+        monkeypatch.setattr(policy, "new_correlation_id", lambda: id_spelling(held))
     hold(fake_pve, held_kind, held)
     h = on(harness, fake_pve, include_untrusted_text=True)
     result = await clone(h, tool, new_vmid=held)
@@ -136,7 +186,9 @@ async def test_a_number_held_by_a_hidden_guest_of_either_kind_is_refused_before_
     error = result.structured_content["error"]
     assert error["message"] == TAKEN_TEXT
     assert set(error) == {"category", "code", "message", "correlation_id"}
-    dump = json.dumps(result.structured_content)
+    if correlation_id == "spells-the-number":
+        assert error["correlation_id"] == id_spelling(held)  # the forced id is the one shown
+    dump = said(result)
     assert not any(word in dump for word in PROXMOX_WORDS)
     assert str(held) not in dump
     assert posts(fake_pve) == []  # no POST at all: the check is the control, not Proxmox
@@ -315,6 +367,95 @@ async def test_a_failed_read_does_not_leave_a_second_chance_in_the_same_call(
     h = on(harness, fake_pve)
     assert h.error_code(await clone(h, tool, new_vmid=FREE)) == "upstream_error"
     assert len(reads(fake_pve)) == 1
+    assert posts(fake_pve) == []
+
+
+# ---------------------------------------------------------------- a read with no error status
+
+JSON = "application/json"
+# A read can fail with a 2xx or a 3xx on the wire, or with no answer at all. None of these has
+# the status of a refusal, so a check that reads only 4xx and 5xx as failures lets them through.
+# The codes are written out: each is the error of the read itself, never "free".
+UNREADABLE = [
+    pytest.param(RawBody("<html>150</html>"), "upstream_error", id="200-html"),
+    pytest.param(RawBody('"150"', content_type=JSON), "upstream_error", id="200-bare-string"),
+    pytest.param(RawBody('{"data": "150"', content_type=JSON), "upstream_error", id="200-cut"),
+    pytest.param(
+        RawBody('{"other": "150"}', content_type=JSON), "upstream_error", id="200-no-data"
+    ),
+    pytest.param(
+        RawBody('{"data": "150", "data": "150"}', content_type=JSON),
+        "upstream_invalid_data",
+        id="200-repeated-key",
+    ),
+    pytest.param(
+        RawBody('{"data": ' + "[" * 200 + "]" * 200 + "}", content_type=JSON),
+        "upstream_invalid_data",
+        id="200-too-deep",
+    ),
+    pytest.param(
+        RawBody('{"data": "150"}', content_type=JSON, headers={"Content-Encoding": "gzip"}),
+        "upstream_error",
+        id="200-compressed",
+    ),
+    pytest.param(RawBody(b"", content_type=JSON, status=204), "upstream_error", id="204-empty"),
+    pytest.param(Redirect(), "upstream_error", id="302"),
+    pytest.param(oversized(), "response_too_large", id="200-oversized"),
+    pytest.param(Raise(httpx2.ConnectError("refused")), "upstream_error", id="no-connection"),
+    pytest.param(Raise(httpx2.ReadError("reset")), "upstream_error", id="connection-lost"),
+]
+
+
+@BOTH
+@pytest.mark.parametrize(("fault", "code"), UNREADABLE)
+async def test_a_read_that_fails_without_an_error_status_is_never_a_go_ahead(
+    harness: HarnessFactory, fake_pve: FakePVE, tool: str, fault: Any, code: str
+) -> None:
+    """Mutants: a body the client refuses treated as free (the number is in the body, the
+    clone goes out); a read with no HTTP status treated as free; every status under 400 treated
+    as free; an oversized answer treated as free. The 4xx and 5xx rows above do not reach
+    these: each of them has an error status."""
+    fake_pve.inject(fault, method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == code
+    assert posts(fake_pve) == []
+
+
+CALL_ID = "0badc0de-0000-4000-8000-00000badc0de"
+
+
+@BOTH
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        pytest.param(
+            Status(400, REASON, errors={"vmid": "taken"}), "target_not_allowed", id="taken"
+        ),
+        pytest.param(Json(None), "target_not_allowed", id="not-the-number"),
+        pytest.param(Json(FREE), "target_not_allowed", id="the-number-as-an-integer"),
+        pytest.param(Status(500, "boom"), "upstream_error", id="failed-read"),
+    ],
+)
+async def test_every_answer_of_the_check_carries_the_id_of_the_call(
+    harness: HarnessFactory,
+    fake_pve: FakePVE,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    answer: Any,
+    code: str,
+) -> None:
+    """The id shown to the client is the one in the audit line of the same call, so a refusal
+    can be found in the log. Mutant: a refusal raised without the call's id (it then gets a
+    fresh random one that is in no log line). The id is fixed here, so nothing is random."""
+    monkeypatch.setattr(policy, "new_correlation_id", lambda: CALL_ID)
+    fake_pve.inject(answer, method="GET", path=NEXTID)
+    h = on(harness, fake_pve)
+    result = await clone(h, tool, new_vmid=FREE)
+    assert h.error_code(result) == code
+    assert result.structured_content["error"]["correlation_id"] == CALL_ID
+    assert audit(tmp_path)[-1]["correlation_id"] == CALL_ID
     assert posts(fake_pve) == []
 
 
