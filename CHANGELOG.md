@@ -1,5 +1,86 @@
 # Changelog
 
+## Unreleased
+
+Changes on the development branch since 1.2.0. The release number and date are not set. All of
+them are tightening or additive: no tool, argument, config key or privilege is added, removed or
+moved, and no existing field changes type. One output field is new (`dropped`), which is a minor
+change under docs/VERSIONING.md. An existing config file works unchanged.
+
+### Security-relevant
+- **Output scoping, clip half (T-256.2).** Free-form labels are now cut to a smaller cap and end
+  in the marker `…[truncated]`; the row is always kept. Caps: guest name, container host name,
+  NIC name and bridge 64 characters (was 128); `status`, `lock`, `qmpstatus` and similar
+  fixed-vocabulary config tokens, storage content `content` and `format`, and backup `time` 32;
+  structured config strings and the task `user` 128; other short text 256 (unchanged). A config
+  `digest` is an identifier: it is shown whole up to 64 characters, and a longer one fails the
+  read. A label shown cut is exactly its cap long; the cut value is not usable as an identifier.
+  There is no per-record flag for cut fields: the marker is the only sign.
+- **Tags are filtered to the Proxmox class.** A tag is shown only if it is made of ASCII
+  letters, digits, `_`, `.`, `+` and `-` and does not start with `.`, `+` or `-`; at most 16 tags
+  of at most 32 characters. If anything was left out (a tag outside the class, more than 16, or
+  text cut before it was read), the list holds at most 15 tags and ends with one extra item
+  `…[truncated]`. That item is not a valid tag, so a list read back and written with `tags` is
+  refused and does not silently drop the tags that were not shown. This reduces room for text; it
+  does not stop instruction text inside the allowed length.
+- **Rows left out are now counted: `dropped` (T-256.1).** The ten list tools return an integer
+  `dropped`: the rows left out whole for an over-cap identifier among the rows that passed the
+  allowlists (0 when none). With `truncated` false, rows listed plus `dropped` equal `total`.
+  Rows an allowlist hides are in neither `total` nor `dropped`, so the count says nothing about
+  guests outside the token's scope. Rows removed before counting because they are not that kind
+  of object (a backup row without a standard vzdump file name, a guest volume without a guest ID
+  under a VMID or pool list) are in neither either. See docs/TOOLS.md.
+- **Clone refuses a taken number of either kind before the request (T-267).** Just before the
+  clone request, `pve_clone_vm` and `pve_clone_container` read `GET /cluster/nextid` with `vmid`
+  set to the new number (never without it, so Proxmox cannot choose a number). Only an answer that
+  is that number lets the clone go out. The answer for a taken number, whether or not the token
+  can see the guest and whatever its kind, is the fixed `target_not_allowed` refusal with no
+  Proxmox words; any other answer is refused the same way, and a failed read is its own error and
+  sends no clone. The read needs no privilege beyond a valid token. The case recorded in 1.2.0
+  Known limits (a VM clone onto a number held by a container outside the token's pools: a failed
+  task after the disk copy) is closed. Checked against the live answers of PVE 8.4 and 9.3
+  (recorded as test fixtures).
+- **A task ID you send is limited to 256 characters (T-256.3).** One of 257 to 512 characters
+  (the format allows 512) is refused as `invalid_input` before any request, instead of reaching
+  Proxmox and failing as `upstream_invalid_data` (`pve_stop_task` refused it later). The limit is
+  on the argument only; a longer task ID in a Proxmox reply is still parsed and left out of a
+  list whole. The task `id` in a status read is now taken from the validated task ID and no
+  longer from Proxmox's reply, so an odd `id` there cannot fail a status read after a change.
+- **`pve_create_backup` checks the guest again just before the request (T-258.1).** After its last
+  read the tool renews the guest snapshot and requires the guest (node, pool, allowlists, no lock)
+  once more; a guest that moved out of its scope or got a lock in between is refused with the
+  usual fixed answers and no request is sent.
+- **Changed security goldens** (each regenerated and read by Security):
+  - `tests/security/mcp_surface.golden.json`, `mcp_surface_lifecycle.golden.json`,
+    `mcp_surface_destructive.golden.json`, `mcp_surface_backup.golden.json`,
+    `mcp_surface_backup_lifecycle.golden.json`, `mcp_surface_clone_destructive.golden.json`:
+    only the `maxLength` of the task ID argument (T-256.3).
+  - `tests/security/output_models.golden.json`: `maxLength` and `maxItems` values of the label and
+    tag fields (T-256.2), and one integer property `dropped` (default 0, not required) on each of
+    the ten list models (T-256.1).
+  - `tests/security/registry.golden.json`: one new entry, the free-number read (T-267), limited
+    to one GET with one key.
+  - `tests/fixtures/tier_tools.json` and `tests/fixtures/pool_treatment.json`: unchanged.
+
+### Changed
+- A guest name or container host name over 64 characters, and other labels over the caps above,
+  are now shown cut with the marker (before: up to 128). Proxmox accepts longer values.
+- A tag outside the Proxmox class is no longer shown (before: any text up to the cap).
+- `docs/TOOLS.md`, SR-23 and the traceability table describe the above.
+
+### Fixed
+- A clone onto a number held by a container outside the token's pools no longer fails late (T-267).
+
+### Tests and records
+- The scope fuzz test compares whole messages instead of searching for random values (T-266);
+  the release attestation and PEP 740 records of 1.0.0, 1.1.0 and 1.2.0 were checked
+  (docs/TEST_REPORT.md, T-255); the release checklist gains a line for items a Security ruling
+  marks "before the tag" (T-269).
+
+### Upgrade steps
+- None. Clients that read `tags` back should expect the final `…[truncated]` item when a list
+  was cut; clients that sent a task ID of 257 to 512 characters now get `invalid_input`.
+
 ## 1.2.0 (2026-12-15)
 
 A minor release: two optional tool groups that are off by default (start one backup; make one full
